@@ -1,0 +1,1130 @@
+Y allowed   - refused: permission   x refused as if missing: another space   m refused as if missing: several spaces   S refused: shared by every space
+column 1 : System Administrator on the space
+column 2 : System Administrator on Shop
+column 3 : System Administrator on group Front
+column 4 : System Administrator on Test
+column 5 : System Administrator on Shop in Test
+column 6 : System Administrator on group Back in Production
+column 7 : System Administrator on Shop or group Back
+column 8 : System Administrator on every space
+column 9 : Space Owner on the space
+column 10 : Space Owner on Shop
+column 11 : Space Owner on group Front
+column 12 : Space Owner on Test
+column 13 : Space Owner on Shop in Test
+column 14 : Space Owner on group Back in Production
+column 15 : Space Owner on Shop or group Back
+column 16 : Space Owner on every space
+column 17 : Project Deployer on the space
+column 18 : Project Deployer on Shop
+column 19 : Project Deployer on group Front
+column 20 : Project Deployer on Test
+column 21 : Project Deployer on Shop in Test
+column 22 : Project Deployer on group Back in Production
+column 23 : Project Deployer on Shop or group Back
+column 24 : Project Deployer on every space
+column 25 : Project Contributor on the space
+column 26 : Project Contributor on Shop
+column 27 : Project Contributor on group Front
+column 28 : Project Contributor on Test
+column 29 : Project Contributor on Shop in Test
+column 30 : Project Contributor on group Back in Production
+column 31 : Project Contributor on Shop or group Back
+column 32 : Project Contributor on every space
+column 33 : Project Viewer on the space
+column 34 : Project Viewer on Shop
+column 35 : Project Viewer on group Front
+column 36 : Project Viewer on Test
+column 37 : Project Viewer on Shop in Test
+column 38 : Project Viewer on group Back in Production
+column 39 : Project Viewer on Shop or group Back
+column 40 : Project Viewer on every space
+column 41 : Environment Manager on the space
+column 42 : Environment Manager on Shop
+column 43 : Environment Manager on group Front
+column 44 : Environment Manager on Test
+column 45 : Environment Manager on Shop in Test
+column 46 : Environment Manager on group Back in Production
+column 47 : Environment Manager on Shop or group Back
+column 48 : Environment Manager on every space
+column 49 : System Service Account on the space
+column 50 : System Service Account on Shop
+column 51 : System Service Account on group Front
+column 52 : System Service Account on Test
+column 53 : System Service Account on Shop in Test
+column 54 : System Service Account on group Back in Production
+column 55 : System Service Account on Shop or group Back
+column 56 : System Service Account on every space
+column 57 : Agent Publisher on the space
+column 58 : Agent Publisher on Shop
+column 59 : Agent Publisher on group Front
+column 60 : Agent Publisher on Test
+column 61 : Agent Publisher on Shop in Test
+column 62 : Agent Publisher on group Back in Production
+column 63 : Agent Publisher on Shop or group Back
+column 64 : Agent Publisher on every space
+column 65 : Release Runner on the space
+column 66 : Release Runner on Shop
+column 67 : Release Runner on group Front
+column 68 : Release Runner on Test
+column 69 : Release Runner on Shop in Test
+column 70 : Release Runner on group Back in Production
+column 71 : Release Runner on Shop or group Back
+column 72 : Release Runner on every space
+column 73 : Nobody: in no team
+column 74 : In a team without a role
+column 75 : Disabled space owner
+column 76 : Service account publishing to Shop
+column 77 : Viewer through Everyone
+column 78 : Owner of the other space
+column 79 : Owner of both spaces
+column 80 : Viewer of Shop, owner of the other space
+column 81 : Two teams: owner on Shop, owner in Production
+column 82 : Two teams: views the space, deploys Shop to Test
+column 83 : Everywhere on Shop
+column 84 : Through the space's owners team
+column 85 : Role on a project that is gone
+column 86 : Squid itself
+column 87 : Not signed in
+AddTeamMemberCommand | naming nothing                                            : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+AddTeamMemberCommand | Shop in Test                                              : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+AddTeamMemberCommand | the other space                                           : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+AddTeamMemberCommand | ids that do not exist                                     : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+AddTeamMemberCommand | a system team                                             : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+ApplyPlanCommand | in Main                                                       : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ApplyPlanCommand | in Other                                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ApplyPlanCommand | in no space                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ApprovePlanCommand | in Main                                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+AssignRoleToTeamCommand | naming nothing                                         : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+AssignRoleToTeamCommand | Shop in Test                                           : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+AssignRoleToTeamCommand | the other space                                        : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+AssignRoleToTeamCommand | ids that do not exist                                  : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+AssignRoleToTeamCommand | a system team                                          : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+AutoMachineHealthCheckCommand | in Main                                          : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+AutoMachineHealthCheckCommand | in Other                                         : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -----YYY --Y--Y-
+AutoMachineHealthCheckCommand | in no space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+BuiltInPackageListRequest | in Main                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+BuiltInPackageListRequest | in Other                                             : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+BuiltInPackageListRequest | in no space                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+BuiltInPackageVersionListRequest | in Main                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+BuiltInPackageVersionListRequest | in Other                                      : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+BuiltInPackageVersionListRequest | in no space                                   : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CancelAssistantRunCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CancelServerTaskCommand | naming nothing                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+CancelServerTaskCommand | Shop in Test                                           : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- --Y---Y- YYYY-Y-
+CancelServerTaskCommand | Shop in Production                                     : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- --Y---Y- Y-YY-Y-
+CancelServerTaskCommand | Billing in Production                                  : Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY -------- -------- -------- --Y---Y- Y--Y-Y-
+CancelServerTaskCommand | the other space                                        : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -----YYY -----Y-
+CancelServerTaskCommand | ids that do not exist                                  : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+ChangePasswordCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ConfirmOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ConfirmOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+ConfirmOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ConnectOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ConnectOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+ConnectOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateApiKeyCommand | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreateAssistantConversationCommand | in Main                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreateAssistantConversationCommand | in Other                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreateAssistantConversationCommand | in no space                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreateAssistantRunnerPairingCommand | in Main                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreateCertificateCommand | in Main                                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+CreateCertificateCommand | in Other                                              : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+CreateCertificateCommand | in no space                                           : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+CreateChannelCommand | naming nothing                                            : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+CreateChannelCommand | Shop in Test                                              : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+CreateChannelCommand | Billing in Production                                     : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- -----Y-
+CreateChannelCommand | the other space                                           : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- -----Y-
+CreateChannelCommand | ids that do not exist                                     : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+CreateDeploymentAccountCommand | in Main                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+CreateDeploymentAccountCommand | in Other                                        : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+CreateDeploymentAccountCommand | in no space                                     : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+CreateDeploymentCommand | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --YY--Y- YYYYYY-
+CreateDeploymentCommand | Shop in Test                                           : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- YYYYY-YY YYYYY-YY --YY--Y- YYYY-Y-
+CreateDeploymentCommand | Shop in Production                                     : -------Y YYY---YY YYY---YY -------- -------- -------- -------- YYY---YY YYY---YY --YY--Y- Y-YY-Y-
+CreateDeploymentCommand | Billing in Production                                  : -------Y Y----YYY Y----YYY -------- -------- -------- -------- Y----YYY Y----YYY --Y---Y- Y--Y-Y-
+CreateDeploymentCommand | Shop in Test with a Release of Billing                 : -------Y Y--Y--YY Y--Y--YY -------- -------- -------- -------- Y--Y--YY Y--Y--YY --Y---Y- ---Y-Y-
+CreateDeploymentCommand | the other space                                        : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --xx--Y- xx-xxY-
+CreateDeploymentCommand | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --YY--Y- YYYYYY-
+CreateDeploymentProcessCommand | naming nothing                                  : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+CreateDeploymentProcessCommand | Shop in Test                                    : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+CreateDeploymentProcessCommand | Billing in Production                           : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+CreateDeploymentProcessCommand | the other space                                 : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+CreateDeploymentProcessCommand | ids that do not exist                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+CreateDeploymentStepCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+CreateDeploymentStepCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+CreateDeploymentStepCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+CreateDeploymentStepCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+CreateDeploymentStepCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+CreateEnvironmentCommand | in Main                                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+CreateEnvironmentCommand | in Other                                              : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+CreateEnvironmentCommand | in no space                                           : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+CreateExternalFeedCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+CreateExternalFeedCommand | in Other                                             : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+CreateExternalFeedCommand | in no space                                          : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+CreateLifeCycleCommand | in Main                                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateLifeCycleCommand | in Other                                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateLifeCycleCommand | in no space                                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateMachinePolicyCommand | naming nothing                                      : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+CreateMachinePolicyCommand | Shop in Test                                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+CreateMachinePolicyCommand | the other space                                     : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+CreateMachinePolicyCommand | ids that do not exist                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+CreatePackageStoreCommand | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreatePackageUploadTicketCommand | in Main                                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+CreatePackageUploadTicketCommand | in Other                                      : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+CreatePackageUploadTicketCommand | in no space                                   : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+CreatePlanRequest | in Main                                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreatePlanRequest | in Other                                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreatePlanRequest | in no space                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+CreateProjectCommand | naming nothing                                            : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+CreateProjectCommand | Shop in Test                                              : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+CreateProjectCommand | Billing in Production                                     : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- -----Y-
+CreateProjectCommand | Shop in Test and Billing in Production                    : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+CreateProjectCommand | the other space                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- -----Y-
+CreateProjectCommand | Shop in Test and the other space                          : -------Y -------m -------- -------- -------- -------- -------- -------m -------- -------- --m--Y-
+CreateProjectCommand | ids that do not exist                                     : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+CreateProjectGroupCommand | in Main                                              : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateProjectGroupCommand | in Other                                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateProjectGroupCommand | in no space                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateReleaseCommand | naming nothing                                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY --YY--Y- Y-YYYY-
+CreateReleaseCommand | Shop in Test                                              : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY --YY--Y- Y-YY-Y-
+CreateReleaseCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY Y--Y-YYY --Y---Y- Y--Y-Y-
+CreateReleaseCommand | Shop in Test with a Channel of Billing                    : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- Y--Y--YY Y--Y--YY --Y---Y- Y--Y-Y-
+CreateReleaseCommand | the other space                                           : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY --xx--Y- x--xxY-
+CreateReleaseCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY --YY--Y- Y-YYYY-
+CreateSpaceCommand | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateTargetEnrollmentTicketCommand | naming nothing                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+CreateTargetEnrollmentTicketCommand | Shop in Test                               : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- -------- --Y---Y- Y-YYYY-
+CreateTargetEnrollmentTicketCommand | Shop in Production                         : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+CreateTargetEnrollmentTicketCommand | Billing in Production                      : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+CreateTargetEnrollmentTicketCommand | Shop in Test and Billing in Production     : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- --Y---Y- Y-YYYY-
+CreateTargetEnrollmentTicketCommand | the other space                            : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- --x---Y- x-YxxY-
+CreateTargetEnrollmentTicketCommand | Shop in Test and the other space           : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- --m---m- m-mmmY-
+CreateTargetEnrollmentTicketCommand | ids that do not exist                      : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+CreateTargetTagCommand | in Main                                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+CreateTargetTagCommand | in Other                                                : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -----YYY --Y--Y-
+CreateTargetTagCommand | in no space                                             : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+CreateTeamCommand | in Main                                                      : -------Y -------Y -------- -------- -------- -------- -------- -------- -------- -------- --Y--Y-
+CreateUserApiKeyCommand | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateUserCommand | in Main                                                      : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateUserRoleCommand | in Main                                                  : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateUserRoleCommand | in Other                                                 : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateUserRoleCommand | in no space                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+CreateVariableSetCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+CreateVariableSetCommand | Shop in Test                                          : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+CreateVariableSetCommand | Billing in Production                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+CreateVariableSetCommand | the other space                                       : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+CreateVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteApiKeyCommand | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+DeleteAssistantConversationCommand | in Main                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+DeleteAssistantRunnerCommand | in Main                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+DeleteBuiltInPackageVersionCommand | in Main                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteBuiltInPackageVersionCommand | in Other                                    : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+DeleteBuiltInPackageVersionCommand | in no space                                 : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+DeleteCertificatesCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteCertificatesCommand | Shop in Test                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteCertificatesCommand | Shop in Test and Billing in Production               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteCertificatesCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+DeleteCertificatesCommand | Shop in Test and the other space                     : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm -------- -------- -------- --m---m- m-mmmY-
+DeleteCertificatesCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteChannelsCommand | naming nothing                                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteChannelsCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+DeleteChannelsCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteChannelsCommand | Shop in Test and Billing in Production                   : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteChannelsCommand | the other space                                          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- --x---Y- x--xxY-
+DeleteChannelsCommand | Shop in Test and the other space                         : -------Y mmmmmmmm -------- mmmmmmmm -------- -------- -------- -------- -------- --m---m- m-mmmY-
+DeleteChannelsCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteDeploymentAccountsCommand | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteDeploymentAccountsCommand | Shop in Test                                   : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteDeploymentAccountsCommand | Shop in Test and Billing in Production         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteDeploymentAccountsCommand | the other space                                : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+DeleteDeploymentAccountsCommand | Shop in Test and the other space               : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm -------- -------- -------- --m---m- m-mmmY-
+DeleteDeploymentAccountsCommand | ids that do not exist                          : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteDeploymentProcessCommand | naming nothing                                  : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteDeploymentProcessCommand | Shop in Test                                    : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+DeleteDeploymentProcessCommand | Billing in Production                           : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+DeleteDeploymentProcessCommand | the other space                                 : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+DeleteDeploymentProcessCommand | ids that do not exist                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteDeploymentStepCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteDeploymentStepCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+DeleteDeploymentStepCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+DeleteDeploymentStepCommand | Shop in Test with a DeploymentStep of Billing      : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- Y--Y--YY -------- --Y---Y- Y--Y-Y-
+DeleteDeploymentStepCommand | Shop in Test and Billing in Production             : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- Y--Y--YY -------- --Y---Y- Y--Y-Y-
+DeleteDeploymentStepCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+DeleteDeploymentStepCommand | Shop in Test and the other space                   : -------Y mmmmmmmm -------- mmmmmmmm -------- -------- -------- mmmmmmmm -------- --mm--m- m-mmmY-
+DeleteDeploymentStepCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteEnvironmentsCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteEnvironmentsCommand | Shop in Test                                         : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteEnvironmentsCommand | Shop in Production                                   : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteEnvironmentsCommand | Billing in Production                                : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteEnvironmentsCommand | Shop in Test and Billing in Production               : -------Y YYY---YY -------- -------- -------- YYY---YY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteEnvironmentsCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+DeleteEnvironmentsCommand | Shop in Test and the other space                     : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm -------- -------- -------- --m---m- m-mmmY-
+DeleteEnvironmentsCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteExternalFeedsCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteExternalFeedsCommand | Shop in Test                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteExternalFeedsCommand | Shop in Test and Billing in Production              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteExternalFeedsCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --xx--Y- x-YxxY-
+DeleteExternalFeedsCommand | Shop in Test and the other space                    : -------Y mmmmmmmm -------- -------- -------- -------- -------- mmmmmmmm -------- --mm--m- m-mmmY-
+DeleteExternalFeedsCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+DeleteLifeCyclesCommand | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteLifeCyclesCommand | Shop in Test                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteLifeCyclesCommand | Shop in Test and Billing in Production                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteLifeCyclesCommand | the other space                                        : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+DeleteLifeCyclesCommand | Shop in Test and the other space                       : -------Y mmmmmmmm -------- -------- -------- -------- -------- -------- -------- --m---m- m-mmmY-
+DeleteLifeCyclesCommand | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinePolicyCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinePolicyCommand | Shop in Test                                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinePolicyCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+DeleteMachinePolicyCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinesCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinesCommand | Shop in Test                                             : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinesCommand | Shop in Production                                       : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinesCommand | Billing in Production                                    : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinesCommand | Shop in Test and Billing in Production                   : -------Y YYY---YY -------- -------- -------- YYY---YY -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteMachinesCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+DeleteMachinesCommand | Shop in Test and the other space                         : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm -------- -------- -------- --m---m- m-mmmY-
+DeleteMachinesCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+DeletePackageStoreCommand | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+DeleteProjectGroupsCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteProjectGroupsCommand | Shop in Test                                        : -------Y Y-YY---Y -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteProjectGroupsCommand | Billing in Production                               : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteProjectGroupsCommand | Shop in Test and Billing in Production              : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteProjectGroupsCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x--xxY-
+DeleteProjectGroupsCommand | Shop in Test and the other space                    : -------Y mmmmmmmm -------- -------- -------- -------- -------- -------- -------- --m---m- m-mmmY-
+DeleteProjectGroupsCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteProjectsCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteProjectsCommand | Shop in Test                                             : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+DeleteProjectsCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteProjectsCommand | Shop in Test and Billing in Production                   : -------Y Y--Y--YY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteProjectsCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x--xxY-
+DeleteProjectsCommand | Shop in Test and the other space                         : -------Y mmmmmmmm -------- -------- -------- -------- -------- -------- -------- --m---m- m-mmmY-
+DeleteProjectsCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteReleaseByIdCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteReleaseByIdCommand | Shop in Test                                          : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+DeleteReleaseByIdCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteReleaseByIdCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x--xxY-
+DeleteReleaseByIdCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteReleaseCommand | naming nothing                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteReleaseCommand | Shop in Test                                              : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+DeleteReleaseCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteReleaseCommand | the other space                                           : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x--xxY-
+DeleteReleaseCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteSpaceCommand | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+DeleteTargetTagCommand | in Main                                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+DeleteTargetTagCommand | in Other                                                : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -----YYY --Y--Y-
+DeleteTargetTagCommand | in no space                                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+DeleteTargetTagsCommand | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+DeleteTargetTagsCommand | Shop in Test                                           : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+DeleteTargetTagsCommand | Shop in Test and Billing in Production                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+DeleteTargetTagsCommand | the other space                                        : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY --x---Y- x-YxxY-
+DeleteTargetTagsCommand | Shop in Test and the other space                       : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- mmmmmmmm --m---m- m-mmmY-
+DeleteTargetTagsCommand | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+DeleteTeamCommand | naming nothing                                               : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteTeamCommand | Shop in Test                                                 : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteTeamCommand | the other space                                              : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+DeleteTeamCommand | ids that do not exist                                        : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteTeamCommand | a system team                                                : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+DeleteTeamRoleAssignmentCommand | naming nothing                                 : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteTeamRoleAssignmentCommand | Shop in Test                                   : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteTeamRoleAssignmentCommand | the other space                                : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+DeleteTeamRoleAssignmentCommand | ids that do not exist                          : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteTeamRoleAssignmentCommand | a system team                                  : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+DeleteUserApiKeyCommand | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+DeleteUserRoleCommand | in Main                                                  : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+DeleteUserRoleCommand | in Other                                                 : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+DeleteUserRoleCommand | in no space                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+DeleteVariableSetCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DeleteVariableSetCommand | Shop in Test                                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+DeleteVariableSetCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+DeleteVariableSetCommand | the other space                                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- --x---Y- x--xxY-
+DeleteVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+DescribeOperationRequest | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+EnforceBuiltInPackageRetentionCommand | in Main                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+EnforceMachineCleanupCommand | in Main                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+EnforceOctopusImportTemporaryUploadCleanupCommand | in Main                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+EnforceRetentionPolicyCommand | in Main                                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+EnforceRetentionPolicyCommand | in Other                                         : -------Y -------Y -------- -------- -------- -------- -------- -------- -------- -----YYY --Y--Y-
+EnforceRetentionPolicyCommand | in no space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ExternalFeedListRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ExternalFeedListRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+ExternalFeedListRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ExtractOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ExtractOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+ExtractOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+FetchOctopusImportHistoryCommand | in Main                                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+FetchOctopusImportHistoryCommand | in Other                                      : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+FetchOctopusImportHistoryCommand | in no space                                   : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ForceCancelServerTaskCommand | naming nothing                                    : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+ForceCancelServerTaskCommand | Shop in Test                                      : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- --Y---Y- YYYY-Y-
+ForceCancelServerTaskCommand | Shop in Production                                : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- --Y---Y- Y-YY-Y-
+ForceCancelServerTaskCommand | Billing in Production                             : Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY -------- -------- -------- --Y---Y- Y--Y-Y-
+ForceCancelServerTaskCommand | the other space                                   : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -----YYY -----Y-
+ForceCancelServerTaskCommand | ids that do not exist                             : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+GenerateKubernetesAgentInstallScriptCommand | in Main                            : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+GenerateKubernetesAgentInstallScriptCommand | in Other                           : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -----YYY --Y--Y-
+GenerateKubernetesAgentInstallScriptCommand | in no space                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- --Y--Y-
+GenerateKubernetesAgentUpgradeScriptCommand | naming nothing                     : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+GenerateKubernetesAgentUpgradeScriptCommand | Shop in Test                       : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY --Y---Y- Y-YYYY-
+GenerateKubernetesAgentUpgradeScriptCommand | Shop in Production                 : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+GenerateKubernetesAgentUpgradeScriptCommand | Billing in Production              : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+GenerateKubernetesAgentUpgradeScriptCommand | the other space                    : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY --x---Y- x-YxxY-
+GenerateKubernetesAgentUpgradeScriptCommand | ids that do not exist              : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+GenerateTentacleInstallScriptCommand | in Main                                   : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+GenerateTentacleInstallScriptCommand | in Other                                  : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -----YYY --Y--Y-
+GenerateTentacleInstallScriptCommand | in no space                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- --Y--Y-
+GetActionTypeRequest | in Main                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetAgentContextRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetAssistantAvailabilityRequest | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetAssistantConversationRequest | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetAssistantEngineSettingsRequest | in Main                                      : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetAssistantModelSettingsRequest | in Main                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetAssistantRunRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetBuiltInPackageVersionRequest | in Main                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetBuiltInPackageVersionRequest | in Other                                       : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+GetBuiltInPackageVersionRequest | in no space                                    : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetBuiltInRepositoryRetentionRequest | in Main                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetBuiltInRepositoryRetentionRequest | in Other                                  : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+GetBuiltInRepositoryRetentionRequest | in no space                               : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetBuiltInRepositorySummaryRequest | in Main                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetBuiltInRepositorySummaryRequest | in Other                                    : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+GetBuiltInRepositorySummaryRequest | in no space                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetCertificateRequest | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetCertificateRequest | Shop in Test                                             : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetCertificateRequest | the other space                                          : -------Y xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- -------- -------- --x---Y- xxYxxY-
+GetCertificateRequest | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetCertificatesRequest | in Main                                                 : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetCertificatesRequest | in Other                                                : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+GetCertificatesRequest | in no space                                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetChannelRequest | naming nothing                                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- --Y-Y-YY YYYYYY-
+GetChannelRequest | Shop in Test                                                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- --Y-Y-YY YYYY-Y-
+GetChannelRequest | Billing in Production                                        : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- --Y-Y-Y- YY-Y-Y-
+GetChannelRequest | the other space                                              : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- --x-x-YY xx-xxY-
+GetChannelRequest | ids that do not exist                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- --Y-Y-YY YYYYYY-
+GetChannelsRequest | naming nothing                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- --Y-Y-YY YYYYYY-
+GetChannelsRequest | Shop in Test                                                : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- --Y-Y-YY YYYY-Y-
+GetChannelsRequest | Billing in Production                                       : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- --Y-Y-Y- YY-Y-Y-
+GetChannelsRequest | the other space                                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- --x-x-YY xx-xxY-
+GetChannelsRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- --Y-Y-YY YYYYYY-
+GetConnectionStatusRequest | in Main                                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetConnectionStatusRequest | in Other                                            : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+GetConnectionStatusRequest | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetCurrentUserRequest | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetDeploymentAccountRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetDeploymentAccountRequest | Shop in Test                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetDeploymentAccountRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- -------- -------- --x---Y- xxYxxY-
+GetDeploymentAccountRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetDeploymentAccountsRequest | in Main                                           : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+GetDeploymentAccountsRequest | in Other                                          : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+GetDeploymentAccountsRequest | in no space                                       : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetDeploymentPreviewRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetDeploymentPreviewRequest | Shop in Test                                       : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetDeploymentPreviewRequest | Shop in Production                                 : -------Y YYY---YY YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+GetDeploymentPreviewRequest | Billing in Production                              : -------Y Y----YYY Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+GetDeploymentPreviewRequest | Shop in Test with a Release of Billing             : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- Y--Y--YY Y--Y--YY --Y-Y-Y- -Y-Y-Y-
+GetDeploymentPreviewRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetDeploymentPreviewRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetDeploymentProcessRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetDeploymentProcessRequest | Shop in Test                                       : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+GetDeploymentProcessRequest | Billing in Production                              : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+GetDeploymentProcessRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+GetDeploymentProcessRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetDeploymentProcessesRequest | naming nothing                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetDeploymentProcessesRequest | Shop in Test                                     : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+GetDeploymentProcessesRequest | Billing in Production                            : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+GetDeploymentProcessesRequest | the other space                                  : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+GetDeploymentProcessesRequest | ids that do not exist                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetDeploymentRequest | naming nothing                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetDeploymentRequest | Shop in Test                                              : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetDeploymentRequest | Shop in Production                                        : -------Y YYY---YY YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+GetDeploymentRequest | Billing in Production                                     : -------Y Y----YYY Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+GetDeploymentRequest | the other space                                           : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetDeploymentRequest | ids that do not exist                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetDeploymentSettingsRequest | naming nothing                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetDeploymentSettingsRequest | Shop in Test                                      : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetDeploymentSettingsRequest | Billing in Production                             : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetDeploymentSettingsRequest | the other space                                   : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetDeploymentSettingsRequest | ids that do not exist                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetDeploymentStepRequest | naming nothing                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetDeploymentStepRequest | Shop in Test                                          : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+GetDeploymentStepRequest | Billing in Production                                 : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+GetDeploymentStepRequest | Shop in Test with a DeploymentStep of Billing         : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- Y--Y--YY -------- --Y-Y-Y- YY-Y-Y-
+GetDeploymentStepRequest | the other space                                       : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+GetDeploymentStepRequest | ids that do not exist                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetDeploymentStepsRequest | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetDeploymentStepsRequest | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+GetDeploymentStepsRequest | Billing in Production                                : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+GetDeploymentStepsRequest | the other space                                      : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+GetDeploymentStepsRequest | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetEnvironmentRequest | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetEnvironmentRequest | Shop in Test                                             : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYYYY-
+GetEnvironmentRequest | Shop in Production                                       : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY -------- YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetEnvironmentRequest | Billing in Production                                    : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY -------- YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetEnvironmentRequest | the other space                                          : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetEnvironmentRequest | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetEnvironmentsRequest | in Main                                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetEnvironmentsRequest | in Other                                                : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY --Y--Y-
+GetEnvironmentsRequest | in no space                                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetEventsRequest | naming nothing                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetEventsRequest | Shop in Test                                                  : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetEventsRequest | Shop in Production                                            : -------Y YYY---YY YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+GetEventsRequest | Billing in Production                                         : -------Y Y----YYY Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+GetEventsRequest | Shop in Test with a Deployment of Billing                     : -------Y Y-----YY Y-----YY Y-----YY Y-----YY -------- -------- Y-----YY Y-----YY --Y-Y-Y- -Y-Y-Y-
+GetEventsRequest | the other space                                               : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetEventsRequest | ids that do not exist                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetExternalFeedRequest | in Main                                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetExternalFeedRequest | in Other                                                : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+GetExternalFeedRequest | in no space                                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetExternalFeedsRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetExternalFeedsRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+GetExternalFeedsRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetLatestKubernetesAgentVersionRequest | in Main                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetLatestKubernetesAgentVersionRequest | in Other                                : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+GetLatestKubernetesAgentVersionRequest | in no space                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetLifecycleDetailRequest | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetLifecycleDetailRequest | Shop in Test                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetLifecycleDetailRequest | the other space                                      : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+GetLifecycleDetailRequest | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetLifecycleRequest | in Main                                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetLifecycleRequest | in Other                                                   : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+GetLifecycleRequest | in no space                                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetMachineConnectionLogRequest | naming nothing                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachineConnectionLogRequest | Shop in Test                                    : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YYY-YY YYYYYY-
+GetMachineConnectionLogRequest | Shop in Production                              : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetMachineConnectionLogRequest | Billing in Production                           : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetMachineConnectionLogRequest | the other space                                 : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetMachineConnectionLogRequest | ids that do not exist                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachinePoliciesRequest | in Main                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachinePoliciesRequest | in Other                                             : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+GetMachinePoliciesRequest | in no space                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetMachinePolicyRequest | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachinePolicyRequest | Shop in Test                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachinePolicyRequest | the other space                                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetMachinePolicyRequest | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachineRequest | naming nothing                                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachineRequest | Shop in Test                                                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YYY-YY YYYYYY-
+GetMachineRequest | Shop in Production                                           : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetMachineRequest | Billing in Production                                        : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetMachineRequest | the other space                                              : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetMachineRequest | ids that do not exist                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachinesRequest | in Main                                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetMachinesRequest | in Other                                                    : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+GetMachinesRequest | in no space                                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetMyApiKeysRequest | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetMyPermissionsRequest | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetOctopusImportPreviewRequest | in Main                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+GetOctopusImportPreviewRequest | in Other                                        : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+GetOctopusImportPreviewRequest | in no space                                     : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetOctopusImportProjectsRequest | in Main                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+GetOctopusImportProjectsRequest | in Other                                       : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+GetOctopusImportProjectsRequest | in no space                                    : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetOctopusImportStatusRequest | in Main                                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+GetOctopusImportStatusRequest | in Other                                         : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+GetOctopusImportStatusRequest | in no space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetPackageNotesRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPackageNotesRequest | Shop in Test                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPackageNotesRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+GetPackageNotesRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPackageReferencesRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPackageReferencesRequest | Shop in Test                                       : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+GetPackageReferencesRequest | Billing in Production                              : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+GetPackageReferencesRequest | Shop in Test with a Channel of Billing             : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- Y--Y--YY -------- --Y-Y-Y- YY-Y-Y-
+GetPackageReferencesRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+GetPackageReferencesRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPackageStoreRequest | in Main                                                 : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetPackageUploadTicketRequest | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetPackageVersionRuleRequest | naming nothing                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPackageVersionRuleRequest | Shop in Test                                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPackageVersionRuleRequest | the other space                                   : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+GetPackageVersionRuleRequest | ids that do not exist                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetPendingInterruptionsRequest | naming nothing                                  : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+GetPendingInterruptionsRequest | Shop in Test                                    : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- --Y---Y- YYYY-Y-
+GetPendingInterruptionsRequest | Shop in Production                              : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+GetPendingInterruptionsRequest | Billing in Production                           : -------Y Y----YYY Y----YYY -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+GetPendingInterruptionsRequest | the other space                                 : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- --x---Y- xx-xxY-
+GetPendingInterruptionsRequest | ids that do not exist                           : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+GetPermissionsRequest | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetProjectGroupRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectGroupRequest | Shop in Test                                            : -------Y Y-YY---Y Y-YY---Y Y-YY---Y Y-YY---Y -------- -------- Y-YY---Y Y-YY---Y --Y-Y-Y- YY-Y-Y-
+GetProjectGroupRequest | Billing in Production                                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetProjectGroupRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetProjectGroupRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectGroupsRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectGroupsRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y -----YYY --Y--Y-
+GetProjectGroupsRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetProjectProgressionRequest | naming nothing                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectProgressionRequest | Shop in Test                                      : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetProjectProgressionRequest | Billing in Production                             : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetProjectProgressionRequest | the other space                                   : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetProjectProgressionRequest | ids that do not exist                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectRequest | naming nothing                                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectRequest | Shop in Test                                                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetProjectRequest | Billing in Production                                        : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetProjectRequest | the other space                                              : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetProjectRequest | ids that do not exist                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectSummariesRequest | in Main                                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectSummariesRequest | in Other                                            : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y -----YYY --Y--Y-
+GetProjectSummariesRequest | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetProjectsRequest | in Main                                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetProjectsRequest | in Other                                                    : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y -----YYY --Y--Y-
+GetProjectsRequest | in no space                                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetRecipeRecommendationsRequest | in Main                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetRecipeRecommendationsRequest | in Other                                       : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+GetRecipeRecommendationsRequest | in no space                                    : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetReleaseDetailRequest | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetReleaseDetailRequest | Shop in Test                                           : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetReleaseDetailRequest | Billing in Production                                  : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetReleaseDetailRequest | the other space                                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetReleaseDetailRequest | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetReleaseProgressionRequest | naming nothing                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetReleaseProgressionRequest | Shop in Test                                      : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetReleaseProgressionRequest | Billing in Production                             : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetReleaseProgressionRequest | the other space                                   : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetReleaseProgressionRequest | ids that do not exist                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetReleaseVariableSnapshotRequest | naming nothing                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetReleaseVariableSnapshotRequest | Shop in Test                                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetReleaseVariableSnapshotRequest | Billing in Production                        : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetReleaseVariableSnapshotRequest | the other space                              : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetReleaseVariableSnapshotRequest | ids that do not exist                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetReleasesRequest | naming nothing                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetReleasesRequest | Shop in Test                                                : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetReleasesRequest | Billing in Production                                       : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetReleasesRequest | Shop in Test with a Channel of Billing                      : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- Y--Y--YY Y--Y--YY --Y-Y-Y- YY-Y-Y-
+GetReleasesRequest | the other space                                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+GetReleasesRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetResourceTypesRequest | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetSecretSlotRequest | in Main                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetServerCertificateRotationRequest | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetServerConfigurationRequest | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetServerTaskDetailsRequest | naming nothing                                     : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskDetailsRequest | Shop in Test                                       : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetServerTaskDetailsRequest | Shop in Production                                 : YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+GetServerTaskDetailsRequest | Billing in Production                              : Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+GetServerTaskDetailsRequest | the other space                                    : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY -----Y-
+GetServerTaskDetailsRequest | ids that do not exist                              : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskListRequest | naming nothing                                        : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskListRequest | Shop in Test                                          : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetServerTaskListRequest | Billing in Production                                 : Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+GetServerTaskListRequest | the other space                                       : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY -----Y-
+GetServerTaskListRequest | ids that do not exist                                 : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskLogsRequest | naming nothing                                        : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskLogsRequest | Shop in Test                                          : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetServerTaskLogsRequest | Shop in Production                                    : YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+GetServerTaskLogsRequest | Billing in Production                                 : Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+GetServerTaskLogsRequest | the other space                                       : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY -----Y-
+GetServerTaskLogsRequest | ids that do not exist                                 : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskNodeLogsRequest | naming nothing                                    : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskNodeLogsRequest | Shop in Test                                      : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetServerTaskNodeLogsRequest | Shop in Production                                : YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+GetServerTaskNodeLogsRequest | Billing in Production                             : Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+GetServerTaskNodeLogsRequest | the other space                                   : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY -----Y-
+GetServerTaskNodeLogsRequest | ids that do not exist                             : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskRequest | naming nothing                                            : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetServerTaskRequest | Shop in Test                                              : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+GetServerTaskRequest | Shop in Production                                        : YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+GetServerTaskRequest | Billing in Production                                     : Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+GetServerTaskRequest | the other space                                           : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY -----Y-
+GetServerTaskRequest | ids that do not exist                                     : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+GetSpaceAgentPolicyRequest | in Main                                             : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetSpaceAgentPolicyRequest | in Other                                            : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetSpaceAgentPolicyRequest | in no space                                         : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+GetSpaceManagersRequest | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetSpaceRequest | in Main                                                        : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetSpacesRequest | in Main                                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetTargetTagsRequest | in Main                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetTargetTagsRequest | in Other                                                  : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+GetTargetTagsRequest | in no space                                               : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetTeamMembersRequest | in Main                                                  : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+GetTeamRequest | in Main                                                         : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+GetTeamRolesRequest | in Main                                                    : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+GetTeamsRequest | in Main                                                        : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+GetTentacleDownloadsRequest | in Main                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetUpgradeEventTimelineRequest | naming nothing                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUpgradeEventTimelineRequest | Shop in Test                                    : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YYY-YY YYYYYY-
+GetUpgradeEventTimelineRequest | Shop in Production                              : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeEventTimelineRequest | Billing in Production                           : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeEventTimelineRequest | the other space                                 : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetUpgradeEventTimelineRequest | ids that do not exist                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUpgradeInfoRequest | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUpgradeInfoRequest | Shop in Test                                             : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YYY-YY YYYYYY-
+GetUpgradeInfoRequest | Shop in Production                                       : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeInfoRequest | Billing in Production                                    : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeInfoRequest | the other space                                          : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetUpgradeInfoRequest | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUpgradeLogRequest | naming nothing                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUpgradeLogRequest | Shop in Test                                              : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YYY-YY YYYYYY-
+GetUpgradeLogRequest | Shop in Production                                        : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeLogRequest | Billing in Production                                     : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeLogRequest | the other space                                           : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetUpgradeLogRequest | ids that do not exist                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUpgradeStatusRequest | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUpgradeStatusRequest | Shop in Test                                           : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YYY-YY YYYYYY-
+GetUpgradeStatusRequest | Shop in Production                                     : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeStatusRequest | Billing in Production                                  : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YYY-YY YYYYYY-
+GetUpgradeStatusRequest | the other space                                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xxx-YY xxYxxY-
+GetUpgradeStatusRequest | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+GetUserRoleRequest | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetUserRolesRequest | in Main                                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetUsersRequest | in Main                                                        : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+GetVariableSetDetailRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetDetailRequest | Shop in Test                                       : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+GetVariableSetDetailRequest | Billing in Production                              : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+GetVariableSetDetailRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+GetVariableSetDetailRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetRequest | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetRequest | Shop in Test                                             : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+GetVariableSetRequest | Billing in Production                                    : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+GetVariableSetRequest | the other space                                          : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+GetVariableSetRequest | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetsRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetsRequest | Shop in Test                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetsRequest | Billing in Production                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetsRequest | the other space                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+GetVariableSetsRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListActionTypesRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListApiKeysRequest | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListAssistantConversationsRequest | in Main                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListAssistantConversationsRequest | in Other                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListAssistantConversationsRequest | in no space                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListAssistantModelFormatsRequest | in Main                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListAssistantRunnersRequest | in Main                                            : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListBuiltInPackageVersionsRequest | in Main                                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListBuiltInPackageVersionsRequest | in Other                                     : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+ListBuiltInPackageVersionsRequest | in no space                                  : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListBuiltInPackagesRequest | in Main                                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListBuiltInPackagesRequest | in Other                                            : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+ListBuiltInPackagesRequest | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListCertificatesRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+ListCertificatesRequest | in Other                                               : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+ListCertificatesRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListChannelsRequest | naming nothing                                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- --Y-Y-YY YYYYYY-
+ListChannelsRequest | Shop in Test                                               : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- --Y-Y-YY YYYY-Y-
+ListChannelsRequest | Billing in Production                                      : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- --Y-Y-Y- YY-Y-Y-
+ListChannelsRequest | the other space                                            : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- --x-x-YY xx-xxY-
+ListChannelsRequest | ids that do not exist                                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- --Y-Y-YY YYYYYY-
+ListDeploymentAccountsRequest | in Main                                          : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- YYYYYY-
+ListDeploymentAccountsRequest | in Other                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+ListDeploymentAccountsRequest | in no space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListDeploymentProcessesRequest | naming nothing                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListDeploymentProcessesRequest | Shop in Test                                    : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+ListDeploymentProcessesRequest | Billing in Production                           : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+ListDeploymentProcessesRequest | the other space                                 : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+ListDeploymentProcessesRequest | ids that do not exist                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListDeploymentStepsRequest | naming nothing                                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListDeploymentStepsRequest | Shop in Test                                        : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YYY-YY YYYY-Y-
+ListDeploymentStepsRequest | Billing in Production                               : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- --Y-Y-Y- YY-Y-Y-
+ListDeploymentStepsRequest | the other space                                     : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xx-xxY-
+ListDeploymentStepsRequest | ids that do not exist                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListEnvironmentsRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListEnvironmentsRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY --Y--Y-
+ListEnvironmentsRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListEventsRequest | naming nothing                                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListEventsRequest | Shop in Test                                                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+ListEventsRequest | Shop in Production                                           : -------Y YYY---YY YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+ListEventsRequest | Billing in Production                                        : -------Y Y----YYY Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+ListEventsRequest | Shop in Test with a Deployment of Billing                    : -------Y Y-----YY Y-----YY Y-----YY Y-----YY -------- -------- Y-----YY Y-----YY --Y-Y-Y- -Y-Y-Y-
+ListEventsRequest | the other space                                              : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+ListEventsRequest | ids that do not exist                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListLifecyclesRequest | in Main                                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListLifecyclesRequest | in Other                                                 : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+ListLifecyclesRequest | in no space                                              : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListMachinePoliciesRequest | in Main                                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListMachinePoliciesRequest | in Other                                            : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+ListMachinePoliciesRequest | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListMachinesRequest | in Main                                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListMachinesRequest | in Other                                                   : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+ListMachinesRequest | in no space                                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListOctopusImportSessionsRequest | in Main                                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ListOctopusImportSessionsRequest | in Other                                      : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+ListOctopusImportSessionsRequest | in no space                                   : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListOctopusServerProjectsRequest | in Main                                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ListOctopusServerProjectsRequest | in Other                                      : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+ListOctopusServerProjectsRequest | in no space                                   : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListPackageStoreProvidersRequest | in Main                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListPackageStoresRequest | in Main                                               : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListPackageVersionRulesRequest | naming nothing                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListPackageVersionRulesRequest | Shop in Test                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListPackageVersionRulesRequest | the other space                                 : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+ListPackageVersionRulesRequest | ids that do not exist                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListPendingPlanApprovalsRequest | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListPendingPlanApprovalsRequest | in Other                                       : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListPendingPlanApprovalsRequest | in no space                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListPermissionsRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+ListProjectGroupsRequest | in Main                                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListProjectGroupsRequest | in Other                                              : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y -----YYY --Y--Y-
+ListProjectGroupsRequest | in no space                                           : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListProjectsRequest | in Main                                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListProjectsRequest | in Other                                                   : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y -----YYY --Y--Y-
+ListProjectsRequest | in no space                                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListReleasesRequest | naming nothing                                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListReleasesRequest | Shop in Test                                               : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+ListReleasesRequest | Billing in Production                                      : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+ListReleasesRequest | Shop in Test with a Channel of Billing                     : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- Y--Y--YY Y--Y--YY --Y-Y-Y- YY-Y-Y-
+ListReleasesRequest | the other space                                            : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+ListReleasesRequest | ids that do not exist                                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListServerTasksRequest | naming nothing                                          : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+ListServerTasksRequest | Shop in Test                                            : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+ListServerTasksRequest | Billing in Production                                   : Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- Y--Y-YYY Y--Y-YYY --Y-Y-Y- YY-Y-Y-
+ListServerTasksRequest | the other space                                         : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY -----Y-
+ListServerTasksRequest | ids that do not exist                                   : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+ListSpacesRequest | in Main                                                      : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListTargetTagsRequest | in Main                                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ListTargetTagsRequest | in Other                                                 : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -----YYY --Y--Y-
+ListTargetTagsRequest | in no space                                              : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListTaskInterruptionsRequest | naming nothing                                    : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+ListTaskInterruptionsRequest | Shop in Test                                      : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- --Y---Y- YYYY-Y-
+ListTaskInterruptionsRequest | Shop in Production                                : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+ListTaskInterruptionsRequest | Billing in Production                             : -------Y Y----YYY Y----YYY -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+ListTaskInterruptionsRequest | the other space                                   : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- --x---Y- xx-xxY-
+ListTaskInterruptionsRequest | ids that do not exist                             : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+ListTeamMembersRequest | naming nothing                                          : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+ListTeamMembersRequest | Shop in Test                                            : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- YYYYYYYY --Y---Y- Y-YYYY-
+ListTeamMembersRequest | the other space                                         : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -----YYY --Y--Y-
+ListTeamMembersRequest | ids that do not exist                                   : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+ListTeamMembersRequest | a system team                                           : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+ListTeamRoleAssignmentsRequest | naming nothing                                  : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+ListTeamRoleAssignmentsRequest | Shop in Test                                    : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- YYYYYYYY --Y---Y- Y-YYYY-
+ListTeamRoleAssignmentsRequest | the other space                                 : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -----YYY --Y--Y-
+ListTeamRoleAssignmentsRequest | ids that do not exist                           : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+ListTeamRoleAssignmentsRequest | a system team                                   : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+ListTeamsRequest | in Main                                                       : -------Y -------Y -------- -------- -------- -------- -------- -------- -------Y -------- --Y--Y-
+ListUserApiKeysRequest | in Main                                                 : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListUserRolesRequest | in Main                                                   : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListUsersRequest | in Main                                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+ListVariableSetsRequest | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListVariableSetsRequest | Shop in Test                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListVariableSetsRequest | Billing in Production                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListVariableSetsRequest | the other space                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+ListVariableSetsRequest | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+LoginRequest | in Main                                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+PackageStoreListRequest | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+PackageStoreProviderListRequest | in Main                                        : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+PackageVersionRuleListRequest | naming nothing                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+PackageVersionRuleListRequest | Shop in Test                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+PackageVersionRuleListRequest | the other space                                  : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+PackageVersionRuleListRequest | ids that do not exist                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+PreviewBuiltInRepositoryRetentionRequest | in Main                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+PreviewBuiltInRepositoryRetentionRequest | in Other                              : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- -----YYY --Y--Y-
+PreviewBuiltInRepositoryRetentionRequest | in no space                           : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+PreviewDeploymentRequest | naming nothing                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+PreviewDeploymentRequest | Shop in Test                                          : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+PreviewDeploymentRequest | Shop in Production                                    : -------Y YYY---YY YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+PreviewDeploymentRequest | Billing in Production                                 : -------Y Y----YYY Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+PreviewDeploymentRequest | Shop in Test with a Release of Billing                : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- Y--Y--YY Y--Y--YY --Y-Y-Y- -Y-Y-Y-
+PreviewDeploymentRequest | the other space                                       : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xxx-YY xx-xxY-
+PreviewDeploymentRequest | ids that do not exist                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YYY-YY YYYYYY-
+ProbeOctopusServerCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ProbeOctopusServerCommand | in Other                                             : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+ProbeOctopusServerCommand | in no space                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+PublishPackageCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+PublishPackageCommand | Shop in Test                                             : -------Y Y-YY---Y -------- -------- -------- -------- -------- Y-YY---Y -------- --Y---Y- ---Y-Y-
+PublishPackageCommand | Shop in Production                                       : -------Y Y-Y----Y -------- -------- -------- -------- -------- Y-Y----Y -------- --Y---Y- Y--Y-Y-
+PublishPackageCommand | Billing in Production                                    : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- --Y---Y- Y--Y-Y-
+PublishPackageCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+PublishPackageCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+PurgeIdempotencyRecordsCommand | in Main                                         : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+PurgeSecretSlotsCommand | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+PushBuiltInPackageCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+PushBuiltInPackageCommand | in Other                                             : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+PushBuiltInPackageCommand | in no space                                          : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+ReapStaleServerTasksCommand | in Main                                            : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+RecoverInterruptedOctopusImportConfirmationsCommand | in Main                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+RegisterKubernetesAgentCommand | in Main                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterKubernetesAgentCommand | in Other                                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -----YYY --Y--Y-
+RegisterKubernetesAgentCommand | in no space                                     : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- --Y--Y-
+RegisterKubernetesApiCommand | naming nothing                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterKubernetesApiCommand | Shop in Test                                      : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- -------- --Y---Y- Y-YYYY-
+RegisterKubernetesApiCommand | Shop in Production                                : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+RegisterKubernetesApiCommand | Billing in Production                             : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+RegisterKubernetesApiCommand | Shop in Test and Billing in Production            : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- --Y---Y- Y-YYYY-
+RegisterKubernetesApiCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- --x---Y- x-YxxY-
+RegisterKubernetesApiCommand | Shop in Test and the other space                  : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- --m---m- m-mmmY-
+RegisterKubernetesApiCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterOpenClawCommand | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterOpenClawCommand | Shop in Test                                           : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- -------- --Y---Y- Y-YYYY-
+RegisterOpenClawCommand | Shop in Production                                     : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+RegisterOpenClawCommand | Billing in Production                                  : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+RegisterOpenClawCommand | Shop in Test and Billing in Production                 : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- --Y---Y- Y-YYYY-
+RegisterOpenClawCommand | the other space                                        : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- --x---Y- x-YxxY-
+RegisterOpenClawCommand | Shop in Test and the other space                       : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- --m---m- m-mmmY-
+RegisterOpenClawCommand | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterSshCommand | naming nothing                                              : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterSshCommand | Shop in Test                                                : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- -------- --Y---Y- Y-YYYY-
+RegisterSshCommand | Shop in Production                                          : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+RegisterSshCommand | Billing in Production                                       : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+RegisterSshCommand | Shop in Test and Billing in Production                      : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- --Y---Y- Y-YYYY-
+RegisterSshCommand | the other space                                             : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- --x---Y- x-YxxY-
+RegisterSshCommand | Shop in Test and the other space                            : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- --m---m- m-mmmY-
+RegisterSshCommand | ids that do not exist                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterTentacleListeningCommand | in Main                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterTentacleListeningCommand | in Other                                      : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -----YYY --Y--Y-
+RegisterTentacleListeningCommand | in no space                                   : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- --Y--Y-
+RegisterTentaclePollingCommand | in Main                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+RegisterTentaclePollingCommand | in Other                                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -----YYY --Y--Y-
+RegisterTentaclePollingCommand | in no space                                     : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- --Y--Y-
+RejectPlanCommand | in Main                                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+RemoveRoleFromTeamCommand | naming nothing                                       : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+RemoveRoleFromTeamCommand | Shop in Test                                         : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+RemoveRoleFromTeamCommand | the other space                                      : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+RemoveRoleFromTeamCommand | ids that do not exist                                : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+RemoveRoleFromTeamCommand | a system team                                        : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+RemoveTeamMemberCommand | naming nothing                                         : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+RemoveTeamMemberCommand | Shop in Test                                           : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+RemoveTeamMemberCommand | the other space                                        : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+RemoveTeamMemberCommand | ids that do not exist                                  : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+RemoveTeamMemberCommand | a system team                                          : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+ReorderDeploymentStepsCommand | naming nothing                                   : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ReorderDeploymentStepsCommand | Shop in Test                                     : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+ReorderDeploymentStepsCommand | Billing in Production                            : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+ReorderDeploymentStepsCommand | Shop in Test with a DeploymentStep of Billing    : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- Y--Y--YY -------- --Y---Y- Y--Y-Y-
+ReorderDeploymentStepsCommand | the other space                                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+ReorderDeploymentStepsCommand | ids that do not exist                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ReplaceCertificateCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+ReplaceCertificateCommand | Shop in Test                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+ReplaceCertificateCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+ReplaceCertificateCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+ResumeServerTaskCommand | naming nothing                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+ResumeServerTaskCommand | Shop in Test                                           : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- --Y---Y- YYYY-Y-
+ResumeServerTaskCommand | Shop in Production                                     : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- --Y---Y- Y-YY-Y-
+ResumeServerTaskCommand | Billing in Production                                  : Y----YYY Y----YYY Y----YYY -------- -------- Y----YYY -------- -------- -------- --Y---Y- Y--Y-Y-
+ResumeServerTaskCommand | the other space                                        : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -----YYY -----Y-
+ResumeServerTaskCommand | ids that do not exist                                  : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+RevealSecretSlotValueCommand | in Main                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+RevokeTargetEnrollmentTicketCommand | in Main                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+RevokeTargetEnrollmentTicketCommand | in Other                                   : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -----YYY --Y--Y-
+RevokeTargetEnrollmentTicketCommand | in no space                                : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+RollbackDeploymentCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --YY--Y- YYYYYY-
+RollbackDeploymentCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- YYYYY-YY YYYYY-YY --YY--Y- YYYY-Y-
+RollbackDeploymentCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- YYY---YY YYY---YY --YY--Y- Y-YY-Y-
+RollbackDeploymentCommand | Billing in Production                                : -------Y Y----YYY Y----YYY -------- -------- -------- -------- Y----YYY Y----YYY --Y---Y- Y--Y-Y-
+RollbackDeploymentCommand | Shop in Test with a Release of Billing               : -------Y Y--Y--YY Y--Y--YY -------- -------- -------- -------- Y--Y--YY Y--Y--YY --Y---Y- ---Y-Y-
+RollbackDeploymentCommand | the other space                                      : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --xx--Y- xx-xxY-
+RollbackDeploymentCommand | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --YY--Y- YYYYYY-
+RotateBootstrapApiKeyCommand | in Main                                           : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+RunMachineHealthCheckCommand | naming nothing                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+RunMachineHealthCheckCommand | Shop in Test                                      : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY --Y---Y- Y-YYYY-
+RunMachineHealthCheckCommand | Shop in Production                                : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+RunMachineHealthCheckCommand | Billing in Production                             : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+RunMachineHealthCheckCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY --x---Y- x-YxxY-
+RunMachineHealthCheckCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+SaveDeploymentSettingsCommand | naming nothing                                   : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+SaveDeploymentSettingsCommand | Shop in Test                                     : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+SaveDeploymentSettingsCommand | Billing in Production                            : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+SaveDeploymentSettingsCommand | the other space                                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- --x---Y- x--xxY-
+SaveDeploymentSettingsCommand | ids that do not exist                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+SaveMachinePolicyCommand | naming nothing                                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+SaveMachinePolicyCommand | Shop in Test                                          : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+SaveMachinePolicyCommand | the other space                                       : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+SaveMachinePolicyCommand | ids that do not exist                                 : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+SaveSecretSlotValueCommand | in Main                                             : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+SearchFeedPackageVersionsRequest | naming nothing                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+SearchFeedPackageVersionsRequest | Shop in Test                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+SearchFeedPackageVersionsRequest | the other space                               : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+SearchFeedPackageVersionsRequest | ids that do not exist                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+SearchFeedPackagesRequest | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+SearchFeedPackagesRequest | Shop in Test                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+SearchFeedPackagesRequest | the other space                                      : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+SearchFeedPackagesRequest | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+SearchOperationsRequest | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+SelectOctopusImportProjectsCommand | in Main                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+SelectOctopusImportProjectsCommand | in Other                                    : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+SelectOctopusImportProjectsCommand | in no space                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+SendAssistantMessageCommand | in Main                                            : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+SendOpenClawChatCommand | in Main                                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+SendOpenClawChatCommand | in Other                                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -----YYY --Y--Y-
+SendOpenClawChatCommand | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+SetBuiltInRepositoryRetentionCommand | in Main                                   : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+SetBuiltInRepositoryRetentionCommand | in Other                                  : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+SetBuiltInRepositoryRetentionCommand | in no space                               : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+SetDefaultPackageStoreCommand | in Main                                          : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+SetPackageVersionRuleCommand | naming nothing                                    : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+SetPackageVersionRuleCommand | Shop in Test                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+SetPackageVersionRuleCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --xx--Y- x-YxxY-
+SetPackageVersionRuleCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+SubmitInterruptionCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+SubmitInterruptionCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- --Y---Y- YYYY-Y-
+SubmitInterruptionCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+SubmitInterruptionCommand | Billing in Production                                : -------Y Y----YYY Y----YYY -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+SubmitInterruptionCommand | the other space                                      : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- --x---Y- xx-xxY-
+SubmitInterruptionCommand | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+SweepOrphanedDataStreamsCommand | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+TakeResponsibilityCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+TakeResponsibilityCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- --Y---Y- YYYY-Y-
+TakeResponsibilityCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+TakeResponsibilityCommand | Billing in Production                                : -------Y Y----YYY Y----YYY -------- -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+TakeResponsibilityCommand | the other space                                      : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- --x---Y- xx-xxY-
+TakeResponsibilityCommand | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- --Y---Y- YYYYYY-
+TestAssistantModelConnectionCommand | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+TestDeploymentAccountCommand | in Main                                           : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+TestDeploymentAccountCommand | in Other                                          : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -----YYY --Y--Y-
+TestDeploymentAccountCommand | in no space                                       : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -------- --Y--Y-
+TestDeploymentAccountTargetsCommand | naming nothing                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+TestDeploymentAccountTargetsCommand | Shop in Test                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+TestDeploymentAccountTargetsCommand | the other space                            : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+TestDeploymentAccountTargetsCommand | ids that do not exist                      : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+TestExternalFeedCommand | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+TestExternalFeedCommand | Shop in Test                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+TestExternalFeedCommand | the other space                                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xxx-YY xxYxxY-
+TestExternalFeedCommand | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YYY-YY YYYYYY-
+TestKubernetesApiConnectionCommand | naming nothing                              : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+TestKubernetesApiConnectionCommand | Shop in Test                                : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- -------- --Y---Y- Y-YYYY-
+TestKubernetesApiConnectionCommand | Shop in Production                          : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+TestKubernetesApiConnectionCommand | Billing in Production                       : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- --Y---Y- Y-YYYY-
+TestKubernetesApiConnectionCommand | Shop in Test and Billing in Production      : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- --Y---Y- Y-YYYY-
+TestKubernetesApiConnectionCommand | the other space                             : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- --x---Y- x-YxxY-
+TestKubernetesApiConnectionCommand | Shop in Test and the other space            : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- --m---m- m-mmmY-
+TestKubernetesApiConnectionCommand | ids that do not exist                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- --Y---Y- Y-YYYY-
+TestMachineConnectionCommand | naming nothing                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+TestMachineConnectionCommand | Shop in Test                                      : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY --Y---Y- Y-YYYY-
+TestMachineConnectionCommand | Shop in Production                                : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+TestMachineConnectionCommand | Billing in Production                             : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+TestMachineConnectionCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY --x---Y- x-YxxY-
+TestMachineConnectionCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+TestMachineConnectionDraftCommand | naming nothing                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+TestMachineConnectionDraftCommand | Shop in Test                                 : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY --Y---Y- Y-YYYY-
+TestMachineConnectionDraftCommand | Shop in Production                           : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+TestMachineConnectionDraftCommand | Billing in Production                        : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+TestMachineConnectionDraftCommand | Shop in Test and Billing in Production       : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- YYY---YY --Y---Y- Y-YYYY-
+TestMachineConnectionDraftCommand | the other space                              : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY --x---Y- x-YxxY-
+TestMachineConnectionDraftCommand | Shop in Test and the other space             : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- mmmmmmmm --m---m- m-mmmY-
+TestMachineConnectionDraftCommand | ids that do not exist                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+TestPackageStoreCommand | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+TestPackageStoreSettingsCommand | in Main                                        : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+TestSavedDeploymentAccountCommand | naming nothing                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+TestSavedDeploymentAccountCommand | Shop in Test                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+TestSavedDeploymentAccountCommand | the other space                              : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+TestSavedDeploymentAccountCommand | ids that do not exist                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateAssistantEngineSettingsCommand | in Main                                   : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateAssistantModelSettingsCommand | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateCertificateCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateCertificateCommand | Shop in Test                                          : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateCertificateCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+UpdateCertificateCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateChannelCommand | naming nothing                                            : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+UpdateChannelCommand | Shop in Test                                              : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+UpdateChannelCommand | Billing in Production                                     : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- -----Y-
+UpdateChannelCommand | Shop in Test with a Channel of Billing                    : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- -----Y-
+UpdateChannelCommand | the other space                                           : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- -----Y-
+UpdateChannelCommand | ids that do not exist                                     : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+UpdateDeploymentAccountCommand | naming nothing                                  : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateDeploymentAccountCommand | Shop in Test                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateDeploymentAccountCommand | the other space                                 : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+UpdateDeploymentAccountCommand | ids that do not exist                           : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateDeploymentProcessCommand | naming nothing                                  : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateDeploymentProcessCommand | Shop in Test                                    : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+UpdateDeploymentProcessCommand | Billing in Production                           : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+UpdateDeploymentProcessCommand | the other space                                 : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+UpdateDeploymentProcessCommand | ids that do not exist                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateDeploymentStepCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateDeploymentStepCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+UpdateDeploymentStepCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+UpdateDeploymentStepCommand | Shop in Test with a DeploymentStep of Billing      : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- Y--Y--YY -------- --Y---Y- Y--Y-Y-
+UpdateDeploymentStepCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+UpdateDeploymentStepCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateDeploymentStepOrderCommand | naming nothing                                : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateDeploymentStepOrderCommand | Shop in Test                                  : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+UpdateDeploymentStepOrderCommand | Billing in Production                         : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+UpdateDeploymentStepOrderCommand | Shop in Test with a DeploymentStep of Billing : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- Y--Y--YY -------- --Y---Y- Y--Y-Y-
+UpdateDeploymentStepOrderCommand | the other space                               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+UpdateDeploymentStepOrderCommand | ids that do not exist                         : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateEnvironmentCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentCommand | Shop in Test                                          : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentCommand | Shop in Production                                    : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentCommand | Billing in Production                                 : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+UpdateEnvironmentCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentProtectionCommand | naming nothing                              : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentProtectionCommand | Shop in Test                                : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentProtectionCommand | Shop in Production                          : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentProtectionCommand | Billing in Production                       : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateEnvironmentProtectionCommand | the other space                             : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- --x---Y- x-YxxY-
+UpdateEnvironmentProtectionCommand | ids that do not exist                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateExternalFeedCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateExternalFeedCommand | Shop in Test                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateExternalFeedCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --xx--Y- x-YxxY-
+UpdateExternalFeedCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateLifeCycleCommand | naming nothing                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateLifeCycleCommand | Shop in Test                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateLifeCycleCommand | the other space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateLifeCycleCommand | ids that do not exist                                   : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateMachineCommand | naming nothing                                            : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+UpdateMachineCommand | Shop in Test                                              : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY --Y---Y- Y-YYYY-
+UpdateMachineCommand | Shop in Production                                        : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+UpdateMachineCommand | Billing in Production                                     : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+UpdateMachineCommand | Shop in Test and Billing in Production                    : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- YYY---YY --Y---Y- Y-YYYY-
+UpdateMachineCommand | the other space                                           : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY --x---Y- x-YxxY-
+UpdateMachineCommand | Shop in Test and the other space                          : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- mmmmmmmm --m---m- m-mmmY-
+UpdateMachineCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+UpdateMachinePolicyCommand | naming nothing                                      : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+UpdateMachinePolicyCommand | Shop in Test                                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+UpdateMachinePolicyCommand | the other space                                     : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+UpdateMachinePolicyCommand | ids that do not exist                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y -------- --Y--Y-
+UpdatePackageStoreCommand | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateProjectCommand | naming nothing                                            : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+UpdateProjectCommand | Shop in Test                                              : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+UpdateProjectCommand | Billing in Production                                     : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- -----Y-
+UpdateProjectCommand | Shop in Test and Billing in Production                    : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+UpdateProjectCommand | the other space                                           : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- -----Y-
+UpdateProjectCommand | Shop in Test and the other space                          : -------Y -------m -------- -------m -------- -------- -------- -------- -------- -------- --m--Y-
+UpdateProjectCommand | ids that do not exist                                     : -------Y -------Y -------- -------Y -------- -------- -------- -------- -------- -------- --Y--Y-
+UpdateProjectGroupCommand | naming nothing                                       : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateProjectGroupCommand | Shop in Test                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateProjectGroupCommand | Billing in Production                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateProjectGroupCommand | the other space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateProjectGroupCommand | ids that do not exist                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateReleaseCommand | naming nothing                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateReleaseCommand | Shop in Test                                              : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+UpdateReleaseCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+UpdateReleaseCommand | the other space                                           : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+UpdateReleaseCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateReleaseVariableCommand | naming nothing                                    : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateReleaseVariableCommand | Shop in Test                                      : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --YY--Y- Y-YY-Y-
+UpdateReleaseVariableCommand | Billing in Production                             : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- --Y---Y- Y--Y-Y-
+UpdateReleaseVariableCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --xx--Y- x--xxY-
+UpdateReleaseVariableCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UpdateRoleScopeCommand | naming nothing                                          : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateRoleScopeCommand | Shop in Test                                            : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateRoleScopeCommand | the other space                                         : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+UpdateRoleScopeCommand | ids that do not exist                                   : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateRoleScopeCommand | a system team                                           : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+UpdateSpaceAgentPolicyCommand | in Main                                          : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateSpaceAgentPolicyCommand | in Other                                         : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateSpaceAgentPolicyCommand | in no space                                      : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateSpaceCommand | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateTeamCommand | naming nothing                                               : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateTeamCommand | Shop in Test                                                 : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateTeamCommand | the other space                                              : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- --x---Y- x-YxxY-
+UpdateTeamCommand | ids that do not exist                                        : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateTeamCommand | a system team                                                : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- --S--SSS S-YSSY-
+UpdateUserRoleCommand | in Main                                                  : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateUserRoleCommand | in Other                                                 : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateUserRoleCommand | in no space                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateUserStatusCommand | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UpdateVariableSetCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpdateVariableSetCommand | Shop in Test                                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- --Y---Y- Y-YY-Y-
+UpdateVariableSetCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+UpdateVariableSetCommand | Shop in Test with a VariableSet of Billing            : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- --Y---Y- Y--Y-Y-
+UpdateVariableSetCommand | the other space                                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- --x---Y- x--xxY-
+UpdateVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- --Y---Y- Y-YYYY-
+UpgradeMachineCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+UpgradeMachineCommand | Shop in Test                                             : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY --Y---Y- Y-YYYY-
+UpgradeMachineCommand | Shop in Production                                       : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+UpgradeMachineCommand | Billing in Production                                    : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY --Y---Y- Y-YYYY-
+UpgradeMachineCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY --x---Y- x-YxxY-
+UpgradeMachineCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY --Y---Y- Y-YYYY-
+UploadOctopusImportCommand | in Main                                             : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UploadOctopusImportCommand | in Other                                            : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+UploadOctopusImportCommand | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+UploadPackageWithTicketCommand | in Main                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+UploadPackageWithTicketCommand | in Other                                        : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+UploadPackageWithTicketCommand | in no space                                     : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- --Y--Y-
+ValidateOctopusImportCommand | in Main                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --YY--Y- Y-YYYY-
+ValidateOctopusImportCommand | in Other                                          : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -----YYY --Y--Y-
+ValidateOctopusImportCommand | in no space                                       : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- -----Y-
+WaitPackageUploadRequest | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYY
+WaitServerTaskProgressRequest | naming nothing                                   : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-
+WaitServerTaskProgressRequest | Shop in Test                                     : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YYY-YY YYYY-Y-
+WaitServerTaskProgressRequest | Shop in Production                               : YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY -------- YYY---YY YYY---YY --YYY-YY YYYY-Y-
+WaitServerTaskProgressRequest | Billing in Production                            : Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY Y----YYY -------- Y----YYY Y----YYY --Y-Y-Y- YY-Y-Y-
+WaitServerTaskProgressRequest | the other space                                  : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -----YYY -----Y-
+WaitServerTaskProgressRequest | ids that do not exist                            : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- --Y--Y-

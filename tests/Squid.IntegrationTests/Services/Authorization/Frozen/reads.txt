@@ -1,0 +1,1571 @@
+Each read has a letter per caller, and a line per letter saying what those callers got.
+column 1 : Space Owner on the space
+column 2 : Space Owner on Shop
+column 3 : Space Owner on group Front
+column 4 : Space Owner on Test
+column 5 : Space Owner on Shop in Test
+column 6 : Space Owner on group Back in Production
+column 7 : Space Owner on Shop or group Back
+column 8 : Space Owner on every space
+column 9 : Project Viewer on the space
+column 10 : Nobody: in no team
+column 11 : In a team without a role
+column 12 : Disabled space owner
+column 13 : Service account publishing to Shop
+column 14 : Viewer through Everyone
+column 15 : Owner of the other space
+column 16 : Owner of both spaces
+column 17 : Viewer of Shop, owner of the other space
+column 18 : Two teams: owner on Shop, owner in Production
+column 19 : Two teams: views the space, deploys Shop to Test
+column 20 : Everywhere on Shop
+column 21 : Through the space's owners team
+column 22 : Role on a project that is gone
+column 23 : Squid itself
+column 24 : Not signed in
+BuiltInPackageListRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+BuiltInPackageListRequest | in Main | a : Data(Items[billing-web{VersionCount=1 TotalSizeBytes=1},shop-web{VersionCount=1 TotalSizeBytes=1}] TotalCount=2)
+BuiltInPackageListRequest | in Main | b : PermissionDeniedException
+BuiltInPackageListRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+BuiltInPackageListRequest | in Other | a : PermissionDeniedException
+BuiltInPackageListRequest | in Other | b : Data(Items[elsewhere-web{VersionCount=1 TotalSizeBytes=1}] TotalCount=1)
+BuiltInPackageListRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+BuiltInPackageListRequest | in no space | a : PermissionDeniedException
+BuiltInPackageListRequest | in no space | b : ValidationException
+BuiltInPackageVersionListRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+BuiltInPackageVersionListRequest | in Main | a : BuiltInPackageNotFoundException
+BuiltInPackageVersionListRequest | in Main | b : PermissionDeniedException
+BuiltInPackageVersionListRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+BuiltInPackageVersionListRequest | in Other | a : PermissionDeniedException
+BuiltInPackageVersionListRequest | in Other | b : BuiltInPackageNotFoundException
+BuiltInPackageVersionListRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+BuiltInPackageVersionListRequest | in no space | a : PermissionDeniedException
+BuiltInPackageVersionListRequest | in no space | b : ValidationException
+CreatePlanRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+CreatePlanRequest | in Main | a : ValidationException
+CreatePlanRequest | in Other : aaaaaaaaaaaaaaaaaaaaaaaa
+CreatePlanRequest | in Other | a : ValidationException
+CreatePlanRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaaa
+CreatePlanRequest | in no space | a : ValidationException
+DescribeOperationRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+DescribeOperationRequest | in Main | a : let through
+ExternalFeedListRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+ExternalFeedListRequest | in Main | a : Data(Items[1501] TotalCount=1)
+ExternalFeedListRequest | in Main | b : PermissionDeniedException
+ExternalFeedListRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ExternalFeedListRequest | in Other | a : PermissionDeniedException
+ExternalFeedListRequest | in Other | b : Data(Items[1502] TotalCount=1)
+ExternalFeedListRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ExternalFeedListRequest | in no space | a : PermissionDeniedException
+ExternalFeedListRequest | in no space | b : ValidationException
+GetActionTypeRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetActionTypeRequest | in Main | a : answered
+GetAgentContextRequest | in Main : aaaaaaabacaaaadbbaabaacc
+GetAgentContextRequest | in Main | a : Data(Spaces[1])
+GetAgentContextRequest | in Main | b : Data(Spaces[1,2])
+GetAgentContextRequest | in Main | c : Data(Spaces[])
+GetAgentContextRequest | in Main | d : Data(Spaces[2])
+GetAssistantAvailabilityRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetAssistantAvailabilityRequest | in Main | a : answered
+GetAssistantConversationRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
+GetAssistantConversationRequest | in Main | a : AssistantConversationNotFoundException
+GetAssistantConversationRequest | in Main | b : InteractiveSessionRequiredException
+GetAssistantEngineSettingsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetAssistantEngineSettingsRequest | in Main | a : PermissionDeniedException
+GetAssistantEngineSettingsRequest | in Main | b : answered
+GetAssistantModelSettingsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetAssistantModelSettingsRequest | in Main | a : PermissionDeniedException
+GetAssistantModelSettingsRequest | in Main | b : let through
+GetAssistantRunRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
+GetAssistantRunRequest | in Main | a : AssistantConversationNotFoundException
+GetAssistantRunRequest | in Main | b : InteractiveSessionRequiredException
+GetBuiltInPackageVersionRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetBuiltInPackageVersionRequest | in Main | a : BuiltInPackageNotFoundException
+GetBuiltInPackageVersionRequest | in Main | b : PermissionDeniedException
+GetBuiltInPackageVersionRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetBuiltInPackageVersionRequest | in Other | a : PermissionDeniedException
+GetBuiltInPackageVersionRequest | in Other | b : BuiltInPackageNotFoundException
+GetBuiltInPackageVersionRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetBuiltInPackageVersionRequest | in no space | a : PermissionDeniedException
+GetBuiltInPackageVersionRequest | in no space | b : BuiltInFeedNotFoundException
+GetBuiltInRepositoryRetentionRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetBuiltInRepositoryRetentionRequest | in Main | a : answered
+GetBuiltInRepositoryRetentionRequest | in Main | b : PermissionDeniedException
+GetBuiltInRepositoryRetentionRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetBuiltInRepositoryRetentionRequest | in Other | a : PermissionDeniedException
+GetBuiltInRepositoryRetentionRequest | in Other | b : answered
+GetBuiltInRepositoryRetentionRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetBuiltInRepositoryRetentionRequest | in no space | a : PermissionDeniedException
+GetBuiltInRepositoryRetentionRequest | in no space | b : BuiltInFeedNotFoundException
+GetBuiltInRepositorySummaryRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetBuiltInRepositorySummaryRequest | in Main | a : Data(PackageCount=2 VersionCount=2 TotalSizeBytes=2 StoreWarnings[])
+GetBuiltInRepositorySummaryRequest | in Main | b : PermissionDeniedException
+GetBuiltInRepositorySummaryRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetBuiltInRepositorySummaryRequest | in Other | a : PermissionDeniedException
+GetBuiltInRepositorySummaryRequest | in Other | b : Data(PackageCount=1 VersionCount=1 TotalSizeBytes=1 StoreWarnings[])
+GetBuiltInRepositorySummaryRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetBuiltInRepositorySummaryRequest | in no space | a : PermissionDeniedException
+GetBuiltInRepositorySummaryRequest | in no space | b : BuiltInFeedNotFoundException
+GetCertificateRequest | naming nothing : aaaaaaaabbbabbbabaaaaaab
+GetCertificateRequest | naming nothing | a : CertificateNotFoundException
+GetCertificateRequest | naming nothing | b : PermissionDeniedException
+GetCertificateRequest | Shop in Test : aaaaaaaabbbabbbabaaaaaab
+GetCertificateRequest | Shop in Test | a : Data(SubjectAlternativeNames[] EnvironmentIds[])
+GetCertificateRequest | Shop in Test | b : PermissionDeniedException
+GetCertificateRequest | the other space : aaaaaaabcccacccbcaabaabc
+GetCertificateRequest | the other space | a : ResourceInUngrantedSpaceException
+GetCertificateRequest | the other space | b : CertificateNotFoundException
+GetCertificateRequest | the other space | c : PermissionDeniedException
+GetCertificateRequest | ids that do not exist : aaaaaaaabbbabbbabaaaaaab
+GetCertificateRequest | ids that do not exist | a : CertificateNotFoundException
+GetCertificateRequest | ids that do not exist | b : PermissionDeniedException
+GetCertificatesRequest | in Main : aaaaaaaabbbabbbabaaaaaab
+GetCertificatesRequest | in Main | a : Data(Count=1 Certificates[1401])
+GetCertificatesRequest | in Main | b : PermissionDeniedException
+GetCertificatesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetCertificatesRequest | in Other | a : PermissionDeniedException
+GetCertificatesRequest | in Other | b : Data(Count=1 Certificates[1402])
+GetCertificatesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetCertificatesRequest | in no space | a : PermissionDeniedException
+GetCertificatesRequest | in no space | b : Data(Count=2 Certificates[1401,1402])
+GetChannelRequest | naming nothing : aaaaaaaaabbababaaaaaaaab
+GetChannelRequest | naming nothing | a : ChannelNotFoundException
+GetChannelRequest | naming nothing | b : PermissionDeniedException
+GetChannelRequest | Shop in Test : aaaaabaaabbababaaaaaabab
+GetChannelRequest | Shop in Test | a : answered
+GetChannelRequest | Shop in Test | b : PermissionDeniedException
+GetChannelRequest | Billing in Production : abbabaaaabbabababaababab
+GetChannelRequest | Billing in Production | a : answered
+GetChannelRequest | Billing in Production | b : PermissionDeniedException
+GetChannelRequest | the other space : aaaaaaabaccacacbbaacaabc
+GetChannelRequest | the other space | a : ResourceInUngrantedSpaceException
+GetChannelRequest | the other space | b : ChannelNotFoundException
+GetChannelRequest | the other space | c : PermissionDeniedException
+GetChannelRequest | ids that do not exist : aaaaaaaaabbababaaaaaaaab
+GetChannelRequest | ids that do not exist | a : ChannelNotFoundException
+GetChannelRequest | ids that do not exist | b : PermissionDeniedException
+GetChannelsRequest | naming nothing : abcabdeaaffafafabaabagaf
+GetChannelsRequest | naming nothing | a : Data(Count=3 Channels[603,602,601])
+GetChannelsRequest | naming nothing | b : Data(Count=1 Channels[601])
+GetChannelsRequest | naming nothing | c : Data(Count=2 Channels[603,601])
+GetChannelsRequest | naming nothing | d : Data(Count=1 Channels[602])
+GetChannelsRequest | naming nothing | e : Data(Count=2 Channels[602,601])
+GetChannelsRequest | naming nothing | f : PermissionDeniedException
+GetChannelsRequest | naming nothing | g : Data(Count=0 Channels[])
+GetChannelsRequest | Shop in Test : aaaaabaaabbababaaaaaabab
+GetChannelsRequest | Shop in Test | a : Data(Count=1 Channels[601])
+GetChannelsRequest | Shop in Test | b : PermissionDeniedException
+GetChannelsRequest | Billing in Production : abbabaaaabbabababaababab
+GetChannelsRequest | Billing in Production | a : Data(Count=1 Channels[602])
+GetChannelsRequest | Billing in Production | b : PermissionDeniedException
+GetChannelsRequest | the other space : aaaaaaabaccacacbbaacaabc
+GetChannelsRequest | the other space | a : ResourceInUngrantedSpaceException
+GetChannelsRequest | the other space | b : Data(Count=0 Channels[])
+GetChannelsRequest | the other space | c : PermissionDeniedException
+GetChannelsRequest | ids that do not exist : aaaaaaaaabbababaaaaaaaab
+GetChannelsRequest | ids that do not exist | a : Data(Count=0 Channels[])
+GetChannelsRequest | ids that do not exist | b : PermissionDeniedException
+GetConnectionStatusRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetConnectionStatusRequest | in Main | a : answered
+GetConnectionStatusRequest | in Main | b : PermissionDeniedException
+GetConnectionStatusRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetConnectionStatusRequest | in Other | a : PermissionDeniedException
+GetConnectionStatusRequest | in Other | b : answered
+GetConnectionStatusRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetConnectionStatusRequest | in no space | a : PermissionDeniedException
+GetConnectionStatusRequest | in no space | b : answered
+GetCurrentUserRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetCurrentUserRequest | in Main | a : answered
+GetDeploymentAccountRequest | naming nothing : aaaaaaaabbbabbbabaaaaaab
+GetDeploymentAccountRequest | naming nothing | a : DeploymentAccountNotFoundException
+GetDeploymentAccountRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentAccountRequest | Shop in Test : aaaaaaaabbbabbbabaaaaaab
+GetDeploymentAccountRequest | Shop in Test | a : Data(EnvironmentIds[])
+GetDeploymentAccountRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentAccountRequest | the other space : aaaaaaabcccacccbcaabaabc
+GetDeploymentAccountRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentAccountRequest | the other space | b : DeploymentAccountNotFoundException
+GetDeploymentAccountRequest | the other space | c : PermissionDeniedException
+GetDeploymentAccountRequest | ids that do not exist : aaaaaaaabbbabbbabaaaaaab
+GetDeploymentAccountRequest | ids that do not exist | a : DeploymentAccountNotFoundException
+GetDeploymentAccountRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentAccountsRequest | in Main : aaaaaaaabbbabbbabaaaaaab
+GetDeploymentAccountsRequest | in Main | a : Data(Count=1 DeploymentAccounts[1301])
+GetDeploymentAccountsRequest | in Main | b : PermissionDeniedException
+GetDeploymentAccountsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetDeploymentAccountsRequest | in Other | a : PermissionDeniedException
+GetDeploymentAccountsRequest | in Other | b : Data(Count=1 DeploymentAccounts[1302])
+GetDeploymentAccountsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetDeploymentAccountsRequest | in no space | a : PermissionDeniedException
+GetDeploymentAccountsRequest | in no space | b : Data(Count=2 DeploymentAccounts[1301,1302])
+GetDeploymentPreviewRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentPreviewRequest | naming nothing | a : AvailableMachineCount=0 AllowedEnvironmentIds[] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentPreviewRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetDeploymentPreviewRequest | Shop in Test | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentPreviewRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+GetDeploymentPreviewRequest | Shop in Production | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | Shop in Production | b : PermissionDeniedException
+GetDeploymentPreviewRequest | Billing in Production : abbbbaaaabbabababaababab
+GetDeploymentPreviewRequest | Billing in Production | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | Billing in Production | b : PermissionDeniedException
+GetDeploymentPreviewRequest | Shop in Test with a Release of Billing : abbabbaaabbabababbababab
+GetDeploymentPreviewRequest | Shop in Test with a Release of Billing | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | Shop in Test with a Release of Billing | b : PermissionDeniedException
+GetDeploymentPreviewRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetDeploymentPreviewRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentPreviewRequest | the other space | b : AvailableMachineCount=0 AllowedEnvironmentIds[203] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | the other space | c : PermissionDeniedException
+GetDeploymentPreviewRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentPreviewRequest | ids that do not exist | a : AvailableMachineCount=0 AllowedEnvironmentIds[] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentProcessRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentProcessRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetDeploymentProcessRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentProcessRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetDeploymentProcessRequest | Shop in Test | a : Data(DeploymentProcess(Steps[511{Actions[521]}]))
+GetDeploymentProcessRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentProcessRequest | Billing in Production : abbabaaaabbabababaababab
+GetDeploymentProcessRequest | Billing in Production | a : Data(DeploymentProcess(Steps[512{Actions[522]}]))
+GetDeploymentProcessRequest | Billing in Production | b : PermissionDeniedException
+GetDeploymentProcessRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetDeploymentProcessRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentProcessRequest | the other space | b : Data(DeploymentProcess(Steps[514{Actions[524]}]))
+GetDeploymentProcessRequest | the other space | c : PermissionDeniedException
+GetDeploymentProcessRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentProcessRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetDeploymentProcessRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentProcessesRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentProcessesRequest | naming nothing | a : Data(Count=0 DeploymentProcesses[])
+GetDeploymentProcessesRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentProcessesRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetDeploymentProcessesRequest | Shop in Test | a : Data(Count=1 DeploymentProcesses[501{Steps[511{Actions[521]}]}])
+GetDeploymentProcessesRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentProcessesRequest | Billing in Production : abbabaaaabbabababaababab
+GetDeploymentProcessesRequest | Billing in Production | a : Data(Count=1 DeploymentProcesses[502{Steps[512{Actions[522]}]}])
+GetDeploymentProcessesRequest | Billing in Production | b : PermissionDeniedException
+GetDeploymentProcessesRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetDeploymentProcessesRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentProcessesRequest | the other space | b : Data(Count=0 DeploymentProcesses[])
+GetDeploymentProcessesRequest | the other space | c : PermissionDeniedException
+GetDeploymentProcessesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentProcessesRequest | ids that do not exist | a : Data(Count=0 DeploymentProcesses[])
+GetDeploymentProcessesRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetDeploymentRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetDeploymentRequest | Shop in Test | a : Data(TaskDetails(ActivityLogs[]))
+GetDeploymentRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+GetDeploymentRequest | Shop in Production | a : Data(TaskDetails(ActivityLogs[]))
+GetDeploymentRequest | Shop in Production | b : PermissionDeniedException
+GetDeploymentRequest | Billing in Production : abbbbaaaabbabababaababab
+GetDeploymentRequest | Billing in Production | a : Data(TaskDetails(ActivityLogs[]))
+GetDeploymentRequest | Billing in Production | b : PermissionDeniedException
+GetDeploymentRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetDeploymentRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentRequest | the other space | b : Data(TaskDetails(ActivityLogs[]))
+GetDeploymentRequest | the other space | c : PermissionDeniedException
+GetDeploymentRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetDeploymentRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentSettingsRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentSettingsRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetDeploymentSettingsRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentSettingsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetDeploymentSettingsRequest | Shop in Test | a : answered
+GetDeploymentSettingsRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentSettingsRequest | Billing in Production : abbabaaaabbabababaababab
+GetDeploymentSettingsRequest | Billing in Production | a : answered
+GetDeploymentSettingsRequest | Billing in Production | b : PermissionDeniedException
+GetDeploymentSettingsRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetDeploymentSettingsRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentSettingsRequest | the other space | b : answered
+GetDeploymentSettingsRequest | the other space | c : PermissionDeniedException
+GetDeploymentSettingsRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentSettingsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetDeploymentSettingsRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentStepRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentStepRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetDeploymentStepRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentStepRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetDeploymentStepRequest | Shop in Test | a : Data(Properties[] Actions[521])
+GetDeploymentStepRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentStepRequest | Billing in Production : abbabaaaabbabababaababab
+GetDeploymentStepRequest | Billing in Production | a : Data(Properties[] Actions[522])
+GetDeploymentStepRequest | Billing in Production | b : PermissionDeniedException
+GetDeploymentStepRequest | Shop in Test with a DeploymentStep of Billing : abbabbaaabbabababaababab
+GetDeploymentStepRequest | Shop in Test with a DeploymentStep of Billing | a : DeploymentEntityNotFoundException
+GetDeploymentStepRequest | Shop in Test with a DeploymentStep of Billing | b : PermissionDeniedException
+GetDeploymentStepRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetDeploymentStepRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentStepRequest | the other space | b : Data(Properties[] Actions[524])
+GetDeploymentStepRequest | the other space | c : PermissionDeniedException
+GetDeploymentStepRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentStepRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetDeploymentStepRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentStepsRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentStepsRequest | naming nothing | a : Data(Count=0 Steps[])
+GetDeploymentStepsRequest | naming nothing | b : PermissionDeniedException
+GetDeploymentStepsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetDeploymentStepsRequest | Shop in Test | a : Data(Count=1 Steps[511{Actions[521]}])
+GetDeploymentStepsRequest | Shop in Test | b : PermissionDeniedException
+GetDeploymentStepsRequest | Billing in Production : abbabaaaabbabababaababab
+GetDeploymentStepsRequest | Billing in Production | a : Data(Count=1 Steps[512{Actions[522]}])
+GetDeploymentStepsRequest | Billing in Production | b : PermissionDeniedException
+GetDeploymentStepsRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetDeploymentStepsRequest | the other space | a : ResourceInUngrantedSpaceException
+GetDeploymentStepsRequest | the other space | b : Data(Count=1 Steps[514{Actions[524]}])
+GetDeploymentStepsRequest | the other space | c : PermissionDeniedException
+GetDeploymentStepsRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetDeploymentStepsRequest | ids that do not exist | a : Data(Count=0 Steps[])
+GetDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
+GetEnvironmentRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetEnvironmentRequest | naming nothing | a : EnvironmentNotFoundException
+GetEnvironmentRequest | naming nothing | b : PermissionDeniedException
+GetEnvironmentRequest | Shop in Test : aaaaabaaabbaaabaaaaaaaab
+GetEnvironmentRequest | Shop in Test | a : answered
+GetEnvironmentRequest | Shop in Test | b : PermissionDeniedException
+GetEnvironmentRequest | Shop in Production : aaabbaaaabbaaabaaaaaaaab
+GetEnvironmentRequest | Shop in Production | a : answered
+GetEnvironmentRequest | Shop in Production | b : PermissionDeniedException
+GetEnvironmentRequest | Billing in Production : aaabbaaaabbaaabaaaaaaaab
+GetEnvironmentRequest | Billing in Production | a : answered
+GetEnvironmentRequest | Billing in Production | b : PermissionDeniedException
+GetEnvironmentRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetEnvironmentRequest | the other space | a : ResourceInUngrantedSpaceException
+GetEnvironmentRequest | the other space | b : EnvironmentNotFoundException
+GetEnvironmentRequest | the other space | c : PermissionDeniedException
+GetEnvironmentRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetEnvironmentRequest | ids that do not exist | a : EnvironmentNotFoundException
+GetEnvironmentRequest | ids that do not exist | b : PermissionDeniedException
+GetEnvironmentsRequest | in Main : aaabbcaaaddaaadaaaaaaaad
+GetEnvironmentsRequest | in Main | a : Data(Count=2 Environments[201,202])
+GetEnvironmentsRequest | in Main | b : Data(Count=1 Environments[201])
+GetEnvironmentsRequest | in Main | c : Data(Count=1 Environments[202])
+GetEnvironmentsRequest | in Main | d : PermissionDeniedException
+GetEnvironmentsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetEnvironmentsRequest | in Other | a : PermissionDeniedException
+GetEnvironmentsRequest | in Other | b : Data(Count=1 Environments[203])
+GetEnvironmentsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetEnvironmentsRequest | in no space | a : PermissionDeniedException
+GetEnvironmentsRequest | in no space | b : Data(Count=3 Environments[201,202,203])
+GetEventsRequest | naming nothing : abcdefgaahhabahabiabajah
+GetEventsRequest | naming nothing | a : Data(Events[1107,1105,1104,1103,1102,1101])
+GetEventsRequest | naming nothing | b : Data(Events[1107,1102,1101])
+GetEventsRequest | naming nothing | c : Data(Events[1107,1105,1102,1101])
+GetEventsRequest | naming nothing | d : Data(Events[1107,1105,1103,1101])
+GetEventsRequest | naming nothing | e : Data(Events[1107,1101])
+GetEventsRequest | naming nothing | f : Data(Events[1107,1104])
+GetEventsRequest | naming nothing | g : Data(Events[1107,1104,1103,1102,1101])
+GetEventsRequest | naming nothing | h : PermissionDeniedException
+GetEventsRequest | naming nothing | i : Data(Events[1107,1104,1102,1101])
+GetEventsRequest | naming nothing | j : Data(Events[1107])
+GetEventsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetEventsRequest | Shop in Test | a : Data(Events[1101])
+GetEventsRequest | Shop in Test | b : PermissionDeniedException
+GetEventsRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+GetEventsRequest | Shop in Production | a : Data(Events[1102])
+GetEventsRequest | Shop in Production | b : PermissionDeniedException
+GetEventsRequest | Billing in Production : abbbbaaaabbabababaababab
+GetEventsRequest | Billing in Production | a : Data(Events[1104])
+GetEventsRequest | Billing in Production | b : PermissionDeniedException
+GetEventsRequest | Shop in Test with a Deployment of Billing : abbbbbaaabbabababbababab
+GetEventsRequest | Shop in Test with a Deployment of Billing | a : Data(Events[])
+GetEventsRequest | Shop in Test with a Deployment of Billing | b : PermissionDeniedException
+GetEventsRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetEventsRequest | the other space | a : ResourceInUngrantedSpaceException
+GetEventsRequest | the other space | b : Data(Events[])
+GetEventsRequest | the other space | c : PermissionDeniedException
+GetEventsRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetEventsRequest | ids that do not exist | a : Data(Events[])
+GetEventsRequest | ids that do not exist | b : PermissionDeniedException
+GetExternalFeedRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetExternalFeedRequest | in Main | a : ExternalFeedNotFoundException
+GetExternalFeedRequest | in Main | b : PermissionDeniedException
+GetExternalFeedRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetExternalFeedRequest | in Other | a : PermissionDeniedException
+GetExternalFeedRequest | in Other | b : ExternalFeedNotFoundException
+GetExternalFeedRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetExternalFeedRequest | in no space | a : PermissionDeniedException
+GetExternalFeedRequest | in no space | b : ValidationException
+GetExternalFeedsRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetExternalFeedsRequest | in Main | a : Data(Count=1 ExternalFeeds[1501])
+GetExternalFeedsRequest | in Main | b : PermissionDeniedException
+GetExternalFeedsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetExternalFeedsRequest | in Other | a : PermissionDeniedException
+GetExternalFeedsRequest | in Other | b : Data(Count=1 ExternalFeeds[1502])
+GetExternalFeedsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetExternalFeedsRequest | in no space | a : PermissionDeniedException
+GetExternalFeedsRequest | in no space | b : Data(Count=2 ExternalFeeds[1501,1502])
+GetLatestKubernetesAgentVersionRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetLatestKubernetesAgentVersionRequest | in Main | a : answered
+GetLatestKubernetesAgentVersionRequest | in Main | b : PermissionDeniedException
+GetLatestKubernetesAgentVersionRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetLatestKubernetesAgentVersionRequest | in Other | a : PermissionDeniedException
+GetLatestKubernetesAgentVersionRequest | in Other | b : answered
+GetLatestKubernetesAgentVersionRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetLatestKubernetesAgentVersionRequest | in no space | a : PermissionDeniedException
+GetLatestKubernetesAgentVersionRequest | in no space | b : answered
+GetLifecycleDetailRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetLifecycleDetailRequest | naming nothing | a : LifecycleNotFoundException
+GetLifecycleDetailRequest | naming nothing | b : PermissionDeniedException
+GetLifecycleDetailRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+GetLifecycleDetailRequest | Shop in Test | a : Data(Phases[1211{AutomaticDeploymentTargetIds[201]},1212{AutomaticDeploymentTargetIds[202]}])
+GetLifecycleDetailRequest | Shop in Test | b : PermissionDeniedException
+GetLifecycleDetailRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetLifecycleDetailRequest | the other space | a : ResourceInUngrantedSpaceException
+GetLifecycleDetailRequest | the other space | b : LifecycleNotFoundException
+GetLifecycleDetailRequest | the other space | c : PermissionDeniedException
+GetLifecycleDetailRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetLifecycleDetailRequest | ids that do not exist | a : LifecycleNotFoundException
+GetLifecycleDetailRequest | ids that do not exist | b : PermissionDeniedException
+GetLifecycleRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetLifecycleRequest | in Main | a : Data(Count=1 LifeCycles[])
+GetLifecycleRequest | in Main | b : PermissionDeniedException
+GetLifecycleRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetLifecycleRequest | in Other | a : PermissionDeniedException
+GetLifecycleRequest | in Other | b : Data(Count=1 LifeCycles[])
+GetLifecycleRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetLifecycleRequest | in no space | a : PermissionDeniedException
+GetLifecycleRequest | in no space | b : Data(Count=2 LifeCycles[])
+GetMachineConnectionLogRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetMachineConnectionLogRequest | naming nothing | a : Data(Entries[])
+GetMachineConnectionLogRequest | naming nothing | b : PermissionDeniedException
+GetMachineConnectionLogRequest | Shop in Test : aaaaabaaabbaaabaaaaaaaab
+GetMachineConnectionLogRequest | Shop in Test | a : Data(Entries[])
+GetMachineConnectionLogRequest | Shop in Test | b : PermissionDeniedException
+GetMachineConnectionLogRequest | Shop in Production : aaabbaaaabbaaabaaaaaaaab
+GetMachineConnectionLogRequest | Shop in Production | a : Data(Entries[])
+GetMachineConnectionLogRequest | Shop in Production | b : PermissionDeniedException
+GetMachineConnectionLogRequest | Billing in Production : aaabbaaaabbaaabaaaaaaaab
+GetMachineConnectionLogRequest | Billing in Production | a : Data(Entries[])
+GetMachineConnectionLogRequest | Billing in Production | b : PermissionDeniedException
+GetMachineConnectionLogRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetMachineConnectionLogRequest | the other space | a : ResourceInUngrantedSpaceException
+GetMachineConnectionLogRequest | the other space | b : Data(Entries[])
+GetMachineConnectionLogRequest | the other space | c : PermissionDeniedException
+GetMachineConnectionLogRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetMachineConnectionLogRequest | ids that do not exist | a : Data(Entries[])
+GetMachineConnectionLogRequest | ids that do not exist | b : PermissionDeniedException
+GetMachinePoliciesRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetMachinePoliciesRequest | in Main | a : Data(MachinePolicies[1601])
+GetMachinePoliciesRequest | in Main | b : PermissionDeniedException
+GetMachinePoliciesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetMachinePoliciesRequest | in Other | a : PermissionDeniedException
+GetMachinePoliciesRequest | in Other | b : Data(MachinePolicies[1602])
+GetMachinePoliciesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetMachinePoliciesRequest | in no space | a : PermissionDeniedException
+GetMachinePoliciesRequest | in no space | b : Data(MachinePolicies[1601,1602])
+GetMachinePolicyRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetMachinePolicyRequest | naming nothing | a : MachinePolicyNotFoundException
+GetMachinePolicyRequest | naming nothing | b : PermissionDeniedException
+GetMachinePolicyRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+GetMachinePolicyRequest | Shop in Test | a : answered
+GetMachinePolicyRequest | Shop in Test | b : PermissionDeniedException
+GetMachinePolicyRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetMachinePolicyRequest | the other space | a : ResourceInUngrantedSpaceException
+GetMachinePolicyRequest | the other space | b : MachinePolicyNotFoundException
+GetMachinePolicyRequest | the other space | c : PermissionDeniedException
+GetMachinePolicyRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetMachinePolicyRequest | ids that do not exist | a : MachinePolicyNotFoundException
+GetMachinePolicyRequest | ids that do not exist | b : PermissionDeniedException
+GetMachineRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetMachineRequest | naming nothing | a : MachineNotFoundException
+GetMachineRequest | naming nothing | b : PermissionDeniedException
+GetMachineRequest | Shop in Test : aaaaabaaabbaaabaaaaaaaab
+GetMachineRequest | Shop in Test | a : Data(EnvironmentIds[201])
+GetMachineRequest | Shop in Test | b : PermissionDeniedException
+GetMachineRequest | Shop in Production : aaabbaaaabbaaabaaaaaaaab
+GetMachineRequest | Shop in Production | a : Data(EnvironmentIds[202])
+GetMachineRequest | Shop in Production | b : PermissionDeniedException
+GetMachineRequest | Billing in Production : aaabbaaaabbaaabaaaaaaaab
+GetMachineRequest | Billing in Production | a : Data(EnvironmentIds[202])
+GetMachineRequest | Billing in Production | b : PermissionDeniedException
+GetMachineRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetMachineRequest | the other space | a : ResourceInUngrantedSpaceException
+GetMachineRequest | the other space | b : MachineNotFoundException
+GetMachineRequest | the other space | c : PermissionDeniedException
+GetMachineRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetMachineRequest | ids that do not exist | a : MachineNotFoundException
+GetMachineRequest | ids that do not exist | b : PermissionDeniedException
+GetMachinesRequest | in Main : aaabbcaaaddaaadaaaaaaaad
+GetMachinesRequest | in Main | a : Data(Count=3 Machines[301{EnvironmentIds[201]},302{EnvironmentIds[202]},303{EnvironmentIds[201,202]}])
+GetMachinesRequest | in Main | b : Data(Count=1 Machines[301{EnvironmentIds[201]}])
+GetMachinesRequest | in Main | c : Data(Count=1 Machines[302{EnvironmentIds[202]}])
+GetMachinesRequest | in Main | d : PermissionDeniedException
+GetMachinesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetMachinesRequest | in Other | a : PermissionDeniedException
+GetMachinesRequest | in Other | b : Data(Count=1 Machines[304{EnvironmentIds[203]}])
+GetMachinesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetMachinesRequest | in no space | a : PermissionDeniedException
+GetMachinesRequest | in no space | b : Data(Count=4 Machines[301{EnvironmentIds[201]},302{EnvironmentIds[202]},303{EnvironmentIds[201,202]},304{EnvironmentIds[203]}])
+GetMyApiKeysRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
+GetMyApiKeysRequest | in Main | a : Data(ApiKeys[])
+GetMyApiKeysRequest | in Main | b : InvalidOperationException
+GetMyPermissionsRequest | in Main : aaaaaaaaabbaaaaaaaaaaabb
+GetMyPermissionsRequest | in Main | a : answered
+GetMyPermissionsRequest | in Main | b : Data(Permissions[])
+GetOctopusImportPreviewRequest | in Main : aaaaaaaabbbaabbababaaaab
+GetOctopusImportPreviewRequest | in Main | a : OctopusImportSessionNotFoundException
+GetOctopusImportPreviewRequest | in Main | b : PermissionDeniedException
+GetOctopusImportPreviewRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetOctopusImportPreviewRequest | in Other | a : PermissionDeniedException
+GetOctopusImportPreviewRequest | in Other | b : OctopusImportSessionNotFoundException
+GetOctopusImportPreviewRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetOctopusImportPreviewRequest | in no space | a : PermissionDeniedException
+GetOctopusImportPreviewRequest | in no space | b : UnauthorizedAccessException
+GetOctopusImportProjectsRequest | in Main : aaaaaaaabbbaabbababaaaab
+GetOctopusImportProjectsRequest | in Main | a : OctopusImportSessionNotFoundException
+GetOctopusImportProjectsRequest | in Main | b : PermissionDeniedException
+GetOctopusImportProjectsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetOctopusImportProjectsRequest | in Other | a : PermissionDeniedException
+GetOctopusImportProjectsRequest | in Other | b : OctopusImportSessionNotFoundException
+GetOctopusImportProjectsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetOctopusImportProjectsRequest | in no space | a : PermissionDeniedException
+GetOctopusImportProjectsRequest | in no space | b : UnauthorizedAccessException
+GetOctopusImportStatusRequest | in Main : aaaaaaaabbbaabbababaaaab
+GetOctopusImportStatusRequest | in Main | a : OctopusImportSessionNotFoundException
+GetOctopusImportStatusRequest | in Main | b : PermissionDeniedException
+GetOctopusImportStatusRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetOctopusImportStatusRequest | in Other | a : PermissionDeniedException
+GetOctopusImportStatusRequest | in Other | b : OctopusImportSessionNotFoundException
+GetOctopusImportStatusRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetOctopusImportStatusRequest | in no space | a : PermissionDeniedException
+GetOctopusImportStatusRequest | in no space | b : UnauthorizedAccessException
+GetPackageNotesRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetPackageNotesRequest | naming nothing | a : Data(Packages[0])
+GetPackageNotesRequest | naming nothing | b : PermissionDeniedException
+GetPackageNotesRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+GetPackageNotesRequest | Shop in Test | a : Data(Packages[1501])
+GetPackageNotesRequest | Shop in Test | b : PermissionDeniedException
+GetPackageNotesRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetPackageNotesRequest | the other space | a : ResourceInUngrantedSpaceException
+GetPackageNotesRequest | the other space | b : Data(Packages[1502])
+GetPackageNotesRequest | the other space | c : PermissionDeniedException
+GetPackageNotesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetPackageNotesRequest | ids that do not exist | a : Data(Packages[987654])
+GetPackageNotesRequest | ids that do not exist | b : PermissionDeniedException
+GetPackageReferencesRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetPackageReferencesRequest | naming nothing | a : Data(PackageReferences[])
+GetPackageReferencesRequest | naming nothing | b : PermissionDeniedException
+GetPackageReferencesRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetPackageReferencesRequest | Shop in Test | a : Data(PackageReferences[])
+GetPackageReferencesRequest | Shop in Test | b : PermissionDeniedException
+GetPackageReferencesRequest | Billing in Production : abbabaaaabbabababaababab
+GetPackageReferencesRequest | Billing in Production | a : Data(PackageReferences[])
+GetPackageReferencesRequest | Billing in Production | b : PermissionDeniedException
+GetPackageReferencesRequest | Shop in Test with a Channel of Billing : abbabbaaabbabababaababab
+GetPackageReferencesRequest | Shop in Test with a Channel of Billing | a : Data(PackageReferences[])
+GetPackageReferencesRequest | Shop in Test with a Channel of Billing | b : PermissionDeniedException
+GetPackageReferencesRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetPackageReferencesRequest | the other space | a : ResourceInUngrantedSpaceException
+GetPackageReferencesRequest | the other space | b : Data(PackageReferences[])
+GetPackageReferencesRequest | the other space | c : PermissionDeniedException
+GetPackageReferencesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetPackageReferencesRequest | ids that do not exist | a : Data(PackageReferences[])
+GetPackageReferencesRequest | ids that do not exist | b : PermissionDeniedException
+GetPackageStoreRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetPackageStoreRequest | in Main | a : PermissionDeniedException
+GetPackageStoreRequest | in Main | b : PackageStoreNotFoundException
+GetPackageUploadTicketRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetPackageUploadTicketRequest | in Main | a : answered
+GetPackageVersionRuleRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetPackageVersionRuleRequest | naming nothing | a : PackageVersionFeedNotFoundException
+GetPackageVersionRuleRequest | naming nothing | b : PermissionDeniedException
+GetPackageVersionRuleRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+GetPackageVersionRuleRequest | Shop in Test | a : ValidationException
+GetPackageVersionRuleRequest | Shop in Test | b : PermissionDeniedException
+GetPackageVersionRuleRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetPackageVersionRuleRequest | the other space | a : ResourceInUngrantedSpaceException
+GetPackageVersionRuleRequest | the other space | b : PackageVersionFeedNotFoundException
+GetPackageVersionRuleRequest | the other space | c : PermissionDeniedException
+GetPackageVersionRuleRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetPackageVersionRuleRequest | ids that do not exist | a : PackageVersionFeedNotFoundException
+GetPackageVersionRuleRequest | ids that do not exist | b : PermissionDeniedException
+GetPendingInterruptionsRequest | naming nothing : aaaaaaaabbbabbbabaaaaaab
+GetPendingInterruptionsRequest | naming nothing | a : Interruptions[]
+GetPendingInterruptionsRequest | naming nothing | b : PermissionDeniedException
+GetPendingInterruptionsRequest | Shop in Test : aaaaabaabbbabbbabaaaabab
+GetPendingInterruptionsRequest | Shop in Test | a : Interruptions[1001]
+GetPendingInterruptionsRequest | Shop in Test | b : PermissionDeniedException
+GetPendingInterruptionsRequest | Shop in Production : aaabbbaabbbabbbababaabab
+GetPendingInterruptionsRequest | Shop in Production | a : Interruptions[1002]
+GetPendingInterruptionsRequest | Shop in Production | b : PermissionDeniedException
+GetPendingInterruptionsRequest | Billing in Production : abbbbaaabbbabbbababbabab
+GetPendingInterruptionsRequest | Billing in Production | a : Interruptions[1004]
+GetPendingInterruptionsRequest | Billing in Production | b : PermissionDeniedException
+GetPendingInterruptionsRequest | the other space : aaaaaaabcccacccbcaacaabc
+GetPendingInterruptionsRequest | the other space | a : ResourceInUngrantedSpaceException
+GetPendingInterruptionsRequest | the other space | b : Interruptions[1006]
+GetPendingInterruptionsRequest | the other space | c : PermissionDeniedException
+GetPendingInterruptionsRequest | ids that do not exist : aaaaaaaabbbabbbabaaaaaab
+GetPendingInterruptionsRequest | ids that do not exist | a : Interruptions[]
+GetPendingInterruptionsRequest | ids that do not exist | b : PermissionDeniedException
+GetPermissionsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetPermissionsRequest | in Main | a : Data[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]
+GetProjectGroupRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetProjectGroupRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetProjectGroupRequest | naming nothing | b : PermissionDeniedException
+GetProjectGroupRequest | Shop in Test : abaabbbaabbabababaababab
+GetProjectGroupRequest | Shop in Test | a : answered
+GetProjectGroupRequest | Shop in Test | b : PermissionDeniedException
+GetProjectGroupRequest | Billing in Production : abbabaaaabbabababaababab
+GetProjectGroupRequest | Billing in Production | a : answered
+GetProjectGroupRequest | Billing in Production | b : PermissionDeniedException
+GetProjectGroupRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetProjectGroupRequest | the other space | a : ResourceInUngrantedSpaceException
+GetProjectGroupRequest | the other space | b : DeploymentEntityNotFoundException
+GetProjectGroupRequest | the other space | c : PermissionDeniedException
+GetProjectGroupRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetProjectGroupRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetProjectGroupRequest | ids that do not exist | b : PermissionDeniedException
+GetProjectGroupsRequest | in Main : abbabbaaaccabacabaabadac
+GetProjectGroupsRequest | in Main | a : Data(Count=2 ProjectGroups[])
+GetProjectGroupsRequest | in Main | b : Data(Count=1 ProjectGroups[])
+GetProjectGroupsRequest | in Main | c : PermissionDeniedException
+GetProjectGroupsRequest | in Main | d : Data(Count=0 ProjectGroups[])
+GetProjectGroupsRequest | in Other : aaaaaaabaaaaaabbbaacaaba
+GetProjectGroupsRequest | in Other | a : PermissionDeniedException
+GetProjectGroupsRequest | in Other | b : Data(Count=1 ProjectGroups[])
+GetProjectGroupsRequest | in Other | c : Data(Count=0 ProjectGroups[])
+GetProjectGroupsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetProjectGroupsRequest | in no space | a : PermissionDeniedException
+GetProjectGroupsRequest | in no space | b : Data(Count=3 ProjectGroups[])
+GetProjectProgressionRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetProjectProgressionRequest | naming nothing | a : Data(Environments[] Releases[])
+GetProjectProgressionRequest | naming nothing | b : PermissionDeniedException
+GetProjectProgressionRequest | Shop in Test : aaabbcaaaccaaacaaaaaacac
+GetProjectProgressionRequest | Shop in Test | a : Data(Environments[201,202] ChannelEnvironments(601[201,202]) Releases[{NextDeployments[201,202]},{Deployments(201[801] 202[802]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Shop in Test | b : Data(Environments[201] ChannelEnvironments(601[201,202]) Releases[{NextDeployments[201,202]},{Deployments(201[801]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Shop in Test | c : PermissionDeniedException
+GetProjectProgressionRequest | Billing in Production : abbcbdaaabbabababeababab
+GetProjectProgressionRequest | Billing in Production | a : Data(Environments[201,202] ChannelEnvironments(602[201,202]) Releases[{Deployments(201[803] 202[804]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Billing in Production | b : PermissionDeniedException
+GetProjectProgressionRequest | Billing in Production | c : Data(Environments[201] ChannelEnvironments(602[201,202]) Releases[{Deployments(201[803]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Billing in Production | d : Data(Environments[202] ChannelEnvironments(602[201,202]) Releases[{Deployments(202[804]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Billing in Production | e : Data(Environments[201,202] ChannelEnvironments(602[201,202]) Releases[{Deployments(202[804]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetProjectProgressionRequest | the other space | a : ResourceInUngrantedSpaceException
+GetProjectProgressionRequest | the other space | b : Data(Environments[203] ChannelEnvironments(604[203]) Releases[{Deployments(203[806]) NextDeployments[203]}])
+GetProjectProgressionRequest | the other space | c : PermissionDeniedException
+GetProjectProgressionRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetProjectProgressionRequest | ids that do not exist | a : Data(Environments[] Releases[])
+GetProjectProgressionRequest | ids that do not exist | b : PermissionDeniedException
+GetProjectRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetProjectRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetProjectRequest | naming nothing | b : PermissionDeniedException
+GetProjectRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetProjectRequest | Shop in Test | a : Data(IncludedLibraryVariableSetIds[])
+GetProjectRequest | Shop in Test | b : PermissionDeniedException
+GetProjectRequest | Billing in Production : abbabaaaabbabababaababab
+GetProjectRequest | Billing in Production | a : Data(IncludedLibraryVariableSetIds[])
+GetProjectRequest | Billing in Production | b : PermissionDeniedException
+GetProjectRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetProjectRequest | the other space | a : ResourceInUngrantedSpaceException
+GetProjectRequest | the other space | b : Data(IncludedLibraryVariableSetIds[])
+GetProjectRequest | the other space | c : PermissionDeniedException
+GetProjectRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetProjectRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetProjectRequest | ids that do not exist | b : PermissionDeniedException
+GetProjectSummariesRequest | in Main : abcdefgaahhabahabiabajah
+GetProjectSummariesRequest | in Main | a : Data(Groups[11{Projects[101,103] EnvironmentIds[201,202]},12{Projects[102] EnvironmentIds[201,202]}] Environments[201,202] Items[801,802,803,804,805])
+GetProjectSummariesRequest | in Main | b : Data(Groups[11{Projects[101] EnvironmentIds[201,202]}] Environments[201,202] Items[801,802])
+GetProjectSummariesRequest | in Main | c : Data(Groups[11{Projects[101,103] EnvironmentIds[201,202]}] Environments[201,202] Items[801,802,805])
+GetProjectSummariesRequest | in Main | d : Data(Groups[11{Projects[101,103] EnvironmentIds[201,202]},12{Projects[102] EnvironmentIds[201,202]}] Environments[201] Items[801,803,805])
+GetProjectSummariesRequest | in Main | e : Data(Groups[11{Projects[101] EnvironmentIds[201,202]}] Environments[201] Items[801])
+GetProjectSummariesRequest | in Main | f : Data(Groups[12{Projects[102] EnvironmentIds[201,202]}] Environments[202] Items[804])
+GetProjectSummariesRequest | in Main | g : Data(Groups[11{Projects[101] EnvironmentIds[201,202]},12{Projects[102] EnvironmentIds[201,202]}] Environments[201,202] Items[801,802,803,804])
+GetProjectSummariesRequest | in Main | h : PermissionDeniedException
+GetProjectSummariesRequest | in Main | i : Data(Groups[11{Projects[101,103] EnvironmentIds[201,202]},12{Projects[102] EnvironmentIds[201,202]}] Environments[201,202] Items[801,802,804])
+GetProjectSummariesRequest | in Main | j : Data(Groups[] Environments[] Items[])
+GetProjectSummariesRequest | in Other : aaaaaaabaaaaaabbbaacaaba
+GetProjectSummariesRequest | in Other | a : PermissionDeniedException
+GetProjectSummariesRequest | in Other | b : Data(Groups[13{Projects[104] EnvironmentIds[203]}] Environments[203] Items[806])
+GetProjectSummariesRequest | in Other | c : Data(Groups[] Environments[] Items[])
+GetProjectSummariesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetProjectSummariesRequest | in no space | a : PermissionDeniedException
+GetProjectSummariesRequest | in no space | b : Data(Groups[11{Projects[101,103] EnvironmentIds[201,202]},12{Projects[102] EnvironmentIds[201,202]},13{Projects[104] EnvironmentIds[203]}] Environments[201,202,203] Items[801,802,803,804,805,806])
+GetProjectsRequest | in Main : abcabbcaaddabadabaabaead
+GetProjectsRequest | in Main | a : Data(Count=3 Projects[])
+GetProjectsRequest | in Main | b : Data(Count=1 Projects[])
+GetProjectsRequest | in Main | c : Data(Count=2 Projects[])
+GetProjectsRequest | in Main | d : PermissionDeniedException
+GetProjectsRequest | in Main | e : Data(Count=0 Projects[])
+GetProjectsRequest | in Other : aaaaaaabaaaaaabbbaacaaba
+GetProjectsRequest | in Other | a : PermissionDeniedException
+GetProjectsRequest | in Other | b : Data(Count=1 Projects[])
+GetProjectsRequest | in Other | c : Data(Count=0 Projects[])
+GetProjectsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetProjectsRequest | in no space | a : PermissionDeniedException
+GetProjectsRequest | in no space | b : Data(Count=4 Projects[])
+GetRecipeRecommendationsRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+GetRecipeRecommendationsRequest | in Main | a : BuiltInPackageNotFoundException
+GetRecipeRecommendationsRequest | in Main | b : PermissionDeniedException
+GetRecipeRecommendationsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+GetRecipeRecommendationsRequest | in Other | a : PermissionDeniedException
+GetRecipeRecommendationsRequest | in Other | b : BuiltInPackageNotFoundException
+GetRecipeRecommendationsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetRecipeRecommendationsRequest | in no space | a : PermissionDeniedException
+GetRecipeRecommendationsRequest | in no space | b : BuiltInFeedNotFoundException
+GetReleaseDetailRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetReleaseDetailRequest | naming nothing | a : ReleaseNotFoundException
+GetReleaseDetailRequest | naming nothing | b : PermissionDeniedException
+GetReleaseDetailRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetReleaseDetailRequest | Shop in Test | a : Data(SelectedPackages[])
+GetReleaseDetailRequest | Shop in Test | b : PermissionDeniedException
+GetReleaseDetailRequest | Billing in Production : abbabaaaabbabababaababab
+GetReleaseDetailRequest | Billing in Production | a : Data(SelectedPackages[])
+GetReleaseDetailRequest | Billing in Production | b : PermissionDeniedException
+GetReleaseDetailRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetReleaseDetailRequest | the other space | a : ResourceInUngrantedSpaceException
+GetReleaseDetailRequest | the other space | b : Data(SelectedPackages[])
+GetReleaseDetailRequest | the other space | c : PermissionDeniedException
+GetReleaseDetailRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetReleaseDetailRequest | ids that do not exist | a : ReleaseNotFoundException
+GetReleaseDetailRequest | ids that do not exist | b : PermissionDeniedException
+GetReleaseProgressionRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetReleaseProgressionRequest | naming nothing | a : ReleaseNotFoundException
+GetReleaseProgressionRequest | naming nothing | b : PermissionDeniedException
+GetReleaseProgressionRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetReleaseProgressionRequest | Shop in Test | a : Data(Phases[1211{Environments[201]},1212{Environments[202]}])
+GetReleaseProgressionRequest | Shop in Test | b : PermissionDeniedException
+GetReleaseProgressionRequest | Billing in Production : abbabaaaabbabababaababab
+GetReleaseProgressionRequest | Billing in Production | a : Data(Phases[1211{Environments[201]},1212{Environments[202]}])
+GetReleaseProgressionRequest | Billing in Production | b : PermissionDeniedException
+GetReleaseProgressionRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetReleaseProgressionRequest | the other space | a : ResourceInUngrantedSpaceException
+GetReleaseProgressionRequest | the other space | b : Data(Phases[1213{Environments[203]}])
+GetReleaseProgressionRequest | the other space | c : PermissionDeniedException
+GetReleaseProgressionRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetReleaseProgressionRequest | ids that do not exist | a : ReleaseNotFoundException
+GetReleaseProgressionRequest | ids that do not exist | b : PermissionDeniedException
+GetReleaseVariableSnapshotRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetReleaseVariableSnapshotRequest | naming nothing | a : ReleaseNotFoundException
+GetReleaseVariableSnapshotRequest | naming nothing | b : PermissionDeniedException
+GetReleaseVariableSnapshotRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetReleaseVariableSnapshotRequest | Shop in Test | a : ArgumentNullException
+GetReleaseVariableSnapshotRequest | Shop in Test | b : PermissionDeniedException
+GetReleaseVariableSnapshotRequest | Billing in Production : abbabaaaabbabababaababab
+GetReleaseVariableSnapshotRequest | Billing in Production | a : ArgumentNullException
+GetReleaseVariableSnapshotRequest | Billing in Production | b : PermissionDeniedException
+GetReleaseVariableSnapshotRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetReleaseVariableSnapshotRequest | the other space | a : ResourceInUngrantedSpaceException
+GetReleaseVariableSnapshotRequest | the other space | b : ArgumentNullException
+GetReleaseVariableSnapshotRequest | the other space | c : PermissionDeniedException
+GetReleaseVariableSnapshotRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetReleaseVariableSnapshotRequest | ids that do not exist | a : ReleaseNotFoundException
+GetReleaseVariableSnapshotRequest | ids that do not exist | b : PermissionDeniedException
+GetReleasesRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetReleasesRequest | naming nothing | a : Data(Count=0 Releases[] CurrentDeployedReleaseIds[])
+GetReleasesRequest | naming nothing | b : PermissionDeniedException
+GetReleasesRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetReleasesRequest | Shop in Test | a : Data(Count=2 Releases[711,701] CurrentDeployedReleaseIds[701])
+GetReleasesRequest | Shop in Test | b : PermissionDeniedException
+GetReleasesRequest | Billing in Production : abbabaaaabbabababaababab
+GetReleasesRequest | Billing in Production | a : Data(Count=1 Releases[702] CurrentDeployedReleaseIds[702])
+GetReleasesRequest | Billing in Production | b : PermissionDeniedException
+GetReleasesRequest | Shop in Test with a Channel of Billing : abbabbaaabbabababaababab
+GetReleasesRequest | Shop in Test with a Channel of Billing | a : Data(Count=0 Releases[] CurrentDeployedReleaseIds[701])
+GetReleasesRequest | Shop in Test with a Channel of Billing | b : PermissionDeniedException
+GetReleasesRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetReleasesRequest | the other space | a : ResourceInUngrantedSpaceException
+GetReleasesRequest | the other space | b : Data(Count=1 Releases[704] CurrentDeployedReleaseIds[704])
+GetReleasesRequest | the other space | c : PermissionDeniedException
+GetReleasesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetReleasesRequest | ids that do not exist | a : Data(Count=0 Releases[] CurrentDeployedReleaseIds[])
+GetReleasesRequest | ids that do not exist | b : PermissionDeniedException
+GetResourceTypesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetResourceTypesRequest | in Main | a : answered
+GetSecretSlotRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetSecretSlotRequest | in Main | a : SecretSlotNotFoundException
+GetServerCertificateRotationRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetServerCertificateRotationRequest | in Main | a : PermissionDeniedException
+GetServerCertificateRotationRequest | in Main | b : Data(RetiredThumbprints[] ConfirmedCount=0 PendingCount=0 UnsupportedCount=0 NotProbedCount=0 Machines[])
+GetServerConfigurationRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetServerConfigurationRequest | in Main | a : answered
+GetServerTaskDetailsRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskDetailsRequest | naming nothing | a : PermissionDeniedException
+GetServerTaskDetailsRequest | naming nothing | b : answered
+GetServerTaskDetailsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetServerTaskDetailsRequest | Shop in Test | a : Data(ActivityLogs[])
+GetServerTaskDetailsRequest | Shop in Test | b : PermissionDeniedException
+GetServerTaskDetailsRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+GetServerTaskDetailsRequest | Shop in Production | a : Data(ActivityLogs[])
+GetServerTaskDetailsRequest | Shop in Production | b : PermissionDeniedException
+GetServerTaskDetailsRequest | Billing in Production : abbbbaaaabbabababaababab
+GetServerTaskDetailsRequest | Billing in Production | a : Data(ActivityLogs[])
+GetServerTaskDetailsRequest | Billing in Production | b : PermissionDeniedException
+GetServerTaskDetailsRequest | the other space : aaaaaaabaaaaaabbbaaaaaba
+GetServerTaskDetailsRequest | the other space | a : PermissionDeniedException
+GetServerTaskDetailsRequest | the other space | b : Data(ActivityLogs[])
+GetServerTaskDetailsRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskDetailsRequest | ids that do not exist | a : PermissionDeniedException
+GetServerTaskDetailsRequest | ids that do not exist | b : answered
+GetServerTaskListRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskListRequest | naming nothing | a : PermissionDeniedException
+GetServerTaskListRequest | naming nothing | b : Data(TotalCount=2 Items[907,908])
+GetServerTaskListRequest | Shop in Test : aaabbcaaaccaaacaaaaaacac
+GetServerTaskListRequest | Shop in Test | a : Data(TotalCount=2 Items[901,902])
+GetServerTaskListRequest | Shop in Test | b : Data(TotalCount=1 Items[901])
+GetServerTaskListRequest | Shop in Test | c : PermissionDeniedException
+GetServerTaskListRequest | Billing in Production : abbcbdaaabbabababdababab
+GetServerTaskListRequest | Billing in Production | a : Data(TotalCount=2 Items[903,904])
+GetServerTaskListRequest | Billing in Production | b : PermissionDeniedException
+GetServerTaskListRequest | Billing in Production | c : Data(TotalCount=1 Items[903])
+GetServerTaskListRequest | Billing in Production | d : Data(TotalCount=1 Items[904])
+GetServerTaskListRequest | the other space : aaaaaaabaaaaaabbbaaaaaba
+GetServerTaskListRequest | the other space | a : PermissionDeniedException
+GetServerTaskListRequest | the other space | b : Data(TotalCount=1 Items[906])
+GetServerTaskListRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskListRequest | ids that do not exist | a : PermissionDeniedException
+GetServerTaskListRequest | ids that do not exist | b : Data(TotalCount=0 Items[])
+GetServerTaskLogsRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskLogsRequest | naming nothing | a : PermissionDeniedException
+GetServerTaskLogsRequest | naming nothing | b : Data(Items[])
+GetServerTaskLogsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetServerTaskLogsRequest | Shop in Test | a : Data(Items[])
+GetServerTaskLogsRequest | Shop in Test | b : PermissionDeniedException
+GetServerTaskLogsRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+GetServerTaskLogsRequest | Shop in Production | a : Data(Items[])
+GetServerTaskLogsRequest | Shop in Production | b : PermissionDeniedException
+GetServerTaskLogsRequest | Billing in Production : abbbbaaaabbabababaababab
+GetServerTaskLogsRequest | Billing in Production | a : Data(Items[])
+GetServerTaskLogsRequest | Billing in Production | b : PermissionDeniedException
+GetServerTaskLogsRequest | the other space : aaaaaaabaaaaaabbbaaaaaba
+GetServerTaskLogsRequest | the other space | a : PermissionDeniedException
+GetServerTaskLogsRequest | the other space | b : Data(Items[])
+GetServerTaskLogsRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskLogsRequest | ids that do not exist | a : PermissionDeniedException
+GetServerTaskLogsRequest | ids that do not exist | b : Data(Items[])
+GetServerTaskNodeLogsRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskNodeLogsRequest | naming nothing | a : PermissionDeniedException
+GetServerTaskNodeLogsRequest | naming nothing | b : Data(Items[])
+GetServerTaskNodeLogsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetServerTaskNodeLogsRequest | Shop in Test | a : Data(Items[])
+GetServerTaskNodeLogsRequest | Shop in Test | b : PermissionDeniedException
+GetServerTaskNodeLogsRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+GetServerTaskNodeLogsRequest | Shop in Production | a : Data(Items[])
+GetServerTaskNodeLogsRequest | Shop in Production | b : PermissionDeniedException
+GetServerTaskNodeLogsRequest | Billing in Production : abbbbaaaabbabababaababab
+GetServerTaskNodeLogsRequest | Billing in Production | a : Data(Items[])
+GetServerTaskNodeLogsRequest | Billing in Production | b : PermissionDeniedException
+GetServerTaskNodeLogsRequest | the other space : aaaaaaabaaaaaabbbaaaaaba
+GetServerTaskNodeLogsRequest | the other space | a : PermissionDeniedException
+GetServerTaskNodeLogsRequest | the other space | b : Data(Items[])
+GetServerTaskNodeLogsRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskNodeLogsRequest | ids that do not exist | a : PermissionDeniedException
+GetServerTaskNodeLogsRequest | ids that do not exist | b : Data(Items[])
+GetServerTaskRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskRequest | naming nothing | a : PermissionDeniedException
+GetServerTaskRequest | naming nothing | b : answered
+GetServerTaskRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetServerTaskRequest | Shop in Test | a : answered
+GetServerTaskRequest | Shop in Test | b : PermissionDeniedException
+GetServerTaskRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+GetServerTaskRequest | Shop in Production | a : answered
+GetServerTaskRequest | Shop in Production | b : PermissionDeniedException
+GetServerTaskRequest | Billing in Production : abbbbaaaabbabababaababab
+GetServerTaskRequest | Billing in Production | a : answered
+GetServerTaskRequest | Billing in Production | b : PermissionDeniedException
+GetServerTaskRequest | the other space : aaaaaaabaaaaaabbbaaaaaba
+GetServerTaskRequest | the other space | a : PermissionDeniedException
+GetServerTaskRequest | the other space | b : answered
+GetServerTaskRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+GetServerTaskRequest | ids that do not exist | a : PermissionDeniedException
+GetServerTaskRequest | ids that do not exist | b : answered
+GetSpaceAgentPolicyRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetSpaceAgentPolicyRequest | in Main | a : answered
+GetSpaceAgentPolicyRequest | in Other : aaaaaaaaaaaaaaaaaaaaaaaa
+GetSpaceAgentPolicyRequest | in Other | a : answered
+GetSpaceAgentPolicyRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaaa
+GetSpaceAgentPolicyRequest | in no space | a : ValidationException
+GetSpaceManagersRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetSpaceManagersRequest | in Main | a : PermissionDeniedException
+GetSpaceManagersRequest | in Main | b : SpaceNotFoundException
+GetSpaceRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetSpaceRequest | in Main | a : PermissionDeniedException
+GetSpaceRequest | in Main | b : SpaceNotFoundException
+GetSpacesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetSpacesRequest | in Main | a : PermissionDeniedException
+GetSpacesRequest | in Main | b : Data[2,1]
+GetTeamMembersRequest | in Main : aaaaaaabaaaaaaaaaaabaaba
+GetTeamMembersRequest | in Main | a : PermissionDeniedException
+GetTeamMembersRequest | in Main | b : Data[]
+GetTeamRequest | in Main : aaaaaaabaaaaaaaaaaabaaba
+GetTeamRequest | in Main | a : PermissionDeniedException
+GetTeamRequest | in Main | b : TeamNotFoundException
+GetTeamRolesRequest | in Main : aaaaaaabaaaaaaaaaaabaaba
+GetTeamRolesRequest | in Main | a : PermissionDeniedException
+GetTeamRolesRequest | in Main | b : Data[]
+GetTeamsRequest | in Main : aaaaaaabaaaaaaaaaaabaaba
+GetTeamsRequest | in Main | a : PermissionDeniedException
+GetTeamsRequest | in Main | b : Data[1803,1805,30070,30150,30230,30310,30390,30470,30550,30630,30710,30820,30830]
+GetTentacleDownloadsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetTentacleDownloadsRequest | in Main | a : PermissionDeniedException
+GetTentacleDownloadsRequest | in Main | b : Data(Downloads[,,,,,])
+GetUpgradeEventTimelineRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeEventTimelineRequest | naming nothing | a : Data(Events[])
+GetUpgradeEventTimelineRequest | naming nothing | b : PermissionDeniedException
+GetUpgradeEventTimelineRequest | Shop in Test : aaaaabaaabbaaabaaaaaaaab
+GetUpgradeEventTimelineRequest | Shop in Test | a : Data(Events[])
+GetUpgradeEventTimelineRequest | Shop in Test | b : PermissionDeniedException
+GetUpgradeEventTimelineRequest | Shop in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeEventTimelineRequest | Shop in Production | a : Data(Events[])
+GetUpgradeEventTimelineRequest | Shop in Production | b : PermissionDeniedException
+GetUpgradeEventTimelineRequest | Billing in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeEventTimelineRequest | Billing in Production | a : Data(Events[])
+GetUpgradeEventTimelineRequest | Billing in Production | b : PermissionDeniedException
+GetUpgradeEventTimelineRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetUpgradeEventTimelineRequest | the other space | a : ResourceInUngrantedSpaceException
+GetUpgradeEventTimelineRequest | the other space | b : Data(Events[])
+GetUpgradeEventTimelineRequest | the other space | c : PermissionDeniedException
+GetUpgradeEventTimelineRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeEventTimelineRequest | ids that do not exist | a : Data(Events[])
+GetUpgradeEventTimelineRequest | ids that do not exist | b : PermissionDeniedException
+GetUpgradeInfoRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeInfoRequest | naming nothing | a : let through
+GetUpgradeInfoRequest | naming nothing | b : PermissionDeniedException
+GetUpgradeInfoRequest | Shop in Test : aaaaabaaabbaaabaaaaaaaab
+GetUpgradeInfoRequest | Shop in Test | a : let through
+GetUpgradeInfoRequest | Shop in Test | b : PermissionDeniedException
+GetUpgradeInfoRequest | Shop in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeInfoRequest | Shop in Production | a : let through
+GetUpgradeInfoRequest | Shop in Production | b : PermissionDeniedException
+GetUpgradeInfoRequest | Billing in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeInfoRequest | Billing in Production | a : let through
+GetUpgradeInfoRequest | Billing in Production | b : PermissionDeniedException
+GetUpgradeInfoRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetUpgradeInfoRequest | the other space | a : ResourceInUngrantedSpaceException
+GetUpgradeInfoRequest | the other space | b : let through
+GetUpgradeInfoRequest | the other space | c : PermissionDeniedException
+GetUpgradeInfoRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeInfoRequest | ids that do not exist | a : let through
+GetUpgradeInfoRequest | ids that do not exist | b : PermissionDeniedException
+GetUpgradeLogRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeLogRequest | naming nothing | a : answered
+GetUpgradeLogRequest | naming nothing | b : PermissionDeniedException
+GetUpgradeLogRequest | Shop in Test : aaaaabaaabbaaabaaaaaaaab
+GetUpgradeLogRequest | Shop in Test | a : answered
+GetUpgradeLogRequest | Shop in Test | b : PermissionDeniedException
+GetUpgradeLogRequest | Shop in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeLogRequest | Shop in Production | a : answered
+GetUpgradeLogRequest | Shop in Production | b : PermissionDeniedException
+GetUpgradeLogRequest | Billing in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeLogRequest | Billing in Production | a : answered
+GetUpgradeLogRequest | Billing in Production | b : PermissionDeniedException
+GetUpgradeLogRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetUpgradeLogRequest | the other space | a : ResourceInUngrantedSpaceException
+GetUpgradeLogRequest | the other space | b : answered
+GetUpgradeLogRequest | the other space | c : PermissionDeniedException
+GetUpgradeLogRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeLogRequest | ids that do not exist | a : answered
+GetUpgradeLogRequest | ids that do not exist | b : PermissionDeniedException
+GetUpgradeStatusRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeStatusRequest | naming nothing | a : answered
+GetUpgradeStatusRequest | naming nothing | b : PermissionDeniedException
+GetUpgradeStatusRequest | Shop in Test : aaaaabaaabbaaabaaaaaaaab
+GetUpgradeStatusRequest | Shop in Test | a : answered
+GetUpgradeStatusRequest | Shop in Test | b : PermissionDeniedException
+GetUpgradeStatusRequest | Shop in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeStatusRequest | Shop in Production | a : answered
+GetUpgradeStatusRequest | Shop in Production | b : PermissionDeniedException
+GetUpgradeStatusRequest | Billing in Production : aaabbaaaabbaaabaaaaaaaab
+GetUpgradeStatusRequest | Billing in Production | a : answered
+GetUpgradeStatusRequest | Billing in Production | b : PermissionDeniedException
+GetUpgradeStatusRequest | the other space : aaaaaaabaccaaacbbaabaabc
+GetUpgradeStatusRequest | the other space | a : ResourceInUngrantedSpaceException
+GetUpgradeStatusRequest | the other space | b : answered
+GetUpgradeStatusRequest | the other space | c : PermissionDeniedException
+GetUpgradeStatusRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetUpgradeStatusRequest | ids that do not exist | a : answered
+GetUpgradeStatusRequest | ids that do not exist | b : PermissionDeniedException
+GetUserRoleRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetUserRoleRequest | in Main | a : PermissionDeniedException
+GetUserRoleRequest | in Main | b : UserRoleNotFoundException
+GetUserRolesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetUserRolesRequest | in Main | a : PermissionDeniedException
+GetUserRolesRequest | in Main | b : Data[1,2,3,4,5,6,7,8,9]
+GetUsersRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+GetUsersRequest | in Main | a : PermissionDeniedException
+GetUsersRequest | in Main | b : Data[2999,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014,3015,3016,3017,3018,3019,3020,3021,3022,3023,3024,3025,3026,3027,3028,3029,3030,3031,3032,3033,3034,3035,3036,3037,3038,3039,3040,3041,3042,3043,3044,3045,3046,3047,3048,3049,3050,3051,3052,3053,3054,3055,3056,3057,3058,3059,3060,3061,3062,3063,3064,3065,3066,3067,3068,3069,3070,3071,3072,3073,3074,3075,3076,3077,3078,3079,3080,3081,3082,3083,3084]
+GetVariableSetDetailRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetVariableSetDetailRequest | naming nothing | a : VariableSetNotFoundException
+GetVariableSetDetailRequest | naming nothing | b : PermissionDeniedException
+GetVariableSetDetailRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetVariableSetDetailRequest | Shop in Test | a : Data(VariableSet(Variables[421]))
+GetVariableSetDetailRequest | Shop in Test | b : PermissionDeniedException
+GetVariableSetDetailRequest | Billing in Production : abbabaaaabbabababaababab
+GetVariableSetDetailRequest | Billing in Production | a : Data(VariableSet(Variables[422]))
+GetVariableSetDetailRequest | Billing in Production | b : PermissionDeniedException
+GetVariableSetDetailRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetVariableSetDetailRequest | the other space | a : ResourceInUngrantedSpaceException
+GetVariableSetDetailRequest | the other space | b : VariableSetNotFoundException
+GetVariableSetDetailRequest | the other space | c : PermissionDeniedException
+GetVariableSetDetailRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetVariableSetDetailRequest | ids that do not exist | a : VariableSetNotFoundException
+GetVariableSetDetailRequest | ids that do not exist | b : PermissionDeniedException
+GetVariableSetRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+GetVariableSetRequest | naming nothing | a : answered
+GetVariableSetRequest | naming nothing | b : PermissionDeniedException
+GetVariableSetRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+GetVariableSetRequest | Shop in Test | a : Data(VariableSet(Variables[421]))
+GetVariableSetRequest | Shop in Test | b : PermissionDeniedException
+GetVariableSetRequest | Billing in Production : abbabaaaabbabababaababab
+GetVariableSetRequest | Billing in Production | a : Data(VariableSet(Variables[422]))
+GetVariableSetRequest | Billing in Production | b : PermissionDeniedException
+GetVariableSetRequest | the other space : aaaaaaabaccaaacbbaacaabc
+GetVariableSetRequest | the other space | a : ResourceInUngrantedSpaceException
+GetVariableSetRequest | the other space | b : Data(VariableSet(Variables[424]))
+GetVariableSetRequest | the other space | c : PermissionDeniedException
+GetVariableSetRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+GetVariableSetRequest | ids that do not exist | a : answered
+GetVariableSetRequest | ids that do not exist | b : PermissionDeniedException
+GetVariableSetsRequest | naming nothing : abcabdeaaffabafabaabagaf
+GetVariableSetsRequest | naming nothing | a : Data(Count=4 VariableSets[401,402,403,405])
+GetVariableSetsRequest | naming nothing | b : Data(Count=2 VariableSets[401,405])
+GetVariableSetsRequest | naming nothing | c : Data(Count=3 VariableSets[401,403,405])
+GetVariableSetsRequest | naming nothing | d : Data(Count=2 VariableSets[402,405])
+GetVariableSetsRequest | naming nothing | e : Data(Count=3 VariableSets[401,402,405])
+GetVariableSetsRequest | naming nothing | f : PermissionDeniedException
+GetVariableSetsRequest | naming nothing | g : Data(Count=1 VariableSets[405])
+GetVariableSetsRequest | Shop in Test : abcabdeaaffabafabaabagaf
+GetVariableSetsRequest | Shop in Test | a : Data(Count=4 VariableSets[401,402,403,405])
+GetVariableSetsRequest | Shop in Test | b : Data(Count=2 VariableSets[401,405])
+GetVariableSetsRequest | Shop in Test | c : Data(Count=3 VariableSets[401,403,405])
+GetVariableSetsRequest | Shop in Test | d : Data(Count=2 VariableSets[402,405])
+GetVariableSetsRequest | Shop in Test | e : Data(Count=3 VariableSets[401,402,405])
+GetVariableSetsRequest | Shop in Test | f : PermissionDeniedException
+GetVariableSetsRequest | Shop in Test | g : Data(Count=1 VariableSets[405])
+GetVariableSetsRequest | Billing in Production : abcabdeaaffabafabaabagaf
+GetVariableSetsRequest | Billing in Production | a : Data(Count=4 VariableSets[401,402,403,405])
+GetVariableSetsRequest | Billing in Production | b : Data(Count=2 VariableSets[401,405])
+GetVariableSetsRequest | Billing in Production | c : Data(Count=3 VariableSets[401,403,405])
+GetVariableSetsRequest | Billing in Production | d : Data(Count=2 VariableSets[402,405])
+GetVariableSetsRequest | Billing in Production | e : Data(Count=3 VariableSets[401,402,405])
+GetVariableSetsRequest | Billing in Production | f : PermissionDeniedException
+GetVariableSetsRequest | Billing in Production | g : Data(Count=1 VariableSets[405])
+GetVariableSetsRequest | the other space : abcabdeaaffabafabaabagaf
+GetVariableSetsRequest | the other space | a : Data(Count=4 VariableSets[401,402,403,405])
+GetVariableSetsRequest | the other space | b : Data(Count=2 VariableSets[401,405])
+GetVariableSetsRequest | the other space | c : Data(Count=3 VariableSets[401,403,405])
+GetVariableSetsRequest | the other space | d : Data(Count=2 VariableSets[402,405])
+GetVariableSetsRequest | the other space | e : Data(Count=3 VariableSets[401,402,405])
+GetVariableSetsRequest | the other space | f : PermissionDeniedException
+GetVariableSetsRequest | the other space | g : Data(Count=1 VariableSets[405])
+GetVariableSetsRequest | ids that do not exist : abcabdeaaffabafabaabagaf
+GetVariableSetsRequest | ids that do not exist | a : Data(Count=4 VariableSets[401,402,403,405])
+GetVariableSetsRequest | ids that do not exist | b : Data(Count=2 VariableSets[401,405])
+GetVariableSetsRequest | ids that do not exist | c : Data(Count=3 VariableSets[401,403,405])
+GetVariableSetsRequest | ids that do not exist | d : Data(Count=2 VariableSets[402,405])
+GetVariableSetsRequest | ids that do not exist | e : Data(Count=3 VariableSets[401,402,405])
+GetVariableSetsRequest | ids that do not exist | f : PermissionDeniedException
+GetVariableSetsRequest | ids that do not exist | g : Data(Count=1 VariableSets[405])
+ListActionTypesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+ListActionTypesRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,] TotalCount=21)
+ListApiKeysRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListApiKeysRequest | in Main | a : PermissionDeniedException
+ListApiKeysRequest | in Main | b : Data(Items[2101] TotalCount=1)
+ListAssistantConversationsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
+ListAssistantConversationsRequest | in Main | a : Data(Items[] TotalCount=0)
+ListAssistantConversationsRequest | in Main | b : InteractiveSessionRequiredException
+ListAssistantConversationsRequest | in Other : aaaaaaaaaaaaaaaaaaaaaaab
+ListAssistantConversationsRequest | in Other | a : Data(Items[] TotalCount=0)
+ListAssistantConversationsRequest | in Other | b : InteractiveSessionRequiredException
+ListAssistantConversationsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaaa
+ListAssistantConversationsRequest | in no space | a : ValidationException
+ListAssistantModelFormatsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListAssistantModelFormatsRequest | in Main | a : PermissionDeniedException
+ListAssistantModelFormatsRequest | in Main | b : let through
+ListAssistantRunnersRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
+ListAssistantRunnersRequest | in Main | a : Data(Items[] TotalCount=0)
+ListAssistantRunnersRequest | in Main | b : InteractiveSessionRequiredException
+ListBuiltInPackageVersionsRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+ListBuiltInPackageVersionsRequest | in Main | a : BuiltInPackageNotFoundException
+ListBuiltInPackageVersionsRequest | in Main | b : PermissionDeniedException
+ListBuiltInPackageVersionsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListBuiltInPackageVersionsRequest | in Other | a : PermissionDeniedException
+ListBuiltInPackageVersionsRequest | in Other | b : BuiltInPackageNotFoundException
+ListBuiltInPackageVersionsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListBuiltInPackageVersionsRequest | in no space | a : PermissionDeniedException
+ListBuiltInPackageVersionsRequest | in no space | b : BuiltInFeedNotFoundException
+ListBuiltInPackagesRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+ListBuiltInPackagesRequest | in Main | a : Data(Packages[billing-web{VersionCount=1 TotalSizeBytes=1},shop-web{VersionCount=1 TotalSizeBytes=1}] TotalCount=2)
+ListBuiltInPackagesRequest | in Main | b : PermissionDeniedException
+ListBuiltInPackagesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListBuiltInPackagesRequest | in Other | a : PermissionDeniedException
+ListBuiltInPackagesRequest | in Other | b : Data(Packages[elsewhere-web{VersionCount=1 TotalSizeBytes=1}] TotalCount=1)
+ListBuiltInPackagesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListBuiltInPackagesRequest | in no space | a : PermissionDeniedException
+ListBuiltInPackagesRequest | in no space | b : BuiltInFeedNotFoundException
+ListCertificatesRequest | in Main : aaaaaaaabbbabbbabaaaaaab
+ListCertificatesRequest | in Main | a : Data(Items[1401] TotalCount=1)
+ListCertificatesRequest | in Main | b : PermissionDeniedException
+ListCertificatesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListCertificatesRequest | in Other | a : PermissionDeniedException
+ListCertificatesRequest | in Other | b : Data(Items[1402] TotalCount=1)
+ListCertificatesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListCertificatesRequest | in no space | a : PermissionDeniedException
+ListCertificatesRequest | in no space | b : ValidationException
+ListChannelsRequest | naming nothing : abcabdeaaffafafabaabagaf
+ListChannelsRequest | naming nothing | a : Data(Items[603,602,601] TotalCount=3)
+ListChannelsRequest | naming nothing | b : Data(Items[601] TotalCount=1)
+ListChannelsRequest | naming nothing | c : Data(Items[603,601] TotalCount=2)
+ListChannelsRequest | naming nothing | d : Data(Items[602] TotalCount=1)
+ListChannelsRequest | naming nothing | e : Data(Items[602,601] TotalCount=2)
+ListChannelsRequest | naming nothing | f : PermissionDeniedException
+ListChannelsRequest | naming nothing | g : Data(Items[] TotalCount=0)
+ListChannelsRequest | Shop in Test : aaaaabaaabbababaaaaaabab
+ListChannelsRequest | Shop in Test | a : Data(Items[601] TotalCount=1)
+ListChannelsRequest | Shop in Test | b : PermissionDeniedException
+ListChannelsRequest | Billing in Production : abbabaaaabbabababaababab
+ListChannelsRequest | Billing in Production | a : Data(Items[602] TotalCount=1)
+ListChannelsRequest | Billing in Production | b : PermissionDeniedException
+ListChannelsRequest | the other space : aaaaaaabaccacacbbaacaabc
+ListChannelsRequest | the other space | a : ResourceInUngrantedSpaceException
+ListChannelsRequest | the other space | b : Data(Items[] TotalCount=0)
+ListChannelsRequest | the other space | c : PermissionDeniedException
+ListChannelsRequest | ids that do not exist : aaaaaaaaabbababaaaaaaaab
+ListChannelsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListChannelsRequest | ids that do not exist | b : PermissionDeniedException
+ListDeploymentAccountsRequest | in Main : aaaaaaaabbbabbbabaaaaaab
+ListDeploymentAccountsRequest | in Main | a : Data(Items[1301] TotalCount=1)
+ListDeploymentAccountsRequest | in Main | b : PermissionDeniedException
+ListDeploymentAccountsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListDeploymentAccountsRequest | in Other | a : PermissionDeniedException
+ListDeploymentAccountsRequest | in Other | b : Data(Items[1302] TotalCount=1)
+ListDeploymentAccountsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListDeploymentAccountsRequest | in no space | a : PermissionDeniedException
+ListDeploymentAccountsRequest | in no space | b : ValidationException
+ListDeploymentProcessesRequest | naming nothing : abcabdeaaffabafabaabagaf
+ListDeploymentProcessesRequest | naming nothing | a : Data(Items[503{Steps[513{Actions[523]}]},502{Steps[512{Actions[522]}]},501{Steps[511{Actions[521]}]}] TotalCount=3)
+ListDeploymentProcessesRequest | naming nothing | b : Data(Items[501{Steps[511{Actions[521]}]}] TotalCount=1)
+ListDeploymentProcessesRequest | naming nothing | c : Data(Items[503{Steps[513{Actions[523]}]},501{Steps[511{Actions[521]}]}] TotalCount=2)
+ListDeploymentProcessesRequest | naming nothing | d : Data(Items[502{Steps[512{Actions[522]}]}] TotalCount=1)
+ListDeploymentProcessesRequest | naming nothing | e : Data(Items[502{Steps[512{Actions[522]}]},501{Steps[511{Actions[521]}]}] TotalCount=2)
+ListDeploymentProcessesRequest | naming nothing | f : PermissionDeniedException
+ListDeploymentProcessesRequest | naming nothing | g : Data(Items[] TotalCount=0)
+ListDeploymentProcessesRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+ListDeploymentProcessesRequest | Shop in Test | a : Data(Items[501{Steps[511{Actions[521]}]}] TotalCount=1)
+ListDeploymentProcessesRequest | Shop in Test | b : PermissionDeniedException
+ListDeploymentProcessesRequest | Billing in Production : abbabaaaabbabababaababab
+ListDeploymentProcessesRequest | Billing in Production | a : Data(Items[502{Steps[512{Actions[522]}]}] TotalCount=1)
+ListDeploymentProcessesRequest | Billing in Production | b : PermissionDeniedException
+ListDeploymentProcessesRequest | the other space : aaaaaaabaccaaacbbaacaabc
+ListDeploymentProcessesRequest | the other space | a : ResourceInUngrantedSpaceException
+ListDeploymentProcessesRequest | the other space | b : Data(Items[] TotalCount=0)
+ListDeploymentProcessesRequest | the other space | c : PermissionDeniedException
+ListDeploymentProcessesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+ListDeploymentProcessesRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListDeploymentProcessesRequest | ids that do not exist | b : PermissionDeniedException
+ListDeploymentStepsRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+ListDeploymentStepsRequest | naming nothing | a : Data(Items[] TotalCount=0)
+ListDeploymentStepsRequest | naming nothing | b : PermissionDeniedException
+ListDeploymentStepsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+ListDeploymentStepsRequest | Shop in Test | a : Data(Items[511{Actions[521]}] TotalCount=1)
+ListDeploymentStepsRequest | Shop in Test | b : PermissionDeniedException
+ListDeploymentStepsRequest | Billing in Production : abbabaaaabbabababaababab
+ListDeploymentStepsRequest | Billing in Production | a : Data(Items[512{Actions[522]}] TotalCount=1)
+ListDeploymentStepsRequest | Billing in Production | b : PermissionDeniedException
+ListDeploymentStepsRequest | the other space : aaaaaaabaccaaacbbaacaabc
+ListDeploymentStepsRequest | the other space | a : ResourceInUngrantedSpaceException
+ListDeploymentStepsRequest | the other space | b : Data(Items[514{Actions[524]}] TotalCount=1)
+ListDeploymentStepsRequest | the other space | c : PermissionDeniedException
+ListDeploymentStepsRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+ListDeploymentStepsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
+ListEnvironmentsRequest | in Main : aaabbcaaaddaaadaaaaaaaad
+ListEnvironmentsRequest | in Main | a : Data(Items[201,202] TotalCount=2)
+ListEnvironmentsRequest | in Main | b : Data(Items[201] TotalCount=1)
+ListEnvironmentsRequest | in Main | c : Data(Items[202] TotalCount=1)
+ListEnvironmentsRequest | in Main | d : PermissionDeniedException
+ListEnvironmentsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListEnvironmentsRequest | in Other | a : PermissionDeniedException
+ListEnvironmentsRequest | in Other | b : Data(Items[203] TotalCount=1)
+ListEnvironmentsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListEnvironmentsRequest | in no space | a : PermissionDeniedException
+ListEnvironmentsRequest | in no space | b : ValidationException
+ListEventsRequest | naming nothing : abcdefgaahhabahabiabajah
+ListEventsRequest | naming nothing | a : Data(Items[1107,1105,1104,1103,1102,1101] TotalCount=6)
+ListEventsRequest | naming nothing | b : Data(Items[1107,1102,1101] TotalCount=3)
+ListEventsRequest | naming nothing | c : Data(Items[1107,1105,1102,1101] TotalCount=4)
+ListEventsRequest | naming nothing | d : Data(Items[1107,1105,1103,1101] TotalCount=4)
+ListEventsRequest | naming nothing | e : Data(Items[1107,1101] TotalCount=2)
+ListEventsRequest | naming nothing | f : Data(Items[1107,1104] TotalCount=2)
+ListEventsRequest | naming nothing | g : Data(Items[1107,1104,1103,1102,1101] TotalCount=5)
+ListEventsRequest | naming nothing | h : PermissionDeniedException
+ListEventsRequest | naming nothing | i : Data(Items[1107,1104,1102,1101] TotalCount=4)
+ListEventsRequest | naming nothing | j : Data(Items[1107] TotalCount=1)
+ListEventsRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+ListEventsRequest | Shop in Test | a : Data(Items[1101] TotalCount=1)
+ListEventsRequest | Shop in Test | b : PermissionDeniedException
+ListEventsRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+ListEventsRequest | Shop in Production | a : Data(Items[1102] TotalCount=1)
+ListEventsRequest | Shop in Production | b : PermissionDeniedException
+ListEventsRequest | Billing in Production : abbbbaaaabbabababaababab
+ListEventsRequest | Billing in Production | a : Data(Items[1104] TotalCount=1)
+ListEventsRequest | Billing in Production | b : PermissionDeniedException
+ListEventsRequest | Shop in Test with a Deployment of Billing : abbbbbaaabbabababbababab
+ListEventsRequest | Shop in Test with a Deployment of Billing | a : Data(Items[] TotalCount=0)
+ListEventsRequest | Shop in Test with a Deployment of Billing | b : PermissionDeniedException
+ListEventsRequest | the other space : aaaaaaabaccaaacbbaacaabc
+ListEventsRequest | the other space | a : ResourceInUngrantedSpaceException
+ListEventsRequest | the other space | b : Data(Items[] TotalCount=0)
+ListEventsRequest | the other space | c : PermissionDeniedException
+ListEventsRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+ListEventsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListEventsRequest | ids that do not exist | b : PermissionDeniedException
+ListLifecyclesRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+ListLifecyclesRequest | in Main | a : Data(Items[{Phases[1211{AutomaticDeploymentTargetIds[201]},1212{AutomaticDeploymentTargetIds[202]}]}] TotalCount=1)
+ListLifecyclesRequest | in Main | b : PermissionDeniedException
+ListLifecyclesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListLifecyclesRequest | in Other | a : PermissionDeniedException
+ListLifecyclesRequest | in Other | b : Data(Items[{Phases[1213{AutomaticDeploymentTargetIds[203]}]}] TotalCount=1)
+ListLifecyclesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListLifecyclesRequest | in no space | a : PermissionDeniedException
+ListLifecyclesRequest | in no space | b : ValidationException
+ListMachinePoliciesRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+ListMachinePoliciesRequest | in Main | a : Data(Items[1601] TotalCount=1)
+ListMachinePoliciesRequest | in Main | b : PermissionDeniedException
+ListMachinePoliciesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListMachinePoliciesRequest | in Other | a : PermissionDeniedException
+ListMachinePoliciesRequest | in Other | b : Data(Items[1602] TotalCount=1)
+ListMachinePoliciesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListMachinePoliciesRequest | in no space | a : PermissionDeniedException
+ListMachinePoliciesRequest | in no space | b : Data(Items[1602,1601] TotalCount=2)
+ListMachinesRequest | in Main : aaabbcaaaddaaadaaaaaaaad
+ListMachinesRequest | in Main | a : Data(Items[302{EnvironmentIds[202]},301{EnvironmentIds[201]},303{EnvironmentIds[201,202]}] TotalCount=3)
+ListMachinesRequest | in Main | b : Data(Items[301{EnvironmentIds[201]}] TotalCount=1)
+ListMachinesRequest | in Main | c : Data(Items[302{EnvironmentIds[202]}] TotalCount=1)
+ListMachinesRequest | in Main | d : PermissionDeniedException
+ListMachinesRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListMachinesRequest | in Other | a : PermissionDeniedException
+ListMachinesRequest | in Other | b : Data(Items[304{EnvironmentIds[203]}] TotalCount=1)
+ListMachinesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListMachinesRequest | in no space | a : PermissionDeniedException
+ListMachinesRequest | in no space | b : ValidationException
+ListOctopusImportSessionsRequest | in Main : aaaaaaaabbbaabbababaaaab
+ListOctopusImportSessionsRequest | in Main | a : Data[]
+ListOctopusImportSessionsRequest | in Main | b : PermissionDeniedException
+ListOctopusImportSessionsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListOctopusImportSessionsRequest | in Other | a : PermissionDeniedException
+ListOctopusImportSessionsRequest | in Other | b : Data[]
+ListOctopusImportSessionsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListOctopusImportSessionsRequest | in no space | a : PermissionDeniedException
+ListOctopusImportSessionsRequest | in no space | b : UnauthorizedAccessException
+ListOctopusServerProjectsRequest | in Main : aaaaaaaabbbaabbababaaaab
+ListOctopusServerProjectsRequest | in Main | a : OctopusRestException
+ListOctopusServerProjectsRequest | in Main | b : PermissionDeniedException
+ListOctopusServerProjectsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListOctopusServerProjectsRequest | in Other | a : PermissionDeniedException
+ListOctopusServerProjectsRequest | in Other | b : OctopusRestException
+ListOctopusServerProjectsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListOctopusServerProjectsRequest | in no space | a : PermissionDeniedException
+ListOctopusServerProjectsRequest | in no space | b : UnauthorizedAccessException
+ListPackageStoreProvidersRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListPackageStoreProvidersRequest | in Main | a : PermissionDeniedException
+ListPackageStoreProvidersRequest | in Main | b : Data[{Fields[]},{Fields[]}]
+ListPackageStoresRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListPackageStoresRequest | in Main | a : PermissionDeniedException
+ListPackageStoresRequest | in Main | b : Data[2301]
+ListPackageVersionRulesRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+ListPackageVersionRulesRequest | naming nothing | a : PackageVersionFeedNotFoundException
+ListPackageVersionRulesRequest | naming nothing | b : PermissionDeniedException
+ListPackageVersionRulesRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+ListPackageVersionRulesRequest | Shop in Test | a : Data(Rules[])
+ListPackageVersionRulesRequest | Shop in Test | b : PermissionDeniedException
+ListPackageVersionRulesRequest | the other space : aaaaaaabaccaaacbbaabaabc
+ListPackageVersionRulesRequest | the other space | a : ResourceInUngrantedSpaceException
+ListPackageVersionRulesRequest | the other space | b : PackageVersionFeedNotFoundException
+ListPackageVersionRulesRequest | the other space | c : PermissionDeniedException
+ListPackageVersionRulesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+ListPackageVersionRulesRequest | ids that do not exist | a : PackageVersionFeedNotFoundException
+ListPackageVersionRulesRequest | ids that do not exist | b : PermissionDeniedException
+ListPendingPlanApprovalsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+ListPendingPlanApprovalsRequest | in Main | a : InteractiveSessionRequiredException
+ListPendingPlanApprovalsRequest | in Other : aaaaaaaaaaaaaaaaaaaaaaaa
+ListPendingPlanApprovalsRequest | in Other | a : InteractiveSessionRequiredException
+ListPendingPlanApprovalsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaaa
+ListPendingPlanApprovalsRequest | in no space | a : InteractiveSessionRequiredException
+ListPermissionsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+ListPermissionsRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=56)
+ListProjectGroupsRequest | in Main : abbabcaaaddabadabaabaead
+ListProjectGroupsRequest | in Main | a : Data(Items[12,11] TotalCount=2)
+ListProjectGroupsRequest | in Main | b : Data(Items[11] TotalCount=1)
+ListProjectGroupsRequest | in Main | c : Data(Items[12] TotalCount=1)
+ListProjectGroupsRequest | in Main | d : PermissionDeniedException
+ListProjectGroupsRequest | in Main | e : Data(Items[] TotalCount=0)
+ListProjectGroupsRequest | in Other : aaaaaaabaaaaaabbbaacaaba
+ListProjectGroupsRequest | in Other | a : PermissionDeniedException
+ListProjectGroupsRequest | in Other | b : Data(Items[13] TotalCount=1)
+ListProjectGroupsRequest | in Other | c : Data(Items[] TotalCount=0)
+ListProjectGroupsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListProjectGroupsRequest | in no space | a : PermissionDeniedException
+ListProjectGroupsRequest | in no space | b : ValidationException
+ListProjectsRequest | in Main : abcabdeaaffabafabaabagaf
+ListProjectsRequest | in Main | a : Data(Items[102,101,103] TotalCount=3)
+ListProjectsRequest | in Main | b : Data(Items[101] TotalCount=1)
+ListProjectsRequest | in Main | c : Data(Items[101,103] TotalCount=2)
+ListProjectsRequest | in Main | d : Data(Items[102] TotalCount=1)
+ListProjectsRequest | in Main | e : Data(Items[102,101] TotalCount=2)
+ListProjectsRequest | in Main | f : PermissionDeniedException
+ListProjectsRequest | in Main | g : Data(Items[] TotalCount=0)
+ListProjectsRequest | in Other : aaaaaaabaaaaaabbbaacaaba
+ListProjectsRequest | in Other | a : PermissionDeniedException
+ListProjectsRequest | in Other | b : Data(Items[104] TotalCount=1)
+ListProjectsRequest | in Other | c : Data(Items[] TotalCount=0)
+ListProjectsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListProjectsRequest | in no space | a : PermissionDeniedException
+ListProjectsRequest | in no space | b : ValidationException
+ListReleasesRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+ListReleasesRequest | naming nothing | a : Data(Items[] TotalCount=0)
+ListReleasesRequest | naming nothing | b : PermissionDeniedException
+ListReleasesRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+ListReleasesRequest | Shop in Test | a : Data(Items[711,701] TotalCount=2)
+ListReleasesRequest | Shop in Test | b : PermissionDeniedException
+ListReleasesRequest | Billing in Production : abbabaaaabbabababaababab
+ListReleasesRequest | Billing in Production | a : Data(Items[702] TotalCount=1)
+ListReleasesRequest | Billing in Production | b : PermissionDeniedException
+ListReleasesRequest | Shop in Test with a Channel of Billing : abbabbaaabbabababaababab
+ListReleasesRequest | Shop in Test with a Channel of Billing | a : Data(Items[] TotalCount=0)
+ListReleasesRequest | Shop in Test with a Channel of Billing | b : PermissionDeniedException
+ListReleasesRequest | the other space : aaaaaaabaccaaacbbaacaabc
+ListReleasesRequest | the other space | a : ResourceInUngrantedSpaceException
+ListReleasesRequest | the other space | b : Data(Items[] TotalCount=0)
+ListReleasesRequest | the other space | c : PermissionDeniedException
+ListReleasesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+ListReleasesRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListReleasesRequest | ids that do not exist | b : PermissionDeniedException
+ListServerTasksRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+ListServerTasksRequest | naming nothing | a : PermissionDeniedException
+ListServerTasksRequest | naming nothing | b : Data(Items[908,907] TotalCount=2)
+ListServerTasksRequest | Shop in Test : aaabbcaaaccaaacaaaaaacac
+ListServerTasksRequest | Shop in Test | a : Data(Items[902,901] TotalCount=2)
+ListServerTasksRequest | Shop in Test | b : Data(Items[901] TotalCount=1)
+ListServerTasksRequest | Shop in Test | c : PermissionDeniedException
+ListServerTasksRequest | Billing in Production : abbcbdaaabbabababdababab
+ListServerTasksRequest | Billing in Production | a : Data(Items[904,903] TotalCount=2)
+ListServerTasksRequest | Billing in Production | b : PermissionDeniedException
+ListServerTasksRequest | Billing in Production | c : Data(Items[903] TotalCount=1)
+ListServerTasksRequest | Billing in Production | d : Data(Items[904] TotalCount=1)
+ListServerTasksRequest | the other space : aaaaaaabaaaaaabbbaaaaaba
+ListServerTasksRequest | the other space | a : PermissionDeniedException
+ListServerTasksRequest | the other space | b : Data(Items[906] TotalCount=1)
+ListServerTasksRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+ListServerTasksRequest | ids that do not exist | a : PermissionDeniedException
+ListServerTasksRequest | ids that do not exist | b : Data(Items[] TotalCount=0)
+ListSpacesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListSpacesRequest | in Main | a : PermissionDeniedException
+ListSpacesRequest | in Main | b : Data(Items[1,2] TotalCount=2)
+ListTargetTagsRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+ListTargetTagsRequest | in Main | a : Data(Items[1701] TotalCount=1)
+ListTargetTagsRequest | in Main | b : PermissionDeniedException
+ListTargetTagsRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+ListTargetTagsRequest | in Other | a : PermissionDeniedException
+ListTargetTagsRequest | in Other | b : Data(Items[1702] TotalCount=1)
+ListTargetTagsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListTargetTagsRequest | in no space | a : PermissionDeniedException
+ListTargetTagsRequest | in no space | b : ValidationException
+ListTaskInterruptionsRequest | naming nothing : aaaaaaaabbbabbbabaaaaaab
+ListTaskInterruptionsRequest | naming nothing | a : Data(Items[] TotalCount=0)
+ListTaskInterruptionsRequest | naming nothing | b : PermissionDeniedException
+ListTaskInterruptionsRequest | Shop in Test : aaaaabaabbbabbbabaaaabab
+ListTaskInterruptionsRequest | Shop in Test | a : Data(Items[1001] TotalCount=1)
+ListTaskInterruptionsRequest | Shop in Test | b : PermissionDeniedException
+ListTaskInterruptionsRequest | Shop in Production : aaabbbaabbbabbbababaabab
+ListTaskInterruptionsRequest | Shop in Production | a : Data(Items[1002] TotalCount=1)
+ListTaskInterruptionsRequest | Shop in Production | b : PermissionDeniedException
+ListTaskInterruptionsRequest | Billing in Production : abbbbaaabbbabbbababbabab
+ListTaskInterruptionsRequest | Billing in Production | a : Data(Items[1004] TotalCount=1)
+ListTaskInterruptionsRequest | Billing in Production | b : PermissionDeniedException
+ListTaskInterruptionsRequest | the other space : aaaaaaabcccacccbcaacaabc
+ListTaskInterruptionsRequest | the other space | a : ResourceInUngrantedSpaceException
+ListTaskInterruptionsRequest | the other space | b : Data(Items[] TotalCount=0)
+ListTaskInterruptionsRequest | the other space | c : PermissionDeniedException
+ListTaskInterruptionsRequest | ids that do not exist : aaaaaaaabbbabbbabaaaaaab
+ListTaskInterruptionsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListTaskInterruptionsRequest | ids that do not exist | b : PermissionDeniedException
+ListTeamMembersRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+ListTeamMembersRequest | naming nothing | a : PermissionDeniedException
+ListTeamMembersRequest | naming nothing | b : TeamNotFoundException
+ListTeamMembersRequest | Shop in Test : aaaaaaaabbbabbbababaaaab
+ListTeamMembersRequest | Shop in Test | a : Data(Items[1801] TotalCount=1)
+ListTeamMembersRequest | Shop in Test | b : PermissionDeniedException
+ListTeamMembersRequest | the other space : aaaaaaabaaaaaabbbaabaaba
+ListTeamMembersRequest | the other space | a : PermissionDeniedException
+ListTeamMembersRequest | the other space | b : Data(Items[1802] TotalCount=1)
+ListTeamMembersRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+ListTeamMembersRequest | ids that do not exist | a : PermissionDeniedException
+ListTeamMembersRequest | ids that do not exist | b : TeamNotFoundException
+ListTeamMembersRequest | a system team : aaaaaaabaaaaaaaaaaabaaba
+ListTeamMembersRequest | a system team | a : PermissionDeniedException
+ListTeamMembersRequest | a system team | b : Data(Items[1803] TotalCount=1)
+ListTeamRoleAssignmentsRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+ListTeamRoleAssignmentsRequest | naming nothing | a : PermissionDeniedException
+ListTeamRoleAssignmentsRequest | naming nothing | b : TeamNotFoundException
+ListTeamRoleAssignmentsRequest | Shop in Test : aaaaaaaabbbabbbababaaaab
+ListTeamRoleAssignmentsRequest | Shop in Test | a : Data(Items[2001] TotalCount=1)
+ListTeamRoleAssignmentsRequest | Shop in Test | b : PermissionDeniedException
+ListTeamRoleAssignmentsRequest | the other space : aaaaaaabaaaaaabbbaabaaba
+ListTeamRoleAssignmentsRequest | the other space | a : PermissionDeniedException
+ListTeamRoleAssignmentsRequest | the other space | b : Data(Items[2002] TotalCount=1)
+ListTeamRoleAssignmentsRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+ListTeamRoleAssignmentsRequest | ids that do not exist | a : PermissionDeniedException
+ListTeamRoleAssignmentsRequest | ids that do not exist | b : TeamNotFoundException
+ListTeamRoleAssignmentsRequest | a system team : aaaaaaabaaaaaaaaaaabaaba
+ListTeamRoleAssignmentsRequest | a system team | a : PermissionDeniedException
+ListTeamRoleAssignmentsRequest | a system team | b : Data(Items[2003] TotalCount=1)
+ListTeamsRequest | in Main : aaaaaaabaaaaaaaaaaabaaba
+ListTeamsRequest | in Main | a : PermissionDeniedException
+ListTeamsRequest | in Main | b : Data(Items[1803,1805,30070,30150,30230,30310,30390,30470,30550,30630,30710,30820,30830] TotalCount=13)
+ListUserApiKeysRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListUserApiKeysRequest | in Main | a : PermissionDeniedException
+ListUserApiKeysRequest | in Main | b : Data(Items[2101] TotalCount=1)
+ListUserRolesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListUserRolesRequest | in Main | a : PermissionDeniedException
+ListUserRolesRequest | in Main | b : Data(Items[1,2,3,4,5,6,7,8,9] TotalCount=9)
+ListUsersRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+ListUsersRequest | in Main | a : PermissionDeniedException
+ListUsersRequest | in Main | b : Data(Items[2999,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014,3015,3016,3017,3018,3019,3020,3021,3022,3023,3024,3025,3026,3027,3028,3029,3030,3031,3032,3033,3034,3035,3036,3037,3038,3039,3040,3041,3042,3043,3044,3045,3046,3047,3048,3049,3050,3051,3052,3053,3054,3055,3056,3057,3058,3059,3060,3061,3062,3063,3064,3065,3066,3067,3068,3069,3070,3071,3072,3073,3074,3075,3076,3077,3078,3079,3080,3081,3082,3083,3084] TotalCount=86)
+ListVariableSetsRequest | naming nothing : abcabdeaaffabafabaabagaf
+ListVariableSetsRequest | naming nothing | a : Data(Items[401,402,403,405] TotalCount=4)
+ListVariableSetsRequest | naming nothing | b : Data(Items[401,405] TotalCount=2)
+ListVariableSetsRequest | naming nothing | c : Data(Items[401,403,405] TotalCount=3)
+ListVariableSetsRequest | naming nothing | d : Data(Items[402,405] TotalCount=2)
+ListVariableSetsRequest | naming nothing | e : Data(Items[401,402,405] TotalCount=3)
+ListVariableSetsRequest | naming nothing | f : PermissionDeniedException
+ListVariableSetsRequest | naming nothing | g : Data(Items[405] TotalCount=1)
+ListVariableSetsRequest | Shop in Test : abcabdeaaffabafabaabagaf
+ListVariableSetsRequest | Shop in Test | a : Data(Items[401,402,403,405] TotalCount=4)
+ListVariableSetsRequest | Shop in Test | b : Data(Items[401,405] TotalCount=2)
+ListVariableSetsRequest | Shop in Test | c : Data(Items[401,403,405] TotalCount=3)
+ListVariableSetsRequest | Shop in Test | d : Data(Items[402,405] TotalCount=2)
+ListVariableSetsRequest | Shop in Test | e : Data(Items[401,402,405] TotalCount=3)
+ListVariableSetsRequest | Shop in Test | f : PermissionDeniedException
+ListVariableSetsRequest | Shop in Test | g : Data(Items[405] TotalCount=1)
+ListVariableSetsRequest | Billing in Production : abcabdeaaffabafabaabagaf
+ListVariableSetsRequest | Billing in Production | a : Data(Items[401,402,403,405] TotalCount=4)
+ListVariableSetsRequest | Billing in Production | b : Data(Items[401,405] TotalCount=2)
+ListVariableSetsRequest | Billing in Production | c : Data(Items[401,403,405] TotalCount=3)
+ListVariableSetsRequest | Billing in Production | d : Data(Items[402,405] TotalCount=2)
+ListVariableSetsRequest | Billing in Production | e : Data(Items[401,402,405] TotalCount=3)
+ListVariableSetsRequest | Billing in Production | f : PermissionDeniedException
+ListVariableSetsRequest | Billing in Production | g : Data(Items[405] TotalCount=1)
+ListVariableSetsRequest | the other space : abcabdeaaffabafabaabagaf
+ListVariableSetsRequest | the other space | a : Data(Items[401,402,403,405] TotalCount=4)
+ListVariableSetsRequest | the other space | b : Data(Items[401,405] TotalCount=2)
+ListVariableSetsRequest | the other space | c : Data(Items[401,403,405] TotalCount=3)
+ListVariableSetsRequest | the other space | d : Data(Items[402,405] TotalCount=2)
+ListVariableSetsRequest | the other space | e : Data(Items[401,402,405] TotalCount=3)
+ListVariableSetsRequest | the other space | f : PermissionDeniedException
+ListVariableSetsRequest | the other space | g : Data(Items[405] TotalCount=1)
+ListVariableSetsRequest | ids that do not exist : abcabdeaaffabafabaabagaf
+ListVariableSetsRequest | ids that do not exist | a : Data(Items[401,402,403,405] TotalCount=4)
+ListVariableSetsRequest | ids that do not exist | b : Data(Items[401,405] TotalCount=2)
+ListVariableSetsRequest | ids that do not exist | c : Data(Items[401,403,405] TotalCount=3)
+ListVariableSetsRequest | ids that do not exist | d : Data(Items[402,405] TotalCount=2)
+ListVariableSetsRequest | ids that do not exist | e : Data(Items[401,402,405] TotalCount=3)
+ListVariableSetsRequest | ids that do not exist | f : PermissionDeniedException
+ListVariableSetsRequest | ids that do not exist | g : Data(Items[405] TotalCount=1)
+LoginRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+LoginRequest | in Main | a : UnauthorizedAccessException
+PackageStoreListRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+PackageStoreListRequest | in Main | a : PermissionDeniedException
+PackageStoreListRequest | in Main | b : Data(Items[2301] TotalCount=1)
+PackageStoreProviderListRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaba
+PackageStoreProviderListRequest | in Main | a : PermissionDeniedException
+PackageStoreProviderListRequest | in Main | b : Data(Items[{Fields[]},{Fields[]}] TotalCount=2)
+PackageVersionRuleListRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+PackageVersionRuleListRequest | naming nothing | a : PackageVersionFeedNotFoundException
+PackageVersionRuleListRequest | naming nothing | b : PermissionDeniedException
+PackageVersionRuleListRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+PackageVersionRuleListRequest | Shop in Test | a : Data(Items[] TotalCount=0)
+PackageVersionRuleListRequest | Shop in Test | b : PermissionDeniedException
+PackageVersionRuleListRequest | the other space : aaaaaaabaccaaacbbaabaabc
+PackageVersionRuleListRequest | the other space | a : ResourceInUngrantedSpaceException
+PackageVersionRuleListRequest | the other space | b : PackageVersionFeedNotFoundException
+PackageVersionRuleListRequest | the other space | c : PermissionDeniedException
+PackageVersionRuleListRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+PackageVersionRuleListRequest | ids that do not exist | a : PackageVersionFeedNotFoundException
+PackageVersionRuleListRequest | ids that do not exist | b : PermissionDeniedException
+PreviewBuiltInRepositoryRetentionRequest | in Main : aaaaaaaaabbaaabaaaaaaaab
+PreviewBuiltInRepositoryRetentionRequest | in Main | a : ValidationException
+PreviewBuiltInRepositoryRetentionRequest | in Main | b : PermissionDeniedException
+PreviewBuiltInRepositoryRetentionRequest | in Other : aaaaaaabaaaaaabbbaabaaba
+PreviewBuiltInRepositoryRetentionRequest | in Other | a : PermissionDeniedException
+PreviewBuiltInRepositoryRetentionRequest | in Other | b : ValidationException
+PreviewBuiltInRepositoryRetentionRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+PreviewBuiltInRepositoryRetentionRequest | in no space | a : PermissionDeniedException
+PreviewBuiltInRepositoryRetentionRequest | in no space | b : ValidationException
+PreviewDeploymentRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+PreviewDeploymentRequest | naming nothing | a : ValidationException
+PreviewDeploymentRequest | naming nothing | b : PermissionDeniedException
+PreviewDeploymentRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+PreviewDeploymentRequest | Shop in Test | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | Shop in Test | b : PermissionDeniedException
+PreviewDeploymentRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+PreviewDeploymentRequest | Shop in Production | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | Shop in Production | b : PermissionDeniedException
+PreviewDeploymentRequest | Billing in Production : abbbbaaaabbabababaababab
+PreviewDeploymentRequest | Billing in Production | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | Billing in Production | b : PermissionDeniedException
+PreviewDeploymentRequest | Shop in Test with a Release of Billing : abbabbaaabbabababbababab
+PreviewDeploymentRequest | Shop in Test with a Release of Billing | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | Shop in Test with a Release of Billing | b : PermissionDeniedException
+PreviewDeploymentRequest | the other space : aaaaaaabaccaaacbbaacaabc
+PreviewDeploymentRequest | the other space | a : ResourceInUngrantedSpaceException
+PreviewDeploymentRequest | the other space | b : AvailableMachineCount=0 AllowedEnvironmentIds[203] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | the other space | c : PermissionDeniedException
+PreviewDeploymentRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+PreviewDeploymentRequest | ids that do not exist | a : AvailableMachineCount=0 AllowedEnvironmentIds[] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | ids that do not exist | b : PermissionDeniedException
+SearchFeedPackageVersionsRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+SearchFeedPackageVersionsRequest | naming nothing | a : Data(Versions[])
+SearchFeedPackageVersionsRequest | naming nothing | b : PermissionDeniedException
+SearchFeedPackageVersionsRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+SearchFeedPackageVersionsRequest | Shop in Test | a : Data(Versions[])
+SearchFeedPackageVersionsRequest | Shop in Test | b : PermissionDeniedException
+SearchFeedPackageVersionsRequest | the other space : aaaaaaabaccaaacbbaabaabc
+SearchFeedPackageVersionsRequest | the other space | a : ResourceInUngrantedSpaceException
+SearchFeedPackageVersionsRequest | the other space | b : Data(Versions[])
+SearchFeedPackageVersionsRequest | the other space | c : PermissionDeniedException
+SearchFeedPackageVersionsRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+SearchFeedPackageVersionsRequest | ids that do not exist | a : Data(Versions[])
+SearchFeedPackageVersionsRequest | ids that do not exist | b : PermissionDeniedException
+SearchFeedPackagesRequest | naming nothing : aaaaaaaaabbaaabaaaaaaaab
+SearchFeedPackagesRequest | naming nothing | a : Data(Packages[])
+SearchFeedPackagesRequest | naming nothing | b : PermissionDeniedException
+SearchFeedPackagesRequest | Shop in Test : aaaaaaaaabbaaabaaaaaaaab
+SearchFeedPackagesRequest | Shop in Test | a : answered
+SearchFeedPackagesRequest | Shop in Test | b : PermissionDeniedException
+SearchFeedPackagesRequest | the other space : aaaaaaabaccaaacbbaabaabc
+SearchFeedPackagesRequest | the other space | a : ResourceInUngrantedSpaceException
+SearchFeedPackagesRequest | the other space | b : answered
+SearchFeedPackagesRequest | the other space | c : PermissionDeniedException
+SearchFeedPackagesRequest | ids that do not exist : aaaaaaaaabbaaabaaaaaaaab
+SearchFeedPackagesRequest | ids that do not exist | a : Data(Packages[])
+SearchFeedPackagesRequest | ids that do not exist | b : PermissionDeniedException
+SearchOperationsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+SearchOperationsRequest | in Main | a : let through
+WaitPackageUploadRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+WaitPackageUploadRequest | in Main | a : ValidationException
+WaitServerTaskProgressRequest | naming nothing : aaaaaaabaaaaaaaaaaabaaba
+WaitServerTaskProgressRequest | naming nothing | a : PermissionDeniedException
+WaitServerTaskProgressRequest | naming nothing | b : answered
+WaitServerTaskProgressRequest | Shop in Test : aaaaabaaabbaaabaaaaaabab
+WaitServerTaskProgressRequest | Shop in Test | a : Data(Steps[] NewLines[])
+WaitServerTaskProgressRequest | Shop in Test | b : PermissionDeniedException
+WaitServerTaskProgressRequest | Shop in Production : aaabbbaaabbaaabaaaaaabab
+WaitServerTaskProgressRequest | Shop in Production | a : Data(Steps[] NewLines[])
+WaitServerTaskProgressRequest | Shop in Production | b : PermissionDeniedException
+WaitServerTaskProgressRequest | Billing in Production : abbbbaaaabbabababaababab
+WaitServerTaskProgressRequest | Billing in Production | a : Data(Steps[] NewLines[])
+WaitServerTaskProgressRequest | Billing in Production | b : PermissionDeniedException
+WaitServerTaskProgressRequest | the other space : aaaaaaabaaaaaabbbaaaaaba
+WaitServerTaskProgressRequest | the other space | a : PermissionDeniedException
+WaitServerTaskProgressRequest | the other space | b : Data(Steps[] NewLines[])
+WaitServerTaskProgressRequest | ids that do not exist : aaaaaaabaaaaaaaaaaabaaba
+WaitServerTaskProgressRequest | ids that do not exist | a : PermissionDeniedException
+WaitServerTaskProgressRequest | ids that do not exist | b : answered
