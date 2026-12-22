@@ -64,6 +64,9 @@ public abstract class FrozenAccessTestBase<TClass> : IntegrationTestBase<TClass>
 {
     private const int Workers = 6;
 
+    // Needs a permission that is only held inside a space, and says no space.
+    private static readonly string[] RefusedToEverybody = ["GetTentacleDownloadsRequest"];
+
     protected FrozenAccessTestBase(string topic, string databaseName) : base(topic, databaseName, AccountServiceFakes.Register)
     {
     }
@@ -80,6 +83,8 @@ public abstract class FrozenAccessTestBase<TClass> : IntegrationTestBase<TClass>
 
         await Parallel.ForEachAsync(FrozenCallers.All, new ParallelOptions { MaxDegreeOfParallelism = Workers }, async (caller, ct) => columns[caller.Name] = await DecideAllAsync(caller, messages, ct));
 
+        ShouldAllowSomebodyToSendEach(messages, columns);
+
         FrozenFile.ShouldMatch("decisions.txt", typeof(TClass).Name, Table(messages, columns), Explain);
     }
 
@@ -94,6 +99,15 @@ public abstract class FrozenAccessTestBase<TClass> : IntegrationTestBase<TClass>
         await Parallel.ForEachAsync(FrozenCallers.Readers, new ParallelOptions { MaxDegreeOfParallelism = Workers }, async (caller, ct) => seen[caller.Name] = await ReadAllAsync(caller, reads, ct));
 
         FrozenFile.ShouldMatch("reads.txt", typeof(TClass).Name, FrozenReads.Lines(reads, seen), (before, now) => $"{before} -> {now}");
+    }
+
+    // A message refused to everybody who can sign in is more likely one this test does not fill in the way a client does.
+    private static void ShouldAllowSomebodyToSendEach(List<FrozenMessage> messages, ConcurrentDictionary<string, string> columns)
+    {
+        var people = FrozenCallers.All.Where(caller => !caller.IsInternal && !caller.IsUnidentified).Select(caller => columns[caller.Name]).ToList();
+        var refusedToAll = messages.Select((message, row) => (message.Type.Name, IsAllowed: people.Any(column => column[row] == 'Y'))).GroupBy(x => x.Name).Where(cases => !cases.Any(x => x.IsAllowed)).Select(cases => cases.Key);
+
+        refusedToAll.ShouldBe(RefusedToEverybody, "no caller of the world may send these in any case: look at how the message is filled in");
     }
 
     private async Task<string[]> ReadAllAsync(FrozenCaller caller, List<FrozenMessage> reads, CancellationToken ct)
@@ -182,7 +196,7 @@ public abstract class FrozenAccessTestBase<TClass> : IntegrationTestBase<TClass>
     {
         var (was, nowIs) = (Letters(before), Letters(now));
 
-        if (was.Length != nowIs.Length) return $"{before} -> {now}";
+        if (before.StartsWith("column ", StringComparison.Ordinal) || was.Length != nowIs.Length) return $"{before} -> {now}";
 
         return string.Join("; ", FrozenCallers.All.Where((_, i) => was[i] != nowIs[i]).Select(caller => $"{caller.Name}: {was[FrozenCallers.All.ToList().IndexOf(caller)]} -> {nowIs[FrozenCallers.All.ToList().IndexOf(caller)]}"));
     }

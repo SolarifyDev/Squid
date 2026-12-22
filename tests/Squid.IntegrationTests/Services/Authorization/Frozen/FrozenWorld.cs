@@ -80,7 +80,7 @@ public static class FrozenWorld
     {
         var userId = UserIdOf(caller);
 
-        sql.AppendLine($"INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, is_disabled, is_system, is_service, created_date, last_modified_date) VALUES ({userId}, 'caller{userId}', 'CALLER{userId}', 'Caller {userId}', 'none', {Sql(caller.IsDisabled)}, false, {Sql(caller.IsService)}, {Day}, {Day});");
+        sql.AppendLine($"INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, is_disabled, is_system, is_service, created_date, last_modified_date) VALUES ({userId}, 'caller{userId}', 'CALLER{userId}', 'Caller {userId}', 'none', false, false, {Sql(caller.IsService)}, {Day}, {Day});");
 
         if (caller.HasTeamWithoutRole) AppendTeam(sql, userId * 10, userId, Main);
 

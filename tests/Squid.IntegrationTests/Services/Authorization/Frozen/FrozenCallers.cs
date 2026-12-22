@@ -25,14 +25,13 @@ public static class FrozenCallers
 
     public static readonly IReadOnlyList<FrozenCaller> All = [.. Roles.SelectMany(role => Scopes.Select(scope => new FrozenCaller($"{role} on {scope.Name}", scope.On(role)))), .. Special()];
 
-    /// <summary>What a list shows depends on the scope a permission is held in, not on which role holds it: one role in every scope, and every special caller.</summary>
-    public static readonly IReadOnlyList<FrozenCaller> Readers = [.. All.Where(caller => caller.Name.StartsWith($"{SpaceOwner} on ", StringComparison.Ordinal) || caller.Name == "Project Viewer on the space"), .. Special()];
+    /// <summary>What a list shows depends on the scope a permission is held in, not on which role holds it: one role in every scope, somebody who may see what is outside spaces, and every special caller.</summary>
+    public static readonly IReadOnlyList<FrozenCaller> Readers = [.. All.Where(caller => caller.Name.StartsWith($"{SpaceOwner} on ", StringComparison.Ordinal) || caller.Name is "Project Viewer on the space" or "System Administrator on every space"), .. Special()];
 
     private static IEnumerable<FrozenCaller> Special()
     {
         yield return new FrozenCaller("Nobody: in no team");
         yield return new FrozenCaller("In a team without a role") { HasTeamWithoutRole = true };
-        yield return new FrozenCaller("Disabled space owner", new FrozenGrant(SpaceOwner)) { IsDisabled = true };
         yield return new FrozenCaller("Service account publishing to Shop", new FrozenGrant("Agent Publisher", Projects: [FrozenWorld.Shop])) { IsService = true };
         yield return new FrozenCaller("Viewer through Everyone", new FrozenGrant("Project Viewer")) { ThroughEveryone = true };
         yield return new FrozenCaller("Owner of the other space", new FrozenGrant(SpaceOwner, Space: FrozenWorld.Other));

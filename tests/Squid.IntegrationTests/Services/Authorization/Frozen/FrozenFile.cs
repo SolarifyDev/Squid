@@ -25,6 +25,8 @@ public static class FrozenFile
         throw new ShouldAssertException($"Access differs from {name} in {differences.Count} lines. Now: {foundPath}\n{string.Join("\n", differences.Take(ShownDifferences))}");
     }
 
+    public static string[] Read(string name) => File.ReadAllLines(Path.Combine(FolderOfThisFile(), name));
+
     private static IEnumerable<string> Differences(string[] frozen, IReadOnlyList<string> found, Func<string, string, string> explain)
     {
         var before = frozen.Select((line, i) => (line, i)).ToDictionary(x => KeyOf(x.line, x.i), x => x.line);

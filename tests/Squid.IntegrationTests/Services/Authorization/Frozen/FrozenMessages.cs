@@ -52,7 +52,7 @@ public static class FrozenMessages
     {
         yield return new FrozenMessage(type, "in Main", () => Fill(type, FrozenWorld.Main, _ => []));
 
-        if (!typeof(ISpaceScoped).IsAssignableFrom(type)) yield break;
+        if (!typeof(ISpaceScoped).IsAssignableFrom(type) && !PropertiesOf(type).Any(NamesASpace)) yield break;
 
         yield return new FrozenMessage(type, "in Other", () => Fill(type, FrozenWorld.Other, _ => []));
         yield return new FrozenMessage(type, "in no space", () => Fill(type, null, _ => []));
@@ -94,7 +94,10 @@ public static class FrozenMessages
     {
         var message = Create(type, 0, ids);
 
-        if (message is ISpaceScoped) SetSpace(message, spaceId);
+        foreach (var property in PropertiesOf(type).Where(NamesASpace)) property.SetValue(message, spaceId ?? 0);
+
+        if (message is ISpaceAssignable assignable) assignable.AssignSpace(spaceId ?? 0);
+        else if (message is ISpaceScoped) SetSpace(message, spaceId);
         if (message is IUserScoped scoped) scoped.UserId = FrozenWorld.Colleague;
         if (message is PagedRequest paged) paged.Take = PagedRequest.MaxTake;
 
@@ -131,7 +134,7 @@ public static class FrozenMessages
 
         var model = ModelOf(property.PropertyType);
 
-        if (model == null || !HoldsIds(model, depth + 1)) return null;
+        if (model == null || !(HoldsIds(model, depth + 1) || HoldsTheSpace(model, depth + 1))) return null;
 
         return IsCollection(property.PropertyType) ? ListOf(property.PropertyType, model, [Create(model, depth + 1, ids)]) : Create(model, depth + 1, ids);
     }
@@ -173,6 +176,11 @@ public static class FrozenMessages
         return found;
     }
 
+    // The space of some messages is a property of a model inside them.
+    private static bool HoldsTheSpace(Type model, int depth) => PropertiesOf(model).Any(property => property.Name == nameof(ISpaceScoped.SpaceId) || (depth < MaxDepth && ModelOf(property.PropertyType) is { } inner && HoldsTheSpace(inner, depth + 1)));
+
+    private static bool NamesASpace(PropertyInfo property) => property.GetCustomAttribute<LocatesSpaceAttribute>() is { Kind: null };
+
     private static void Visit(Type type, int depth, Action<PropertyInfo, ResourceKind> onId)
     {
         foreach (var property in PropertiesOf(type))
@@ -184,7 +192,7 @@ public static class FrozenMessages
 
     private static IEnumerable<PropertyInfo> PropertiesOf(Type type) => type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(property => property.GetIndexParameters().Length == 0);
 
-    private static ResourceKind? KindOf(PropertyInfo property) => property.GetCustomAttribute<ResourceScopeAttribute>()?.Kind;
+    private static ResourceKind? KindOf(PropertyInfo property) => property.GetCustomAttribute<ResourceScopeAttribute>()?.Kind ?? property.GetCustomAttribute<LocatesSpaceAttribute>()?.Kind;
 
     private static Type ModelOf(Type type)
     {

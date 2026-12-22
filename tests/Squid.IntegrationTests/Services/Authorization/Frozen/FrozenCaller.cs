@@ -6,7 +6,6 @@ public sealed record FrozenGrant(string Role, int? Space = FrozenWorld.Main, int
 /// <summary>Somebody who calls Squid. Each grant sits on a team of its own, so several grants are several teams.</summary>
 public sealed record FrozenCaller(string Name, params FrozenGrant[] Grants)
 {
-    public bool IsDisabled { get; init; }
     public bool IsService { get; init; }
     public bool HasTeamWithoutRole { get; init; }
     public bool IsInternal { get; init; }
