@@ -17,6 +17,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Tentacle.Dispatchers;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Settings.Halibut;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Message.Models.Deployments.Execution;
@@ -88,6 +89,21 @@ public class ScriptStatusWaitTests
         clock.Elapsed.ShouldBeGreaterThan(TimeSpan.FromMilliseconds(1500));
     }
 
+    // A silent script: the agent holds each call as long as it is asked to, so asking for the full wait would stop the script up to 15 s late.
+    [Fact]
+    public async Task ASilentScript_IsStoppedAtItsTimeLimit_NotWhenAHeldCallEnds()
+    {
+        Advertise(true);
+        _agent.HoldsAsAsked = true;
+        var request = Request();
+        request.Timeout = TimeSpan.FromSeconds(1);
+
+        var result = await Strategy(new ObserverSettings()).ExecuteScriptAsync(request, CancellationToken.None).WaitAsync(Soon);
+
+        result.ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+        _agent.Asked.ShouldAllBe(r => r.WaitMilliseconds >= 1 && r.WaitMilliseconds <= 1000);
+    }
+
     [Theory]
     [InlineData(true, 1)]
     [InlineData(false, 0)]
@@ -149,7 +165,7 @@ public class ScriptStatusWaitTests
         agent.Answers.Enqueue(held.Task);
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 
-        await Should.ThrowAsync<OperationCanceledException>(() => new V2ScriptAgentClient(agent, TimeSpan.FromSeconds(15), stop.Token).GetStatusAsync(new ScriptTicket("t"), 0).WaitAsync(Soon));
+        await Should.ThrowAsync<OperationCanceledException>(() => new V2ScriptAgentClient(agent, TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(1), stop.Token).GetStatusAsync(new ScriptTicket("t"), 0).WaitAsync(Soon));
 
         held.SetException(failure);
     }
@@ -189,6 +205,7 @@ public class ScriptStatusWaitTests
         public ConcurrentQueue<ScriptStatusRequestV2> Asked { get; } = new();
         public TaskCompletionSource FirstAsked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Cancels => _cancels;
+        public bool HoldsAsAsked { get; set; }
 
         public Task<ScriptStatusResponseV2> StartScriptAsync(StartScriptCommandV2 command) => Task.FromResult(Running);
 
@@ -197,7 +214,16 @@ public class ScriptStatusWaitTests
             Asked.Enqueue(request);
             FirstAsked.TrySetResult();
 
+            if (HoldsAsAsked) return HoldAsync(request.WaitMilliseconds);
+
             return Answers.TryDequeue(out var answer) ? answer : Task.FromResult(Finished);
+        }
+
+        private static async Task<ScriptStatusResponseV2> HoldAsync(int milliseconds)
+        {
+            await Task.Delay(milliseconds);
+
+            return Running.AfterWaiting();
         }
 
         public Task<ScriptStatusResponseV2> CancelScriptAsync(CancelScriptCommandV2 command)

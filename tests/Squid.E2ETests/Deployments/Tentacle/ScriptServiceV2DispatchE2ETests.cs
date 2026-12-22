@@ -16,6 +16,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle.Dispatchers;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Settings.Halibut;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Message.Models.Deployments.Execution;
@@ -212,6 +213,21 @@ public sealed class ScriptServiceV2DispatchE2ETests : IAsyncLifetime
         Stopwatch.GetElapsedTime(stopped).ShouldBeLessThan(TimeSpan.FromSeconds(8), "the held call would have kept the server for 15 s");
         var state = await _factory.Inner.CreateScriptServiceV2Client(agent.Endpoint).GetStatusAsync(new ScriptStatusRequestV2(new ScriptTicket(run.LastTicket), 0)).WaitAsync(Wait);
         state.State.ShouldBe(cancelRemote ? ScriptStateV2.Completed : ScriptStateV2.Running, "a stop cancels the script, a pause leaves it running");
+    }
+
+    [Fact]
+    public async Task ASilentScript_IsStoppedAtItsTimeLimit_NotWhenTheHeldCallEnds()
+    {
+        var agent = await StartAgentAsync(v2: true, canWait: true);
+        var run = await NewRunAsync(agent);
+        var request = Request(run, "sleep 30");
+        request.Timeout = TimeSpan.FromSeconds(3);
+        var started = Stopwatch.GetTimestamp();
+
+        var result = await run.Strategy().ExecuteScriptAsync(request, CancellationToken.None).WaitAsync(Wait);
+
+        result.ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+        Stopwatch.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromSeconds(9), "the held call would have let the script run for 15 s");
     }
 
     // ── harness ──────────────────────────────────────────────────────────────
