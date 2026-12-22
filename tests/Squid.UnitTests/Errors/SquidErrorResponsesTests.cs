@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Errors;
 using Squid.Api.Filters;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
@@ -128,6 +129,9 @@ public class SquidErrorResponsesTests
         { typeof(PublishProjectNameConflictException), HttpStatusCode.Conflict },
         { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
+        { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
+        { typeof(AppServerChangeException), HttpStatusCode.Conflict },
+        { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
         { typeof(PackageBlobNotFoundException), HttpStatusCode.NotFound },

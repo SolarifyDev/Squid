@@ -115,7 +115,11 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     private async Task<bool> InputsChangeAsync(CancellationToken ct)
     {
         foreach (var (name, value) in _ctx.Application.InputValues)
-            if (await publishedProjects.FindEnvironmentVariableValueAsync(_ctx.Project.VariableSetId, PlanInputVariables.Name(name), _ctx.Application.EnvironmentId, ct).ConfigureAwait(false) != value) return true;
+        {
+            var stored = await publishedProjects.FindEnvironmentVariableValueAsync(_ctx.Project.VariableSetId, PlanInputVariables.Name(name), _ctx.Application.EnvironmentId, ct).ConfigureAwait(false);
+
+            if ((stored ?? string.Empty) != (value ?? string.Empty)) return true;
+        }
 
         return false;
     }

@@ -163,6 +163,30 @@ public class PublishRecipeDockerE2ETests
         Outcome(run).Port.ShouldBe(app.HostPort, run.Describe("the script must report where the app answers"));
     }
 
+    [Fact]
+    public async Task AnAutomaticPort_IsAFreeOne_AndTheAppKeepsItWithEveryVersion()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var neighbour = new PublishedApp { AutomaticPort = true };
+        using var app = new PublishedApp { AutomaticPort = true };
+
+        // The same ids in another package look for a port from the same place.
+        app.ProjectId = neighbour.ProjectId;
+
+        neighbour.HostPort = Outcome(await neighbour.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("neighbour"))).Port!.Value;
+        app.HostPort = Outcome(await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).Port!.Value;
+
+        app.HostPort.ShouldNotBe(neighbour.HostPort);
+        (await app.GetAsync("/")).ShouldBe("version-one");
+
+        var second = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), version: "2.0.0");
+
+        Outcome(second).Port.ShouldBe(app.HostPort, second.Describe("a new version must not move the app to another address"));
+        (await app.GetAsync("/")).ShouldBe("version-two");
+        (await neighbour.GetAsync("/")).ShouldBe("neighbour");
+    }
+
     [Theory]
     [InlineData("[\"sh\",\"-c\",\"exit 3\"]", null, PublishFailureCodes.ExitedAtStart, "3")]
     [InlineData("[\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]", null, PublishFailureCodes.PortMismatch, "3000")]
@@ -490,6 +514,8 @@ public class PublishRecipeDockerE2ETests
 
         public int HostPort { get; set; }
 
+        public bool AutomaticPort { get; set; }
+
         public int ProjectId { get; set; } = 7000 + Random.Shared.Next(1000);
 
         public int EnvironmentId { get; set; } = 1;
@@ -597,7 +623,7 @@ public class PublishRecipeDockerE2ETests
 
             variables.Set(Squid.Message.Constants.SpecialVariables.Output.Variable(ContainerAppPlan.DeployPackageStepName, Squid.Message.Constants.SpecialVariables.Action.InstallationDirectoryPath), installDir);
             variables.Set(Squid.Message.Constants.SpecialVariables.Release.Number, version);
-            variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), HostPort.ToString());
+            variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
 
             if (!keepIdTokens)
             {
