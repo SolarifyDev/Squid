@@ -28,6 +28,23 @@ public class TargetTagDataProviderSpaceTests : IntegrationTestBase<TargetTagData
     }
 
     [Theory]
+    [InlineData(1, new[] { "a1", "b1", "spaceless" })]
+    [InlineData(2, new[] { "a2", "spaceless" })]
+    [InlineData(3, new[] { "spaceless" })]
+    [InlineData(null, new[] { "a1", "a2", "b1", "spaceless" })]
+    public async Task GetAll_ReturnsTheSpacesTagsAndThoseWithoutASpace_NeverAnotherSpaces(int? spaceId, string[] expectedNames)
+    {
+        await SeedAsync(("b1", 1), ("a1", 1), ("a2", 2), ("spaceless", 0));
+
+        await Run<ITargetTagDataProvider>(async provider =>
+        {
+            var tags = await provider.GetAllAsync(spaceId).ConfigureAwait(false);
+
+            tags.Select(t => t.Name).ShouldBe(expectedNames);
+        }).ConfigureAwait(false);
+    }
+
+    [Theory]
     [InlineData(1, true)]
     [InlineData(2, false)]
     public async Task GetByIdInSpace_FindsATagOnlyInItsOwnSpace(int spaceId, bool expectedFound)
