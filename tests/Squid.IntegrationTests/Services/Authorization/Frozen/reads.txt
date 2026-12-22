@@ -811,26 +811,26 @@ GetProjectProgressionRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetProjectProgressionRequest | naming nothing | a : Data(Environments[] Releases[])
 GetProjectProgressionRequest | naming nothing | b : PermissionDeniedException
 GetProjectProgressionRequest | Shop in Test : aaaabbcaaaccaacaaaaaacac
-GetProjectProgressionRequest | Shop in Test | a : Data(Environments[201,202] ChannelEnvironments(601[201,202]) Releases[{Release(711) Channel(601) NextDeployments[201,202]},{Release(701) Channel(601) Deployments(201[801] 202[802]) NextDeployments[201,202]}])
-GetProjectProgressionRequest | Shop in Test | b : Data(Environments[201] ChannelEnvironments(601[201,202]) Releases[{Release(711) Channel(601) NextDeployments[201,202]},{Release(701) Channel(601) Deployments(201[801]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Shop in Test | a : Data(Environments[201,202] ChannelEnvironments(601[201,202]) Releases[{Release(711) Channel(601) NextDeployments[201,202] DeployableEnvironments[201]},{Release(701) Channel(601) Deployments(201[801] 202[802]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
+GetProjectProgressionRequest | Shop in Test | b : Data(Environments[201] ChannelEnvironments(601[201,202]) Releases[{Release(711) Channel(601) NextDeployments[201,202] DeployableEnvironments[201]},{Release(701) Channel(601) Deployments(201[801]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
 GetProjectProgressionRequest | Shop in Test | c : PermissionDeniedException
 GetProjectProgressionRequest | Billing in Production : aabbcbdaaabbbababeababab
-GetProjectProgressionRequest | Billing in Production | a : Data(Environments[201,202] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(201[803] 202[804]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Billing in Production | a : Data(Environments[201,202] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(201[803] 202[804]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
 GetProjectProgressionRequest | Billing in Production | b : PermissionDeniedException
-GetProjectProgressionRequest | Billing in Production | c : Data(Environments[201] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(201[803]) NextDeployments[201,202]}])
-GetProjectProgressionRequest | Billing in Production | d : Data(Environments[202] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(202[804]) NextDeployments[201,202]}])
-GetProjectProgressionRequest | Billing in Production | e : Data(Environments[201,202] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(202[804]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | Billing in Production | c : Data(Environments[201] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(201[803]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
+GetProjectProgressionRequest | Billing in Production | d : Data(Environments[202] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(202[804]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
+GetProjectProgressionRequest | Billing in Production | e : Data(Environments[201,202] ChannelEnvironments(602[201,202]) Releases[{Release(702) Channel(602) Deployments(202[804]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
 GetProjectProgressionRequest | the other space : abbbbbbbabccbbcaabbcbbac
-GetProjectProgressionRequest | the other space | a : Data(Environments[203] ChannelEnvironments(604[203]) Releases[{Release(704) Channel(604) Deployments(203[806]) NextDeployments[203]}])
+GetProjectProgressionRequest | the other space | a : Data(Environments[203] ChannelEnvironments(604[203]) Releases[{Release(704) Channel(604) Deployments(203[806]) NextDeployments[203] DeployableEnvironments[203]}])
 GetProjectProgressionRequest | the other space | b : ResourceInUngrantedSpaceException
 GetProjectProgressionRequest | the other space | c : PermissionDeniedException
 GetProjectProgressionRequest | a deleted project : aabbcbbbaabbbababdabaaab
-GetProjectProgressionRequest | a deleted project | a : Data(Environments[201,202] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) Deployments(201[807]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | a deleted project | a : Data(Environments[201,202] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) Deployments(201[807]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
 GetProjectProgressionRequest | a deleted project | b : PermissionDeniedException
-GetProjectProgressionRequest | a deleted project | c : Data(Environments[201] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) Deployments(201[807]) NextDeployments[201,202]}])
-GetProjectProgressionRequest | a deleted project | d : Data(Environments[201,202] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) NextDeployments[201,202]}])
+GetProjectProgressionRequest | a deleted project | c : Data(Environments[201] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) Deployments(201[807]) NextDeployments[201,202] DeployableEnvironments[201,202]}])
+GetProjectProgressionRequest | a deleted project | d : Data(Environments[201,202] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) NextDeployments[201,202] DeployableEnvironments[201,202]}])
 GetProjectProgressionRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
-GetProjectProgressionRequest | a deleted project of the other space | a : Data(Environments[203] ChannelEnvironments(608[203]) Releases[{Release(708) Channel(608) Deployments(203[808]) NextDeployments[203]}])
+GetProjectProgressionRequest | a deleted project of the other space | a : Data(Environments[203] ChannelEnvironments(608[203]) Releases[{Release(708) Channel(608) Deployments(203[808]) NextDeployments[203] DeployableEnvironments[203]}])
 GetProjectProgressionRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
 GetProjectProgressionRequest | a deleted project of the other space | c : PermissionDeniedException
 GetProjectProgressionRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab

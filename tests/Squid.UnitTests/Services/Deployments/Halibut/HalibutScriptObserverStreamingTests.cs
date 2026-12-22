@@ -219,6 +219,24 @@ public class HalibutScriptObserverStreamingTests
     }
 
     [Fact]
+    public async Task Truncation_StreamsGapMarkerOnce_HoweverOftenTheBufferIsCut()
+    {
+        var observer = new HalibutScriptObserver(new ObserverSettings { MaxLogEntries = 3, InitialPollIntervalMs = 1 });
+        _scriptClient.SetupSequence(s => s.GetStatusAsync(It.IsAny<ScriptStatusRequest>()))
+            .ReturnsAsync(new ScriptStatusResponse(_ticket, ProcessState.Running, 0, Lines(5), 5))
+            .ReturnsAsync(new ScriptStatusResponse(_ticket, ProcessState.Running, 0, Lines(2), 7))
+            .ReturnsAsync(CompleteWith(_ticket, Lines(2)));
+        _scriptClient.Setup(s => s.CompleteScriptAsync(It.IsAny<CompleteScriptCommand>()))
+            .ReturnsAsync(new ScriptStatusResponse(_ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0));
+        var (streamed, _) = RecordingSink(out var sink);
+
+        var result = await observer.ObserveAndCompleteAsync(_machine, _scriptClient.Object, _ticket, _timeout, CancellationToken.None, outputSink: sink);
+
+        streamed.Count(l => l.Text.Contains("truncated")).ShouldBe(1);
+        result.LogLines.Count(l => l.Contains("truncated")).ShouldBe(1);
+    }
+
+    [Fact]
     public async Task NoTruncation_EmitsNoGapMarker()
     {
         var observer = new HalibutScriptObserver(new ObserverSettings { MaxLogEntries = 100 });

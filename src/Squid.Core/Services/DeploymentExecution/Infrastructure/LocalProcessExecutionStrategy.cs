@@ -79,7 +79,7 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
 
         Log.Information("[Deploy] Executing packaged YAML deployment locally in {WorkDir}", workDir);
 
-        return await _processRunner.RunAsync(executable, args.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, request.Timeout, request.Masker, payload.PasswordEnvironment()).ConfigureAwait(false);
+        return await _processRunner.RunAsync(executable, args.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, request.Timeout, request.Masker, payload.PasswordEnvironment(), request.OutputSink).ConfigureAwait(false);
     }
 
     private async Task<ScriptExecutionResult> ExecuteScriptLocallyAsync(
@@ -103,7 +103,7 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
 
         Log.Information("[Deploy] Executing script locally in {WorkDir}", workDir);
 
-        return await _processRunner.RunAsync(executable, arguments.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, plan.Request.Timeout, plan.Request.Masker, envVars).ConfigureAwait(false);
+        return await _processRunner.RunAsync(executable, arguments.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, plan.Request.Timeout, plan.Request.Masker, envVars, plan.Request.OutputSink).ConfigureAwait(false);
     }
 
     private bool ShouldPrepareContext(ScriptExecutionRequest request)

@@ -208,7 +208,7 @@ public static class FrozenWorld
         DO $$
         DECLARE s record;
         BEGIN
-          FOR s IN SELECT pg_get_serial_sequence(quote_ident(table_name), column_name) AS name FROM information_schema.columns WHERE table_schema = 'public' AND pg_get_serial_sequence(quote_ident(table_name), column_name) IS NOT NULL
+          FOR s IN SELECT pg_get_serial_sequence(format('%I.%I', table_schema, table_name), column_name) AS name FROM information_schema.columns WHERE table_schema = 'public' AND pg_get_serial_sequence(format('%I.%I', table_schema, table_name), column_name) IS NOT NULL
           LOOP PERFORM setval(s.name, 1000000); END LOOP;
         END $$;
         """;

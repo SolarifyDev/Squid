@@ -1,4 +1,5 @@
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Models.Machines;
 
 namespace Squid.Core.Services.Machines.Upgrade;
@@ -33,12 +34,14 @@ public sealed class UpgradeProgressPoller : IUpgradeProgressPoller
     private readonly IMachineHealthCheckService _healthCheck;
     private readonly IUpgradeEventTimelineStore _store;
     private readonly ISquidBackgroundJobClient _jobs;
+    private readonly ILiveSignal _live;
 
-    public UpgradeProgressPoller(IMachineHealthCheckService healthCheck, IUpgradeEventTimelineStore store, ISquidBackgroundJobClient jobs)
+    public UpgradeProgressPoller(IMachineHealthCheckService healthCheck, IUpgradeEventTimelineStore store, ISquidBackgroundJobClient jobs, ILiveSignal live)
     {
         _healthCheck = healthCheck;
         _store = store;
         _jobs = jobs;
+        _live = live;
     }
 
     /// <summary>How long polling may last once the run is seen in flight, for an upgrade dispatched by <paramref name="strategy"/>.</summary>
@@ -58,6 +61,8 @@ public sealed class UpgradeProgressPoller : IUpgradeProgressPoller
     public async Task PollAsync(UpgradeProgressPoll poll, CancellationToken ct)
     {
         await RefreshAsync(poll.MachineId, ct).ConfigureAwait(false);
+
+        _live.Changed(LiveTopic.MachineUpgrade(poll.MachineId));
 
         var status = _store.GetStatus(poll.MachineId);
 

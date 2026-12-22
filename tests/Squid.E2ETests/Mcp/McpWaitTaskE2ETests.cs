@@ -88,6 +88,7 @@ public class McpWaitTaskE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpWai
         lines.Select(l => l!["sequenceNumber"]!.GetValue<long>()).ShouldBe(await LoggedSequenceNumbersAsync(taskId), "every line exactly once, in order");
         lines.Select(l => l!["messageText"]!.GetValue<string>()).ShouldContain(m => m.Contains("mcp-wait-step-output"));
         lines.Select(l => l!["messageText"]!.GetValue<string>()).ShouldContain("Deployment completed successfully");
+        narration.FindIndex(w => HasLine(w, "mcp-wait-step-output-1")).ShouldBeLessThan(narration.FindIndex(w => HasLine(w, "mcp-wait-step-output-2")), "a step that runs on the server shows a line when it is printed, not when the step ends");
         Data(last)["currentStep"]!["name"]!.GetValue<string>().ShouldContain(StepName);
         Data(last)["currentStep"]!["index"]!.GetValue<int>().ShouldBe(1);
         narration.Take(narration.Count - 1).ShouldAllBe(w => Structured(w)["nextStep"]!.GetValue<string>().Contains("squid_wait_task again"));
@@ -203,6 +204,8 @@ public class McpWaitTaskE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpWai
 
         return Data(applied)["operations"]![0]!["data"]!["taskId"]!.GetValue<int>();
     }
+
+    private static bool HasLine(CallToolResult wait, string text) => Data(wait)["newLines"]!.AsArray().Any(l => l!["messageText"]!.GetValue<string>() == text);
 
     // ── Calls ───────────────────────────────────────────────────────────────
 

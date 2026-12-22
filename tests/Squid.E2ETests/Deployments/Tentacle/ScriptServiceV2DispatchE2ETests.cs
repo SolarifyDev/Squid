@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Halibut;
@@ -169,16 +171,59 @@ public sealed class ScriptServiceV2DispatchE2ETests : IAsyncLifetime
         run.RecordedTickets.Distinct().Count().ShouldBe(1, "the same ticket is used before and after the pause");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALine_ReachesTheServerAsItIsPrinted_FromAnAgentThatCanWait_AndByPollingFromOneThatCannot(bool canWait)
+    {
+        var agent = await StartAgentAsync(v2: true, canWait: canWait);
+        var run = await NewRunAsync(agent);
+        var arrived = new ConcurrentQueue<(string Text, long At)>();
+        var request = Request(run, "sleep 2; echo first; sleep 2; echo second; sleep 1");
+        request.OutputSink = (lines, _) => { foreach (var line in lines) arrived.Enqueue((line.Text, Stopwatch.GetTimestamp())); return Task.CompletedTask; };
+
+        // Three seconds between polls: an agent that waits is not polled, so its lines are two seconds apart here as well.
+        var result = await run.Strategy(new ObserverSettings { InitialPollIntervalMs = 3000, MaxPollIntervalMs = 3000 }).ExecuteScriptAsync(request, CancellationToken.None).WaitAsync(Wait);
+
+        result.Success.ShouldBeTrue();
+        arrived.Select(l => l.Text).ShouldBe(new[] { "first", "second" });
+        var apart = Stopwatch.GetElapsedTime(arrived.First().At, arrived.Last().At);
+        (Math.Abs(apart.TotalSeconds - 2) < 0.7).ShouldBe(canWait, $"the lines were printed 2 s apart and arrived {apart.TotalSeconds:F2} s apart");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StoppingASilentScript_DoesNotSitOutTheHeldCall(bool cancelRemote)
+    {
+        var agent = await StartAgentAsync(v2: true, canWait: true);
+        var run = await NewRunAsync(agent);
+        using var stop = new CancellationTokenSource();
+        var request = Request(run, "sleep 30");
+        request.ShouldCancelRemoteScript = () => cancelRemote;
+
+        var running = run.Strategy().ExecuteScriptAsync(request, stop.Token);
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        var stopped = Stopwatch.GetTimestamp();
+        stop.Cancel();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => running).WaitAsync(Wait);
+
+        Stopwatch.GetElapsedTime(stopped).ShouldBeLessThan(TimeSpan.FromSeconds(8), "the held call would have kept the server for 15 s");
+        var state = await _factory.Inner.CreateScriptServiceV2Client(agent.Endpoint).GetStatusAsync(new ScriptStatusRequestV2(new ScriptTicket(run.LastTicket), 0)).WaitAsync(Wait);
+        state.State.ShouldBe(cancelRemote ? ScriptStateV2.Completed : ScriptStateV2.Running, "a stop cancels the script, a pause leaves it running");
+    }
+
     // ── harness ──────────────────────────────────────────────────────────────
 
-    private async Task<Agent> StartAgentAsync(bool v2, bool rewriteExit255ToMinusOne = false)
+    private async Task<Agent> StartAgentAsync(bool v2, bool rewriteExit255ToMinusOne = false, bool canWait = false)
     {
         var cert = NewCert("CN=v2-e2e-agent");
         var local = new LocalScriptService(new ScriptStateStoreFactory());
         var instrumented = new InstrumentedV2(local, rewriteExit255ToMinusOne);
         IScriptService scriptService = v2 ? new BackendScriptServiceV2Adapter(local, instrumented) : new BackendScriptServiceAdapter(local);
 
-        var caps = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: scriptService is IScriptServiceV2);
+        var caps = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: scriptService is IScriptServiceV2) { AdvertiseStatusWait = canWait };
         var host = new TentacleHalibutHost(cert, scriptService, new TentacleSettings(), caps);
         host.StartListening(0, _serverCert.Thumbprint);
         _disposables.Add(host);
@@ -264,12 +309,12 @@ public sealed class ScriptServiceV2DispatchE2ETests : IAsyncLifetime
         public List<string> RecordedTickets => Store.AllRecordedTickets;
         public string LastTicket => Store.AllRecordedTickets.Last();
 
-        public HalibutMachineExecutionStrategy Strategy()
+        public HalibutMachineExecutionStrategy Strategy(ObserverSettings observing = null)
         {
-            var observer = new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 });
+            var observer = new HalibutScriptObserver(observing ?? new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 });
             var selector = new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(_factory), new V2ScriptDispatcher(_factory) }, _cache);
 
-            return new HalibutMachineExecutionStrategy(_factory, new CalamariPayloadBuilder(Substitute.For<IYamlNuGetPacker>()), observer, new HalibutSetting(), inFlightStore: Store, dispatcherSelector: selector);
+            return new HalibutMachineExecutionStrategy(_factory, new CalamariPayloadBuilder(Substitute.For<IYamlNuGetPacker>()), observer, new HalibutSetting(), capabilitiesCache: _cache, inFlightStore: Store, dispatcherSelector: selector);
         }
     }
 

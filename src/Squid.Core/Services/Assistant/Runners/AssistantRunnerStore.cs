@@ -1,13 +1,14 @@
 using Npgsql;
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Assistant.Runs;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Response;
 
 namespace Squid.Core.Services.Assistant.Runners;
 
 /// <inheritdoc cref="IAssistantRunnerStore"/>
-public sealed class AssistantRunnerStore(AssistantDb db) : IAssistantRunnerStore
+public sealed class AssistantRunnerStore(AssistantDb db, ILiveSignal live) : IAssistantRunnerStore
 {
     /// <summary>A computer's sign of life is written at most this often, so a busy runner is not a write per call.</summary>
     public const int TouchSpacingSeconds = 5;
@@ -98,6 +99,8 @@ public sealed class AssistantRunnerStore(AssistantDb db) : IAssistantRunnerStore
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        foreach (var run in ended) live.Changed(LiveTopic.AssistantRun(run.Id));
 
         return true;
     }

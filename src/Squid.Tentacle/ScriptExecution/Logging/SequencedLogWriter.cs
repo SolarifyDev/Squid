@@ -25,6 +25,7 @@ public sealed class SequencedLogWriter : IDisposable
     private readonly StreamWriter _writer;
     private readonly SensitiveValueMasker _masker;
     private readonly object _sync = new();
+    private readonly List<(long Sequence, long Position)> _marks = [];
     private long _nextSequence;
     private int _disposed;
 
@@ -43,6 +44,15 @@ public sealed class SequencedLogWriter : IDisposable
         _stream = new FileStream(logFilePath, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 4096, FileOptions.WriteThrough);
         _writer = new StreamWriter(_stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         _masker = masker;
+    }
+
+    /// <summary>A line is marked with its place in the file this often, so a long log need not be read from its start each time.</summary>
+    internal const int LinesPerMark = 500;
+
+    /// <summary>A place in the file from which <paramref name="sequence"/> and everything after it can be read; the start of the file for a line written before this writer opened it.</summary>
+    public long PositionBefore(long sequence)
+    {
+        lock (_sync) return _marks.FindLast(mark => mark.Sequence <= sequence).Position;
     }
 
     public long NextSequence
@@ -70,6 +80,9 @@ public sealed class SequencedLogWriter : IDisposable
             if (_disposed != 0) return -1;
 
             var seq = _nextSequence++;
+
+            if (seq % LinesPerMark == 0) _marks.Add((seq, _stream.Position));
+
             var entry = new SequencedLogEntry(seq, occurred ?? DateTimeOffset.UtcNow, source, masked);
             _writer.Write(SequencedLogFormat.Encode(entry));
             _writer.Write(SequencedLogFormat.LineSeparator);
