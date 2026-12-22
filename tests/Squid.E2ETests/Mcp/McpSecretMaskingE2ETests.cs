@@ -27,7 +27,7 @@ public class McpSecretMaskingE2ETests : IClassFixture<KestrelApiHostE2EFixture<M
         var operations = _fixture.Services.GetRequiredService<IOperationCatalog>().Operations.Select(o => o.Operation.Path).ToArray();
 
         routes.ShouldNotContain("api/v2/users/me/api-keys");
-        routes.ShouldNotContain("api/v2/users/{userId}/api-keys");
+        routes.ShouldNotContain("api/v2/users/{userId:int}/api-keys");
         operations.ShouldNotContain("/api/v2/users/me/api-keys");
         operations.ShouldNotContain("/api/v2/users/{userId}/api-keys");
     }
