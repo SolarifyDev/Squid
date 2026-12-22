@@ -37,9 +37,11 @@ public sealed class LiveHttpStream : IAsyncDisposable
         return new LiveHttpStream(answer, mayRead ?? Task.CompletedTask);
     }
 
-    public static HttpRequestMessage Request(RoutingCaller caller, int taskId, string query = "", Credential credential = Credential.Jwt)
+    public static HttpRequestMessage Request(RoutingCaller caller, int taskId, string query = "", Credential credential = Credential.Jwt) => Request(caller, $"/api/v2/tasks/{taskId}/events{query}", credential);
+
+    public static HttpRequestMessage Request(RoutingCaller caller, string path, Credential credential = Credential.Jwt)
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v2/tasks/{taskId}/events{query}");
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
 
         if (credential == Credential.Jwt) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", caller.Jwt);
         else request.Headers.Add("X-API-KEY", caller.ApiKey);
