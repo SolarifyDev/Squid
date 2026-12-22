@@ -24,6 +24,9 @@ public sealed record MessageAuthorizationRequest(int UserId, int? SpaceId, IRead
     /// <summary>True when what every member may see of an open project does not include what the message answers.</summary>
     public bool ThroughRolesOnly { get; init; }
 
+    /// <summary>What <see cref="ResolveTargets"/> would answer if nothing of these projects existed. Null only for a request that acts on no resource of its own.</summary>
+    public Func<IReadOnlySet<int>, CancellationToken, Task<IReadOnlyList<ResourceScopeTarget>>> ResolveTargetsWithout { get; init; }
+
     /// <summary>Whether the message names something of a project that does not exist. Null only for a request that acts on no resource of its own.</summary>
     public Func<CancellationToken, Task<bool>> NamesMissing { get; init; }
 }

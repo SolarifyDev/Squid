@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using Mediator.Net.Contracts;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
@@ -25,7 +26,8 @@ public static class FrozenMessages
     private const int Missing = 987654;
 
     private static readonly ResourceKind[] KindsOfAnEnvironment = [ResourceKind.Environment, ResourceKind.Deployment, ResourceKind.ServerTask, ResourceKind.Machine, ResourceKind.Interruption];
-    private static readonly ResourceKind[] KindsInsideAProject = [ResourceKind.Release, ResourceKind.Deployment, ResourceKind.DeploymentProcess, ResourceKind.DeploymentStep, ResourceKind.DeploymentAction, ResourceKind.Channel, ResourceKind.ServerTask, ResourceKind.VariableSet, ResourceKind.Interruption];
+    // Said by the resolver of each kind, the project itself apart.
+    private static readonly ResourceKind[] KindsInsideAProject = [.. typeof(IResourceScopeResolver).Assembly.GetTypes().Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IResourceScopeResolver).IsAssignableFrom(type)).Select(type => (IResourceScopeResolver)Activator.CreateInstance(type, [null])).Where(resolver => resolver.IsInsideAProject && resolver.Kind != ResourceKind.Project).Select(resolver => resolver.Kind)];
     private static readonly ResourceKind[] KindsOfASpaceOnly = [ResourceKind.Lifecycle, ResourceKind.DeploymentAccount, ResourceKind.Certificate, ResourceKind.ExternalFeed, ResourceKind.MachinePolicy, ResourceKind.TargetTag, ResourceKind.Team, ResourceKind.ScopedUserRole, ResourceKind.LibraryVariableSet];
 
     public static readonly IReadOnlyList<Type> Types = typeof(RequiresPermissionAttribute).Assembly.GetTypes()
@@ -68,6 +70,28 @@ public static class FrozenMessages
         }
     }
 
+    /// <summary>Each message about something of Billing beside the same message with an id that does not exist in its place, naming one space, the other and none.</summary>
+    public static IEnumerable<(FrozenMessage OfBilling, FrozenMessage OfNothing)> OfBillingAndOfNothing(Type type)
+    {
+        var kinds = new HashSet<ResourceKind>();
+        Visit(type, 0, (_, kind) => kinds.Add(kind));
+
+        foreach (var (space, named) in new (int?, string)[] { (FrozenWorld.Main, "in Main"), (FrozenWorld.Other, "in Other"), (null, "in no space") })
+        {
+            yield return Pair($"Billing {named}", _ => true, []);
+
+            foreach (var borrowed in kinds.Where(IsOfAProject).Where(_ => kinds.Count(IsOfAProject) > 1)) yield return Pair($"Shop with a {borrowed} of Billing {named}", kind => kind == borrowed, []);
+
+            if (ListsSomethingOfAProject(type)) yield return Pair($"Shop and Billing {named}", _ => true, [FrozenWorld.ShopInTest]);
+
+            (FrozenMessage, FrozenMessage) Pair(string name, Func<ResourceKind, bool> ofBilling, FrozenWorld.Place[] beside) => (With(name, FrozenWorld.BillingInProduction.IdOf, ofBilling, beside), With(name, _ => Missing, ofBilling, beside));
+
+            FrozenMessage With(string name, Func<ResourceKind, int> idOf, Func<ResourceKind, bool> ofBilling, FrozenWorld.Place[] beside) => new(type, name, () => Fill(type, space, kind => [.. beside.Select(place => place.IdOf(kind)), !ofBilling(kind) ? FrozenWorld.ShopInTest.IdOf(kind) : IsOfAProject(kind) ? idOf(kind) : FrozenWorld.BillingInProduction.IdOf(kind)]));
+        }
+    }
+
+    private static bool IsOfAProject(ResourceKind kind) => kind == ResourceKind.Project || KindsInsideAProject.Contains(kind);
+
     /// <summary>Whether messages of the type name a project or something inside one.</summary>
     public static bool NamesSomethingOfAProject(Type type) => NamesOneOfAProject(type, _ => true);
 
@@ -78,7 +102,7 @@ public static class FrozenMessages
     {
         var found = false;
 
-        Visit(type, 0, (property, kind) => found |= (kind == ResourceKind.Project || KindsInsideAProject.Contains(kind)) && matches(property));
+        Visit(type, 0, (property, kind) => found |= IsOfAProject(kind) && matches(property));
 
         return found;
     }

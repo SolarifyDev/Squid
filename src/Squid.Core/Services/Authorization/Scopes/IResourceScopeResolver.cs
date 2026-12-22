@@ -18,6 +18,9 @@ public interface IResourceScopeResolver : IScopedDependency
     /// </summary>
     bool IsSystemWhenSpaceless { get; }
 
+    /// <summary>True when a resource of this kind can sit in a project (or is one), so a private project hides it: to those it is hidden from it must be answered like one that does not exist.</summary>
+    bool IsInsideAProject { get; }
+
     Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
 
     /// <summary>

@@ -35,15 +35,15 @@ public partial class RoleScopeEnforcementIntegrationTests
     private const string Missing = "missing";
     private const int Nothing = 987654;
 
-    // A caller whose role would cover the project if it were not private is told it does not exist; one it never covered is refused as before.
+    // Whoever does not reach the project is told what they are told about one that does not exist, whether their role would cover it otherwise or not.
     [Theory]
     [InlineData(Holds.WholeSpace, Missing)]
     [InlineData(Holds.WholeSpaceInPerson, Missing)]
     [InlineData(Holds.GroupB, Missing)]
     [InlineData(Holds.SpaceOwner, Allowed)]
     [InlineData(Holds.ProjectTwoInPerson, Allowed)]
-    [InlineData(Holds.ProjectOneInPerson, Refused)]
-    [InlineData(Holds.NoProjectLeftInPerson, Refused)]
+    [InlineData(Holds.ProjectOneInPerson, Missing)]
+    [InlineData(Holds.NoProjectLeftInPerson, Missing)]
     public async Task PrivateProject_AnswersEveryRequestAboutIt_TheSameWay(Holds holds, string expected)
     {
         var w = await SeedAsync();
@@ -226,7 +226,7 @@ public partial class RoleScopeEnforcementIntegrationTests
         { ProjectAccess.Private, Holds.WholeSpace, Missing, Missing, Refused },
         { ProjectAccess.Private, Holds.WholeSpaceInPerson, Missing, Missing, Refused },
         { ProjectAccess.Private, Holds.ProductionOnly, Missing, Missing, Refused },
-        { ProjectAccess.Private, Holds.ProjectOneInPerson, Refused, Refused, Refused },
+        { ProjectAccess.Private, Holds.ProjectOneInPerson, Missing, Missing, Refused },
         { ProjectAccess.Private, Holds.MembershipOnly, Refused, Refused, Refused },
         { ProjectAccess.Open, Holds.MembershipOnly, Allowed, Refused, Refused },
         { ProjectAccess.Open, Holds.ProjectOneInPerson, Refused, Refused, Refused },

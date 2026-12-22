@@ -115,7 +115,22 @@ public class AuthorizationServiceProjectAccessTests
         scope.IsEnvironmentUnrestricted.ShouldBe(everyEnvironment);
     }
 
-    private static MessageAuthorizationRequest Message(Permission permission, int projectId) => new(User, 1, [permission], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([Target(projectId)]));
+    // The only private project is in space 2. A role held in space 1 never meets it; one held in every space does.
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(null, false)]
+    public async Task PrivateProjectOfAnotherSpace_LimitsOnlyARoleHeldThereToo(int? heldIn, bool coversPrivateProjects)
+    {
+        Arrange(Holder.WideRoleThroughTeam);
+        _scopedRoles.Setup(s => s.GetWithScopesByHolderAsync(User, It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([Held(Team, [], spaceId: heldIn)]);
+
+        var sut = new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader([], (Private, 2, ProjectAccess.Private)));
+        var grants = await sut.GetScopeGrantsAsync(new ResourceScopeRequest { UserId = User, Permission = Permission.ProjectView, SpaceId = 1 });
+
+        grants.ShouldHaveSingleItem().CoversPrivateProjects.ShouldBe(coversPrivateProjects);
+    }
+
+    private static MessageAuthorizationRequest Message(Permission permission, int projectId) => new(User, 1, [permission], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([Target(projectId)])) { ResolveTargetsWithout = (hidden, _) => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>(hidden.Contains(projectId) ? [] : [Target(projectId)]) };
 
     private static ResourceScopeTarget Target(int projectId) => new(projectId, 10);
 

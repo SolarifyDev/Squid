@@ -9,7 +9,7 @@ public sealed record RoleScopeGrant(IReadOnlySet<int> ProjectIds, IReadOnlySet<i
     /// <summary>Given on chosen projects: when none of them is left it covers no project, instead of every project.</summary>
     public bool LimitedToProjects { get; init; }
 
-    /// <summary>Also covers private projects it does not list. A space owner's role does, and every role while no project is private.</summary>
+    /// <summary>Also covers private projects it does not list. A space owner's role does, and every role in a space without a private project.</summary>
     public bool CoversPrivateProjects { get; init; }
 
     /// <summary>Not a role: what every member of a space gets on its open projects, and on nothing else.</summary>

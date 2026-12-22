@@ -73,27 +73,39 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
 
         EnsureGranted(grants);
 
-        if (!grants.Any(ResourceScopeRules.IsRestricted)) return grants;
-
-        var targets = await request.ResolveTargets(ct).ConfigureAwait(false);
-
-        var access = await projectAccess.GetLevelsAsync(grants, targets, ct).ConfigureAwait(false);
-
-        ResourceScopeRules.EnsureCovered(grants, targets, access, NotGrantedReason, () => HiddenOrMissing(caller, request));
-
+        await EnsureTargetsCoveredAsync(caller, request, grants, ct).ConfigureAwait(false);
         await EnsureNothingMissingAsync(caller, request, ct).ConfigureAwait(false);
 
         return grants;
     }
 
-    // A private project is answered as one that does not exist. So that the two cannot be told apart, what does not exist is answered here
-    // too, instead of by each handler in its own words; without a private project the handlers answer as before.
+    private async Task EnsureTargetsCoveredAsync(CallerRoles caller, MessageAuthorizationRequest request, IReadOnlyList<PermissionGrants> grants, CancellationToken ct)
+    {
+        if (!grants.Any(ResourceScopeRules.IsRestricted)) return;
+
+        var targets = await request.ResolveTargets(ct).ConfigureAwait(false);
+        var access = await projectAccess.GetLevelsAsync(grants, targets, ct).ConfigureAwait(false);
+        var hidden = ResourceScopeRules.HiddenProjects(grants, targets, access);
+
+        // What is hidden is left out first, so the rest of the message is answered as it would be beside an id that does not exist.
+        if (hidden.Count > 0) targets = await request.ResolveTargetsWithout(hidden, ct).ConfigureAwait(false);
+
+        ResourceScopeRules.EnsureCovered(grants, targets, access, NotGrantedReason);
+
+        if (hidden.Count > 0) throw HiddenOrMissing(caller, request);
+    }
+
+    // What a private project hides is answered as if it did not exist. So that the two cannot be told apart, what does not exist is answered here
+    // too, instead of by each handler in its own words, to everybody who could meet a private project; the handlers answer the others as before.
     private static async Task EnsureNothingMissingAsync(CallerRoles caller, MessageAuthorizationRequest request, CancellationToken ct)
     {
-        if (!caller.PrivateProjectsExist || request.NamesMissing == null) return;
+        if (request.NamesMissing == null || !MayMeetAHiddenProject(caller, request)) return;
 
         if (await request.NamesMissing(ct).ConfigureAwait(false)) throw HiddenOrMissing(caller, request);
     }
+
+    // In any space: which one a missing thing would be in is not known.
+    private static bool MayMeetAHiddenProject(CallerRoles caller, MessageAuthorizationRequest request) => caller.SpacesWithPrivateProjects.Any(spaceId => GrantsIn(caller, request.Permissions, spaceId) is var grants && grants.All(g => g.IsGranted) && grants.Any(ResourceScopeRules.DependsOnProjectAccess));
 
     private static Exception HiddenOrMissing(CallerRoles caller, MessageAuthorizationRequest request) => RefusalAsMissing(GrantsIn(caller, request.Permissions, request.SpaceId), new PrivateProjectException());
 

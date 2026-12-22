@@ -22,3 +22,6 @@ CREATE TABLE IF NOT EXISTS project_access (
     access integer NOT NULL,
     CONSTRAINT pk_project_access PRIMARY KEY (project_id)
 );
+
+-- Every request asks which spaces hold a private or an open project.
+CREATE INDEX IF NOT EXISTS ix_project_access_space_id_access ON project_access (space_id, access);

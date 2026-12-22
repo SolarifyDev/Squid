@@ -9,6 +9,8 @@ public sealed class InterruptionScopeResolver(IRepository repository) : Locating
 {
     public override ResourceKind Kind => ResourceKind.Interruption;
 
+    public override bool IsInsideAProject => true;
+
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Identity;
 using Squid.IntegrationTests.Helpers;
@@ -49,6 +50,26 @@ public class ProjectAccessAtScaleTests : IntegrationTestBase<ProjectAccessAtScal
 
             await MeasuredAsync($"{person} events", async () => (await As(person, m => m.RequestAsync<GetEventsRequest, GetEventsResponse>(new GetEventsRequest { SpaceId = 1, Take = 50 }))).Data.Events.Count);
         }
+    }
+
+    // Asked on every request of everybody but administrators: its cost follows the number of spaces with a private or open project, not of projects.
+    [Fact]
+    public async Task SpacesWithPrivateOrOpenProjects_AreFound_WithoutReadingEverySetting()
+    {
+        await SeedAsync();
+
+        await Run<SquidDbContext, IProjectAccessReader>(async (db, reader) =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+
+            var inUse = await reader.GetInUseAsync([400000], CancellationToken.None);
+            var rowsRead = await db.Database.SqlQuery<long>($"SELECT (SELECT pg_stat_get_xact_tuples_returned('project_access'::regclass)) + (SELECT sum(pg_stat_get_xact_tuples_returned(indexrelid)) FROM pg_index WHERE indrelid = 'project_access'::regclass)::bigint AS \"Value\"").SingleAsync();
+
+            inUse.SpacesWithPrivateProjects.ShouldBe([1]);
+            inUse.SpacesWithOpenProjects.ShouldBe([1]);
+            inUse.SpacesOfTeams.ShouldBe([1]);
+            rowsRead.ShouldBeInRange(1, 10, "2,550 settings are stored, of two kinds in one space");
+        });
     }
 
     private async Task<int> ProjectPageAsync(int person) => (await As(person, m => m.RequestAsync<GetProjectsRequest, GetProjectsResponse>(new GetProjectsRequest { SpaceId = 1, PageIndex = 1, PageSize = 50 }))).Data.Count;

@@ -14,10 +14,11 @@ public static class ProjectAccessMocks
     {
         var reader = new Mock<IProjectAccessReader>();
 
-        reader.Setup(r => r.GetInUseAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new ProjectAccessInUse(projects.Any(p => p.Access == ProjectAccess.Private), projects.Where(p => p.Access == ProjectAccess.Open).Select(p => p.SpaceId).ToHashSet()));
+        reader.Setup(r => r.GetInUseAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ProjectAccessInUse(SpacesWith(ProjectAccess.Private), SpacesWith(ProjectAccess.Open), spacesOfTheCallersTeams));
         reader.Setup(r => r.GetLevelsAsync(It.IsAny<IReadOnlyList<PermissionGrants>>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ProjectAccessLevels(projects.ToDictionary(p => p.ProjectId, p => p.Access)));
-        reader.Setup(r => r.GetTeamSpaceIdsAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(spacesOfTheCallersTeams);
 
         return reader.Object;
+
+        HashSet<int> SpacesWith(ProjectAccess access) => projects.Where(p => p.Access == access).Select(p => p.SpaceId).ToHashSet();
     }
 }

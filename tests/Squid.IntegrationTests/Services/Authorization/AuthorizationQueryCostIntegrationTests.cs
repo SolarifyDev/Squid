@@ -29,11 +29,11 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// </summary>
 public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<AuthorizationQueryCostIntegrationTests>
 {
-    public enum Caller { SystemAdministrator, Unrestricted, WithoutPermission, ProjectScoped, EnvironmentScoped, SpaceUnrestricted }
+    public enum Caller { SystemAdministrator, Unrestricted, WithoutPermission, ProjectScoped, EnvironmentScoped, SpaceUnrestricted, InTwoSpaces }
 
     public enum Cache { Cold, Warm }
 
-    public enum Request { ScopedCommand, PolledRead, FilteredList, SpaceOnlyCommand }
+    public enum Request { ScopedCommand, PolledRead, FilteredList, SpaceOnlyCommand, Summaries }
 
     private const int BaselineAuthorizationCommands = 3;
 
@@ -144,6 +144,74 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
         commands.Visibility.ShouldBe(0);
     }
 
+    // The projects made private or open are in the caller's space (1) or in another (2), where they must not cost a role held in space 1 anything.
+    [Theory]
+    [InlineData(Caller.SystemAdministrator, Request.PolledRead, 1, 0, 0)]
+    [InlineData(Caller.SpaceUnrestricted, Request.PolledRead, 1, 1, 2)]
+    [InlineData(Caller.SpaceUnrestricted, Request.PolledRead, 2, 0, 1)]
+    [InlineData(Caller.SpaceUnrestricted, Request.FilteredList, 1, 0, 1)]
+    [InlineData(Caller.SpaceUnrestricted, Request.FilteredList, 2, 0, 1)]
+    [InlineData(Caller.SpaceUnrestricted, Request.SpaceOnlyCommand, 1, 0, 1)]
+    [InlineData(Caller.SpaceUnrestricted, Request.SpaceOnlyCommand, 2, 0, 1)]
+    [InlineData(Caller.ProjectScoped, Request.PolledRead, 1, 1, 2)]
+    [InlineData(Caller.EnvironmentScoped, Request.PolledRead, 1, 1, 2)]
+    [InlineData(Caller.InTwoSpaces, Request.PolledRead, 1, 1, 2)]
+    [InlineData(Caller.InTwoSpaces, Request.PolledRead, 2, 0, 1)]        // what is asked about is in space 1, so nothing more is read for it
+    [InlineData(Caller.Unrestricted, Request.PolledRead, 2, 1, 2)]       // held in every space, so in that one too
+    public async Task PrivateAndOpenProjects_CostOnlyThoseWhoMeetThem_HoweverManyThereAre(Caller caller, Request request, int spaceId, int expectedResolverCommands, int expectedAccessCommands)
+    {
+        var world = await SeedAsync();
+
+        foreach (var count in new[] { 2, 200 })
+        {
+            await SetAccessAsync(spaceId, count);
+
+            var commands = await CountAsync(caller, request, world);
+
+            commands.Authorization.ShouldBe(BaselineAuthorizationCommands, $"{count} projects");
+            commands.Resolver.ShouldBe(expectedResolverCommands, $"{count} projects");
+            commands.Visibility.ShouldBe(0, $"{count} projects");
+            commands.ProjectAccess.ShouldBe(caller == Caller.SystemAdministrator ? 0 : expectedAccessCommands, $"{count} projects");
+        }
+    }
+
+    [Theory]
+    [InlineData(Caller.SystemAdministrator, 1, 0)]
+    [InlineData(Caller.SpaceUnrestricted, 1, 1)]
+    [InlineData(Caller.SpaceUnrestricted, 2, 0)]
+    [InlineData(Caller.ProjectScoped, 1, 0)]
+    public async Task ProjectSummaries_AskTheSameQueries_HoweverManyProjectsAndGroups(Caller caller, int spaceId, int more)
+    {
+        var world = await SeedAsync();
+        var before = await CountAsync(caller, Request.Summaries, world);
+
+        foreach (var count in new[] { 2, 200 })
+        {
+            await SetAccessAsync(spaceId, count);
+
+            (await CountAsync(caller, Request.Summaries, world)).All.ShouldBe(before.All + more, $"{count} projects, each in a group of its own");
+        }
+    }
+
+    private async Task<CountingCommands> CountAsync(Caller caller, Request request, World world)
+    {
+        var commands = new CountingCommands();
+        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
+
+        await SendAsync(caller, request, world, _ => { });
+        await SendAsync(caller, request, world, builder => CountCommands(builder, connectionString, commands));
+
+        return commands;
+    }
+
+    // Copies of the seeded project, each in a group of its own: one private, one open, and so on.
+    private Task SetAccessAsync(int spaceId, int count) => Run<SquidDbContext>(db => db.Database.ExecuteSqlRawAsync($"""
+        DELETE FROM project_access; DELETE FROM project WHERE id > 100000; DELETE FROM project_group WHERE id > 100000;
+        INSERT INTO project_group SELECT (jsonb_populate_record(g, jsonb_build_object('id', 100000 + n, 'name', 'group ' || n, 'slug', 'group-' || n, 'space_id', {spaceId}))).* FROM project_group g, generate_series(1, {count}) n WHERE g.id < 100000;
+        INSERT INTO project SELECT (jsonb_populate_record(p, jsonb_build_object('id', 100000 + n, 'name', 'copy ' || n, 'slug', 'copy-' || n, 'space_id', {spaceId}, 'project_group_id', 100000 + n))).* FROM project p, generate_series(1, {count}) n WHERE p.id < 100000;
+        INSERT INTO project_access (project_id, space_id, access) SELECT 100000 + n, {spaceId}, 1 + n % 2 FROM generate_series(1, {count}) n;
+        """));
+
     private async Task SendAsync(Caller caller, Request request, World world, Action<ContainerBuilder> registration)
     {
         void Register(ContainerBuilder builder)
@@ -167,6 +235,7 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
         Request.ScopedCommand => mediator.SendAsync<DeleteChannelsCommand, DeleteChannelsResponse>(new DeleteChannelsCommand { SpaceId = 1, Ids = [world.Channel1] }),
         Request.PolledRead => mediator.RequestAsync<GetServerTaskLogsRequest, GetServerTaskLogsResponse>(new GetServerTaskLogsRequest { TaskId = world.Task1 }),
         Request.SpaceOnlyCommand => mediator.SendAsync<DeleteExternalFeedsCommand, DeleteExternalFeedsResponse>(new DeleteExternalFeedsCommand { SpaceId = 1, Ids = [world.Feed1] }),
+        Request.Summaries => mediator.RequestAsync<GetProjectSummariesRequest, GetProjectSummariesResponse>(new GetProjectSummariesRequest { SpaceId = 1 }),
         _ => mediator.RequestAsync<GetProjectsRequest, GetProjectsResponse>(new GetProjectsRequest { SpaceId = 1, PageIndex = 1, PageSize = 20 })
     };
 
@@ -185,9 +254,11 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
         public int Resolver { get; private set; }
         public int Visibility { get; private set; }
         public int ProjectAccess { get; private set; }
+        public int All { get; private set; }
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
+            All++;
             Classify(command.CommandText);
 
             return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
@@ -252,6 +323,8 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
             await GrantAsync(teams, scopedRoles, Caller.ProjectScoped, everything, new Scope([w.Project1], []));
             await GrantAsync(teams, scopedRoles, Caller.EnvironmentScoped, everything, new Scope([], [w.Staging]));
             await GrantAsync(teams, scopedRoles, Caller.SpaceUnrestricted, everything, new Scope([], [], SpaceId: 1));
+            await GrantAsync(teams, scopedRoles, Caller.InTwoSpaces, everything, new Scope([], [], SpaceId: 1));
+            await GrantAsync(teams, scopedRoles, Caller.InTwoSpaces, everything, new Scope([], [], SpaceId: 2));
         });
     }
 
@@ -269,7 +342,7 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
 
     private static async Task GrantAsync(ITeamDataProvider teams, IScopedUserRoleDataProvider scopedRoles, Caller caller, int roleId, Scope scope)
     {
-        var team = new Team { Name = $"cost-{caller}", SpaceId = 1 };
+        var team = new Team { Name = $"cost-{caller}-{scope.SpaceId}", SpaceId = 1 };
         await teams.AddAsync(team);
         await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = UserIdOf(caller) });
 

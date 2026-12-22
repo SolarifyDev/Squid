@@ -9,6 +9,8 @@ public sealed class DeploymentActionScopeResolver(IRepository repository) : Loca
 {
     public override ResourceKind Kind => ResourceKind.DeploymentAction;
 
+    public override bool IsInsideAProject => true;
+
     // An action has no space of its own: it lives in its step's process's.
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {

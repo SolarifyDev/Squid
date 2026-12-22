@@ -22,14 +22,23 @@ public static class ResourceScopeRules
     /// <summary>Every target is covered by ONE of the granting roles; a target two roles cover only between them is not covered.</summary>
     public static bool Covers(IReadOnlyList<RoleScopeGrant> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access) => targets.All(target => grants.Any(grant => Allows(grant, target, access)));
 
-    /// <summary>Refuses the first permission whose roles do not cover every target. A project only its privacy hides is answered as one that does not exist, which <paramref name="hidden"/> says for a message.</summary>
-    public static void EnsureCovered(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access, Func<Permission, string> reason, Func<Exception> hidden = null)
+    /// <summary>
+    /// The private projects among the targets that the roles behind some permission do not reach at all. To the caller they do not exist, and neither does anything in them. A project they do reach,
+    /// though not in the environment asked about, is refused like any other.
+    /// </summary>
+    public static IReadOnlySet<int> HiddenProjects(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access)
+    {
+        var projects = targets.Where(target => access.Of(target.ProjectId) == ProjectAccess.Private).Select(target => target with { EnvironmentId = null }).Distinct();
+
+        return projects.Where(project => grants.Any(permission => !Covers(permission.Grants, [project], access))).Select(project => project.ProjectId.Value).ToHashSet();
+    }
+
+    /// <summary>Refuses the first permission whose roles do not cover every target.</summary>
+    public static void EnsureCovered(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access, Func<Permission, string> reason)
     {
         var uncovered = grants.FirstOrDefault(permission => !Covers(permission.Grants, targets, access));
 
         if (uncovered == null) return;
-
-        if (Covers(uncovered.Grants, targets, ProjectAccessLevels.AllFollowSpace)) throw hidden?.Invoke() ?? new PrivateProjectException();
 
         throw new PermissionDeniedException(uncovered.Permission, reason(uncovered.Permission));
     }

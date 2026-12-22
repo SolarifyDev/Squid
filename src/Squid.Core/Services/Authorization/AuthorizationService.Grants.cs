@@ -9,7 +9,7 @@ public partial class AuthorizationService
 {
     private sealed record CallerRoles(List<ScopedUserRoleWithScope> Roles, Dictionary<int, List<string>> PermissionsByRoleId, string DenialReason)
     {
-        public bool PrivateProjectsExist { get; init; }
+        public IReadOnlySet<int> SpacesWithPrivateProjects { get; init; } = new HashSet<int>();
 
         /// <summary>The spaces the caller is a member of that hold a project open to their members.</summary>
         public IReadOnlySet<int> SpacesWithOpenProjects { get; init; } = new HashSet<int>();
@@ -57,18 +57,14 @@ public partial class AuthorizationService
 
     private async Task<CallerRoles> WithProjectAccessAsync(CallerRoles caller, List<int> teamIds, CancellationToken ct)
     {
-        var inUse = await projectAccess.GetInUseAsync(ct).ConfigureAwait(false);
+        var inUse = await projectAccess.GetInUseAsync(teamIds, ct).ConfigureAwait(false);
 
-        if (inUse.SpacesWithOpenProjects.Count == 0) return caller with { PrivateProjectsExist = inUse.HasPrivateProjects };
-
-        var teamSpaceIds = await projectAccess.GetTeamSpaceIdsAsync(teamIds, ct).ConfigureAwait(false);
-
-        return caller with { PrivateProjectsExist = inUse.HasPrivateProjects, SpacesWithOpenProjects = inUse.SpacesWithOpenProjects.Where(spaceId => IsMember(caller, teamSpaceIds, spaceId)).ToHashSet() };
+        return caller with { SpacesWithPrivateProjects = inUse.SpacesWithPrivateProjects, SpacesWithOpenProjects = inUse.SpacesWithOpenProjects.Where(spaceId => IsMember(caller, inUse.SpacesOfTeams, spaceId)).ToHashSet() };
     }
 
     // A member belongs to a team of the space, or holds a role in that space through a team or on the space itself. Someone only given single projects is a
     // guest, and a role held everywhere makes no one a member of each space: the shared agent account holds one.
-    private static bool IsMember(CallerRoles caller, HashSet<int> teamSpaceIds, int spaceId) => teamSpaceIds.Contains(spaceId) || caller.Roles.Any(r => r.Role.SpaceId == spaceId && (r.Role.TeamId != null || !ResourceScopeRules.IsProjectDimensionRestricted(r.Scope)));
+    private static bool IsMember(CallerRoles caller, IReadOnlySet<int> teamSpaceIds, int spaceId) => teamSpaceIds.Contains(spaceId) || caller.Roles.Any(r => r.Role.SpaceId == spaceId && (r.Role.TeamId != null || !ResourceScopeRules.IsProjectDimensionRestricted(r.Scope)));
 
     private static PermissionGrants GrantsFor(CallerRoles caller, Permission permission, int? spaceId)
     {
@@ -84,7 +80,10 @@ public partial class AuthorizationService
         return new PermissionGrants(permission, scopes) { SpaceId = seesOpenProjects || granting.Any(r => r.Role.SpaceId != null) ? spaceId : null };
     }
 
-    private static RoleScopeGrant ScopeOf(CallerRoles caller, ScopedUserRoleWithScope role) => role.Scope with { CoversPrivateProjects = !caller.PrivateProjectsExist || (role.IsSpaceOwner && ResourceScopeRules.IsUnscoped(role.Scope)) };
+    private static RoleScopeGrant ScopeOf(CallerRoles caller, ScopedUserRoleWithScope role) => role.Scope with { CoversPrivateProjects = !MeetsPrivateProjects(caller, role.Role) || (role.IsSpaceOwner && ResourceScopeRules.IsUnscoped(role.Scope)) };
+
+    // Only in the space the role is held in: a private project elsewhere neither limits nor slows it. A role held everywhere meets those of every space.
+    private static bool MeetsPrivateProjects(CallerRoles caller, ScopedUserRole role) => role.SpaceId is { } spaceId ? caller.SpacesWithPrivateProjects.Contains(spaceId) : caller.SpacesWithPrivateProjects.Count > 0;
 
     private static bool SeesOpenProjects(CallerRoles caller, Permission permission, int? spaceId) => spaceId is { } id && caller.SpacesWithOpenProjects.Contains(id) && OpenProjectPermissions.Contains(permission);
 

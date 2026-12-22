@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Mediator.Net;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
 using Squid.Message.Enums;
 
@@ -13,10 +14,13 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// </summary>
 public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectEverywhereTests>
 {
-    private const string About = "Billing in Production";
-    private const string Missing = "ids that do not exist";
-
     private static readonly string[] SeeIt = ["Space Owner on the space", "Space Owner on every space", "System Administrator on every space", "Owner of both spaces", "Through the space's owners team", "Squid itself"];
+
+    /// <summary>
+    /// Told apart, and kept: what these may do in the other space alone is asked of something in Main while naming the other space. "It belongs to another space" is what they are told about every
+    /// project of Main, private or not, so it says nothing about this one.
+    /// </summary>
+    private static readonly string[] ActOnlyInTheOtherSpace = ["Owner of the other space", "Viewer of Shop, owner of the other space"];
 
     // Everything of the project has "billing" in its name (the package of that name belongs to the space); its own numbers are used by nothing else of the world.
     private static readonly Regex Mention = new("billing(?!-web)|(?<![0-9.])(102|402|422|502|512|522|602|702|803|804|903|904|1003|1004|1103|1104)(?![0-9.])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -33,7 +37,7 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task NothingAboutIt_IsAllowed_NorAnsweredUnlikeWhatDoesNotExist(bool deleted)
+    public async Task NothingAboutIt_IsAllowed(bool deleted)
     {
         await SeedAsync();
 
@@ -47,18 +51,32 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
             var decisions = await DecideAllAsync(caller, messages, ct);
 
             for (var i = 0; i < messages.Count; i++) if (IsAboutIt(messages[i]) && decisions[i] == 'Y') wrong.Add($"{caller.Name} may send {messages[i].Name}");
-
-            foreach (var type in messages.GroupBy(message => message.Type))
-            {
-                var (hidden, missing) = (DecisionOn(type.Key, About), DecisionOn(type.Key, Missing));
-
-                if (hidden == 'p' && missing != 'p') wrong.Add($"{caller.Name} can tell {type.Key.Name} about it ({hidden}) from one about nothing ({missing})");
-            }
-
-            char DecisionOn(Type type, string @case) => decisions[messages.FindIndex(message => message.Type == type && message.Case == @case)];
         });
 
         string.Join("\n", wrong.Order(StringComparer.Ordinal)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EveryMessageAboutIt_IsAnsweredAsAboutWhatDoesNotExist(bool deleted)
+    {
+        await SeedAsync();
+
+        if (deleted) await DeleteProjectAsync(FrozenWorld.Billing);
+
+        var pairs = FrozenMessages.Types.Where(FrozenMessages.NamesSomethingOfAProject).SelectMany(FrozenMessages.OfBillingAndOfNothing).ToList();
+        var toldApart = new ConcurrentBag<string>();
+
+        await Parallel.ForEachAsync(CallersItIsHiddenFrom(FrozenCallers.All), new ParallelOptions { MaxDegreeOfParallelism = Workers }, async (caller, ct) =>
+        {
+            var ofBilling = await DecideAllAsync(caller, pairs.Select(pair => pair.OfBilling).ToList(), ct);
+            var ofNothing = await DecideAllAsync(caller, pairs.Select(pair => pair.OfNothing).ToList(), ct);
+
+            for (var i = 0; i < pairs.Count; i++) if (ofBilling[i] != ofNothing[i] && !BelongsToAnotherSpace(caller, pairs[i].OfBilling, ofBilling[i])) toldApart.Add($"{caller.Name} | {pairs[i].OfBilling.Name}: {ofBilling[i]} about it, {ofNothing[i]} about nothing");
+        });
+
+        string.Join("\n", toldApart.Order(StringComparer.Ordinal)).ShouldBeEmpty();
     }
 
     [Theory]
@@ -86,6 +104,25 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
         });
 
         string.Join("\n", mentions.Order(StringComparer.Ordinal)).ShouldBeEmpty();
+    }
+
+    private static bool BelongsToAnotherSpace(FrozenCaller caller, FrozenMessage message, char answer) => answer == 'x' && message.Case.EndsWith("in Other", StringComparison.Ordinal) && ActOnlyInTheOtherSpace.Contains(caller.Name);
+
+    // A kind that does not say so would tell a hidden project from a missing one, and would not be sent by the tests above.
+    [Fact]
+    public async Task KindsInsideAProject_AreExactlyThoseWhoseResolverFindsOne()
+    {
+        await SeedAsync();
+
+        await Run<IResourceScopeResolverRegistry>(async registry =>
+        {
+            foreach (var kind in Enum.GetValues<ResourceKind>())
+            {
+                var located = await registry.Get(kind).LocateAsync([FrozenWorld.ShopInTest.IdOf(kind)], CancellationToken.None);
+
+                registry.Get(kind).IsInsideAProject.ShouldBe(located.ShouldHaveSingleItem(kind.ToString()).Targets.Any(target => target.ProjectId != null), kind.ToString());
+            }
+        });
     }
 
     // "Shop in Test and Billing in Production" fills in lists alone, which may hold no kind of thing that sits in a project.

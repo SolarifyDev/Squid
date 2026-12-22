@@ -1,5 +1,4 @@
 using Squid.Core.Persistence.Db;
-using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Message.Enums;
@@ -10,24 +9,35 @@ namespace Squid.Core.Services.Authorization;
 /// <summary>Reads the access settings of projects that authorization decides by. An installation where no project was made private or open pays one read of an empty table.</summary>
 public interface IProjectAccessReader : IScopedDependency
 {
-    Task<ProjectAccessInUse> GetInUseAsync(CancellationToken ct);
+    /// <summary>Which spaces hold private or open projects, and which of those the teams belong to: one read, however many projects have a setting.</summary>
+    Task<ProjectAccessInUse> GetInUseAsync(IReadOnlyCollection<int> teamIds, CancellationToken ct);
 
     /// <summary>The settings of the projects the targets sit in; reads nothing when no grant depends on them.</summary>
     Task<ProjectAccessLevels> GetLevelsAsync(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct);
-
-    /// <summary>The spaces the teams belong to.</summary>
-    Task<HashSet<int>> GetTeamSpaceIdsAsync(IReadOnlyCollection<int> teamIds, CancellationToken ct);
 }
 
 public sealed class ProjectAccessReader(IRepository repository) : IProjectAccessReader
 {
-    public async Task<ProjectAccessInUse> GetInUseAsync(CancellationToken ct)
+    private sealed record InUse(int SpaceId, int Access, bool HasTeam);
+
+    // Steps through the index from one space and setting to the next, instead of reading the setting of every project on every request.
+    public async Task<ProjectAccessInUse> GetInUseAsync(IReadOnlyCollection<int> teamIds, CancellationToken ct)
     {
-        var inUse = await repository.QueryNoTracking<ProjectAccessSetting>().Select(a => new { a.SpaceId, a.Access }).Distinct().TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
+        var teams = teamIds.ToArray();
 
-        if (inUse.Count == 0) return ProjectAccessInUse.None;
+        var inUse = await repository.Database.SqlQuery<InUse>($"""
+            -- resource-scope-project-access
+            WITH RECURSIVE in_use AS (
+                (SELECT space_id, access FROM project_access ORDER BY space_id, access LIMIT 1)
+                UNION ALL
+                SELECT following.space_id, following.access FROM in_use CROSS JOIN LATERAL (SELECT a.space_id, a.access FROM project_access a WHERE (a.space_id, a.access) > (in_use.space_id, in_use.access) ORDER BY a.space_id, a.access LIMIT 1) following
+            )
+            SELECT space_id, access, EXISTS (SELECT 1 FROM team t WHERE t.id = ANY ({teams}) AND t.space_id = in_use.space_id) AS has_team FROM in_use
+            """).ToListAsync(ct).ConfigureAwait(false);
 
-        return new ProjectAccessInUse(inUse.Any(x => x.Access == ProjectAccess.Private), inUse.Where(x => x.Access == ProjectAccess.Open).Select(x => x.SpaceId).ToHashSet());
+        return new ProjectAccessInUse(SpacesWith(ProjectAccess.Private), SpacesWith(ProjectAccess.Open), inUse.Where(x => x.HasTeam).Select(x => x.SpaceId).ToHashSet());
+
+        HashSet<int> SpacesWith(ProjectAccess access) => inUse.Where(x => x.Access == (int)access).Select(x => x.SpaceId).ToHashSet();
     }
 
     public async Task<ProjectAccessLevels> GetLevelsAsync(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct)
@@ -39,12 +49,5 @@ public sealed class ProjectAccessReader(IRepository repository) : IProjectAccess
         var levels = await repository.QueryNoTracking<ProjectAccessSetting>(a => projectIds.Contains(a.ProjectId)).TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
 
         return new ProjectAccessLevels(levels.ToDictionary(a => a.ProjectId, a => a.Access));
-    }
-
-    public async Task<HashSet<int>> GetTeamSpaceIdsAsync(IReadOnlyCollection<int> teamIds, CancellationToken ct)
-    {
-        var spaceIds = await repository.QueryNoTracking<Team>(t => teamIds.Contains(t.Id)).Select(t => t.SpaceId).Distinct().TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
-
-        return spaceIds.ToHashSet();
     }
 }

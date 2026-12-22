@@ -1,5 +1,4 @@
 using System.Linq;
-using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
@@ -90,17 +89,28 @@ public class ResourceScopeRulesTests
         ResourceScopeRules.IsUnrestricted(grant with { CoversPrivateProjects = true }).ShouldBe(expected);
     }
 
-    // Told apart so a private project cannot be discovered: one hidden only by its privacy looks missing, one out of the role's scope anyway is refused as always.
+    // Project 1 is private, 2 open, 3 follows its space; asked about in environment 30.
     [Theory]
-    [InlineData("-", typeof(PrivateProjectException))]
-    [InlineData("3", typeof(PermissionDeniedException))]
-    public void Refusal_OfAPrivateProject_LooksLikeAMissingOne(string projects, Type expected)
+    [InlineData(1, "-", "-", true)]
+    [InlineData(1, "3", "-", true)]      // out of the role's scope anyway: still not told that it exists
+    [InlineData(1, "3", "31", true)]
+    [InlineData(1, "1", "-", false)]
+    [InlineData(1, "1", "31", false)]    // reaches the project, only not in this environment: knows it is there
+    [InlineData(2, "3", "-", false)]
+    [InlineData(3, "2", "-", false)]
+    public void HiddenProjects_AreThePrivateOnes_NoRoleReaches(int project, string projects, string environments, bool hidden)
     {
-        var grants = new PermissionGrants(Permission.ProjectView, [new RoleScopeGrant(Ids(projects), Ids("-"), Ids("-"))]);
+        var grants = new PermissionGrants(Permission.ProjectView, [new RoleScopeGrant(Ids(projects), Ids("-"), Ids(environments))]);
 
-        var ex = Record.Exception(() => ResourceScopeRules.EnsureCovered([grants], [new ResourceScopeTarget(1, 10)], OneOfEach, _ => "refused"));
+        ResourceScopeRules.HiddenProjects([grants], [new ResourceScopeTarget(project, 10, 30)], OneOfEach).ShouldBe(hidden ? [project] : []);
+    }
 
-        ex.ShouldBeOfType(expected);
+    [Fact]
+    public void HiddenProjects_OneOfThePermissionsNotReachingIt_IsEnough()
+    {
+        PermissionGrants Of(Permission permission, string projects) => new(permission, [new RoleScopeGrant(Ids(projects), Ids("-"), Ids("-"))]);
+
+        ResourceScopeRules.HiddenProjects([Of(Permission.ProjectView, "1"), Of(Permission.ReleaseView, "3")], [new ResourceScopeTarget(1, 10)], OneOfEach).ShouldBe([1]);
     }
 
     private static readonly ProjectAccessLevels OneOfEach = new(new Dictionary<int, ProjectAccess> { [1] = ProjectAccess.Private, [2] = ProjectAccess.Open });

@@ -35,6 +35,9 @@ public sealed class ResourceScopeFilter(IRepository repository, IProjectAccessRe
         var grants = _frames.Peek().Scope.Grants;
         var access = await projectAccess.GetLevelsAsync(grants, targets, ct).ConfigureAwait(false);
 
+        if (ResourceScopeRules.HiddenProjects(grants, targets, access).Count > 0)
+            throw new PrivateProjectException();
+
         ResourceScopeRules.EnsureCovered(grants, targets, access, permission => $"Permission {permission} not granted to user for the resources this request acts on");
     }
 
