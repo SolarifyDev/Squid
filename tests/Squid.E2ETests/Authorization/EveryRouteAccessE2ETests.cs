@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Shouldly;
@@ -81,13 +82,14 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         ShouldBeNone(changes, "tables changed by a request that is refused");
     }
 
-    public enum Key { None, Unknown, Disabled, OfDisabledOwner }
+    public enum Key { None, Unknown, Disabled, OfDisabledOwner, SignInOfDisabledOwner }
 
     [Theory]
     [InlineData(Key.None)]
     [InlineData(Key.Unknown)]
     [InlineData(Key.Disabled)]
     [InlineData(Key.OfDisabledOwner)]
+    [InlineData(Key.SignInOfDisabledOwner)]
     public async Task EveryRoute_TurnsAwayACallerItDoesNotKnow(Key key)
     {
         host.Halt.IsOn = true;
@@ -99,6 +101,7 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
             using var request = route.BareRequest();
 
             if (TextOf(key) is { } text) request.Headers.Add("X-API-KEY", text);
+            if (key == Key.SignInOfDisabledOwner) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", host.SignInOfDisabledOwner);
 
             using var response = await host.Client.SendAsync(request);
 
