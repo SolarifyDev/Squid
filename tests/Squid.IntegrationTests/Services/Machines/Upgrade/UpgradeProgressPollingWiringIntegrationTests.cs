@@ -12,8 +12,8 @@ namespace Squid.IntegrationTests.Services.Machines.Upgrade;
 
 /// <summary>
 /// Real-container coverage for the upgrade-progress polling: the Hangfire job target resolves with its whole real
-/// dependency graph (health check service, timeline store, Postgres), and the production upgrade service is handed the
-/// timeline store it reads the pre-dispatch baseline from. A missing registration would only show in production, where a
+/// dependency graph (health check service, saved traces, Postgres), and the production upgrade service is handed the
+/// saved traces it reads the pre-dispatch baseline from. A missing registration would only show in production, where a
 /// poll job fails to activate or every upgrade loses its baseline.
 /// </summary>
 [Collection(Squid.IntegrationTests.Helpers.SharedRedisCollection.Name)]
@@ -41,13 +41,13 @@ public sealed class UpgradeProgressPollingWiringIntegrationTests : IntegrationTe
     }
 
     [Fact]
-    public async Task MachineUpgradeService_GetsTheSingletonTimelineStore_ForThePreDispatchBaseline()
+    public async Task MachineUpgradeService_GetsTheSavedTraces_ForThePreDispatchBaseline()
     {
-        await Run<IMachineUpgradeService, IUpgradeEventTimelineStore>((service, store) =>
+        await Run<IMachineUpgradeService>(service =>
         {
-            var wired = typeof(MachineUpgradeService).GetField("_upgradeEventStore", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service);
+            var wired = typeof(MachineUpgradeService).GetField("_upgradeTraces", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service);
 
-            wired.ShouldBeSameAs(store, "without it the previous run's terminal status cannot be told apart from this run's");
+            wired.ShouldBeOfType<UpgradeTracePersistence>("without it the previous run's terminal status cannot be told apart from this run's");
 
             return Task.CompletedTask;
         }, WithRedis);

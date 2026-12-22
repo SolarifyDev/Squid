@@ -16,16 +16,13 @@ namespace Squid.Message.Requests.Machines;
 /// gap between "click Upgrade" and "binary swap complete" goes from
 /// "20 seconds of dead silence" to "real-time per-step transitions."</para>
 ///
-/// <para>No side effects — no DB write, no RPC. Reads from the
-/// process-local in-memory cache populated by every health check
-/// (<see cref="Squid.Message.Models.Deployments.Machine"/> probe). FE
-/// can poll aggressively without throttling concerns.</para>
+/// <para>No side effects and no RPC: one row, that whichever server probed
+/// the machine last wrote.</para>
 ///
 /// <para>Empty events list when:
 /// <list type="bullet">
 ///   <item>No upgrade has ever been attempted on this machine.</item>
 ///   <item>Agent is on 1.4.x (no events file emitted, no metadata key).</item>
-///   <item>Server pod restarted recently (cache cold; refills on next health probe).</item>
 /// </list>
 /// </para>
 /// </summary>

@@ -6,19 +6,16 @@ namespace Squid.Core.Services.Machines.Upgrade;
 
 /// <summary>
 /// DB-backed durable persistence for an <see cref="UpgradeTraceSnapshot"/>.
-/// Composed with the in-memory <see cref="IUpgradeEventTimelineStore"/> so that
-/// when an upgrade FIRST reaches a terminal status, its snapshot is written
-/// through to the <c>machine.last_upgrade_trace_json</c> column, and the
-/// <see cref="UpgradeTraceHydrator"/> re-populates the in-memory store from
-/// these rows at server startup.
+/// Whichever server probes a machine writes what the agent reports of its latest
+/// upgrade through to the <c>machine.last_upgrade_trace_json</c> column, and every
+/// server answers from there: a probe fills only the in-memory
+/// <see cref="IUpgradeEventTimelineStore"/> of the server that made it. The
+/// <see cref="UpgradeTraceHydrator"/> re-populates that store at server startup.
 ///
-/// <para><b>Why this exists</b>: the upgrade timeline cache is intentionally
-/// in-memory (writing it on every Capabilities probe would dominate the cost of
-/// the upgrade). But that means a server pod restart erased an operator's view
-/// of how the most recent upgrade concluded. This persistence is the durable
-/// backstop — written ONCE per upgrade (gated by
-/// <see cref="IUpgradeTracePersistenceGate"/> so a terminal status the agent
-/// keeps re-reporting on every probe is persisted only the first time).</para>
+/// <para><b>Cost</b>: written only when what the agent reports has changed
+/// (<see cref="IUpgradeTracePersistenceGate"/>), so at most once per progress
+/// poll while an upgrade runs, and not at all by the probes of a machine whose
+/// upgrade is over.</para>
 ///
 /// <para><b>Stability</b>: this interface is internal to the upgrade subsystem.
 /// Tests use a fake implementation. Production wires
@@ -36,12 +33,21 @@ public interface IUpgradeTracePersistence
     Task SaveAsync(int machineId, UpgradeTraceSnapshot snapshot, CancellationToken ct);
 
     /// <summary>
+    /// What <paramref name="machineId"/> last reported of its latest upgrade, whichever server heard it. Null when it reported none, or
+    /// nothing since the one saved at <paramref name="known"/>: asking again costs no more than looking at the row.
+    /// </summary>
+    Task<SavedUpgradeTrace> LoadAsync(int machineId, DateTimeOffset? known, CancellationToken ct);
+
+    /// <summary>
     /// Load every machine row with a non-NULL <c>last_upgrade_trace_json</c> for
     /// the hydrator. Skips rows where deserialisation fails (logged warning) so
     /// one corrupt JSON blob can't block startup.
     /// </summary>
     Task<IReadOnlyList<(int MachineId, UpgradeTraceSnapshot Snapshot)>> LoadAllAsync(CancellationToken ct);
 }
+
+/// <summary>A trace and when it was saved, which tells it apart from the one before.</summary>
+public sealed record SavedUpgradeTrace(UpgradeTraceSnapshot Snapshot, DateTimeOffset? SavedAt);
 
 public sealed class UpgradeTracePersistence : IUpgradeTracePersistence, IScopedDependency
 {
@@ -85,6 +91,15 @@ public sealed class UpgradeTracePersistence : IUpgradeTracePersistence, IScopedD
             s => s.SetProperty(m => m.LastUpgradeTraceJson, json)
                   .SetProperty(m => m.LastUpgradeTraceUpdatedAt, (DateTimeOffset?)now),
             ct), ct).ConfigureAwait(false);
+    }
+
+    public async Task<SavedUpgradeTrace> LoadAsync(int machineId, DateTimeOffset? known, CancellationToken ct)
+    {
+        var row = await _dbGate.RunAsync(() => _repository.QueryNoTracking<Machine>(m => m.Id == machineId && m.LastUpgradeTraceJson != null && (known == null || m.LastUpgradeTraceUpdatedAt != known))
+            .Select(m => new { m.LastUpgradeTraceJson, m.LastUpgradeTraceUpdatedAt })
+            .SingleOrDefaultAsync(ct), ct).ConfigureAwait(false);
+
+        return row == null ? null : new SavedUpgradeTrace(TryDeserialize(machineId, row.LastUpgradeTraceJson) ?? new UpgradeTraceSnapshot(), row.LastUpgradeTraceUpdatedAt);
     }
 
     public async Task<IReadOnlyList<(int MachineId, UpgradeTraceSnapshot Snapshot)>> LoadAllAsync(CancellationToken ct)

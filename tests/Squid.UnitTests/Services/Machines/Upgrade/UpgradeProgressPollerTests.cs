@@ -9,7 +9,7 @@ namespace Squid.UnitTests.Services.Machines.Upgrade;
 
 /// <summary>
 /// Drives the real <see cref="UpgradeProgressPoller"/> through a whole chain: each poll's probe (a fake health check)
-/// writes the next agent-reported status into the real timeline store, and every poll the chain schedules is run next.
+/// saves the next agent-reported status, and every poll the chain schedules is run next.
 /// Deadlines are absolute, so "past the deadline" is arranged by date, never by sleeping.
 /// </summary>
 public sealed class UpgradeProgressPollerTests
@@ -19,7 +19,7 @@ public sealed class UpgradeProgressPollerTests
     private static readonly DateTimeOffset PreviousRun = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset ThisRun = new(2026, 11, 26, 9, 0, 0, TimeSpan.Zero);
 
-    private readonly InMemoryUpgradeEventTimelineStore _store = new();
+    private readonly FakeUpgradeTraces _traces = new();
     private readonly Mock<IMachineHealthCheckService> _healthCheck = new();
     private readonly Mock<ISquidBackgroundJobClient> _jobs = new();
     private readonly Mock<ILiveSignal> _live = new();
@@ -28,7 +28,7 @@ public sealed class UpgradeProgressPollerTests
 
     public UpgradeProgressPollerTests()
     {
-        _healthCheck.Setup(h => h.ManualHealthCheckAsync(MachineId, It.IsAny<CancellationToken>())).Callback(() => { if (_agentStatuses.Count > 0) _store.StoreStatus(MachineId, _agentStatuses.Dequeue()); }).ReturnsAsync(new ManualHealthCheckResult());
+        _healthCheck.Setup(h => h.ManualHealthCheckAsync(MachineId, It.IsAny<CancellationToken>())).Callback(() => { if (_agentStatuses.Count > 0) _traces.SaveStatus(MachineId, _agentStatuses.Dequeue()); }).ReturnsAsync(new ManualHealthCheckResult());
         _jobs.Setup(j => j.Schedule<IUpgradeProgressPoller>(It.IsAny<Expression<Func<IUpgradeProgressPoller, Task>>>(), It.IsAny<TimeSpan>(), It.IsAny<string>())).Callback<Expression<Func<IUpgradeProgressPoller, Task>>, TimeSpan, string>((call, delay, _) => _scheduled.Add((ArgumentOf(call), delay))).Returns("job");
     }
 
@@ -42,7 +42,7 @@ public sealed class UpgradeProgressPollerTests
         var polls = await RunChainAsync(Poll(firstSignDeadline: Past, deadline: Future, baseline: PreviousRun));
 
         polls.ShouldBe(61, "every status up to and including the terminal one is observed, then the chain ends");
-        _store.GetStatus(MachineId).Status.ShouldBe("ROLLED_BACK");
+        Reported().ShouldBe("ROLLED_BACK");
         _scheduled.ShouldAllBe(s => s.Delay == UpgradeProgressPoller.Interval);
     }
 
@@ -51,7 +51,7 @@ public sealed class UpgradeProgressPollerTests
     {
         var seen = new List<string>();
 
-        _live.Setup(l => l.Changed(LiveTopic.MachineUpgrade(MachineId))).Callback(() => seen.Add(_store.GetStatus(MachineId).Status));
+        _live.Setup(l => l.Changed(LiveTopic.MachineUpgrade(MachineId))).Callback(() => seen.Add(Reported()));
         _agentStatuses.Enqueue(Status("IN_PROGRESS", ThisRun));
         _agentStatuses.Enqueue(Status("SUCCESS", ThisRun));
 
@@ -155,6 +155,16 @@ public sealed class UpgradeProgressPollerTests
     }
 
     [Fact]
+    public async Task StatusThatCannotBeRead_DoesNotEndTheChain_NorFailThePoll()
+    {
+        _traces.Failure = new TimeoutException("the database is away");
+
+        await Should.NotThrowAsync(() => NewPoller().PollAsync(Poll(firstSignDeadline: Future, deadline: Future, baseline: PreviousRun), CancellationToken.None));
+
+        _scheduled.Count.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task ScheduleThatThrows_DoesNotFailThePoll_SoHangfireNeverRetriesItIntoASecondChain()
     {
         _jobs.Setup(j => j.Schedule<IUpgradeProgressPoller>(It.IsAny<Expression<Func<IUpgradeProgressPoller, Task>>>(), It.IsAny<TimeSpan>(), It.IsAny<string>())).Throws(new InvalidOperationException("redis down"));
@@ -207,7 +217,9 @@ public sealed class UpgradeProgressPollerTests
     private static readonly DateTimeOffset Past = DateTimeOffset.UtcNow.AddMinutes(-1);
     private static readonly DateTimeOffset Future = DateTimeOffset.UtcNow.AddHours(6);
 
-    private UpgradeProgressPoller NewPoller() => new(_healthCheck.Object, _store, _jobs.Object, _live.Object);
+    private string Reported() => _traces.LoadAsync(MachineId, null, CancellationToken.None).Result.Snapshot.Status.Status;
+
+    private UpgradeProgressPoller NewPoller() => new(_healthCheck.Object, _traces, _jobs.Object, _live.Object);
 
     /// <summary>Runs <paramref name="first"/> and then every poll the chain schedules; returns how many polls ran.</summary>
     private async Task<int> RunChainAsync(UpgradeProgressPoll first)

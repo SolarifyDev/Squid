@@ -1,10 +1,13 @@
+using System.Linq;
 using System.Text.Json;
+using Autofac;
 using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Machines.Upgrade;
 using Squid.Core.Settings.LiveEvents;
 using Squid.Message.Models.LiveEvents;
 using Squid.Message.Models.Machines;
 using Squid.UnitTests.Services.LiveEvents;
+using Squid.UnitTests.Services.Machines.HealthCheck;
 
 namespace Squid.UnitTests.Services.Machines.Upgrade;
 
@@ -14,12 +17,21 @@ public sealed class MachineUpgradeFeedTests
 
     private static readonly TimeSpan Soon = TimeSpan.FromSeconds(5);
 
-    private readonly InMemoryUpgradeEventTimelineStore _store = new();
+    private readonly FakeUpgradeTraces _traces = new();
     private readonly LiveSignal _signal = new(new FakeLiveRelay());
     private readonly LiveEventSetting _setting = new() { FallbackReadMilliseconds = 3_600_000 };
     private readonly CancellationTokenSource _leaving = new();
 
-    private IAsyncEnumerator<LiveEvent> Follow() => new MachineUpgradeFeed(_store, _signal, _setting).FollowAsync(MachineId, _leaving.Token).GetAsyncEnumerator(_leaving.Token);
+    private IContainer Services()
+    {
+        var builder = new ContainerBuilder();
+
+        builder.RegisterInstance(_traces).As<IUpgradeTracePersistence>();
+
+        return builder.Build();
+    }
+
+    private IAsyncEnumerator<LiveEvent> Follow() => new MachineUpgradeFeed(Services(), _signal, _setting).FollowAsync(MachineId, _leaving.Token).GetAsyncEnumerator(_leaving.Token);
 
     private static async Task<MachineUpgradeLiveDto> NextAsync(IAsyncEnumerator<LiveEvent> feed)
     {
@@ -29,10 +41,11 @@ public sealed class MachineUpgradeFeedTests
         return JsonSerializer.Deserialize<MachineUpgradeLiveDto>(feed.Current.Data.Span, JsonSerializerOptions.Web);
     }
 
+    private void Save(string log, params UpgradeEvent[] events) => _traces.SaveAsync(MachineId, new UpgradeTraceSnapshot { Log = log, Events = events }, CancellationToken.None);
+
     private void Report(string log, params UpgradeEvent[] events)
     {
-        _store.StoreLog(MachineId, log);
-        _store.Store(MachineId, events);
+        Save(log, events);
         _signal.Changed(LiveTopic.MachineUpgrade(MachineId));
     }
 
@@ -77,8 +90,43 @@ public sealed class MachineUpgradeFeedTests
         await using var feed = Follow();
 
         await NextAsync(feed);
-        _store.StoreLog(MachineId, "Downloading");
+        Save("Downloading");
 
+        (await NextAsync(feed)).Log.ShouldBe("Downloading");
+    }
+
+    // Looking again when nothing is new must not bring the whole log each time.
+    [Fact]
+    public async Task WhatAFollowerHas_IsNotReadAgain()
+    {
+        _setting.FallbackReadMilliseconds = 10;
+        Save("Downloading");
+
+        await using var feed = Follow();
+
+        await NextAsync(feed);
+
+        var next = feed.MoveNextAsync().AsTask();
+
+        await SweepClock.WaitUntilAsync(() => _traces.Reads.Count >= 4, "a few looks more");
+        _traces.Reads.Count(brought => brought).ShouldBe(1);
+        next.IsCompleted.ShouldBeFalse();
+
+        await _leaving.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => next);
+    }
+
+    [Fact]
+    public async Task AFailedRead_EndsNothing_AndTheNextOneBringsTheNews()
+    {
+        _setting.FallbackReadMilliseconds = 10;
+        Save("Downloading");
+        _traces.Failure = new TimeoutException("the database is away");
+
+        await using var feed = Follow();
+
+        (await NextAsync(feed)).Log.ShouldBeEmpty();
+        _traces.Failure = null;
         (await NextAsync(feed)).Log.ShouldBe("Downloading");
     }
 
