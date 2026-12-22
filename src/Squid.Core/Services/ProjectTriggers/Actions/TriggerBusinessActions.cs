@@ -114,15 +114,15 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
 
         await _packages.ValidateAsync(definition, plan, ct).ConfigureAwait(false);
 
-        if (externalFeed && plan.ExternalFeedChanges is { Count: > 0 })
+        if (externalFeed && plan.ExternalFeedChanges is { Count: > 0 } changed)
         {
-            foreach (var change in plan.ExternalFeedChanges)
+            foreach (var change in changed)
             {
-                if (change == null || !plan.SelectedPackages.Any(p => p.FeedId == change.FeedId
-                    && p.ActionName == change.ActionName && p.PackageReferenceName == change.PackageReferenceName
-                    && p.Version == change.Version))
+                if (change == null || !plan.SelectedPackages.Any(selection => SamePackage(change, selection)))
                     throw new TriggerActionRejectedException("External feed changes must match the frozen package selections.");
             }
+
+            var candidates = plan.SelectedPackages.OrderByDescending(selection => SamePackage(changed[0], selection)).ToList();
 
             // Serialise with other trigger executions on this Channel first: dedup must see a release another trigger just committed,
             // otherwise two triggers observing the same version both create a release. The allocation inside AllocateAsync re-enters
@@ -132,7 +132,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
             // A release is reused only when every frozen selection matches it. Checking changes independently can match
             // different releases (A=1.1 from one, B=1.1 from another) and silently skip the combination.
             var existingRelease = await _dataProvider.FindReleaseMatchingPackagesAsync(
-                project.SpaceId, project.Id, channelId, plan.SelectedPackages ?? [], ct).ConfigureAwait(false);
+                project.SpaceId, project.Id, channelId, candidates, ct).ConfigureAwait(false);
 
             if (existingRelease.HasValue) return existingRelease.Value;
         }
@@ -156,6 +156,12 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
 
         return created.Release.Id;
     }
+
+    private static bool SamePackage(CreateReleaseSelectedPackageDto left, CreateReleaseSelectedPackageDto right) =>
+        left.FeedId == right.FeedId
+        && string.Equals(left.ActionName, right.ActionName, StringComparison.Ordinal)
+        && string.Equals(left.PackageReferenceName, right.PackageReferenceName, StringComparison.Ordinal)
+        && string.Equals(left.Version, right.Version, StringComparison.Ordinal);
 
     private async Task ValidateCreatedSnapshotAsync(
         Project project, int snapshotId, int channelId, TriggerActionPlan plan, bool skipDynamicPackages, CancellationToken ct)

@@ -16,15 +16,13 @@ public class ProjectTriggerSummaryDto
 
     public string ActionType { get; set; }
 
+    public int? ChannelId { get; set; }
+
+    public string ChannelName { get; set; }
+
     public bool IsAvailable { get; set; }
 
     public bool IsDisabled { get; set; }
-
-    /// <summary>The Channel of an External Feed trigger, read from its stored configuration.</summary>
-    public int? ChannelId { get; set; }
-
-    /// <summary>The Channel name when the referenced Channel still exists in the project's space.</summary>
-    public string ChannelName { get; set; }
 
     /// <summary>Read-only source summary for External Feed triggers; the full configuration stays on the detail endpoint.</summary>
     public List<ProjectTriggerSourceSummaryDto> Sources { get; set; }

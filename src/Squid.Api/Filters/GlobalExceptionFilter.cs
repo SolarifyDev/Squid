@@ -46,12 +46,11 @@ public class GlobalExceptionFilter : IExceptionFilter
         context.ExceptionHandled = true;
     }
 
-    // Canonical routes answer cross-space denials with 403 and marked not-found / conflict exceptions with 404 / 409; legacy routes keep the
-    // shared mapping so their pinned responses stay byte-for-byte what main answered.
     private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped)
     {
-        if (context.Exception is CrossSpaceAccessDeniedException && CanonicalRouteMetadata.IsCanonical(context.HttpContext))
-            mapped = HttpStatusCode.Forbidden;
+        // Legacy REST keeps its pinned envelope code. Canonical REST and MCP use the shared 403 mapping.
+        if (context.Exception is CrossSpaceAccessDeniedException && !CanonicalRouteMetadata.IsCanonical(context.HttpContext))
+            return HttpStatusCode.InternalServerError;
 
         return ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, mapped));
     }

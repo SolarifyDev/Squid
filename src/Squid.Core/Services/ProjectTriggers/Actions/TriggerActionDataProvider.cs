@@ -178,19 +178,19 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
         if (selections.Count == 0 || selections.Count != (packages?.Count ?? 0)) return null;
 
         var first = selections[0];
-        var firstAction = first.ActionName.ToUpperInvariant();
-        var firstReference = first.PackageReferenceName.ToUpperInvariant();
+        var firstAction = (first.ActionName ?? string.Empty).ToUpperInvariant();
+        var firstReference = (first.PackageReferenceName ?? string.Empty).ToUpperInvariant();
 
         var candidateIds = await (
                 from release in _repository.QueryNoTracking<Release>(
                     r => r.SpaceId == spaceId && r.ProjectId == projectId && r.ChannelId == channelId)
                 join package in _repository.QueryNoTracking<ReleaseSelectedPackage>(
                     p => p.FeedId == first.FeedId && p.Version == first.Version
-                        && p.ActionName.ToUpper() == firstAction && p.PackageReferenceName.ToUpper() == firstReference)
+                        && p.ActionName.ToUpper() == firstAction && (p.PackageReferenceName ?? string.Empty).ToUpper() == firstReference)
                     on release.Id equals package.ReleaseId
-                orderby release.Id descending
                 select release.Id)
             .Distinct()
+            .OrderByDescending(id => id)
             .ToListAsync(ct).ConfigureAwait(false);
 
         if (candidateIds.Count == 0) return null;
@@ -206,7 +206,7 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
 
             if (selections.All(selection => rows.Any(row => row.FeedId == selection.FeedId
                 && string.Equals(row.ActionName, selection.ActionName, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(row.PackageReferenceName, selection.PackageReferenceName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(row.PackageReferenceName ?? string.Empty, selection.PackageReferenceName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(row.Version, selection.Version, StringComparison.Ordinal))))
                 return releaseId;
         }

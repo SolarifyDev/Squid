@@ -237,7 +237,8 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
             ?? throw new ProjectTriggerNotFoundException();
 
         await ApplyChannelSummaryAsync(project, [row], ct).ConfigureAwait(false);
-        await ApplyLastReleaseAsync(row.Model, triggerId, ct).ConfigureAwait(false);
+        if (row.Model.ActionType == ProjectTriggerActions.CreateRelease)
+            await ApplyLastReleaseAsync(row.Model, triggerId, ct).ConfigureAwait(false);
 
         return (row.Model, row.ConfigurationJson);
     }
@@ -246,7 +247,10 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
     private async Task ApplyLastReleaseAsync(ProjectTriggerDto model, int triggerId, CancellationToken ct)
     {
         var releaseId = await _repository.QueryNoTracking<ProjectTriggerRun>()
-            .Where(r => r.TriggerId == triggerId && r.ReleaseId != null)
+            .Where(r => r.TriggerId == triggerId
+                && r.ActionType == ProjectTriggerActions.CreateRelease
+                && r.Status == ProjectTriggerRunStatuses.ReleaseCreated
+                && r.ReleaseId != null)
             .OrderByDescending(r => r.ObservedAt).ThenByDescending(r => r.Id)
             .Select(r => r.ReleaseId)
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
@@ -258,9 +262,11 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
             .Select(r => new { r.Version, r.CreatedDate })
             .SingleOrDefaultAsync(ct).ConfigureAwait(false);
 
+        if (release == null) return;
+
         model.LastReleaseId = id;
-        model.LastReleaseVersion = release?.Version;
-        model.LastReleaseCreatedAt = release?.CreatedDate;
+        model.LastReleaseVersion = release.Version;
+        model.LastReleaseCreatedAt = release.CreatedDate;
     }
 
     public async Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(

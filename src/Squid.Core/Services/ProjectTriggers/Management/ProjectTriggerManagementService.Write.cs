@@ -138,8 +138,9 @@ public sealed partial class ProjectTriggerManagementService
     {
         var resources = await ValidatedScopeAsync(definition, ct).ConfigureAwait(false);
 
-        if (_registry.TryResolve(definition.TriggerType, definition.ActionType, out var handler)
-            && handler is IProjectTriggerWriteValidator validator)
+        await _access.EnsureActionAsync(UserId, definition, resources, ct).ConfigureAwait(false);
+
+        if (_registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator)
         {
             try
             {
@@ -155,8 +156,6 @@ public sealed partial class ProjectTriggerManagementService
                     : ex.Message);
             }
         }
-
-        await _access.EnsureActionAsync(UserId, definition, resources, ct).ConfigureAwait(false);
     }
 
     private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command)

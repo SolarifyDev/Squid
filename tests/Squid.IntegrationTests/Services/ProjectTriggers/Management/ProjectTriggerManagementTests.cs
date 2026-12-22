@@ -73,6 +73,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
     [Fact]
     public async Task ProjectGroupRestrictionAndRevokedActionDenyWithoutSideEffects()
     {
+        var validator = _handler.As<IProjectTriggerWriteValidator>();
         await SeedAsync();
         await Run<SquidDbContext>(async db =>
         {
@@ -88,6 +89,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
             await db.Set<UserRolePermission>().Where(p => p.UserRoleId == _role && p.Permission == nameof(Permission.ReleaseCreate)).ExecuteDeleteAsync();
         });
         (await Should.ThrowAsync<PermissionDeniedException>(() => CreateAsync())).Permission.ShouldBe(Permission.ReleaseCreate);
+        validator.Verify(v => v.ValidateForWriteAsync(It.IsAny<ProjectTriggerDefinition>(), It.IsAny<CancellationToken>()), Times.Never);
         await Run<SquidDbContext>(async db => (await db.Set<ProjectTrigger>().CountAsync()).ShouldBe(0));
     }
 
@@ -362,8 +364,16 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
                 new ProjectTriggerRun
                 {
                     TriggerId = trigger.Id, TriggerType = TriggerType, ActionType = ActionType, Revision = 1, ExecutionUserId = _actor,
-                    ObservedAt = DateTimeOffset.UtcNow, NextAttemptAt = DateTimeOffset.UtcNow, Status = "Skipped",
+                    ObservedAt = DateTimeOffset.UtcNow, NextAttemptAt = DateTimeOffset.UtcNow, Status = ProjectTriggerRunStatuses.Failed,
+                    ReleaseId = int.MaxValue,
                     ConfigurationJson = "{}", OccurrenceKey = "k2", SourceKey = "s", EvidenceJson = "{}", ActionPlanJson = "{}"
+                },
+                new ProjectTriggerRun
+                {
+                    TriggerId = trigger.Id, TriggerType = ProjectTriggerTypes.Scheduled, ActionType = ProjectTriggerActions.DeployNewRelease,
+                    Revision = 1, ExecutionUserId = _actor, ObservedAt = DateTimeOffset.UtcNow, NextAttemptAt = DateTimeOffset.UtcNow,
+                    Status = ProjectTriggerRunStatuses.ReleaseCreated, ReleaseId = int.MaxValue,
+                    ConfigurationJson = "{}", OccurrenceKey = "k3", SourceKey = "s", EvidenceJson = "{}", ActionPlanJson = "{}"
                 });
             await db.SaveChangesAsync();
 
@@ -461,6 +471,8 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
 
         create.Message.ShouldContain("Container Registry feed");
         update.Message.ShouldContain("Container Registry feed");
+        _handler.As<IProjectTriggerWriteValidator>()
+            .Verify(v => v.ValidateForWriteAsync(It.IsAny<ProjectTriggerDefinition>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
         await Run<SquidDbContext>(async db =>
         {
             (await db.Set<ProjectTrigger>().CountAsync()).ShouldBe(1);

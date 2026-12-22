@@ -1,5 +1,6 @@
 using System.Net;
 using FluentValidation;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
@@ -71,6 +72,7 @@ public static class SquidErrorResponses
         ValidationException => HttpStatusCode.BadRequest,
         UnauthorizedAccessException => HttpStatusCode.Unauthorized,
         PermissionDeniedException => HttpStatusCode.Forbidden,
+        CrossSpaceAccessDeniedException => HttpStatusCode.Forbidden,
         ResourceNotFoundException => HttpStatusCode.NotFound,
         RoleAssignmentInAnotherSpaceException => HttpStatusCode.BadRequest,
         SystemRoleAssignmentToSpaceTeamException => HttpStatusCode.BadRequest,

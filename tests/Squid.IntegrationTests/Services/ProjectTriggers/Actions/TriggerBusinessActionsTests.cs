@@ -410,18 +410,22 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             await db.SaveChangesAsync();
             return feed.Id;
         });
-        var (first, _) = await Run<SquidDbContext, (int, int)>(async db =>
+        var latestMatch = await Run<SquidDbContext, int>(async db =>
         {
             var builder = new TestDataBuilder(new EfRepository(db), db);
             var a = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0");
             var b = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "2.0");
+            var c = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "3.0");
             db.AddRange(
                 new ReleaseSelectedPackage { ReleaseId = a.Id, ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "1.1" },
                 new ReleaseSelectedPackage { ReleaseId = a.Id, ActionName = "Deploy", PackageReferenceName = "worker", FeedId = feedId, Version = "1.0" },
                 new ReleaseSelectedPackage { ReleaseId = b.Id, ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "1.0" },
-                new ReleaseSelectedPackage { ReleaseId = b.Id, ActionName = "Deploy", PackageReferenceName = "worker", FeedId = feedId, Version = "1.1" });
+                new ReleaseSelectedPackage { ReleaseId = b.Id, ActionName = "Deploy", PackageReferenceName = "worker", FeedId = feedId, Version = "1.1" },
+                new ReleaseSelectedPackage { ReleaseId = c.Id, ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "1.1" },
+                new ReleaseSelectedPackage { ReleaseId = c.Id, ActionName = "Deploy", PackageReferenceName = "worker", FeedId = feedId, Version = "1.0" },
+                new ReleaseSelectedPackage { ReleaseId = c.Id, ActionName = "Unnamed", PackageReferenceName = "", FeedId = feedId, Version = "1.0" });
             await db.SaveChangesAsync();
-            return (a.Id, b.Id);
+            return c.Id;
         });
 
         await using var scope = CurrentScope.BeginLifetimeScope();
@@ -444,8 +448,10 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
         };
 
         (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, crossed, default)).ShouldBeNull();
-        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, existing, default)).ShouldBe(first);
-        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, reorderedCasing, default)).ShouldBe(first);
+        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, existing, default)).ShouldBe(latestMatch);
+        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, reorderedCasing, default)).ShouldBe(latestMatch);
+        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId,
+            [new CreateReleaseSelectedPackageDto { ActionName = "Unnamed", FeedId = feedId, Version = "1.0" }], default)).ShouldBe(latestMatch);
         (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId,
             [new CreateReleaseSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "9.9" }], default)).ShouldBeNull();
         (await data.FindReleaseMatchingPackagesAsync(2, seed.ProjectId, seed.ChannelId, existing, default)).ShouldBeNull();

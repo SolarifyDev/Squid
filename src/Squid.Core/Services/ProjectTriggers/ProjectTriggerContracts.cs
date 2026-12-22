@@ -86,10 +86,6 @@ public interface IProjectTriggerHandler : IScopedDependency
         => Task.FromResult<TriggerPreExecutionResult>(null);
 }
 
-/// <summary>
-/// Optional write-path validation for handlers whose configuration references project resources. Detail reads stay shape-only so a ProjectView
-/// user can open a trigger; create/update/enable run these checks before the trigger can be stored.
-/// </summary>
 public interface IProjectTriggerWriteValidator
 {
     Task ValidateForWriteAsync(ProjectTriggerDefinition definition, CancellationToken ct);
