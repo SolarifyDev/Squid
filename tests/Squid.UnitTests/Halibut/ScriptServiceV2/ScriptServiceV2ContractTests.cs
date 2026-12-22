@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using Squid.Core.Halibut;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Message.Constants;
@@ -61,6 +62,20 @@ public sealed class ScriptServiceV2ContractTests
     public void ScriptServiceCapabilities_V2_ConstantPinned()
     {
         ScriptServiceCapabilities.V2.ShouldBe("IScriptService/v2");
+        ScriptServiceCapabilities.StatusWait.ShouldBe("IScriptService/v2/status-wait");
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(15_000, true)]
+    public void StatusWait_IsOnTheWire_OnlyWhenItIsUsed(int milliseconds, bool onTheWire)
+    {
+        var request = JsonConvert.SerializeObject(new ScriptStatusRequestV2(new ScriptTicket("t"), 3) { WaitMilliseconds = milliseconds });
+        var answer = new ScriptStatusResponseV2(new ScriptTicket("t"), ScriptStateV2.Running, 0, new List<ProcessOutput>(), 3);
+        var response = JsonConvert.SerializeObject(onTheWire ? answer.AfterWaiting() : answer);
+
+        request.Contains("Wait").ShouldBe(onTheWire, "an older peer must never be sent a member it does not know");
+        response.Contains("Waited").ShouldBe(onTheWire);
     }
 
     [Fact]

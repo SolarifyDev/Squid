@@ -21,7 +21,8 @@ public sealed class SequencedLogReader
         _path = logFilePath;
     }
 
-    public IReadOnlyList<SequencedLogEntry> ReadFrom(long afterSequence)
+    /// <param name="position">Where in the file to start: at or before the first line after the cursor (<see cref="SequencedLogWriter.PositionBefore"/>).</param>
+    public IReadOnlyList<SequencedLogEntry> ReadFrom(long afterSequence, long position = 0)
     {
         if (!File.Exists(_path)) return Array.Empty<SequencedLogEntry>();
 
@@ -30,6 +31,7 @@ public sealed class SequencedLogReader
         try
         {
             using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            stream.Seek(position, SeekOrigin.Begin);
             using var reader = new StreamReader(stream);
             string? line;
             while ((line = reader.ReadLine()) != null)
