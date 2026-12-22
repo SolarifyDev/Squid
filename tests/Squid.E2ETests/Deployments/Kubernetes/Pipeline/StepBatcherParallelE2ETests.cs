@@ -1,14 +1,21 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Halibut;
+using Halibut.Diagnostics;
+using Squid.Core.Halibut;
+using Squid.Core.Halibut.Resilience;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Settings.Halibut;
 using Squid.E2ETests.Deployments.Kubernetes.Agent;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
+using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
 using Shouldly;
 using Xunit;
@@ -97,6 +104,7 @@ public class StepBatcherParallelE2ETests
         var serverTaskId = await SeedTwoStepDeploymentWithParallelTriggerAsync(
             TimedScript("step1", step1Marker), TimedScript("step2", step2Marker)).ConfigureAwait(false);
 
+        await WaitForPollingAgentAsync().ConfigureAwait(false);
         await ExecutePipelineAsync(serverTaskId).ConfigureAwait(false);
 
         // ──── INVARIANT 1: Task ended Success ─────────────────────────────────────
@@ -294,6 +302,22 @@ public class StepBatcherParallelE2ETests
             Slug = $"e2e-stepbatcher-{subscriptionId[..8]}"
         };
     }
+
+    private Task WaitForPollingAgentAsync() => _fixture.Run<IPollingTrustDistributor, IHalibutClientFactory>(async (trust, clients) =>
+    {
+        // The fixture can start polling before its machine exists. Load the saved thumbprint and
+        // wait for a read-only round trip before sending either StartScript request.
+        await trust.ReconfigureAsync().ConfigureAwait(false);
+
+        var endpoint = new ServiceEndPoint($"poll://{_fixture.Stub.SubscriptionId}/", _fixture.Stub.Thumbprint, HalibutTimeoutsAndLimits.RecommendedValues());
+        var client = clients.CreateCapabilitiesClient(endpoint);
+        var retry = new RpcRetryHandler(new RpcRetrySettings());
+
+        var capabilities = await retry.ExecuteAsync(() => client.GetCapabilitiesAsync(new CapabilitiesRequest()),
+            nameof(client.GetCapabilitiesAsync), TimeSpan.FromSeconds(30), CancellationToken.None, boundEachAttempt: true).ConfigureAwait(false);
+
+        capabilities.SupportedServices.ShouldContain("IScriptService/v1");
+    });
 
     private async Task ExecutePipelineAsync(int serverTaskId)
     {
