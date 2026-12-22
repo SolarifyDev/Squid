@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Core.Services.Deployments.ServerTask;
@@ -35,9 +36,11 @@ public class ServerTaskLogDataProvider : IServerTaskLogDataProvider
 {
     private readonly IRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly ILiveSignal _live;
 
-    public ServerTaskLogDataProvider(IRepository repository, IUnitOfWork unitOfWork)
+    public ServerTaskLogDataProvider(IRepository repository, IUnitOfWork unitOfWork, ILiveSignal live = null)
     {
+        _live = live;
         _repository = repository;
         _unitOfWork = unitOfWork;
     }
@@ -48,6 +51,8 @@ public class ServerTaskLogDataProvider : IServerTaskLogDataProvider
 
         if (forceSave)
             await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        _live?.Changed(LiveTopic.ServerTask(log.ServerTaskId));
     }
 
     public async Task AddLogsAsync(List<ServerTaskLog> logs, bool forceSave = true, CancellationToken ct = default)
@@ -59,6 +64,8 @@ public class ServerTaskLogDataProvider : IServerTaskLogDataProvider
 
         if (forceSave)
             await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        foreach (var taskId in logs.Select(log => log.ServerTaskId).Distinct()) _live?.Changed(LiveTopic.ServerTask(taskId));
     }
 
     public async Task<List<ServerTaskLog>> GetLogsByTaskIdAsync(int serverTaskId, CancellationToken ct = default)

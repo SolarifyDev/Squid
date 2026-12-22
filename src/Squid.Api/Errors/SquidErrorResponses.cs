@@ -7,6 +7,7 @@ using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Assistant.Writes.Exceptions;
+using Squid.Api.LiveEvents.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -69,6 +70,7 @@ public static class SquidErrorResponses
     {
         IdempotentRequestInFlightException => IdempotentRequestInFlightException.RetryAfterSeconds,
         PlanApplyInProgressException => PlanApplyInProgressException.RetryAfterSeconds,
+        LiveStreamLimitReachedException => LiveStreamLimitReachedException.RetryAfterSeconds,
         _ => null
     };
 
@@ -216,6 +218,7 @@ public static class SquidErrorResponses
         AssistantSpaceRequiredException => HttpStatusCode.BadRequest,
         RunnerPairingInvalidException => HttpStatusCode.Unauthorized,
         RunnerPairingRateLimitedException => HttpStatusCode.TooManyRequests,
+        LiveStreamLimitReachedException => HttpStatusCode.TooManyRequests,
         RunnerRevokedException => HttpStatusCode.Unauthorized,
         RunnerTokenInvalidException => HttpStatusCode.Unauthorized,
         AssistantRunTokenInvalidException => HttpStatusCode.Unauthorized,
@@ -229,7 +232,7 @@ public static class SquidErrorResponses
 
     private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception);
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
@@ -331,6 +334,8 @@ public static class SquidErrorResponses
         AssistantEngineInvalidException => AssistantEngineInvalidException.ErrorKind,
         _ => null
     };
+
+    private static string LiveStreamErrorKind(Exception exception) => exception is LiveStreamLimitReachedException ? LiveStreamLimitReachedException.ErrorKind : null;
 
     private static List<SquidFieldError> FieldErrorsOf(ValidationException exception) => exception.Errors.Select(e => new SquidFieldError(e.PropertyName, e.ErrorMessage)).ToList();
 

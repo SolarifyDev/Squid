@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
+using Squid.Api.LiveEvents;
 using Squid.Api.Routing;
 using Squid.Core.Services.Assistant.Conversations;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Commands.Assistant;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Requests.Assistant;
@@ -104,44 +106,17 @@ public class AssistantConversationController(IMediator mediator, IAssistantEvent
     /// another replica): the host waits for open responses before it stops the background workers, so a stream left open would hold every run of this replica back from being handed over.
     /// </summary>
     [CanonicalRoute("GET", "{conversationId}/runs/{runId}/events")]
-    [Produces("text/event-stream")]
+    [Produces(ServerSentEvents.ContentType)]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(AssistantEventDto))]
     public async Task GetAssistantRunEventsAsync([FromRoute] Guid conversationId, [FromRoute] Guid runId, [FromQuery] long after, CancellationToken ct)
     {
         await mediator.RequestAsync<GetAssistantRunRequest, GetAssistantRunResponse>(new GetAssistantRunRequest { ConversationId = conversationId, RunId = runId }, ct).ConfigureAwait(false);
 
-        StartStream();
-
         using var untilStopping = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
-
-        await WriteEventsAsync(events.StreamAsync(conversationId, runId, after, untilStopping.Token), untilStopping.Token).ConfigureAwait(false);
-    }
-
-    private void StartStream()
-    {
-        Response.ContentType = "text/event-stream";
-        Response.Headers.CacheControl = "no-cache";
-        Response.Headers["X-Accel-Buffering"] = "no";
-    }
-
-    private async Task WriteEventsAsync(IAsyncEnumerable<AssistantEventDto> stream, CancellationToken ct)
-    {
-        await Response.Body.FlushAsync(ct).ConfigureAwait(false);
 
         try
         {
-            await using var enumerator = stream.GetAsyncEnumerator(ct);
-
-            while (true)
-            {
-                var next = enumerator.MoveNextAsync().AsTask();
-
-                while (await Task.WhenAny(next, Task.Delay(KeepAliveInterval, ct)).ConfigureAwait(false) != next) await WriteRawAsync(": keep-alive\n\n", ct).ConfigureAwait(false);
-
-                if (!await next.ConfigureAwait(false)) return;
-
-                await WriteEventAsync(enumerator.Current, ct).ConfigureAwait(false);
-            }
+            await ServerSentEvents.WriteAsync(Response, EventsOf(events.StreamAsync(conversationId, runId, after, untilStopping.Token)), KeepAliveInterval, untilStopping.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -149,16 +124,13 @@ public class AssistantConversationController(IMediator mediator, IAssistantEvent
         }
     }
 
-    private Task WriteEventAsync(AssistantEventDto ev, CancellationToken ct)
+    private static async IAsyncEnumerable<LiveEvent> EventsOf(IAsyncEnumerable<AssistantEventDto> stream)
     {
-        var data = new JsonObject { ["seq"] = ev.Seq, ["kind"] = ev.Kind, ["payload"] = JsonNode.Parse(ev.PayloadJson), ["createdDate"] = ev.CreatedDate };
+        await foreach (var ev in stream.ConfigureAwait(false))
+        {
+            var data = new JsonObject { ["seq"] = ev.Seq, ["kind"] = ev.Kind, ["payload"] = JsonNode.Parse(ev.PayloadJson), ["createdDate"] = ev.CreatedDate };
 
-        return WriteRawAsync($"id: {ev.Seq}\nevent: {ev.Kind}\ndata: {data.ToJsonString(EventJson)}\n\n", ct);
-    }
-
-    private async Task WriteRawAsync(string text, CancellationToken ct)
-    {
-        await Response.WriteAsync(text, ct).ConfigureAwait(false);
-        await Response.Body.FlushAsync(ct).ConfigureAwait(false);
+            yield return new LiveEvent(ev.Kind, ev.Seq, JsonSerializer.SerializeToUtf8Bytes(data, EventJson));
+        }
     }
 }
