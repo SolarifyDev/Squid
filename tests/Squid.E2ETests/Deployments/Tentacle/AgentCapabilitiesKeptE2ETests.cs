@@ -41,4 +41,22 @@ public class AgentCapabilitiesKeptE2ETests : IClassFixture<LiveTaskE2EFixture<Ag
         check!.Successful.ShouldBeTrue(check.Detail);
         other.Resolve<IMachineRuntimeCapabilitiesCache>().TryGet(agent).SupportedServices.ShouldNotBeEmpty("a server that starts reads what the last health check stored");
     }
+
+    // An upgrade is followed by asking every 3 seconds: answered from the cache of a minute ago, its log would stand still.
+    [Fact]
+    public async Task ACheckSomebodyAskedFor_AsksTheAgentEachTime_AndAnOrdinaryOneIsAnsweredFromTheCache()
+    {
+        Machine agent = null;
+        await _fixture.Run<IRepository>(async repository => agent = await repository.QueryNoTracking<Machine>().SingleAsync());
+
+        var before = _fixture.Agent.CapabilitiesCalls;
+        for (var i = 0; i < 3; i++) await _fixture.Run<IMachineHealthCheckService>(service => service.ManualHealthCheckAsync(agent.Id));
+        var asked = _fixture.Agent.CapabilitiesCalls - before;
+
+        for (var i = 0; i < 3; i++) await _fixture.Run<TentacleHealthCheckStrategy>(async strategy => (await strategy.CheckHealthAsync(agent, null, CancellationToken.None)).Healthy.ShouldBeTrue());
+        var ordinary = _fixture.Agent.CapabilitiesCalls - before - asked;
+
+        asked.ShouldBe(3);
+        ordinary.ShouldBeLessThanOrEqualTo(1, "three checks within a minute reach the agent once at most");
+    }
 }

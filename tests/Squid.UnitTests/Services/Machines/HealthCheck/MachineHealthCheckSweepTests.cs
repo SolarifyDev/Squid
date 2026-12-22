@@ -54,7 +54,7 @@ public class MachineHealthCheckSweepTests : IDisposable
     private static Machine DueMachine(int id) => new() { Id = id, Name = $"m{id}", IsDisabled = false, HealthLastChecked = null, Endpoint = """{"communicationStyle":"KubernetesApi"}""" };
 
     private void ProbeReturns(Func<Machine, CancellationToken, Task<HealthCheckResult>> probe)
-        => _checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>())).Returns<Machine, MachineConnectivityPolicyDto, CancellationToken, MachineHealthCheckPolicyDto>((m, _, ct, _) => probe(m, ct));
+        => _checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>())).Returns<Machine, MachineConnectivityPolicyDto, CancellationToken, MachineHealthCheckPolicyDto, bool>((m, _, ct, _, _) => probe(m, ct));
 
     // ── a probe never outlives the sweep that runs it ──
 
@@ -536,7 +536,7 @@ public class MachineHealthCheckSweepTests : IDisposable
 
         result.Successful.ShouldBeFalse();
         result.ErrorCode.ShouldBe(ManualHealthCheckErrorCodes.ProbeInProgress);
-        _checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Never);
+        _checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]
@@ -551,7 +551,7 @@ public class MachineHealthCheckSweepTests : IDisposable
         await CreateHost(redis).Service.AutoHealthCheckForAllAsync().WaitAsync(Guard);
 
         machine.HealthLastChecked.ShouldBeNull();
-        _checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Never);
+        _checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]
@@ -565,7 +565,7 @@ public class MachineHealthCheckSweepTests : IDisposable
 
         await CreateHost().Service.AutoHealthCheckForAllAsync().WaitAsync(Guard);
 
-        _checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Never);
+        _checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]

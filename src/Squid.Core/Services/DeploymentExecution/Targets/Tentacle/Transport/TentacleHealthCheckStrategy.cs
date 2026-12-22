@@ -62,7 +62,7 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
     ///      CapabilitiesService answers (cached) but whose script backend is stuck
     ///      or MITM-impersonated
     /// </summary>
-    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null)
+    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null, bool askAgent = false)
     {
         var endpoint = ParseEndpoint(machine);
 
@@ -74,7 +74,7 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
             var capsClient = _halibutClientFactory.CreateCapabilitiesClient(endpoint);
             // The Halibut async contract carries no CancellationToken, so WaitAsync is what makes the probe honour ct
             // (the abandoned RPC is bounded by Halibut's own queue timeout).
-            var response = await capsClient.GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(ct).ConfigureAwait(false);
+            var response = await capsClient.GetCapabilitiesAsync(askAgent ? CapabilitiesRequest.AnsweredByTheAgent() : new CapabilitiesRequest()).WaitAsync(ct).ConfigureAwait(false);
 
             if (response == null)
                 return new HealthCheckResult(false, "Tentacle returned null capabilities response");

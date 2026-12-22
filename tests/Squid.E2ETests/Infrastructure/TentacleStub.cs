@@ -14,7 +14,11 @@ public partial class TentacleStub : IAsyncDisposable
     public string SubscriptionId { get; }
     public int? ListeningPort { get; }
 
+    /// <summary>How often this agent itself was asked what it can do and how its upgrade goes.</summary>
+    public int CapabilitiesCalls => _capabilities.Calls;
+
     private readonly HalibutRuntime _agentRuntime;
+    private readonly AsyncCapabilitiesServiceAdapter _capabilities = new(new CapabilitiesService());
 
     /// <summary>Creates a Polling-mode TentacleStub that connects outbound to the Server's polling listener.</summary>
     public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null)
@@ -70,17 +74,14 @@ public partial class TentacleStub : IAsyncDisposable
         await _agentRuntime.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath)
+    private HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath)
     {
         var scriptRunner = new ScriptRunner(kubeconfigPath);
         var asyncAdapter = new AsyncScriptServiceAdapter(scriptRunner);
 
-        var capsService = new CapabilitiesService();
-        var asyncCapsAdapter = new AsyncCapabilitiesServiceAdapter(capsService);
-
         var serviceFactory = new DelegateServiceFactory();
         serviceFactory.Register<IScriptService, IScriptServiceAsync>(() => asyncAdapter);
-        serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => asyncCapsAdapter);
+        serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => _capabilities);
 
         return new HalibutRuntimeBuilder()
             .WithServiceFactory(serviceFactory)
@@ -112,11 +113,18 @@ public partial class TentacleStub : IAsyncDisposable
     private sealed class AsyncCapabilitiesServiceAdapter : ICapabilitiesServiceAsync
     {
         private readonly ICapabilitiesService _inner;
+        private int _calls;
 
         public AsyncCapabilitiesServiceAdapter(ICapabilitiesService inner) => _inner = inner;
 
+        public int Calls => Volatile.Read(ref _calls);
+
         public Task<CapabilitiesResponse> GetCapabilitiesAsync(CapabilitiesRequest request, CancellationToken ct)
-            => Task.FromResult(_inner.GetCapabilities(request));
+        {
+            Interlocked.Increment(ref _calls);
+
+            return Task.FromResult(_inner.GetCapabilities(request));
+        }
     }
 
     private sealed class AsyncScriptServiceAdapter : IScriptServiceAsync
