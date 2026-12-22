@@ -90,7 +90,13 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
 
         if (ids.Count == 0) return [];
 
-        return await registry.Get(declaration.Kind).LocateAsync(ids, ct).ConfigureAwait(false);
+        var resolver = registry.Get(declaration.Kind);
+        var located = await resolver.LocateAsync(ids, ct).ConfigureAwait(false);
+        var missing = ids.Except(located.Select(resource => resource.Id)).ToList();
+
+        if (missing.Count == 0 || resolver is not IDeletedResourceLocator deleted) return located;
+
+        return [.. located, .. await deleted.LocateDeletedAsync(missing, ct).ConfigureAwait(false)];
     }
 
     private Dictionary<ResourceScopeDeclaration, IReadOnlyList<LocatedResource>> LocatedFor(object message)
