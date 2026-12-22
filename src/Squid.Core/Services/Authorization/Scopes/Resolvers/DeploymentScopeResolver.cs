@@ -14,8 +14,9 @@ public sealed class DeploymentScopeResolver(IRepository repository) : LocatingRe
         var idList = ids.ToList();
 
         var rows = await (from deployment in repository.QueryNoTracking<Deployment>(d => idList.Contains(d.Id))
-            join project in repository.QueryNoTracking<Project>() on deployment.ProjectId equals project.Id
-            select new { deployment.Id, deployment.SpaceId, ProjectId = project.Id, project.ProjectGroupId, deployment.EnvironmentId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+            join project in repository.QueryNoTracking<Project>() on deployment.ProjectId equals project.Id into projects
+            from project in projects.DefaultIfEmpty()
+            select new { deployment.Id, deployment.SpaceId, deployment.ProjectId, ProjectGroupId = project == null ? 0 : project.ProjectGroupId, deployment.EnvironmentId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => ScopePlacement.Locate(Kind, r.Id, r.SpaceId, ScopePlacement.Of(r.ProjectId, r.ProjectGroupId, r.EnvironmentId))).ToList();
     }
