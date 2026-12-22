@@ -15,7 +15,8 @@ namespace Squid.Core.Services.ProjectTriggers.Actions;
 public interface ITriggerReleasePackageResolver : IScopedDependency
 {
     /// <summary>Before recording a Run, pin every applicable package to a version from its bound feed. Preselected observations must match the feed and Channel.</summary>
-    Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct);
+    Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct,
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings = null);
 }
 
 public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolver
@@ -43,7 +44,8 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         _access = access;
     }
 
-    public async Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
+    public async Task PrepareAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct,
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings = null)
     {
         var inputs = await LoadInputsAsync(definition, plan, ct);
 
@@ -51,17 +53,20 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             throw new InvalidOperationException("External feed versions must be resolved before the trigger's business transaction.");
 
         var supplied = ValidatePins(inputs, plan.SelectedPackages);
-        var selections = await ResolveSelectionsAsync(inputs, supplied, ct);
+        var selections = await ResolveSelectionsAsync(inputs, supplied, observedListings, ct);
 
         plan.SelectedPackages = selections;
         plan.PackageReferenceFingerprint = TriggerPackageReferences.Fingerprint(inputs.References);
     }
 
     private async Task<List<CreateReleaseSelectedPackageDto>> ResolveSelectionsAsync(
-        Inputs inputs, Dictionary<(string, string), CreateReleaseSelectedPackageDto> supplied, CancellationToken ct)
+        Inputs inputs, Dictionary<(string, string), CreateReleaseSelectedPackageDto> supplied,
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings, CancellationToken ct)
     {
         var selections = new List<CreateReleaseSelectedPackageDto>();
-        var available = new Dictionary<(int FeedId, string PackageId), List<string>>();
+        var available = observedListings == null
+            ? new Dictionary<(int FeedId, string PackageId), List<string>>()
+            : observedListings.Where(entry => entry.Value.Completed).ToDictionary(entry => entry.Key, entry => entry.Value.Versions);
 
         foreach (var reference in inputs.References)
         {

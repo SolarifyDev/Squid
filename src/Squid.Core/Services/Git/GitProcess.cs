@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Serilog;
@@ -15,6 +16,8 @@ internal static class GitProcess
         "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
         "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"
     ];
+
+    private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
 
     internal static bool IsHttpsRepositoryUrl(string url) => !string.IsNullOrWhiteSpace(url) && url.Length <= 2048
         && !url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))
@@ -102,16 +105,18 @@ internal static class GitProcess
             try
             {
                 await process.WaitForExitAsync(ct).ConfigureAwait(false);
+                await Task.WhenAll(output, error).WaitAsync(ct).ConfigureAwait(false);
             }
             catch
             {
+                // Kill can fail with more than InvalidOperationException (a tree kill aggregates child failures, a missing binary raises
+                // Win32Exception), and a failed kill must not replace the cancellation the caller is waiting on.
                 try { process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-                await Task.WhenAll(output, error).ConfigureAwait(false);
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or NotSupportedException) { }
+                await WaitForExitQuietlyAsync(process).ConfigureAwait(false);
+                await DrainQuietlyAsync(output, error).ConfigureAwait(false);
                 throw;
             }
-            await Task.WhenAll(output, error).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (process.ExitCode != 0 && !allowFailure)
             {
@@ -130,5 +135,19 @@ internal static class GitProcess
         {
             throw new InvalidOperationException(ErrorMessage);
         }
+    }
+
+    // Bounded and silent: a process that survived the kill attempt, or a stream that faulted while it was killed, must not replace the
+    // cancellation the caller is waiting on.
+    private static async Task WaitForExitQuietlyAsync(Process process)
+    {
+        try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(CleanupTimeout).ConfigureAwait(false); }
+        catch (Exception) { }
+    }
+
+    private static async Task DrainQuietlyAsync(Task<string> output, Task error)
+    {
+        try { await Task.WhenAll(output, error).WaitAsync(CleanupTimeout).ConfigureAwait(false); }
+        catch (Exception) { }
     }
 }

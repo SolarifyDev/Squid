@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -36,6 +37,24 @@ public class GitRepositoryTriggerHandlerTests
     }
 
     [Fact]
+    public async Task SameCommitWithDifferentHexCasingDoesNotCreateAnOccurrence()
+    {
+        var repository = Repository();
+        var definition = Definition(repository);
+        var previous = new string('A', 40);
+        var head = new string('a', 40);
+        var cursor = JsonSerializer.Serialize(new Dictionary<string, string> { [GitRepositoryTriggerHandler.Identity(repository)] = previous });
+        Read(repository.Url, previous, head);
+
+        var result = await Observe(definition, cursor);
+
+        result.Occurrences.ShouldBeEmpty();
+        result.Summary.ShouldBe("No new Git commits.");
+        JsonSerializer.Deserialize<Dictionary<string, string>>(result.NextCursor).Values.ShouldBe(new[] { head });
+        _packages.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task ChangedHeadPreparesReleaseWithConfiguredChannelAndCommitEvidence()
     {
         var definition = Definition(Repository());
@@ -43,8 +62,8 @@ public class GitRepositoryTriggerHandlerTests
         Read("https://example.com/app.git", First, Second, "src/app.cs");
         TriggerActionPlan prepared = null;
         using var cancellation = new CancellationTokenSource();
-        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), cancellation.Token))
-            .Callback<ProjectTriggerDefinition, TriggerActionPlan, CancellationToken>((_, plan, _) =>
+        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), cancellation.Token, null))
+            .Callback<ProjectTriggerDefinition, TriggerActionPlan, CancellationToken, IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing>>((_, plan, _, _) =>
             {
                 plan.ChannelId.ShouldBe(23);
                 prepared = plan;
@@ -74,7 +93,7 @@ public class GitRepositoryTriggerHandlerTests
         var identity = GitRepositoryTriggerHandler.Identity(normalized);
         var cursor = JsonSerializer.Serialize(new Dictionary<string, string> { [legacyIdentity] = First });
         Read(normalized.Url, First, Second, "src/app.cs");
-        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), default)).Returns(Task.CompletedTask);
+        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), default, null)).Returns(Task.CompletedTask);
 
         var result = await Observe(definition, cursor);
 
@@ -108,7 +127,7 @@ public class GitRepositoryTriggerHandlerTests
         _packages.VerifyNoOtherCalls();
         var third = new string('3', 40);
         Read(repository.Url, Second, third, "src/app.cs");
-        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), default)).Returns(Task.CompletedTask);
+        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), default, null)).Returns(Task.CompletedTask);
 
         (await Observe(definition, reset.NextCursor)).Occurrences.ShouldHaveSingleItem().Action.ShouldNotBeNull();
     }
@@ -136,7 +155,7 @@ public class GitRepositoryTriggerHandlerTests
         var cursor = await Baseline(definition);
         Read("https://example.com/app.git", First, Second, "src/app.cs");
         Read("https://example.com/other.git", First, First);
-        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>(), null)).Returns(Task.CompletedTask);
 
         var firstChange = await Observe(definition, cursor);
         var firstOccurrence = firstChange.Occurrences.ShouldHaveSingleItem();
@@ -147,7 +166,7 @@ public class GitRepositoryTriggerHandlerTests
         var otherOccurrence = otherChange.Occurrences.ShouldHaveSingleItem();
         otherOccurrence.OccurrenceKey.ShouldNotBe(firstOccurrence.OccurrenceKey);
         JsonSerializer.Deserialize<Dictionary<string, string>>(otherChange.NextCursor).Values.ShouldAllBe(x => x == Second);
-        _packages.Verify(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _packages.Verify(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>(), null), Times.Exactly(2));
         _client.VerifyAll();
     }
 
@@ -170,13 +189,13 @@ public class GitRepositoryTriggerHandlerTests
         var cursor = await Baseline(definition);
         Read(repository.Url, First, Second, path);
         if (matches)
-            _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>(), null)).Returns(Task.CompletedTask);
 
         var occurrence = (await Observe(definition, cursor)).Occurrences.ShouldHaveSingleItem();
 
         (occurrence.Action != null).ShouldBe(matches);
         (occurrence.SkipReason != null).ShouldBe(!matches);
-        _packages.Verify(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>()), matches ? Times.Once() : Times.Never());
+        _packages.Verify(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>(), null), matches ? Times.Once() : Times.Never());
     }
 
     [Theory]
@@ -189,7 +208,7 @@ public class GitRepositoryTriggerHandlerTests
         var definition = Definition(repository);
         var cursor = await Baseline(definition);
         Read(repository.Url, First, Second, oldPath, newPath);
-        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _packages.Setup(x => x.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), It.IsAny<CancellationToken>(), null)).Returns(Task.CompletedTask);
 
         var result = await Observe(definition, cursor);
 

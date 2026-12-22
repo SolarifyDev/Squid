@@ -66,7 +66,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
                 throw new ArgumentException("Invalid Git commit observation.");
             next.Add(identity, found.Commit);
             var old = PreviousCommit(previous, identity, repository);
-            if (old == null || old == found.Commit) continue;
+            if (old == null || string.Equals(old, found.Commit, StringComparison.OrdinalIgnoreCase)) continue;
             var evidence = JsonSerializer.Serialize(new
             {
                 repository = identity,
