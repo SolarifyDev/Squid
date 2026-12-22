@@ -6,6 +6,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Lifecycle.Handlers;
+using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums.Deployments;
@@ -207,6 +208,48 @@ public class IntegrationServerTaskProgressWait : ServerTaskFixtureBase
         var update = await wait;
 
         return (update, clock.Elapsed);
+    }
+
+    // The steps as the run writes them (a step node, an action node per target, an error line under a failed target), read by the wait and the task
+    // read alike: on real Postgres the "last error per node" query runs as one grouped query and picks the latest line of each node.
+    [Fact]
+    public async Task TheWaitAndTheTaskRead_ReportEachStep_WithItsTargets_AndTheLastErrorOfAFailedOne()
+    {
+        var taskId = await CreateTaskAsync("Executing");
+
+        await Run<IServerTaskService>(async tasks =>
+        {
+            var ship = await tasks.AddActivityNodeAsync(taskId, null, "Step 1: Ship", DeploymentActivityLogNodeType.Step, DeploymentActivityLogNodeStatus.Running, 1);
+            var web = await tasks.AddActivityNodeAsync(taskId, ship.Id, ActivityNodeNames.ForAction("web-1"), DeploymentActivityLogNodeType.Action, DeploymentActivityLogNodeStatus.Running, 1);
+            var db = await tasks.AddActivityNodeAsync(taskId, ship.Id, ActivityNodeNames.ForAction("db-1"), DeploymentActivityLogNodeType.Action, DeploymentActivityLogNodeStatus.Running, 2);
+
+            await tasks.AddLogAsync(taskId, 1, ServerTaskLogCategory.Error, "first error on db-1", "db-1", db.Id);
+            await tasks.AddLogAsync(taskId, 2, ServerTaskLogCategory.Info, "a later info line", "db-1", db.Id);
+            await tasks.AddLogAsync(taskId, 3, ServerTaskLogCategory.Error, "exit code 3 on db-1", "db-1", db.Id);
+            await tasks.AddLogAsync(taskId, 4, ServerTaskLogCategory.Error, "an earlier failure on web-1", "web-1", web.Id);
+            await tasks.UpdateActivityNodeStatusAsync(db.Id, DeploymentActivityLogNodeStatus.Failed, DateTimeOffset.UtcNow);
+            await tasks.UpdateActivityNodeStatusAsync(ship.Id, DeploymentActivityLogNodeStatus.Failed, DateTimeOffset.UtcNow);
+            await tasks.AddActivityNodeAsync(taskId, null, "Step 2: Smoke", DeploymentActivityLogNodeType.Step, DeploymentActivityLogNodeStatus.Running, 2);
+        });
+
+        var (update, _) = await WaitWhileAsync(new WaitServerTaskProgressRequest { TaskId = taskId, WaitSeconds = 1 }, () => Task.CompletedTask);
+        var read = await Run<IServerTaskService, ServerTaskSummaryDto>(tasks => tasks.GetTaskWithStepsAsync(taskId));
+
+        update.Steps.Select(s => (s.Index, s.Name, s.Status)).ShouldBe([(1, "Step 1: Ship", DeploymentActivityLogNodeStatus.Failed), (2, "Step 2: Smoke", DeploymentActivityLogNodeStatus.Running)]);
+        update.Steps[0].Targets.ShouldBe(["web-1", "db-1"]);
+        update.Steps[0].Error.ShouldBe("an earlier failure on web-1", "the error logged last under the step, by sequence");
+        update.Steps[0].EndedAt.ShouldNotBeNull();
+        update.Steps[1].Error.ShouldBeNull();
+        read.Steps.Select(s => (s.Index, s.Error)).ShouldBe(update.Steps.Select(s => (s.Index, s.Error)));
+    }
+
+    [Fact]
+    public async Task ATaskWithoutSteps_ReadsAsItAlwaysDid()
+    {
+        var taskId = await CreateTaskAsync("Pending");
+
+        (await Run<IServerTaskService, ServerTaskSummaryDto>(tasks => tasks.GetTaskWithStepsAsync(taskId))).Steps.ShouldBeNull("absent from the JSON, so the legacy task read is unchanged");
+        (await Run<IServerTaskService, ServerTaskSummaryDto>(tasks => tasks.GetTaskWithStepsAsync(987_654_321))).ShouldBeNull();
     }
 
     private async Task<int> CreateTaskAsync(string state)

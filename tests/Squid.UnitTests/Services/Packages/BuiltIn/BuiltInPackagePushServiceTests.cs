@@ -236,6 +236,27 @@ public class BuiltInPackagePushServiceTests
         _h.Blobs.Blobs.ShouldBeEmpty();
     }
 
+    // index.html, packed by Info-ZIP with a password.
+    private const string PasswordProtectedZip = "UEsDBAoACQAAANROll0K+k+3FwAAAAsAAAAKABwAaW5kZXguaHRtbFVUCQADYNgpa2DYKWt1eAsAAQT1AQAABAAAAAD1UCQYr6wwEU8BEroyzxDYOe5ZqEzqEFBLBwgK+k+3FwAAAAsAAABQSwECHgMKAAkAAADUTpZdCvpPtxcAAAALAAAACgAYAAAAAAABAAAApIEAAAAAaW5kZXguaHRtbFVUBQADYNgpa3V4CwABBPUBAAAEAAAAAFBLBQYAAAAAAQABAFAAAABrAAAAAAA=";
+
+    public static TheoryData<string, byte[], string> UnreadableArchives => new()
+    {
+        { "a zip cut in half", TestArchives.Zip(("index.html", new string('x', 500)))[..60], PackageArchiveInspector.DamagedArchive },
+        { "a tar.gz cut in half", TestArchives.TarGz(("index.html", Guid.NewGuid().ToString()))[..40], PackageArchiveInspector.DamagedArchive },
+        { "a zip with a password", Convert.FromBase64String(PasswordProtectedZip), PackageArchiveInspector.EncryptedArchive }
+    };
+
+    [Theory]
+    [MemberData(nameof(UnreadableArchives))]
+    public async Task Push_AnArchiveSquidCannotRead_SaysWhatToDo_AndLeavesNothingBehind(string what, byte[] bytes, string message)
+    {
+        var ex = await Should.ThrowAsync<PackageArchiveRejectedException>(() => _h.Service().PushAsync(PushHarness.Push(bytes), CancellationToken.None), what);
+
+        ex.Message.ShouldBe(message);
+        _h.Blobs.Blobs.ShouldBeEmpty();
+        _h.Packages.CanonicalCalls.ShouldBe(0, "no package is created for an upload that was refused");
+    }
+
     [Fact]
     public async Task Push_GzipThatIsNotATar_IsRefused()
     {

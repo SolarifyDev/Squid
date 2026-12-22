@@ -113,6 +113,26 @@ public class SecretStepPropertiesE2ETests : IClassFixture<ApiHostE2EFixture<Secr
     // ── An AI agent's plan ──────────────────────────────────────────────────
 
     [Fact]
+    public async Task AgentRoundTrip_AStepItReadAndSendsBackThroughAPlan_KeepsThePassword_AndItNeverSeesIt()
+    {
+        var password = $"pool-{Guid.NewGuid():N}";
+        var created = await SendAsync(Credential.Jwt, HttpMethod.Post, Steps, new { step = IisStep(password) });
+        var id = created.Data!["id"]!.GetValue<int>();
+        var read = Record(await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, $"{Steps}/{id}"));
+
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        Value(read.Data, Pool).ShouldBe(Mask);
+
+        var operations = new[] { new { @ref = "iis", operationId = "DeploymentStep_UpdateDeploymentStep", routeValues = new { processId = _project.ProcessId, id }, body = new JsonObject { ["step"] = read.Data!.DeepClone() } } };
+        var ready = await PlanAsync(operations);
+        var applied = Record(await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, "/api/v2/plans/apply", new { operations, token = ready.Data!["token"]?.GetValue<string>() }));
+
+        applied.Data!["status"]!.GetValue<int>().ShouldBe(1, applied.Raw + ready.Raw);
+        (await PlainAsync(id, Pool)).ShouldBe(password, "the mask the agent sent back keeps the stored password");
+        _answers.ShouldAllBe(a => !a.Contains(password));
+    }
+
+    [Fact]
     public async Task AgentPlan_PutsTheIisPoolPasswordInThroughASlotThePersonFills_AndNothingEverShowsIt()
     {
         var password = $"agent-pool-{Guid.NewGuid():N}";
@@ -148,6 +168,32 @@ public class SecretStepPropertiesE2ETests : IClassFixture<ApiHostE2EFixture<Secr
         (await ScalarAsync($"SELECT count(*)::text FROM event e WHERE position('{password}' in e::text) > 0")).ShouldBe("0");
         (await ScalarAsync($"SELECT count(*)::text FROM idempotency_record r WHERE position('{password}' in r::text) > 0")).ShouldBe("0");
     }
+
+    // A slot is a row and a link that invites a person to type a real secret: not for a plan an agent can never apply in a ReadOnly space.
+    [Fact]
+    public async Task AgentPlan_AskingForASecret_InAReadOnlySpace_OpensNoSlot_AndSaysWhy()
+    {
+        var before = await ScalarAsync("SELECT count(*)::text FROM secret_slot");
+
+        await SetAgentAccessAsync(2);
+
+        try
+        {
+            var preview = await PlanAsync(CreateIis(new JsonObject { ["$secret"] = "new", ["label"] = "IIS pool password" }));
+            var blockers = preview.Data!["operations"]![0]!["blockers"]!.AsArray();
+
+            preview.Data["secretsNeeded"]!.AsArray().ShouldBeEmpty(preview.Raw);
+            preview.Data["token"].ShouldBeNull();
+            blockers.Any(b => b!["code"]!.GetValue<string>() == "AiAgentWritesDisabled" && b["field"]!.GetValue<string>().EndsWith("/propertyValue")).ShouldBeTrue(preview.Raw);
+            (await ScalarAsync("SELECT count(*)::text FROM secret_slot")).ShouldBe(before);
+        }
+        finally
+        {
+            await SetAgentAccessAsync(1);
+        }
+    }
+
+    private Task<string> SetAgentAccessAsync(int access) => ScalarAsync($"UPDATE space_agent_policy SET agent_access = {access} WHERE space_id = 1 RETURNING space_id::text");
 
     [Theory]
     [InlineData("written-out-pw", true)]

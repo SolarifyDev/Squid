@@ -35,16 +35,16 @@ public interface IOctopusImportExportSecretStore : IScopedDependency
 /// </summary>
 public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProvider dataProvider, Lazy<IVariableEncryptionService> encryption, ICurrentUser currentUser) : IOctopusImportExportSecretStore
 {
-    /// <summary>Scope passed to the encryption service (log context / legacy V1 KDF). NOT a domain separator — see <see cref="PurposeTag"/>.</summary>
+    /// <summary>Scope passed to the encryption service (log context / legacy V1 KDF / V3 AAD). Combined with <see cref="PurposeTag"/> and <see cref="EncryptionPurposes.OctopusExportPassword"/>.</summary>
     public const int ExportPasswordKdfScope = -1001;
+
+    private static readonly EncryptionContext Context = new(EncryptionPurposes.OctopusExportPassword, ExportPasswordKdfScope);
 
     /// <summary>Prepended to the password inside the authenticated envelope; a loaded plaintext without it is rejected. Persisted format — pinned.</summary>
     public const string PurposeTag = "squid.octopus-import.export-password.v1\n";
 
     /// <summary>Stored instead of an envelope when a proven password could not be encrypted at rest. Persisted format — pinned.</summary>
     public const string NotRetainedMarker = "octopus-import:export-password-not-retained";
-
-    private const string EnvelopePrefix = VariableEncryptionService.EncryptionPrefixV2;
 
     public async Task StoreAsync(Guid sessionId, int destinationSpaceId, string password, CancellationToken ct = default)
     {
@@ -82,12 +82,12 @@ public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProv
     {
         if (!TryGetEncryption(out var service)) return NotRetainedMarker;
 
-        return service.EncryptAsync(PurposeTag + password, ExportPasswordKdfScope);
+        return service.Encrypt(PurposeTag + password, Context);
     }
 
     private string UnprotectOrNull(string stored)
     {
-        if (!stored.StartsWith(EnvelopePrefix, StringComparison.Ordinal))
+        if (!VariableEncryptionService.IsModernEnvelope(stored))
         {
             Log.Warning("Octopus import export password column does not hold an export-password envelope; sensitive values will require manual input");
             return null;
@@ -102,7 +102,7 @@ public sealed class OctopusImportExportSecretStore(IOctopusImportSessionDataProv
     {
         try
         {
-            var plaintext = service.Decrypt(envelope, ExportPasswordKdfScope);
+            var plaintext = service.Decrypt(envelope, Context);
 
             if (plaintext.StartsWith(PurposeTag, StringComparison.Ordinal)) return plaintext[PurposeTag.Length..];
 

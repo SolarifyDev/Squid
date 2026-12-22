@@ -414,6 +414,250 @@ public class PackageUploadTicketE2ETests : IClassFixture<KestrelApiHostE2EFixtur
         }
     }
 
+    // ── Page mode: an agent without a shell ─────────────────────────────────
+
+    // The whole shell-less flow: a page ticket over MCP (no size or SHA-256), the person uploads from the page (which declares both), and the
+    // agent's wait says it is stored and as which version (none was named: the version rule picked it), then points at the recipes.
+    [Fact]
+    public async Task WithoutAShell_APageTicket_ThePagesUpload_AndTheWait_TellTheAgentTheStoredVersion()
+    {
+        var packageId = Unique("Acme.Shellless");
+        var file = PackageFiles.Zip(packageId);
+        await using var client = await ConnectAsync(_agentKey);
+
+        var prepared = await CallToolAsync(client, McpTools.PreparePackageUpload, new() { ["packageId"] = packageId, ["mode"] = "page", ["spaceId"] = 1 });
+        var ticket = Structured(prepared)["data"]!;
+        var ticketId = ticket["ticketId"]!.GetValue<string>();
+
+        ticket["mode"]!.GetValue<string>().ShouldBe("Page");
+        ticket["curl"].ShouldBeNull("a page ticket names no file, so no curl could upload with it as it is");
+        Structured(prepared)["nextStep"]!.GetValue<string>().ShouldContain($"{McpTools.WaitUpload} with ticketId {ticketId}");
+        ticket["uploadUrl"]!.GetValue<string>().ShouldNotContain(ticketId, Case.Insensitive, "the public id is not the ticket");
+
+        var pending = await CallToolAsync(client, McpTools.WaitUpload, new() { ["ticketId"] = ticketId, ["waitSeconds"] = 1 });
+
+        Structured(pending)["data"]!["state"]!.GetValue<string>().ShouldBe("Pending");
+        Structured(pending)["nextStep"]!.GetValue<string>().ShouldContain("No file has arrived yet");
+
+        var uploaded = await UploadFromPageAsync(ticket["uploadUrl"]!.GetValue<string>(), file, file.Length, Sha(file).ToUpperInvariant(), _owner.Jwt);
+
+        uploaded.Status.ShouldBe(HttpStatusCode.OK, uploaded.Raw);
+
+        var done = await CallToolAsync(client, McpTools.WaitUpload, new() { ["ticketId"] = ticketId, ["waitSeconds"] = 5 });
+        var status = Structured(done)["data"]!;
+        var version = status["version"]!.GetValue<string>();
+
+        status["state"]!.GetValue<string>().ShouldBe("Uploaded");
+        version.ShouldBe(uploaded.Body!["data"]!["package"]!["version"]!.GetValue<string>(), "the version the rule picked, as stored");
+        (status["sizeBytes"]!.GetValue<long>(), status["sha256"]!.GetValue<string>()).ShouldBe((file.LongLength, Sha(file)));
+        Structured(done)["nextStep"]!.GetValue<string>().ShouldContain($"{McpTools.RecommendRecipes} with packageId {packageId} and version {version}");
+        (await VersionsAsync(packageId)).ShouldBe("1");
+    }
+
+    // The status read is the owner's alone: the person the ticket was issued to reads it over REST (session or key); anyone else gets 404.
+    [Fact]
+    public async Task TheStatusRead_IsTheOwnersAlone()
+    {
+        var ticketId = (await PrepareOverMcpAsync(_agentKey, Unique("Acme.Owner"), "1.0.0", PackageFiles.Zip("owner")))["ticketId"]!.GetValue<string>();
+        var stranger = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+
+        var mine = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/v2/package-upload-tickets/{ticketId}");
+        var theirs = await stranger.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, $"/api/v2/package-upload-tickets/{ticketId}");
+        var unknown = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/v2/package-upload-tickets/{new string('0', 32)}");
+
+        mine.Status.ShouldBe(HttpStatusCode.OK, mine.Raw);
+        (mine.Body!["data"]!["state"]!.GetValue<string>(), mine.Body!["data"]!["mode"]!.GetValue<string>()).ShouldBe(("Pending", "Curl"));
+        theirs.Status.ShouldBe(HttpStatusCode.NotFound, theirs.Raw);
+        unknown.Status.ShouldBe(HttpStatusCode.NotFound, unknown.Raw);
+    }
+
+    // The page measured the whole file but only part of it arrived (no Content-Length to give it away): nothing is stored, the status says why,
+    // and the same link then takes the whole file.
+    [Fact]
+    public async Task APageUpload_CutOff_IsRefused_StoresNothing_AndTheStatusSaysWhy()
+    {
+        var packageId = Unique("Acme.Cut");
+        var file = PackageFiles.Zip(packageId);
+        var ticket = await PreparePageAsync(packageId, "7.0.0");
+
+        var cut = await UploadFromPageAsync(ticket["uploadUrl"]!.GetValue<string>(), file[..^7], file.Length, Sha(file), _owner.Jwt, chunked: true);
+
+        cut.Status.ShouldBe(HttpStatusCode.BadRequest, cut.Raw);
+        cut.Body!["errorKind"]!.GetValue<string>().ShouldBe("UploadSizeMismatch");
+        (await VersionsAsync(packageId)).ShouldBe("0");
+
+        var failed = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/v2/package-upload-tickets/{ticket["ticketId"]!.GetValue<string>()}");
+
+        failed.Body!["data"]!["state"]!.GetValue<string>().ShouldBe("Failed", failed.Raw);
+        failed.Body!["data"]!["error"]!.GetValue<string>().ShouldContain("nothing was stored");
+
+        (await UploadFromPageAsync(ticket["uploadUrl"]!.GetValue<string>(), file, file.Length, Sha(file), _owner.Jwt)).Status.ShouldBe(HttpStatusCode.OK);
+        (await VersionsAsync(packageId)).ShouldBe("1");
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("size only")]
+    [InlineData("not hex")]
+    [InlineData("other digest")]
+    public async Task APageUpload_ThatDoesNotDeclareTheFileItSends_IsRefused400_AndStoresNothing(string declaration)
+    {
+        var packageId = Unique("Acme.Declare");
+        var file = PackageFiles.Zip(packageId);
+        var ticket = await PreparePageAsync(packageId, "1.0.0");
+        var url = ticket["uploadUrl"]!.GetValue<string>();
+
+        var refused = declaration switch
+        {
+            "none" => await UploadFromPageAsync(url, file, null, null, _owner.Jwt),
+            "size only" => await UploadFromPageAsync(url, file, file.Length, null, _owner.Jwt),
+            "not hex" => await UploadFromPageAsync(url, file, file.Length, "zz", _owner.Jwt),
+            _ => await UploadFromPageAsync(url, file, file.Length, Sha(PackageFiles.Zip("another")), _owner.Jwt)
+        };
+
+        refused.Status.ShouldBe(HttpStatusCode.BadRequest, refused.Raw);
+        refused.Body!["errorKind"]!.GetValue<string>().ShouldBe(declaration == "other digest" ? "UploadDigestMismatch" : "UploadDeclarationMissing");
+        (await VersionsAsync(packageId)).ShouldBe("0");
+    }
+
+    // A page ticket binds no digest, and its URL passed through the model's context: the ticket alone (or with an agent's key, or someone else's
+    // session) stores nothing; only the signed-in session of the person it was issued to does.
+    [Fact]
+    public async Task APageUpload_StoresOnlyFromTheOwnersSignedInSession()
+    {
+        var packageId = Unique("Acme.Session");
+        var file = PackageFiles.Zip(packageId);
+        var ticket = await PreparePageAsync(packageId, "1.0.0");
+        var url = ticket["uploadUrl"]!.GetValue<string>();
+        var stranger = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
+
+        var anonymous = await UploadFromPageAsync(url, file, file.Length, Sha(file));
+        var someoneElse = await UploadFromPageAsync(url, file, file.Length, Sha(file), stranger.Jwt);
+        var withAgentKey = await UploadWithKeyAsync(url, file, _agentKey);
+
+        foreach (var refused in new[] { anonymous, someoneElse, withAgentKey })
+        {
+            refused.Status.ShouldBe(HttpStatusCode.Unauthorized, refused.Raw);
+            refused.Body!["errorKind"]!.GetValue<string>().ShouldBe("UploadSignInRequired", refused.Raw);
+        }
+
+        (await VersionsAsync(packageId)).ShouldBe("0");
+
+        var refusedStatus = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/v2/package-upload-tickets/{ticket["ticketId"]!.GetValue<string>()}");
+
+        refusedStatus.Body!["data"]!["state"]!.GetValue<string>().ShouldBe("Failed", "the refusals are recorded for the agent's wait, the ticket not used up");
+        refusedStatus.Body!["data"]!["error"]!.GetValue<string>().ShouldContain("signed in to Squid");
+
+        var owners = await UploadFromPageAsync(url, file, file.Length, Sha(file), _owner.Jwt);
+
+        owners.Status.ShouldBe(HttpStatusCode.OK, owners.Raw);
+        (await VersionsAsync(packageId)).ShouldBe("1");
+    }
+
+    // The status routes live outside api/v2/packages: a package named upload-tickets still lists and reads its versions there.
+    [Fact]
+    public async Task APackageNamedUploadTickets_KeepsItsOwnRoutes()
+    {
+        const string packageId = "upload-tickets";
+        var version = $"1.0.{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() % 1_000_000}";
+        var file = PackageFiles.Zip($"{packageId}-{version}");
+        var ticket = await PrepareOverMcpAsync(_agentKey, packageId, version, file);
+
+        (await UploadAsync(ticket["uploadUrl"]!.GetValue<string>(), file)).Status.ShouldBe(HttpStatusCode.OK);
+
+        var versions = await _owner.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, $"/api/v2/packages/{packageId}/versions");
+        var read = await _owner.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, $"/api/v2/packages/{packageId}/versions/{version}");
+        var status = await _owner.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, $"/api/v2/package-upload-tickets/{ticket["ticketId"]!.GetValue<string>()}");
+
+        versions.Status.ShouldBe(HttpStatusCode.OK, versions.Raw);
+        versions.Raw.ShouldContain(version);
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        status.Body!["data"]!["state"]!.GetValue<string>().ShouldBe("Uploaded", status.Raw);
+    }
+
+    // An agent that knew size and SHA-256 binds them even in page mode: the digest binds the file, so the ticket alone uploads it, as curl does.
+    [Fact]
+    public async Task APageTicketThatNamesItsFile_UploadsWithTheTicketAlone()
+    {
+        var packageId = Unique("Acme.PageBound");
+        var file = PackageFiles.Zip(packageId);
+        await using var client = await ConnectAsync(_agentKey);
+
+        var ticket = Structured(await CallToolAsync(client, McpTools.PreparePackageUpload, new() { ["packageId"] = packageId, ["version"] = "1.0.0", ["mode"] = "page", ["sizeBytes"] = file.LongLength, ["sha256"] = Sha(file), ["spaceId"] = 1 }))["data"]!;
+
+        (await UploadAsync(ticket["uploadUrl"]!.GetValue<string>(), file)).Status.ShouldBe(HttpStatusCode.OK);
+        (await VersionsAsync(packageId)).ShouldBe("1");
+    }
+
+    private async Task<RoutingAnswer> UploadWithKeyAsync(string url, byte[] body, string apiKey)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(body) };
+
+        request.Headers.Add("X-API-KEY", apiKey);
+        request.Headers.TryAddWithoutValidation(PackageUploadHeaders.SizeBytes, body.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        request.Headers.TryAddWithoutValidation(PackageUploadHeaders.Sha256, Sha(body));
+
+        using var response = await _anonymous.SendAsync(request);
+        var raw = await response.Content.ReadAsStringAsync();
+
+        return new RoutingAnswer(response.StatusCode, raw, string.IsNullOrEmpty(raw) ? null : JsonNode.Parse(raw), response.Headers);
+    }
+
+    // Pin: a curl ticket ignores what an upload declares (the file it names is the bound), and its answer only gained the public id and mode.
+    [Fact]
+    public async Task ACurlTicket_IgnoresAPagesDeclaration_AndItsStatusIsUploaded()
+    {
+        var packageId = Unique("Acme.CurlPin");
+        var file = PackageFiles.Zip(packageId);
+        var ticket = await PrepareOverMcpAsync(_agentKey, packageId, "1.0.0", file);
+
+        (await UploadFromPageAsync(ticket["uploadUrl"]!.GetValue<string>(), file, 1, new string('0', 64))).Status.ShouldBe(HttpStatusCode.OK);
+
+        var status = await _owner.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, $"/api/v2/package-upload-tickets/{ticket["ticketId"]!.GetValue<string>()}");
+
+        (status.Body!["data"]!["state"]!.GetValue<string>(), status.Body!["data"]!["version"]!.GetValue<string>()).ShouldBe(("Uploaded", "1.0.0"), status.Raw);
+        ticket["curl"]!.GetValue<string>().ShouldStartWith("curl -sS --fail-with-body -T '<file>'");
+    }
+
+    private async Task<JsonNode> PreparePageAsync(string packageId, string version)
+    {
+        await using var client = await ConnectAsync(_agentKey);
+
+        return Structured(await CallToolAsync(client, McpTools.PreparePackageUpload, new() { ["packageId"] = packageId, ["version"] = version, ["mode"] = "page", ["spaceId"] = 1 }))["data"]!;
+    }
+
+    private static async Task<CallToolResult> CallToolAsync(McpClient client, string tool, Dictionary<string, object> arguments)
+    {
+        var result = await client.CallToolAsync(tool, arguments);
+
+        result.IsError.GetValueOrDefault().ShouldBeFalse(string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+
+        return result;
+    }
+
+    // As the upload page sends it: the raw file, its size and SHA-256 in the declaration headers and, for a page ticket, the signed-in person's
+    // own session (their JWT); no other credential. Chunked: no
+    // Content-Length, as a client that streams without announcing the size.
+    private async Task<RoutingAnswer> UploadFromPageAsync(string url, byte[] body, long? sizeBytes, string sha256, string sessionJwt = null, bool chunked = false)
+    {
+        HttpContent content = chunked ? new StreamContent(new NonSeekableStream(body)) : new ByteArrayContent(body);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+
+        if (sizeBytes != null) request.Headers.TryAddWithoutValidation(PackageUploadHeaders.SizeBytes, sizeBytes.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (sha256 != null) request.Headers.TryAddWithoutValidation(PackageUploadHeaders.Sha256, sha256);
+        if (sessionJwt != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionJwt);
+
+        using var response = await _anonymous.SendAsync(request);
+        var raw = await response.Content.ReadAsStringAsync();
+
+        return new RoutingAnswer(response.StatusCode, raw, string.IsNullOrEmpty(raw) ? null : JsonNode.Parse(raw), response.Headers);
+    }
+
+    private sealed class NonSeekableStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+    }
+
     // ── Calls ───────────────────────────────────────────────────────────────
 
     private async Task<JsonNode> PrepareOverMcpAsync(string apiKey, string packageId, string version, byte[] file, string idempotencyKey = null) => Structured(await CallPrepareOverMcpAsync(apiKey, packageId, version, file, idempotencyKey))["data"]!;

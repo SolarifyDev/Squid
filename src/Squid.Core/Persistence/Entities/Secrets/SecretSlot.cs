@@ -4,7 +4,8 @@ namespace Squid.Core.Persistence.Entities.Secrets;
 
 /// <summary>
 /// A secret a person enters for a plan of their own AI agent (or of themselves), or one the server generated for a plan: who asked, in
-/// which space, the one field it fills, and the value, encrypted.
+/// which space, the one field it fills, and the value, encrypted. A <see cref="SecretSlotKind.Reveal"/> slot goes the other way: a value an
+/// AI agent's call produced, kept for the person to view once.
 /// </summary>
 public class SecretSlot : IEntity<string>
 {
@@ -15,6 +16,8 @@ public class SecretSlot : IEntity<string>
     public int UserId { get; set; }
 
     public int ApiKeyId { get; set; }
+
+    public SecretSlotKind Kind { get; set; } = SecretSlotKind.Fill;
 
     public string Label { get; set; }
 

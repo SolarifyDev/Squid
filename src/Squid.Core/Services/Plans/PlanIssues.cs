@@ -1,6 +1,7 @@
 using FluentValidation;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.Spaces.Exceptions;
@@ -24,6 +25,15 @@ public static class PlanIssueCodes
     public const string AiAgentWritesDisabled = AiAgentWritesDisabledException.ErrorKind;
 
     public const string AiAgentSpaceUnresolved = AiAgentSpaceUnresolvedException.ErrorKind;
+
+    /// <summary>The operation makes a value only a person may see (a new API key), and the AI agent's key belongs to an account that cannot sign in to view it.</summary>
+    public const string RevealNeedsAPerson = Secrets.Exceptions.RevealNeedsAPersonException.ErrorKind;
+
+    /// <summary>The in-product assistant may not apply this operation (it may preview it).</summary>
+    public const string AssistantOperationNotAllowed = AssistantOperationNotAllowedException.ErrorKind;
+
+    /// <summary>The operation touches a protected environment, where the in-product assistant never applies a change.</summary>
+    public const string AssistantProtectedEnvironment = AssistantProtectedEnvironmentException.ErrorKind;
 
     public const string ValidationFailed = "ValidationFailed";
 
@@ -53,6 +63,9 @@ public static class PlanIssueCodes
 
     public const string ReleaseNotFound = "ReleaseNotFound";
 
+    /// <summary>The deployment named a <c>releaseVersion</c> and its <c>releaseId</c> is a release of another version; the message names the release of the version asked for.</summary>
+    public const string ReleaseVersionMismatch = "ReleaseVersionMismatch";
+
     public const string EnvironmentNotFound = "EnvironmentNotFound";
 
     public const string EnvironmentNotAllowedByLifecycle = "EnvironmentNotAllowedByLifecycle";
@@ -60,6 +73,9 @@ public static class PlanIssueCodes
     public const string DeploymentBlocked = "DeploymentBlocked";
 
     public const string PreviewFailed = "PreviewFailed";
+
+    /// <summary>A prompted variable the deployment would fail without (required, no value given, no default); the preview's <c>promptedVariables</c> lists them.</summary>
+    public const string PromptedVariableMissing = "PromptedVariableMissing";
 
     /// <summary>A secret the operation needs that no person entered yet; the plan's <c>secretsNeeded</c> says where to enter it.</summary>
     public const string SecretNeeded = "SecretNeeded";
@@ -76,6 +92,9 @@ public static class PlanIssueCodes
     /// <summary>An AI agent wrote a secret value itself where only a <c>{"$secret": …}</c> may go; the value has passed through the model.</summary>
     public const string SecretInPlainArgument = "SecretInPlainArgument";
 
+    /// <summary>A reference points at a secret of an earlier operation's result (a new API key): a plan never copies one into another operation.</summary>
+    public const string SecretReference = "SecretReference";
+
     /// <summary>The body names one property twice, its spellings differing only by case: which one binds is not what a check reads.</summary>
     public const string AmbiguousProperty = "AmbiguousProperty";
 
@@ -88,6 +107,9 @@ public static class PlanIssueCodes
     public const string InputInvalid = "InputInvalid";
 
     public const string TargetRolesConflict = "TargetRolesConflict";
+
+    /// <summary>The chosen publish recipe runs on no kind of target the publish would deploy to.</summary>
+    public const string RecipeTargetMismatch = "RecipeTargetMismatch";
 
     public const string BuiltInFeedNotFound = "BuiltInFeedNotFound";
 
@@ -137,6 +159,9 @@ public static class PlanIssues
         AiAgentAccessDisabledException => PlanIssueCodes.AiAgentAccessDisabled,
         AiAgentWritesDisabledException => PlanIssueCodes.AiAgentWritesDisabled,
         AiAgentSpaceUnresolvedException => PlanIssueCodes.AiAgentSpaceUnresolved,
+        Secrets.Exceptions.RevealNeedsAPersonException => PlanIssueCodes.RevealNeedsAPerson,
+        AssistantOperationNotAllowedException => PlanIssueCodes.AssistantOperationNotAllowed,
+        AssistantProtectedEnvironmentException => PlanIssueCodes.AssistantProtectedEnvironment,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
         ResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,

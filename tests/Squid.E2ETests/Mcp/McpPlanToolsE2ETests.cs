@@ -317,6 +317,28 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
         (await DeploymentsAsync(releaseId)).ShouldBe("0");
     }
 
+    // ── Target enrollment ───────────────────────────────────────────────────
+
+    // A High plan: a person confirms it; then its result holds the install commands with the ticket, and the next step says how to run them
+    // and to confirm the target with the list tool.
+    [Fact]
+    public async Task AnEnrollmentPlan_IsConfirmed_ThenAppliesWithInstallCommands_AndSaysToRunThemThenListTargets()
+    {
+        await using var client = await ConnectAsync(_agentKey);
+
+        var plan = await PreviewAsync(client, McpTools.PlanEnrollTarget, new { kind = "KubernetesAgent", environmentIds = new[] { _world.EnvironmentId }, roles = new[] { "k8s" }, serverUrl = "https://squid.example", serverCommsUrl = "https://squid.example:10943", spaceId = 1 });
+        var unconfirmed = await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan), expectError: true);
+        var planId = Structured(unconfirmed)["data"]!["planId"]!.GetValue<string>();
+        var applied = await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan, confirmedPlanId: planId));
+        var ticket = Data(applied)["operations"]![0]!["data"]!;
+
+        Data(plan.Result)["risk"]!.GetValue<string>().ShouldBe("High");
+        Structured(unconfirmed)["errorKind"]!.GetValue<string>().ShouldBe("ConfirmationRequired");
+        ticket["installCommands"]!.AsArray().ShouldContain(c => c!["content"]!.GetValue<string>().Contains($"tentacle.apiKey=\"{ticket["ticket"]!.GetValue<string>()}\""));
+        Structured(applied)["nextStep"]!.GetValue<string>().ShouldContain(McpTools.ListTargets);
+        (await ScalarAsync($"SELECT count(*)::text FROM event WHERE category = 27 AND references_json->>'TicketId' = '{ticket["ticketId"]!.GetValue<string>()}'")).ShouldBe("1");
+    }
+
     // ── Calls ───────────────────────────────────────────────────────────────
 
     private sealed record Preview(CallToolResult Result, JsonObject ApplyWith)

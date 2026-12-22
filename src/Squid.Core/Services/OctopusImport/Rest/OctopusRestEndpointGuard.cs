@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Squid.Core.Services.Http;
 using Squid.Message.Enums.OctopusImport;
 
 namespace Squid.Core.Services.OctopusImport.Rest;
@@ -13,14 +14,6 @@ namespace Squid.Core.Services.OctopusImport.Rest;
 /// </summary>
 public static class OctopusRestEndpointGuard
 {
-    private static readonly IPAddress[] MetadataAddresses =
-    [
-        IPAddress.Parse("169.254.169.254"),
-        IPAddress.Parse("100.100.100.200"),
-        IPAddress.Parse("168.63.129.16"),
-        IPAddress.Parse("fd00:ec2::254")
-    ];
-
     public static Uri ParseServerUri(string serverUrl, OctopusRestOptions options)
     {
         if (!Uri.TryCreate(serverUrl?.Trim(), UriKind.Absolute, out var uri))
@@ -40,11 +33,9 @@ public static class OctopusRestEndpointGuard
 
     public static bool IsDenied(IPAddress address, OctopusRestOptions options)
     {
-        var candidate = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        if (RestrictedAddresses.IsLoopback(address)) return !options.AllowLoopback;
 
-        if (IPAddress.IsLoopback(candidate)) return !options.AllowLoopback;
-
-        return IsUnspecified(candidate) || IsLinkLocal(candidate) || IsMulticastOrBroadcast(candidate) || MetadataAddresses.Contains(candidate);
+        return RestrictedAddresses.IsRestricted(address);
     }
 
     public static ValueTask<Stream> ConnectAsync(DnsEndPoint endPoint, OctopusRestOptions options, CancellationToken ct) => ConnectAsync(endPoint, options, Dns.GetHostAddressesAsync, ct);
@@ -93,14 +84,6 @@ public static class OctopusRestEndpointGuard
 
         return new UriBuilder(uri.Scheme, uri.Host, uri.Port, path).Uri;
     }
-
-    private static bool IsUnspecified(IPAddress address) => address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || address.Equals(IPAddress.None) || address.Equals(IPAddress.IPv6None);
-
-    private static bool IsLinkLocal(IPAddress address)
-        => address.AddressFamily == AddressFamily.InterNetworkV6 ? address.IsIPv6LinkLocal : address.GetAddressBytes() is [169, 254, _, _];
-
-    private static bool IsMulticastOrBroadcast(IPAddress address)
-        => address.AddressFamily == AddressFamily.InterNetworkV6 ? address.IsIPv6Multicast : address.GetAddressBytes()[0] >= 224;
 
     // A resolver that could not answer now (EAI_AGAIN) is left to propagate, so the client retries it like a dropped connection;
     // a name that does not resolve fails at once.

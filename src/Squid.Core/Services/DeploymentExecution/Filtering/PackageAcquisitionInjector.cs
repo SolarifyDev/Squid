@@ -90,6 +90,9 @@ public static class PackageAcquisitionInjector
             StartTrigger = SpecialVariables.StartTriggers.StartAfterPrevious,
             PackageRequirement = string.Empty,
             IsRequired = true,
+            // The server fetches the packages; no target runs this step. Marked so, every check of which targets a deployment needs
+            // (role collection, the transient-target policy, "server only") passes over it instead of counting it as a step for all machines.
+            Properties = [new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.RunOnServer, PropertyValue = "true" }],
             Actions = new List<DeploymentActionDto>
             {
                 new()

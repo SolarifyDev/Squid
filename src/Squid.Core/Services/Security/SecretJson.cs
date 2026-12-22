@@ -28,6 +28,94 @@ public static class SecretJson
     }
 
     /// <summary>
+    /// A resolver modifier for every answer to an AI agent (REST and MCP alike): each secret is masked as it is written, by the same markers as
+    /// <see cref="Masked"/>, while a <see cref="DeliveredToCallerAttribute"/> value (the caller needs it to act) is written as it is. A masked text
+    /// reads as <see cref="EndpointSecretFields.MaskedValue"/> (an empty one stays empty, so "is set" stays observable, and one a read already
+    /// masked keeps that mask, which every save path takes back as "keep": <see cref="SecretMasks"/>); any other masked value is
+    /// left out. A step property that holds no secret (empty, already masked, a lone <c>#{Variable}</c> reference, a map of those) is written as it
+    /// is, so its names still read. It follows the runtime type, so an <c>object</c> property (an applied plan's operation data) is masked as its
+    /// own type. Reading JSON is unchanged.
+    /// </summary>
+    public static void MaskForAgents(JsonTypeInfo typeInfo) => HideSecrets(typeInfo, maskText: true);
+
+    /// <summary>
+    /// A resolver modifier for what a plan keeps of an applied operation's result for later operations to refer to: each secret
+    /// <see cref="MaskForAgents"/> would mask is left out instead, so a reference can never copy one (a mask included) into another operation.
+    /// </summary>
+    public static void WithholdForReferences(JsonTypeInfo typeInfo) => HideSecrets(typeInfo, maskText: false);
+
+    private static void HideSecrets(JsonTypeInfo typeInfo, bool maskText)
+    {
+        if (typeInfo.Kind != JsonTypeInfoKind.Object) return;
+
+        foreach (var property in typeInfo.Properties) HideWhenSecret(property, typeInfo.Type, maskText);
+    }
+
+    private static void HideWhenSecret(JsonPropertyInfo property, Type owner, bool maskText)
+    {
+        if (property.AttributeProvider is not PropertyInfo info || SecretOnOwner(info, owner) is not { } isSecretOn) return;
+
+        if (maskText && property.PropertyType == typeof(string)) MaskText(property, isSecretOn);
+        else LeaveOut(property, isSecretOn);
+    }
+
+    /// <summary>
+    /// Whether the JSON <paramref name="pointer"/> into a value of <paramref name="type"/> lands on, or inside, a property that is always a
+    /// secret (<see cref="SecretFieldAttribute"/>, not <see cref="DeliveredToCallerAttribute"/>), as far as the declared types tell. A secret
+    /// only some objects hold (<see cref="SecretWhenAttribute"/>, a secret step property) is found once the value exists.
+    /// </summary>
+    public static bool IsDeclaredSecretAt(Type type, string pointer)
+    {
+        foreach (var segment in (pointer ?? string.Empty).Split('/').Skip(1).Select(s => s.Replace("~1", "/").Replace("~0", "~")))
+        {
+            if (type == null || type == typeof(object)) return false;
+
+            if (MessageScopeDeclarations.ElementTypeOf(type) is { } element && type != typeof(string)) { type = element; continue; }
+
+            var property = PropertyOf(type, segment);
+
+            if (property == null) return false;
+
+            if (IsSecret(property) && !property.IsDefined(typeof(DeliveredToCallerAttribute), true)) return true;
+
+            type = property.PropertyType;
+        }
+
+        return false;
+    }
+
+    private static void MaskText(JsonPropertyInfo property, Func<object, object, bool> isSecretOn)
+    {
+        var get = property.Get;
+
+        property.Get = owner =>
+        {
+            var value = get?.Invoke(owner);
+
+            return value is string { Length: > 0 } text && !SecretMasks.IsMask(text) && isSecretOn(owner, text) ? EndpointSecretFields.MaskedValue : value;
+        };
+    }
+
+    private static void LeaveOut(JsonPropertyInfo property, Func<object, object, bool> isSecretOn)
+    {
+        var shouldSerialize = property.ShouldSerialize;
+
+        property.ShouldSerialize = (owner, value) => (value == null || !isSecretOn(owner, value)) && (shouldSerialize?.Invoke(owner, value) ?? true);
+    }
+
+    // When the property's value is a secret on its owner object; null when it never is, or the caller is meant to hold it.
+    private static Func<object, object, bool> SecretOnOwner(PropertyInfo property, Type owner)
+    {
+        if (IsSecret(property)) return property.IsDefined(typeof(DeliveredToCallerAttribute), true) ? null : static (_, _) => true;
+
+        if (property.GetCustomAttribute<SecretWhenAttribute>() is { } when && owner.GetProperty(when.FlagProperty) is { } flag) return (o, _) => flag.GetValue(o) is true;
+
+        if (property.GetCustomAttribute<SecretWhenKeyAttribute>() is { } byKey && owner.GetProperty(byKey.KeyProperty) is { } key) return (o, value) => SecretActionProperties.IsSecret(key.GetValue(o) as string) && !SecretActionProperties.HoldsNoSecret(value as string);
+
+        return null;
+    }
+
+    /// <summary>
     /// A copy of <paramref name="node"/> with the value of every secret field (as declared on <paramref name="type"/>) replaced by null: a
     /// <see cref="SecretFieldAttribute"/> field always, a <see cref="SecretWhenAttribute"/> field on each object whose flag is true, a
     /// <see cref="SecretWhenKeyAttribute"/> field on each object whose key is a secret step property.

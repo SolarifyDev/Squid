@@ -42,7 +42,10 @@ namespace Squid.E2ETests.Mcp;
 /// until a person confirms (the resend path), applies it, and the deployment task it started runs through the real deployment pipeline (real acquisition from
 /// the built-in feed, real variable substitution, real Tentacle renderer) to a terminal state that squid_wait_task reports. Only the Tentacle itself is a capture
 /// (as in <see cref="PublishPipelineE2ETests"/>): what it would have run is asserted, not run. Refusals: a ReadOnly space, a version never uploaded, an unknown
-/// recipe, each a blocker under its stable code with nothing to apply and nothing written.
+/// recipe, each a blocker under its stable code with nothing to apply and nothing written. A Dockerfile app goes to an environment whose only target is a
+/// Kubernetes agent: the recommendations for that environment put the Kubernetes recipe first with its image input, the publish preview shows the containers
+/// step, and the deployment runs it through the real Kubernetes containers handler and agent transport with the image the agent pushed, named for the project and
+/// environment, in the agent's own namespace (captured, not run).
 /// </summary>
 [Trait("Category", "McpE2E")]
 [Collection(PublishCollections.Pipeline)]
@@ -156,6 +159,74 @@ public class McpPublishFlowE2ETests : IClassFixture<McpPublishFlowE2ETests.Publi
         requests.Select(r => r.CalamariCommand ?? "script").ShouldBe(["deploy-package", "script"], "one request per step: extract the package, then serve it");
         requests[1].ScriptBody.ShouldContain("SITE_SUB_PATH='site/dist'");
         requests[1].ScriptBody.ShouldNotContain("#{", Case.Sensitive, "every variable is substituted before the target gets the script");
+    }
+
+    // ── A Dockerfile app on Kubernetes ──────────────────────────────────────
+
+    [Fact]
+    public async Task AnAgent_PublishesADockerfileApp_ToAKubernetesAgent_WithTheImageItPushed_AndTheContainersStepRunsIt()
+    {
+        await using var client = await ConnectAsync();
+        var packageId = Unique("Acme.Kube");
+        var file = DockerfileZip();
+        var role = $"k8s-{Guid.NewGuid():N}"[..16];
+
+        await DisableTargetAsync($"target-{_role}");
+        await AddKubernetesAgentAsync(_world.EnvironmentId, role);
+        await UploadAsync(Data(await CallAsync(client, McpTools.PreparePackageUpload, new { packageId, version = "1.0.0", sizeBytes = file.LongLength, sha256 = Sha(file), spaceId = 1 })), file);
+
+        // Recommending for the environment
+        var recommended = await CallAsync(client, McpTools.RecommendRecipes, new { packageId, version = "1.0.0", environmentId = _world.EnvironmentId, spaceId = 1 });
+        var candidates = Data(recommended)["selection"]!["candidates"]!.AsArray();
+        var best = candidates[0]!;
+
+        (best["kind"]!.GetValue<string>(), best["runsInEnvironment"]!.GetValue<bool>(), best["actionTypes"]![0]!.GetValue<string>()).ShouldBe(("kubernetes-containers", true, "Squid.KubernetesDeployContainers"));
+        (best["inputs"]![0]!["name"]!.GetValue<string>(), best["inputs"]![0]!["type"]!.GetValue<string>()).ShouldBe(("image", "ContainerImage"));
+        candidates.Select(c => (c!["kind"]!.GetValue<string>(), c["runsInEnvironment"]!.GetValue<bool>())).ShouldBe([("kubernetes-containers", true), ("dockerfile", false)]);
+        candidates[1]!["environmentMismatch"]!.GetValue<string>().ShouldEndWith("has only KubernetesAgent targets.");
+        Structured(recommended)["nextStep"]!.GetValue<string>().ShouldStartWith("Publish with squid_plan_publish, recipeKind \"kubernetes-containers\" and inputs image: The image built from the package's Dockerfile");
+
+        // The Docker host recipe, the best score, is refused there before anything is written, naming the one that runs
+        var arguments = PublishArguments(packageId, "1.0.0");
+
+        arguments["targetRoles"] = new JsonArray(role);
+
+        var refused = Structured(await CallAsync(client, McpTools.PlanPublish, arguments));
+        var blocker = refused["data"]!["operations"]![0]!["blockers"]!.AsArray().Single()!;
+
+        refused["applyWith"].ShouldBeNull();
+        (blocker["code"]!.GetValue<string>(), blocker["message"]!.GetValue<string>()).ShouldBe(("RecipeTargetMismatch", "The recipe 'dockerfile' runs on Ssh, TentacleListening, TentaclePolling targets, but the enabled targets this publish deploys to in environment " + _world.EnvironmentId + " are KubernetesAgent. The recipe 'kubernetes-containers' runs there: publish with recipeKind 'kubernetes-containers'."), refused.ToJsonString());
+
+        // The plan
+        arguments["recipeKind"] = "kubernetes-containers";
+        arguments["inputs"] = new JsonObject { ["image"] = PushedImage };
+
+        var plan = await PreviewAsync(client, arguments);
+        var operation = Data(plan.Result)["operations"]![0]!;
+        var step = operation["rich"]!["steps"]!.AsArray().Single()!;
+
+        (step["name"]!.GetValue<string>(), step["actionType"]!.GetValue<string>(), step["actionTypeName"]!.GetValue<string>()).ShouldBe(("Deploy to Kubernetes", "Squid.KubernetesDeployContainers", "Configure and apply Kubernetes resources"));
+        step["properties"]!["Squid.Action.KubernetesContainers.Containers"]!.GetValue<string>().ShouldBe("""[{"Name":"squid-acme-kube","Image":"#{Squid.Publish.Input.image | JsonEscape}","Ports":[{"key":"http","value":"8080","option":"TCP"}]}]""".Replace("squid-acme-kube", ContainerName(packageId)));
+        operation["rich"]!["inputs"]!["image"]!.GetValue<string>().ShouldBe(PushedImage);
+        operation["details"]!.AsArray().Select(d => d!.GetValue<string>()).ShouldContain($"Set image = {PushedImage} for {_worldName}-environment");
+
+        // Confirming and applying
+        var planId = Structured(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan), expectError: true))["data"]!["planId"]!.GetValue<string>();
+        var applied = await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan, planId));
+        var published = Data(applied)["operations"]![0]!["data"]!;
+        var taskId = published["taskId"]!.GetValue<int>();
+
+        // The deployment: one request to the Kubernetes agent, whose manifests run the image the agent pushed
+        var request = (await RunDeploymentAsync(taskId)).ShouldHaveSingleItem();
+        var manifests = string.Join("\n---\n", request.DeploymentFiles.ToLegacyDictionary().Values.Select(Encoding.UTF8.GetString));
+
+        Data(await CallAsync(client, McpTools.WaitTask, new { taskId, waitSeconds = 1 }))["state"]!.GetValue<string>().ShouldBe("Success");
+        request.Machine.Name.ShouldBe($"agent-{role}");
+        manifests.ShouldContain(PushedImage);
+        manifests.ShouldContain("kind: Service");
+        manifests.ShouldContain($"name: \"{ContainerName(packageId)}-p{published["projectId"]!.GetValue<int>()}-e{_world.EnvironmentId}\"", Case.Sensitive, "the workload is named per project and environment");
+        manifests.ShouldContain("namespace: \"team-a\"", Case.Sensitive, "no namespace input: the agent's own namespace");
+        manifests.ShouldNotContain("#{", Case.Sensitive, "the image input is substituted before the agent gets the manifests");
     }
 
     // ── Refusals ────────────────────────────────────────────────────────────
@@ -392,7 +463,51 @@ public class McpPublishFlowE2ETests : IClassFixture<McpPublishFlowE2ETests.Publi
 
     private static string Unique(string prefix) => $"{prefix}.{Guid.NewGuid():N}"[..(prefix.Length + 13)];
 
+    private const string PushedImage = "registry.example.com/acme/kube:1.0.0";
+
+    // The name the recipe gives the workload: squid- and the package id slugged.
+    private static string ContainerName(string packageId) => Squid.Core.Services.Publishing.Recipes.ContainerAppPlan.ContainerNameBase(packageId);
+
+    // A Dockerfile app whose bytes depend on nothing: fixed entry times, no compression.
+    private static byte[] DockerfileZip()
+    {
+        using var buffer = new MemoryStream();
+
+        using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, content) in new[] { ("Dockerfile", "FROM busybox\nEXPOSE 8080\n"), ("app.txt", "hello") })
+            {
+                var entry = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.NoCompression);
+
+                entry.LastWriteTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+                using var stream = entry.Open();
+
+                stream.Write(Encoding.UTF8.GetBytes(content));
+            }
+        }
+
+        return buffer.ToArray();
+    }
+
     // ── Seeding ─────────────────────────────────────────────────────────────
+
+    private Task AddKubernetesAgentAsync(int environmentId, string role) => _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    {
+        var name = $"agent-{role}";
+
+        await repository.InsertAsync(new Machine { Name = name, Slug = name, Roles = DeploymentTargetFinder.SerializeRoles([role]), EnvironmentIds = DeploymentTargetFinder.SerializeIds([environmentId]), SpaceId = 1, Endpoint = $$"""{"CommunicationStyle":"KubernetesAgent","SubscriptionId":"sub-{{name}}","Thumbprint":"MCP-K8S-{{name}}","Namespace":"team-a"}""" });
+        await unitOfWork.SaveChangesAsync();
+    });
+
+    private Task DisableTargetAsync(string name) => _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    {
+        var machine = await repository.Query<Machine>(m => m.Name == name).SingleAsync();
+
+        machine.IsDisabled = true;
+
+        await unitOfWork.SaveChangesAsync();
+    });
 
     private Task AddTargetAsync(int environmentId, string role, string name = null) => _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
     {

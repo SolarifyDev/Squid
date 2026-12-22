@@ -24,8 +24,7 @@ public partial class MachineRegistrationService
         {
             var agentVersion = command.AgentVersion ?? EndpointJsonHelper.GetField(existing.Endpoint, "AgentVersion");
 
-            existing.Roles = serializedRoles ?? existing.Roles;
-            existing.EnvironmentIds = ReRegisteredEnvironmentIds(existing, command.Environments, resolvedEnvironmentIds);
+            ReRegisterPlacement(existing, serializedRoles, command.Environments, resolvedEnvironmentIds);
             existing.Endpoint = BuildKubernetesAgentEndpointJson(command, agentVersion);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);

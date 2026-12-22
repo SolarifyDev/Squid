@@ -14,7 +14,7 @@ public class AgentContextDto
     /// The version of the agent contract (context, operation search and description, the MCP tools) this server speaks. Raised when the contract
     /// grows by something a skill relies on, so a skill checks it is at least the version that added what it uses (<see cref="ContractChanges"/>).
     /// </summary>
-    public const int CurrentContractVersion = 3;
+    public const int CurrentContractVersion = 4;
 
     /// <summary>
     /// What each contract version added, by version: the MCP tools (by name) and the features agents rely on. A version is never edited once a
@@ -38,8 +38,27 @@ public class AgentContextDto
         ],
         [3] =
         [
+            "squid_plan_enroll_target",
             "releases from a projectId alone on squid_plan_create_release: the default channel, the next version and each package step's version are worked out and previewed (rich and details); selectedPackages only pins versions",
-            "defaultChannelId on a project read; version filter on the release list"
+            "defaultChannelId on a project read; version filter on the release list",
+            "squid_describe_resource_type",
+            "account credentials secret per field: plain fields (user names, ids) take values, only secret fields take {\"$secret\": …}",
+            "squid_wait_upload",
+            "mode \"page\" on squid_prepare_package_upload: no sizeBytes or sha256, the person who asked uploads on the page, signed in, and it measures the file",
+            "ticketId on squid_prepare_package_upload and the upload ticket status read (pending, uploaded with the stored version, failed)",
+            "environmentId on squid_recommend_recipes: each recipe lists the actionTypes and targetKinds it produces and says runsInEnvironment (environmentMismatch says why not); those that run there come first, and nextStep names the recipe and its inputs",
+            "the kubernetes-containers recipe: a Dockerfile app as a Kubernetes containers step (and a Service when its port is known) on Kubernetes API or agent targets, from an image input the agent builds and pushes to a registry, and an optional namespace input (empty: the target's own namespace)",
+            "RecipeTargetMismatch blocker on squid_plan_publish: the recipe runs on none of the target kinds the publish deploys to; the message names a recipe that does",
+            "secrets masked in every answer to an AI agent (REST and MCP), a value it must act on (a plan token) excepted; a new API key comes as revealUrl, the page where the person views it once",
+            "squid_list_interruptions",
+            "steps on squid_wait_task and squid_get_task: each started step's status, start and end, targets and error",
+            "promptedVariables on a deployment preview, the PromptedVariableMissing blocker, and sensitiveFormValues on a deployment, which takes {\"$secret\": …}",
+            "instructions, options and responsibleTeams on a task's interruptions"
+        ],
+        [4] =
+        [
+            "squid_list_releases",
+            "releaseVersion on squid_plan_deploy: the version the user named; the deployment is refused (ReleaseVersionMismatch) when releaseId is a release of another version, and the message names the release of that version"
         ]
     };
 

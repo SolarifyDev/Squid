@@ -15,6 +15,12 @@ public interface IMachineScriptService : IScopedDependency
     Task<GenerateKubernetesAgentUpgradeScriptResponse> GenerateKubernetesAgentUpgradeScriptAsync(GenerateKubernetesAgentUpgradeScriptCommand command, CancellationToken ct);
 
     Task<GenerateTentacleInstallScriptResponse> GenerateTentacleInstallScriptAsync(GenerateTentacleInstallScriptCommand command, CancellationToken ct);
+
+    /// <summary>The Tentacle install scripts the command asks for, built as <see cref="GenerateTentacleInstallScriptAsync"/> builds them but carrying <paramref name="credential"/> in place of the shared bootstrap key.</summary>
+    List<TentacleInstallScript> BuildTentacleInstallScripts(GenerateTentacleInstallScriptCommand command, string credential);
+
+    /// <summary>The Kubernetes agent install scripts (the NFS CSI driver when its storage needs it, then the agent's helm command), carrying <paramref name="credential"/> in place of the shared bootstrap key.</summary>
+    List<TentacleInstallScript> BuildKubernetesAgentInstallScripts(GenerateKubernetesAgentInstallScriptCommand command, string subscriptionId, string credential);
 }
 
 public partial class MachineScriptService : IMachineScriptService

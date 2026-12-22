@@ -18,6 +18,8 @@ public sealed class StaticSiteRecipe : IDeployRecipe
 
     public string Kind => RecipeKind;
 
+    public RecipeDeclaration Declaration => ContainerAppPlan.Declaration;
+
     public RecipeMatch Match(PackageFacts facts)
     {
         if (!facts.Is(PackageFactKeys.MarkerIndexHtml)) return new RecipeMatch { Reasons = ["The package has no index.html"] };
@@ -38,7 +40,7 @@ public sealed class StaticSiteRecipe : IDeployRecipe
         values["SiteSubPath"] = ShellQuote.Literal("archive.root", ContainerAppPlan.SubPath(context.Facts, IndexFolder(context.Facts)));
         values["ServerImage"] = ShellQuote.Literal("serverImage", ServerImage);
 
-        return Task.FromResult(ContainerAppPlan.Build(context, RunStepName, RecipeScript.Render(Template, values)));
+        return Task.FromResult(ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values)));
     }
 
     private static string IndexFolder(PackageFacts facts) => facts.Get(PackageFactKeys.MarkerIndexHtmlDir) ?? FileMarkerInspector.RootFolder;
