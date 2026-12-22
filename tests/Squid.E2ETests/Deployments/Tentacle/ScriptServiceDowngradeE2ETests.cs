@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Halibut;
@@ -192,6 +193,55 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         (await probe.ProbeAsync(agent.Endpoint, TimeSpan.FromSeconds(10), CancellationToken.None)).ShouldBeFalse();
     }
 
+    // With the default patience, probed every second instead of every five: 30 s without an answer are 6 s here.
+    [Fact]
+    public async Task AgentThatIsAwayForAWhile_FinishesItsScript_WithoutAPause()
+    {
+        var agent = new DowngradableAgent(this);
+        await agent.StartAsync(v2: true);
+        var run = NewRun(agent);
+
+        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(Request(run, "echo before; sleep 10; echo after"), CancellationToken.None);
+        await UntilAsync(() => agent.V2.StatusCalls > 0);
+        await agent.AwayAsync(TimeSpan.FromSeconds(6));
+        var result = await deployment.WaitAsync(Wait);
+
+        result.Success.ShouldBeTrue();
+        result.LogLines.ShouldBe(["before", "after"]);
+        agent.V2.StartCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AgentThatStaysAway_PausesTheDeployment_SoThatItCanBeResumed()
+    {
+        var agent = new DowngradableAgent(this);
+        await agent.StartAsync(v2: true);
+        var run = NewRun(agent);
+
+        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(Request(run, "echo before; sleep 60"), CancellationToken.None);
+        await UntilAsync(() => agent.V2.StatusCalls > 0);
+        var gone = Stopwatch.GetTimestamp();
+        await agent.StopAsync();
+
+        await Should.ThrowAsync<AgentUnreachableException>(() => deployment.WaitAsync(Wait));
+
+        Stopwatch.GetElapsedTime(gone).ShouldBeInRange(TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(40), "ten probes of one to two seconds, and the call that was under way");
+        run.Store.HasPointer.ShouldBeTrue("a resumed deployment finds the script it started");
+    }
+
+    private static LivenessSettings ProbedEverySecond => new() { ProbeIntervalSeconds = 1, ProbeTimeoutSeconds = 1 };
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        var started = Stopwatch.GetTimestamp();
+
+        while (!condition())
+        {
+            Stopwatch.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromSeconds(20), "the agent was never asked how its script is doing");
+            await Task.Delay(50);
+        }
+    }
+
     private Task<CapabilitiesResponse> AskAsHealthCheckAsync(DowngradableAgent agent) => _factory.CreateCapabilitiesClient(agent.Endpoint).GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(Wait);
 
     [Fact]
@@ -290,6 +340,16 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
 
         public async Task StopAsync() => await _host.DisposeAsync();
 
+        /// <summary>Unreachable for a while and then back at the same address, with its script still running.</summary>
+        public async Task AwayAsync(TimeSpan time)
+        {
+            var port = _host.ListeningPort;
+
+            await StopAsync();
+            await Task.Delay(time);
+            await StartAsync(v2: true, port);
+        }
+
         /// <summary>Replaces the V2-serving host with a V1-only one (same script state and certificate) and points the machine at it.</summary>
         public async Task DowngradeAsync(Machine machine, bool samePort = false)
         {
@@ -328,9 +388,14 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         }
 
         public HalibutMachineExecutionStrategy Strategy()
+            => Strategy(new RpcRetrySettings { BudgetSeconds = 2, CancelBudgetSeconds = 2, CompleteBudgetSeconds = 2 }, new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 }));
+
+        public HalibutMachineExecutionStrategy Strategy(LivenessSettings liveness)
+            => Strategy(new RpcRetrySettings(), new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 }, liveness, new HalibutLivenessProbe(_factory)));
+
+        private HalibutMachineExecutionStrategy Strategy(RpcRetrySettings retry, HalibutScriptObserver observer)
         {
-            var setting = new HalibutSetting { RpcRetry = new RpcRetrySettings { BudgetSeconds = 2, CancelBudgetSeconds = 2, CompleteBudgetSeconds = 2 } };
-            var observer = new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 });
+            var setting = new HalibutSetting { RpcRetry = retry };
             var selector = new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(_factory), new V2ScriptDispatcher(_factory) }, Cache);
 
             return new HalibutMachineExecutionStrategy(_factory, new CalamariPayloadBuilder(Substitute.For<IYamlNuGetPacker>()), observer, setting, Breakers, inFlightStore: Store, dispatcherSelector: selector, capabilitiesRefresher: Refresher());
@@ -408,10 +473,12 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
     {
         private readonly IScriptServiceV2 _inner;
         private int _startCalls;
+        private int _statusCalls;
 
         public CountingV2(IScriptServiceV2 inner) => _inner = inner;
 
         public int StartCalls => _startCalls;
+        public int StatusCalls => _statusCalls;
 
         public ScriptStatusResponseV2 StartScript(StartScriptCommandV2 command)
         {
@@ -420,7 +487,12 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
             return _inner.StartScript(command);
         }
 
-        public ScriptStatusResponseV2 GetStatus(ScriptStatusRequestV2 request) => _inner.GetStatus(request);
+        public ScriptStatusResponseV2 GetStatus(ScriptStatusRequestV2 request)
+        {
+            Interlocked.Increment(ref _statusCalls);
+
+            return _inner.GetStatus(request);
+        }
 
         public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command) => _inner.CancelScript(command);
 
