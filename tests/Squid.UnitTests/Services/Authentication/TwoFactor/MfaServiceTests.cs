@@ -1,0 +1,1300 @@
+using System.Linq;
+using System.Linq.Expressions;
+using System.Text.Json;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.Extensions.Time.Testing;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Account;
+using Squid.Core.Services.Account.Exceptions;
+using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authentication.TwoFactor;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
+using Squid.Core.Services.Caching;
+using Squid.Core.Services.Events;
+using Squid.Core.Services.Teams;
+using Squid.Core.Settings.Authentication;
+using Squid.Message.Commands.Account;
+using Squid.Message.Constants;
+using Squid.Message.Enums.Events;
+using Squid.Message.Models.Events;
+using Squid.Message.Requests.Account;
+
+namespace Squid.UnitTests.Services.Authentication.TwoFactor;
+
+public class MfaServiceTests
+{
+    private static readonly DateTimeOffset FixedNow = new(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTime TokenExpiry = new(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc);
+
+    private readonly Mock<IRepository> _repository = new();
+    private readonly Mock<IUnitOfWork> _unitOfWork = new();
+    private readonly Mock<IUserTokenService> _userTokenService = new();
+    private readonly Mock<ITwoFactorFactorProviderRegistry> _providerRegistry = new();
+    private readonly Mock<ITwoFactorFactorProvider> _totpProvider = new();
+    private readonly Mock<IMfaSecretProtector> _secretProtector = new();
+    private readonly Mock<IMfaChallengeStore> _challengeStore = new();
+    private readonly Mock<IMfaRecoveryCodeStore> _recoveryCodeStore = new();
+    private readonly Mock<IMfaRateLimiter> _rateLimiter = new();
+    private readonly Mock<IMfaClientIpResolver> _clientIpResolver = new();
+    private readonly Mock<IEventService> _eventService = new();
+    private readonly TwoFactorAuthenticationSetting _setting = new() { Issuer = "Squid" };
+    private readonly FakeTimeProvider _time = new(FixedNow);
+    private readonly PasswordHasher<UserAccount> _passwordHasher = new();
+    private readonly MfaService _sut;
+
+    public MfaServiceTests()
+    {
+        _totpProvider.SetupGet(p => p.FactorType).Returns(MfaFactorTypes.Totp);
+        _providerRegistry.Setup(r => r.GetRequired(MfaFactorTypes.Totp)).Returns(_totpProvider.Object);
+        _clientIpResolver.Setup(r => r.ResolveClientIp()).Returns("198.51.100.10");
+
+        _userTokenService.Setup(t => t.GenerateToken(It.IsAny<UserAccount>()))
+            .Returns(("pwd-jwt", TokenExpiry));
+        _userTokenService.Setup(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()))
+            .Returns(("mfa-jwt", TokenExpiry));
+
+        SetupAuthSettings(null);
+        SetupUserMfas();
+        SetupUsers();
+
+        _sut = new MfaService(
+            _repository.Object,
+            _unitOfWork.Object,
+            _userTokenService.Object,
+            _providerRegistry.Object,
+            _secretProtector.Object,
+            _challengeStore.Object,
+            _recoveryCodeStore.Object,
+            _rateLimiter.Object,
+            _clientIpResolver.Object,
+            _eventService.Object,
+            _setting,
+            _time);
+    }
+
+    #region Login Matrix
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task EvaluatePostPasswordLogin_MustChangePassword_WhenMfaApplies_ReturnsPasswordChangeChallengeWithoutJwt(bool enrolled, bool policyOn)
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true);
+        if (enrolled) SetupUserMfas(CreateEnabledMfa(1));
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = policyOn, TwoFactorPolicyVersion = policyOn ? 2 : 0 });
+
+        var issued = new IssuedMfaChallenge(Guid.NewGuid(), "pwd-challenge-raw", FixedNow.AddMinutes(5));
+        _challengeStore.Setup(s => s.CreateAsync(1, MfaChallengePurposes.PasswordChange, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(issued);
+
+        var result = await _sut.EvaluatePostPasswordLoginAsync(user);
+
+        result.Stage.ShouldBe(LoginStages.PasswordChangeRequired);
+        result.MustChangePassword.ShouldBeTrue();
+        result.ChallengeToken.ShouldBe("pwd-challenge-raw");
+        result.ChallengeExpiresAtUtc.ShouldBe(issued.ExpiresAtUtc);
+        result.AccessToken.ShouldBeNull();
+        result.ExpiresAtUtc.ShouldBeNull();
+        _userTokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task EvaluatePostPasswordLogin_MustChangePassword_WhenPolicyOffAndUnenrolled_PreservesLegacyDirectSignInWithMustChangeFlag()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false, TwoFactorPolicyVersion = 0 });
+
+        var result = await _sut.EvaluatePostPasswordLoginAsync(user);
+
+        result.Stage.ShouldBe(LoginStages.Authenticated);
+        result.MustChangePassword.ShouldBeTrue();
+        result.AccessToken.ShouldBe("pwd-jwt");
+        result.ChallengeToken.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EvaluatePostPasswordLogin_EnrolledUser_ReturnsTotpChallengeRegardlessOfPolicy(bool policyOn)
+    {
+        var user = CreateUser(1, "alice");
+        SetupUserMfas(CreateEnabledMfa(1));
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = policyOn, TwoFactorPolicyVersion = policyOn ? 3 : 0 });
+
+        var issued = new IssuedMfaChallenge(Guid.NewGuid(), "verify-challenge-raw", FixedNow.AddMinutes(5));
+        _challengeStore.Setup(s => s.CreateAsync(1, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(issued);
+
+        var result = await _sut.EvaluatePostPasswordLoginAsync(user);
+
+        result.Stage.ShouldBe(LoginStages.TotpRequired);
+        result.MustChangePassword.ShouldBeFalse();
+        result.ChallengeToken.ShouldBe("verify-challenge-raw");
+        result.ChallengeExpiresAtUtc.ShouldBe(issued.ExpiresAtUtc);
+        result.AccessToken.ShouldBeNull();
+        _userTokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task EvaluatePostPasswordLogin_UnenrolledAndPolicyOn_EnsuresMasterKeyAndReturnsEnrollmentChallenge()
+    {
+        var user = CreateUser(1, "alice");
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 1 });
+
+        var issued = new IssuedMfaChallenge(Guid.NewGuid(), "enroll-challenge-raw", FixedNow.AddMinutes(5));
+        _challengeStore.Setup(s => s.CreateAsync(1, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(issued);
+
+        var result = await _sut.EvaluatePostPasswordLoginAsync(user);
+
+        result.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        result.ChallengeToken.ShouldBe("enroll-challenge-raw");
+        result.AccessToken.ShouldBeNull();
+        _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
+        _userTokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task EvaluatePostPasswordLogin_UnenrolledAndPolicyOn_MasterKeyMissing_Throws()
+    {
+        var user = CreateUser(1, "alice");
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 1 });
+        _secretProtector.Setup(p => p.EnsureMasterKeyReady()).Throws(new MfaMasterKeyRequiredException());
+
+        await Should.ThrowAsync<MfaMasterKeyRequiredException>(() => _sut.EvaluatePostPasswordLoginAsync(user));
+
+        _challengeStore.Verify(s => s.CreateAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task EvaluatePostPasswordLogin_UnenrolledAndPolicyOff_IssuesStandardJwt()
+    {
+        var user = CreateUser(1, "alice");
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false, TwoFactorPolicyVersion = 0 });
+
+        var result = await _sut.EvaluatePostPasswordLoginAsync(user);
+
+        result.Stage.ShouldBe(LoginStages.Authenticated);
+        result.AccessToken.ShouldBe("pwd-jwt");
+        result.ExpiresAtUtc.ShouldBe(TokenExpiry);
+        result.ChallengeToken.ShouldBeNull();
+        result.MustChangePassword.ShouldBeFalse();
+        _userTokenService.Verify(t => t.GenerateToken(user), Times.Once);
+    }
+
+    #endregion
+
+    #region CompletePasswordChangeChallenge
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("12345")]
+    public async Task CompletePasswordChangeChallenge_InvalidPassword_ThrowsArgumentException(string newPassword)
+    {
+        await Should.ThrowAsync<ArgumentException>(() => _sut.CompletePasswordChangeChallengeAsync(
+            new CompletePasswordChangeChallengeCommand { ChallengeToken = "tok", NewPassword = newPassword }));
+
+        _challengeStore.Verify(s => s.ValidateActiveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CompletePasswordChangeChallenge_Valid_ClearsMustChangeBumpsAuthVersionAndEvaluatesNextStage()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true, authVersion: 2);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.PasswordChange };
+        SetupUsers(user);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 5 });
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("raw-pwd-tok", MfaChallengePurposes.PasswordChange, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.PasswordChange, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var enrollChallenge = new IssuedMfaChallenge(Guid.NewGuid(), "enroll-after-pwd", FixedNow.AddMinutes(5));
+        _challengeStore.Setup(s => s.CreateAsync(1, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(enrollChallenge);
+
+        var result = await _sut.CompletePasswordChangeChallengeAsync(new CompletePasswordChangeChallengeCommand
+        {
+            ChallengeToken = "raw-pwd-tok",
+            NewPassword = "NewStrongPassword!"
+        });
+
+        user.MustChangePassword.ShouldBeFalse();
+        user.SignInVersion.ShouldBe(3);
+        _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, "NewStrongPassword!").ShouldBe(PasswordVerificationResult.Success);
+        result.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        result.ChallengeToken.ShouldBe("enroll-after-pwd");
+        result.AccessToken.ShouldBeNull();
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CompletePasswordChangeChallenge_StaleChallengeWhenMustChangePasswordIsFalse_ThrowsInvalidWithoutMutating()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: false, authVersion: 2);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.PasswordChange };
+        SetupUsers(user);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("stale-pwd-tok", MfaChallengePurposes.PasswordChange, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _sut.CompletePasswordChangeChallengeAsync(
+            new CompletePasswordChangeChallengeCommand { ChallengeToken = "stale-pwd-tok", NewPassword = "NewStrongPassword!" }));
+
+        user.SignInVersion.ShouldBe(2);
+        _challengeStore.Verify(s => s.TryConsumeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CompletePasswordChangeChallenge_AlreadyConsumed_ThrowsInvalid()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true, authVersion: 2);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.PasswordChange };
+        SetupUsers(user);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("raw-pwd-tok", MfaChallengePurposes.PasswordChange, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.PasswordChange, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _sut.CompletePasswordChangeChallengeAsync(
+            new CompletePasswordChangeChallengeCommand { ChallengeToken = "raw-pwd-tok", NewPassword = "NewStrongPassword!" }));
+
+        user.SignInVersion.ShouldBe(2);
+        user.MustChangePassword.ShouldBeTrue();
+    }
+
+    #endregion
+
+    #region StartEnrollment & Idempotency
+
+    [Fact]
+    public async Task StartEnrollment_FreshUser_ProtectsSecretAndPersistsPendingRow()
+    {
+        var user = CreateUser(1, "alice");
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _totpProvider.Setup(p => p.CreateEnrollment("Squid", "alice"))
+            .Returns(new TwoFactorEnrollmentMaterial("RAWSECRET", "MANUALKEY", "otpauth://totp/Squid:alice?secret=RAWSECRET"));
+        _secretProtector.Setup(p => p.Protect("RAWSECRET", 1)).Returns("ENC:RAWSECRET");
+
+        UserAccountMfa inserted = null;
+        _repository.Setup(r => r.InsertAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()))
+            .Callback<UserAccountMfa, CancellationToken>((m, _) => inserted = m)
+            .Returns(Task.CompletedTask);
+
+        var setup = await _sut.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "enroll-tok" });
+
+        setup.FactorType.ShouldBe(MfaFactorTypes.Totp);
+        setup.ManualEntryKey.ShouldBe("MANUALKEY");
+        setup.OtpAuthUri.ShouldBe("otpauth://totp/Squid:alice?secret=RAWSECRET");
+        setup.Issuer.ShouldBe("Squid");
+        setup.AccountName.ShouldBe("alice");
+
+        inserted.ShouldNotBeNull();
+        inserted.UserAccountId.ShouldBe(1);
+        inserted.PendingSecretCiphertext.ShouldBe("ENC:RAWSECRET");
+        inserted.SecretCiphertext.ShouldBeNull();
+        inserted.EnabledAt.ShouldBeNull();
+        _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
+        _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task StartEnrollment_RetryWithExistingPendingSecret_IsIdempotentAndReusesPendingSecret()
+    {
+        var user = CreateUser(1, "alice");
+        var existingPending = new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = MfaFactorTypes.Totp,
+            PendingSecretCiphertext = "ENC:EXISTING",
+            EnabledAt = null
+        };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(existingPending);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _secretProtector.Setup(p => p.Unprotect("ENC:EXISTING", 1)).Returns("EXISTING_RAW");
+        _totpProvider.Setup(p => p.BuildEnrollmentFromSecret("EXISTING_RAW", "Squid", "alice"))
+            .Returns(new TwoFactorEnrollmentMaterial("EXISTING_RAW", "MANUAL_EXISTING", "otpauth://totp/Squid:alice?secret=EXISTING_RAW"));
+
+        var setup = await _sut.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "enroll-tok", FactorType = MfaFactorTypes.Totp });
+
+        setup.ManualEntryKey.ShouldBe("MANUAL_EXISTING");
+        _totpProvider.Verify(p => p.CreateEnrollment(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _repository.Verify(r => r.InsertAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()), Times.Never);
+        _repository.Verify(r => r.UpdateAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task StartEnrollment_AlreadyEnrolled_ThrowsMfaAlreadyEnrolled()
+    {
+        var user = CreateUser(1, "alice");
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(CreateEnabledMfa(1));
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+
+        await Should.ThrowAsync<MfaAlreadyEnrolledException>(() => _sut.StartEnrollmentAsync(
+            new StartMfaEnrollmentCommand { ChallengeToken = "enroll-tok" }));
+    }
+
+    [Fact]
+    public async Task StartEnrollment_UserMustChangePassword_ThrowsChallengeInvalid()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _sut.StartEnrollmentAsync(
+            new StartMfaEnrollmentCommand { ChallengeToken = "enroll-tok" }));
+
+        _totpProvider.Verify(p => p.CreateEnrollment(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _repository.Verify(r => r.InsertAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task StartEnrollment_ExistingClearedRowAfterReset_UpdatesPendingSecretAtomically()
+    {
+        var user = CreateUser(1, "alice");
+        var clearedRow = new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = MfaFactorTypes.Totp,
+            PendingSecretCiphertext = null,
+            SecretCiphertext = null,
+            EnabledAt = null
+        };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(clearedRow);
+        SetupMfaExecuteUpdate(rowsAffected: 1);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _totpProvider.Setup(p => p.CreateEnrollment("Squid", "alice"))
+            .Returns(new TwoFactorEnrollmentMaterial("RAWNEW", "MANUALNEW", "otpauth://totp/Squid:alice?secret=RAWNEW"));
+        _secretProtector.Setup(p => p.Protect("RAWNEW", 1)).Returns("ENC:RAWNEW");
+
+        var setup = await _sut.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "enroll-tok" });
+
+        setup.ManualEntryKey.ShouldBe("MANUALNEW");
+        _repository.Verify(r => r.InsertAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()), Times.Never);
+        VerifyMfaExecuteUpdateCalled(Times.Once());
+    }
+
+    #endregion
+
+    #region ConfirmEnrollment
+
+    [Fact]
+    public async Task ConfirmEnrollment_ValidCode_ActivatesMfaBumpsAuthVersionGeneratesRecoveryCodesEmitsAuditAndIssuesMfaJwt()
+    {
+        var user = CreateUser(1, "alice", authVersion: 2);
+        var mfa = new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = MfaFactorTypes.Totp,
+            PendingSecretCiphertext = "ENC:PENDING"
+        };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 7 });
+        SetupMfaExecuteUpdate(rowsAffected: 1);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:PENDING", 1)).Returns("RAW_PENDING");
+        _totpProvider.Setup(p => p.Verify("RAW_PENDING", "123456", FixedNow, null))
+            .Returns(TwoFactorVerificationResult.Matched(999L));
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _recoveryCodeStore.Setup(s => s.GenerateAndReplaceAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string> { "ABCD-1234", "EFGH-5678" });
+
+        RecordEventRequest recordedEvent = null;
+        _eventService.Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordEventRequest, CancellationToken>((r, _) => recordedEvent = r)
+            .Returns(Task.CompletedTask);
+
+        VerifiedMfaSession verifiedSession = null;
+        _userTokenService.Setup(t => t.GenerateMfaToken(user, It.IsAny<VerifiedMfaSession>()))
+            .Callback<UserAccount, VerifiedMfaSession>((_, s) => verifiedSession = s)
+            .Returns(("mfa-jwt-enrolled", TokenExpiry));
+
+        var result = await _sut.ConfirmEnrollmentAsync(new ConfirmMfaEnrollmentCommand { ChallengeToken = "enroll-tok", Code = "123456" });
+
+        result.Stage.ShouldBe(LoginStages.Authenticated);
+        result.FactorType.ShouldBe(MfaFactorTypes.Totp);
+        result.AccessToken.ShouldBe("mfa-jwt-enrolled");
+        result.RecoveryCodes.ShouldBe(new[] { "ABCD-1234", "EFGH-5678" });
+
+        user.SignInVersion.ShouldBe(3);
+        VerifyMfaExecuteUpdateCalled(Times.Once());
+        _repository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+
+        verifiedSession.ShouldNotBeNull();
+        verifiedSession.FactorType.ShouldBe(MfaFactorTypes.Totp);
+        verifiedSession.AuthenticatedAtUtc.ShouldBe(FixedNow);
+        verifiedSession.PolicyVersion.ShouldBe(7);
+
+        _rateLimiter.Verify(r => r.ResetAccountAsync("user:1", It.IsAny<CancellationToken>()), Times.Once);
+        recordedEvent.ShouldNotBeNull();
+        recordedEvent.Category.ShouldBe(EventCategory.UserTwoFactorEnrolled);
+        recordedEvent.SpaceId.ShouldBe(0);
+        recordedEvent.DocumentId.ShouldBe(1);
+        var refsJson = JsonSerializer.Serialize(recordedEvent.References);
+        refsJson.ShouldContain("alice");
+        refsJson.ShouldNotContain("RAW_PENDING");
+        refsJson.ShouldNotContain("ENC:PENDING");
+        refsJson.ShouldNotContain("ABCD-1234");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfirmEnrollment_InvalidOrReplayedCode_ReservesAttemptRecordsRateLimitFailureAndThrowsWithoutActivating(bool isReplay)
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:PENDING" };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:PENDING", 1)).Returns("RAW_PENDING");
+        _totpProvider.Setup(p => p.Verify("RAW_PENDING", "000000", FixedNow, null))
+            .Returns(isReplay ? TwoFactorVerificationResult.Replayed(999L) : TwoFactorVerificationResult.Invalid);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.ConfirmEnrollmentAsync(
+            new ConfirmMfaEnrollmentCommand { ChallengeToken = "enroll-tok", Code = "000000" }));
+
+        user.SignInVersion.ShouldBe(0);
+        VerifyMfaExecuteUpdateCalled(Times.Never());
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.RecordFailureAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.TryConsumeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmEnrollment_ChallengeAlreadyConsumed_ThrowsWithoutActivating()
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:PENDING" };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:PENDING", 1)).Returns("RAW_PENDING");
+        _totpProvider.Setup(p => p.Verify("RAW_PENDING", "123456", FixedNow, null))
+            .Returns(TwoFactorVerificationResult.Matched(999L));
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _sut.ConfirmEnrollmentAsync(
+            new ConfirmMfaEnrollmentCommand { ChallengeToken = "enroll-tok", Code = "123456" }));
+
+        user.SignInVersion.ShouldBe(0);
+        VerifyMfaExecuteUpdateCalled(Times.Never());
+        _recoveryCodeStore.Verify(r => r.GenerateAndReplaceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmEnrollment_UserMustChangePassword_ThrowsChallengeInvalid()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true);
+        var mfa = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:PENDING" };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _sut.ConfirmEnrollmentAsync(
+            new ConfirmMfaEnrollmentCommand { ChallengeToken = "enroll-tok", Code = "123456" }));
+
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        VerifyMfaExecuteUpdateCalled(Times.Never());
+    }
+
+    [Fact]
+    public async Task ConfirmEnrollment_AttemptCapExhausted_ThrowsChallengeLockedWithoutVerifyingCode()
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:PENDING" };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        await Should.ThrowAsync<MfaChallengeLockedException>(() => _sut.ConfirmEnrollmentAsync(
+            new ConfirmMfaEnrollmentCommand { ChallengeToken = "enroll-tok", Code = "123456" }));
+
+        _totpProvider.Verify(p => p.Verify(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<long?>()), Times.Never);
+        VerifyMfaExecuteUpdateCalled(Times.Never());
+    }
+
+    [Fact]
+    public async Task ConfirmEnrollment_ConcurrentDoubleActivation_ExecuteUpdateReturnsZero_ThrowsAlreadyEnrolled()
+    {
+        var user = CreateUser(1, "alice", authVersion: 2);
+        var mfa = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:PENDING" };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+        SetupMfaExecuteUpdate(rowsAffected: 0);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:PENDING", 1)).Returns("RAW_PENDING");
+        _totpProvider.Setup(p => p.Verify("RAW_PENDING", "123456", FixedNow, null))
+            .Returns(TwoFactorVerificationResult.Matched(999L));
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await Should.ThrowAsync<MfaAlreadyEnrolledException>(() => _sut.ConfirmEnrollmentAsync(
+            new ConfirmMfaEnrollmentCommand { ChallengeToken = "enroll-tok", Code = "123456" }));
+
+        user.SignInVersion.ShouldBe(2);
+        _recoveryCodeStore.Verify(r => r.GenerateAndReplaceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
+    #endregion
+
+    #region VerifyLoginChallenge
+
+    [Fact]
+    public async Task VerifyLoginChallenge_ValidTotp_UpdatesTimestepAtomicallyConsumesChallengeAndIssuesMfaJwt()
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 4 });
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW_ACTIVE");
+        _totpProvider.Setup(p => p.Verify("RAW_ACTIVE", "654321", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Matched(101L));
+        SetupMfaExecuteUpdate(rowsAffected: 1);
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        VerifiedMfaSession verifiedSession = null;
+        _userTokenService.Setup(t => t.GenerateMfaToken(user, It.IsAny<VerifiedMfaSession>()))
+            .Callback<UserAccount, VerifiedMfaSession>((_, s) => verifiedSession = s)
+            .Returns(("mfa-login-jwt", TokenExpiry));
+
+        var result = await _sut.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+        {
+            ChallengeToken = "verify-tok",
+            Code = "654321"
+        });
+
+        result.Stage.ShouldBe(LoginStages.Authenticated);
+        result.AccessToken.ShouldBe("mfa-login-jwt");
+        result.MustChangePassword.ShouldBeFalse();
+
+        verifiedSession.ShouldNotBeNull();
+        verifiedSession.FactorType.ShouldBe(MfaFactorTypes.Totp);
+        verifiedSession.PolicyVersion.ShouldBe(4);
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()), Times.Once);
+        _rateLimiter.Verify(r => r.ResetAccountAsync("user:1", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task VerifyLoginChallenge_InvalidTotp_ReservesAttemptRecordsRateLimitFailureAndThrows()
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW_ACTIVE");
+        _totpProvider.Setup(p => p.Verify("RAW_ACTIVE", "000000", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Invalid);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-tok", Code = "000000" }));
+
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.RecordFailureAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyLoginChallenge_ConcurrentTotpReplayGuardRejects_ReservesAttemptRecordsRateLimitFailureAndThrowsWithoutJwt()
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW_ACTIVE");
+        _totpProvider.Setup(p => p.Verify("RAW_ACTIVE", "654321", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Matched(101L));
+        SetupMfaExecuteUpdate(rowsAffected: 0);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-tok", Code = "654321" }));
+
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.RecordFailureAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.TryConsumeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", "")]
+    [InlineData("123456", "ABCD-1234")]
+    public async Task VerifyLoginChallenge_MissingOrBothCodesProvided_ReservesAttemptRecordsRateLimitFailureAndThrows(string code, string recoveryCode)
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = CreateEnabledMfa(1);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-tok", Code = code, RecoveryCode = recoveryCode }));
+
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.RecordFailureAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task VerifyLoginChallenge_ValidRecoveryCode_RevokesFactorBumpsAuthVersionEmitsAuditAndRequiresReEnrollmentWithoutJwt()
+    {
+        var user = CreateUser(1, "alice", authVersion: 5);
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _recoveryCodeStore.Setup(s => s.TryConsumeAsync(1, "RCVR-9999", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var callOrder = new List<string>();
+        _challengeStore.Setup(s => s.RevokeUserChallengesAsync(1, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("revoke"))
+            .Returns(Task.CompletedTask);
+
+        var reEnrollChallenge = new IssuedMfaChallenge(Guid.NewGuid(), "re-enroll-tok", FixedNow.AddMinutes(5));
+        _challengeStore.Setup(s => s.CreateAsync(1, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("create"))
+            .ReturnsAsync(reEnrollChallenge);
+
+        RecordEventRequest recordedEvent = null;
+        _eventService.Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordEventRequest, CancellationToken>((r, _) => recordedEvent = r)
+            .Returns(Task.CompletedTask);
+
+        var result = await _sut.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+        {
+            ChallengeToken = "verify-tok",
+            RecoveryCode = "RCVR-9999"
+        });
+
+        result.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        result.ChallengeToken.ShouldBe("re-enroll-tok");
+        result.ChallengeExpiresAtUtc.ShouldBe(reEnrollChallenge.ExpiresAtUtc);
+        result.AccessToken.ShouldBeNull();
+        result.ExpiresAtUtc.ShouldBeNull();
+
+        mfa.SecretCiphertext.ShouldBeNull();
+        mfa.PendingSecretCiphertext.ShouldBeNull();
+        mfa.EnabledAt.ShouldBeNull();
+        mfa.LastAcceptedTimestep.ShouldBeNull();
+        user.SignInVersion.ShouldBe(6);
+
+        callOrder.ShouldBe(new[] { "revoke", "create" });
+        _recoveryCodeStore.Verify(r => r.RevokeAllAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _userTokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+
+        recordedEvent.ShouldNotBeNull();
+        recordedEvent.Category.ShouldBe(EventCategory.UserRecoveryCodeUsed);
+        recordedEvent.SpaceId.ShouldBe(0);
+        recordedEvent.DocumentId.ShouldBe(1);
+        var refsJson = JsonSerializer.Serialize(recordedEvent.References);
+        refsJson.ShouldContain("alice");
+        refsJson.ShouldNotContain("RCVR-9999");
+    }
+
+    [Fact]
+    public async Task VerifyLoginChallenge_InvalidRecoveryCode_ReservesAttemptRecordsRateLimitFailureAndLeavesFactorIntact()
+    {
+        var user = CreateUser(1, "alice", authVersion: 5);
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _recoveryCodeStore.Setup(s => s.TryConsumeAsync(1, "BAD-CODE", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-tok", RecoveryCode = "BAD-CODE" }));
+
+        mfa.EnabledAt.ShouldNotBeNull();
+        user.SignInVersion.ShouldBe(5);
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.RecordFailureAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task VerifyLoginChallenge_UserMustChangePassword_ThrowsChallengeInvalid()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true);
+        var mfa = CreateEnabledMfa(1);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _sut.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-tok", Code = "654321" }));
+
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyLoginChallenge_AttemptCapExhausted_ThrowsChallengeLockedWithoutVerifying()
+    {
+        var user = CreateUser(1, "alice");
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        await Should.ThrowAsync<MfaChallengeLockedException>(() => _sut.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-tok", Code = "654321" }));
+
+        _totpProvider.Verify(p => p.Verify(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<long?>()), Times.Never);
+        _recoveryCodeStore.Verify(r => r.TryConsumeAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    #endregion
+
+    #region Self-Service Status, Enrollment, Disable & Recovery Codes
+
+    [Fact]
+    public async Task GetMyStatus_ReturnsEnrollmentRecoveryCodeCountAndPolicyFlag()
+    {
+        var enabledAt = FixedNow.AddDays(-2);
+        SetupUserMfas(new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, EnabledAt = enabledAt, SecretCiphertext = "ENC" });
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 2 });
+        _recoveryCodeStore.Setup(r => r.CountUnusedAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(8);
+
+        var status = await _sut.GetMyStatusAsync(1);
+
+        status.Enabled.ShouldBeTrue();
+        status.FactorType.ShouldBe(MfaFactorTypes.Totp);
+        status.EnabledAt.ShouldBe(enabledAt);
+        status.UnusedRecoveryCodeCount.ShouldBe(8);
+        status.RequiredByPolicy.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task StartSelfEnrollment_ServiceOrSystemAccount_ThrowsNotSupported()
+    {
+        var serviceUser = CreateUser(2, "ci-bot", isService: true);
+        SetupUsers(serviceUser);
+
+        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _sut.StartSelfEnrollmentAsync(2, MfaFactorTypes.Totp));
+    }
+
+    [Fact]
+    public async Task StartSelfEnrollment_UserMustChangePassword_ThrowsNotSupported()
+    {
+        var user = CreateUser(1, "alice", mustChangePassword: true);
+        SetupUsers(user);
+
+        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _sut.StartSelfEnrollmentAsync(1, MfaFactorTypes.Totp));
+    }
+
+    [Fact]
+    public async Task ConfirmSelfEnrollment_ValidCode_ActivatesIncrementsAuthVersionAndUpgradesSessionJwt()
+    {
+        var user = CreateUser(1, "alice", authVersion: 3);
+        var mfa = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:SELF" };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false, TwoFactorPolicyVersion = 3 });
+        SetupMfaExecuteUpdate(rowsAffected: 1);
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:SELF", 1)).Returns("RAW_SELF");
+        _totpProvider.Setup(p => p.Verify("RAW_SELF", "112233", FixedNow, null))
+            .Returns(TwoFactorVerificationResult.Matched(500L));
+        _recoveryCodeStore.Setup(r => r.GenerateAndReplaceAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string> { "SELF-0001" });
+
+        var result = await _sut.ConfirmSelfEnrollmentAsync(1, new ConfirmSelfMfaEnrollmentCommand { Code = "112233" });
+
+        result.AccessToken.ShouldBe("mfa-jwt");
+        result.RecoveryCodes.ShouldBe(new[] { "SELF-0001" });
+        user.SignInVersion.ShouldBe(4);
+        VerifyMfaExecuteUpdateCalled(Times.Once());
+        _repository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _eventService.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.UserTwoFactorEnrolled && r.DocumentId == 1), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ConfirmSelfEnrollment_ConcurrentDoubleActivation_ExecuteUpdateReturnsZero_ThrowsAlreadyEnrolled()
+    {
+        var user = CreateUser(1, "alice", authVersion: 3);
+        var mfa = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:SELF" };
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+        SetupMfaExecuteUpdate(rowsAffected: 0);
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:SELF", 1)).Returns("RAW_SELF");
+        _totpProvider.Setup(p => p.Verify("RAW_SELF", "112233", FixedNow, null))
+            .Returns(TwoFactorVerificationResult.Matched(500L));
+
+        await Should.ThrowAsync<MfaAlreadyEnrolledException>(() => _sut.ConfirmSelfEnrollmentAsync(
+            1,
+            new ConfirmSelfMfaEnrollmentCommand { Code = "112233" }));
+
+        user.SignInVersion.ShouldBe(3);
+        _recoveryCodeStore.Verify(r => r.GenerateAndReplaceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DisableSelf_WhenPolicyRequiresTwoFactor_ThrowsForbiddenByPolicy()
+    {
+        var user = CreateUser(1, "alice", password: "CurrentPassword123");
+        SetupUsers(user);
+        SetupUserMfas(CreateEnabledMfa(1));
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 1 });
+
+        await Should.ThrowAsync<MfaDisableForbiddenByPolicyException>(() => _sut.DisableSelfAsync(1, new DisableSelfMfaCommand
+        {
+            CurrentPassword = "CurrentPassword123",
+            Code = "123456"
+        }));
+
+        _recoveryCodeStore.Verify(r => r.RevokeAllAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DisableSelf_WhenPolicyOff_ValidPasswordAndTotp_DisablesMfaAndEmitsAudit()
+    {
+        var user = CreateUser(1, "alice", password: "CurrentPassword123");
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false, TwoFactorPolicyVersion = 0 });
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW_ACTIVE");
+        _totpProvider.Setup(p => p.Verify("RAW_ACTIVE", "123456", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Matched(101L));
+        SetupMfaExecuteUpdate(rowsAffected: 1);
+
+        await _sut.DisableSelfAsync(1, new DisableSelfMfaCommand
+        {
+            CurrentPassword = "CurrentPassword123",
+            Code = "123456"
+        });
+
+        mfa.SecretCiphertext.ShouldBeNull();
+        mfa.PendingSecretCiphertext.ShouldBeNull();
+        mfa.EnabledAt.ShouldBeNull();
+        mfa.LastAcceptedTimestep.ShouldBeNull();
+        _recoveryCodeStore.Verify(r => r.RevokeAllAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(c => c.RevokeUserChallengesAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _eventService.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.UserTwoFactorDisabled && r.DocumentId == 1), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DisableSelf_WrongCurrentPassword_RecordsRateLimitFailureAndThrowsUnauthorized()
+    {
+        var user = CreateUser(1, "alice", password: "CurrentPassword123");
+        SetupUsers(user);
+        SetupUserMfas(CreateEnabledMfa(1));
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false });
+
+        var ex = await Should.ThrowAsync<UnauthorizedAccessException>(() => _sut.DisableSelfAsync(1, new DisableSelfMfaCommand
+        {
+            CurrentPassword = "WrongPassword",
+            Code = "123456"
+        }));
+
+        ex.Message.ShouldContain("Current password is incorrect");
+        _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RotateRecoveryCodes_ValidPasswordAndTotp_GeneratesNewCodesAndEmitsAudit()
+    {
+        var user = CreateUser(1, "alice", password: "CurrentPassword123");
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        SetupUsers(user);
+        SetupUserMfas(mfa);
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW_ACTIVE");
+        _totpProvider.Setup(p => p.Verify("RAW_ACTIVE", "123456", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Matched(101L));
+        SetupMfaExecuteUpdate(rowsAffected: 1);
+        _recoveryCodeStore.Setup(r => r.GenerateAndReplaceAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string> { "NEW1-AAAA", "NEW2-BBBB" });
+
+        var result = await _sut.RotateRecoveryCodesAsync(1, new RotateMfaRecoveryCodesCommand
+        {
+            CurrentPassword = "CurrentPassword123",
+            Code = "123456"
+        });
+
+        result.RecoveryCodes.ShouldBe(new[] { "NEW1-AAAA", "NEW2-BBBB" });
+        _eventService.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.UserRecoveryCodesRotated && r.DocumentId == 1), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    #endregion
+
+    #region Admin Reset
+
+    [Fact]
+    public async Task ResetUserMfa_OperatorValidTotp_ClearsTargetMfaIncrementsTargetAuthVersionAndEmitsAudit()
+    {
+        var operatorUser = CreateUser(1, "admin", authVersion: 1);
+        var targetUser = CreateUser(2, "bob", authVersion: 4);
+        var operatorMfa = CreateEnabledMfa(1, secretCiphertext: "ENC:ADMIN", lastAcceptedTimestep: 200L);
+        var targetMfa = CreateEnabledMfa(2, secretCiphertext: "ENC:BOB", lastAcceptedTimestep: 50L);
+
+        SetupUsers(operatorUser, targetUser);
+        SetupUserMfas(operatorMfa, targetMfa);
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:ADMIN", 1)).Returns("RAW_ADMIN");
+        _totpProvider.Setup(p => p.Verify("RAW_ADMIN", "777888", FixedNow, 200L))
+            .Returns(TwoFactorVerificationResult.Matched(201L));
+        SetupMfaExecuteUpdate(rowsAffected: 1);
+
+        RecordEventRequest recordedEvent = null;
+        _eventService.Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordEventRequest, CancellationToken>((r, _) => recordedEvent = r)
+            .Returns(Task.CompletedTask);
+
+        await _sut.ResetUserMfaAsync(operatorUserId: 1, new ResetUserMfaCommand { UserId = 2, OperatorTotpCode = "777888" });
+
+        targetMfa.SecretCiphertext.ShouldBeNull();
+        targetMfa.PendingSecretCiphertext.ShouldBeNull();
+        targetMfa.EnabledAt.ShouldBeNull();
+        targetMfa.LastAcceptedTimestep.ShouldBeNull();
+
+        targetUser.SignInVersion.ShouldBe(5);
+        operatorUser.SignInVersion.ShouldBe(1);
+        _recoveryCodeStore.Verify(r => r.RevokeAllAsync(2, It.IsAny<CancellationToken>()), Times.Once);
+        _challengeStore.Verify(c => c.RevokeUserChallengesAsync(2, It.IsAny<CancellationToken>()), Times.Once);
+
+        recordedEvent.ShouldNotBeNull();
+        recordedEvent.Category.ShouldBe(EventCategory.UserTwoFactorReset);
+        recordedEvent.SpaceId.ShouldBe(0);
+        recordedEvent.DocumentId.ShouldBe(2);
+        var refsJson = JsonSerializer.Serialize(recordedEvent.References);
+        refsJson.ShouldContain("bob");
+        refsJson.ShouldContain("2");
+        refsJson.ShouldNotContain("777888");
+        refsJson.ShouldNotContain("RAW_ADMIN");
+    }
+
+    [Fact]
+    public async Task ResetUserMfa_OperatorNotEnrolled_ThrowsMfaNotEnrolledAndLeavesTargetUntouched()
+    {
+        var targetUser = CreateUser(2, "bob", authVersion: 4);
+        var targetMfa = CreateEnabledMfa(2);
+        SetupUsers(CreateUser(1, "admin"), targetUser);
+        SetupUserMfas(targetMfa);
+
+        await Should.ThrowAsync<MfaNotEnrolledException>(() => _sut.ResetUserMfaAsync(
+            operatorUserId: 1,
+            new ResetUserMfaCommand { UserId = 2, OperatorTotpCode = "777888" }));
+
+        targetUser.SignInVersion.ShouldBe(4);
+        targetMfa.EnabledAt.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task ResetUserMfa_TargetNotFound_ThrowsUserNotFoundBeforeConsumingOperatorTotp()
+    {
+        var operatorMfa = CreateEnabledMfa(1, secretCiphertext: "ENC:ADMIN", lastAcceptedTimestep: 200L);
+        SetupUsers(CreateUser(1, "admin"));
+        SetupUserMfas(operatorMfa);
+
+        await Should.ThrowAsync<UserNotFoundException>(() => _sut.ResetUserMfaAsync(
+            operatorUserId: 1,
+            new ResetUserMfaCommand { UserId = 999, OperatorTotpCode = "777888" }));
+
+        _rateLimiter.Verify(r => r.EnsureAllowedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _totpProvider.Verify(p => p.Verify(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<long?>()), Times.Never);
+        VerifyMfaExecuteUpdateCalled(Times.Never());
+    }
+
+    [Fact]
+    public async Task ResetUserMfa_TargetIsServiceAccount_ThrowsNotSupportedBeforeConsumingOperatorTotp()
+    {
+        var operatorMfa = CreateEnabledMfa(1, secretCiphertext: "ENC:ADMIN", lastAcceptedTimestep: 200L);
+        SetupUsers(CreateUser(1, "admin"), CreateUser(2, "svc", isService: true));
+        SetupUserMfas(operatorMfa);
+
+        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _sut.ResetUserMfaAsync(
+            operatorUserId: 1,
+            new ResetUserMfaCommand { UserId = 2, OperatorTotpCode = "777888" }));
+
+        _rateLimiter.Verify(r => r.EnsureAllowedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _totpProvider.Verify(p => p.Verify(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<long?>()), Times.Never);
+        VerifyMfaExecuteUpdateCalled(Times.Never());
+    }
+
+    [Fact]
+    public async Task VerifyActiveFactorForSensitiveAction_ConcurrentReplay_RecordsFailureAndThrows()
+    {
+        var mfa = CreateEnabledMfa(1, lastAcceptedTimestep: 100L);
+        SetupUserMfas(mfa);
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW_ACTIVE");
+        _totpProvider.Setup(p => p.Verify("RAW_ACTIVE", "123456", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Matched(101L));
+        SetupMfaExecuteUpdate(rowsAffected: 0);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.VerifyActiveFactorForSensitiveActionAsync(1, "123456"));
+
+        _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+        _rateLimiter.Verify(r => r.ResetAccountAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    #endregion
+
+    #region Purge & AccountService Integration
+
+    [Fact]
+    public async Task PurgeExpiredRecords_ReturnsSumOfPurgedChallengesAndRateLimitBuckets()
+    {
+        _challengeStore.Setup(s => s.PurgeExpiredAsync(It.IsAny<CancellationToken>())).ReturnsAsync(4);
+        _rateLimiter.Setup(r => r.PurgeExpiredAsync(It.IsAny<CancellationToken>())).ReturnsAsync(9);
+
+        var total = await _sut.PurgeExpiredRecordsAsync();
+
+        total.ShouldBe(13);
+    }
+
+    [Fact]
+    public async Task AccountService_Login_DelegatesToMfaServiceWhenInjected()
+    {
+        var user = CreateUser(1, "alice", password: "Password123!");
+        SetupUsers(user);
+
+        var mfaService = new Mock<IMfaService>();
+        var expected = new LoginResponseData { Stage = LoginStages.TotpRequired, ChallengeToken = "c-1" };
+        mfaService.Setup(m => m.EvaluatePostPasswordLoginAsync(user, It.IsAny<CancellationToken>())).ReturnsAsync(expected);
+
+        var accountService = new AccountService(
+            _repository.Object,
+            _unitOfWork.Object,
+            _userTokenService.Object,
+            Mock.Of<ITeamDataProvider>(),
+            Mock.Of<ICacheManager>(),
+            mfaService.Object);
+
+        var result = await accountService.LoginAsync(new LoginRequest { UserName = "alice", Password = "Password123!" });
+
+        result.ShouldBeSameAs(expected);
+        _userTokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AccountService_ChangePasswordAndDisable_IncrementAuthVersionAndRevokeChallenges()
+    {
+        var user = CreateUser(2, "bob", password: "OldPassword1!", authVersion: 1);
+        SetupUsers(user);
+        _repository.Setup(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>()))
+            .Returns(Array.Empty<UserAccountApiKey>().AsQueryable().BuildMock());
+
+        var challengeStore = new Mock<IMfaChallengeStore>();
+        var accountService = new AccountService(
+            _repository.Object,
+            _unitOfWork.Object,
+            _userTokenService.Object,
+            Mock.Of<ITeamDataProvider>(),
+            Mock.Of<ICacheManager>(),
+            Mock.Of<IMfaService>(),
+            challengeStore.Object);
+
+        await accountService.ChangePasswordAsync(2, "OldPassword1!", "NewPassword1!", isSelf: true);
+        user.SignInVersion.ShouldBe(2);
+        challengeStore.Verify(c => c.RevokeUserChallengesAsync(2, It.IsAny<CancellationToken>()), Times.Once);
+
+        await accountService.UpdateUserStatusAsync(2, isDisabled: true, currentUserId: 1);
+        user.SignInVersion.ShouldBe(3);
+        challengeStore.Verify(c => c.RevokeUserChallengesAsync(2, It.IsAny<CancellationToken>()), Times.Exactly(2));
+
+        await accountService.UpdateUserStatusAsync(2, isDisabled: false, currentUserId: 1);
+        user.SignInVersion.ShouldBe(3);
+        challengeStore.Verify(c => c.RevokeUserChallengesAsync(2, It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private UserAccount CreateUser(int id, string userName, string password = "Password123!", bool mustChangePassword = false, bool isDisabled = false, bool isService = false, bool isSystem = false, long authVersion = 0)
+    {
+        var user = new UserAccount
+        {
+            Id = id,
+            UserName = userName,
+            NormalizedUserName = userName.ToUpperInvariant(),
+            DisplayName = userName,
+            MustChangePassword = mustChangePassword,
+            IsDisabled = isDisabled,
+            IsService = isService,
+            IsSystem = isSystem,
+            SignInVersion = (int)authVersion
+        };
+
+        user.PasswordHash = _passwordHasher.HashPassword(user, password);
+
+        return user;
+    }
+
+    private static UserAccountMfa CreateEnabledMfa(int userId, string secretCiphertext = "ENC:ACTIVE", long? lastAcceptedTimestep = null) => new()
+    {
+        UserAccountId = userId,
+        FactorType = MfaFactorTypes.Totp,
+        SecretCiphertext = secretCiphertext,
+        EnabledAt = FixedNow.AddDays(-1),
+        LastAcceptedTimestep = lastAcceptedTimestep,
+        UpdatedAt = FixedNow.AddDays(-1)
+    };
+
+    private void SetupUsers(params UserAccount[] users)
+    {
+        _repository.Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Expression<Func<UserAccount, bool>> predicate, CancellationToken _) => users.AsQueryable().FirstOrDefault(predicate));
+    }
+
+    private void SetupUserMfas(params UserAccountMfa[] rows)
+    {
+        _repository.Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Expression<Func<UserAccountMfa, bool>> predicate, CancellationToken _) => rows.AsQueryable().FirstOrDefault(predicate));
+
+        _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccountMfa, bool>>>()))
+            .Returns((Expression<Func<UserAccountMfa, bool>> predicate) =>
+                (predicate == null ? rows.AsQueryable() : rows.AsQueryable().Where(predicate)).BuildMock());
+    }
+
+    private void SetupAuthSettings(AuthenticationSettings settings)
+    {
+        var rows = settings == null ? Array.Empty<AuthenticationSettings>() : new[] { settings };
+
+        _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<AuthenticationSettings, bool>>>()))
+            .Returns((Expression<Func<AuthenticationSettings, bool>> predicate) =>
+                (predicate == null ? rows.AsQueryable() : rows.AsQueryable().Where(predicate)).BuildMock());
+    }
+
+    private void SetupMfaExecuteUpdate(int rowsAffected)
+    {
+        _repository.Setup(r => r.ExecuteUpdateAsync(
+                It.IsAny<Expression<Func<UserAccountMfa, bool>>>(),
+                It.IsAny<Expression<Func<SetPropertyCalls<UserAccountMfa>, SetPropertyCalls<UserAccountMfa>>>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(rowsAffected);
+    }
+
+    private void VerifyMfaExecuteUpdateCalled(Times times)
+    {
+        _repository.Verify(r => r.ExecuteUpdateAsync(
+                It.IsAny<Expression<Func<UserAccountMfa, bool>>>(),
+                It.IsAny<Expression<Func<SetPropertyCalls<UserAccountMfa>, SetPropertyCalls<UserAccountMfa>>>>(),
+                It.IsAny<CancellationToken>()),
+            times);
+    }
+
+    #endregion
+}

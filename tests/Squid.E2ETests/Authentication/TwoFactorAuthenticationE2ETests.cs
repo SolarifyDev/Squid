@@ -1,0 +1,858 @@
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Autofac;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authentication.TwoFactor;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Teams;
+using Squid.Core.Settings.Authentication;
+using Squid.E2ETests.Infrastructure;
+using Squid.Message.Constants;
+using Xunit;
+
+namespace Squid.E2ETests.Authentication;
+
+/// <summary>
+/// High-fidelity end-to-end verification of generic two-factor authentication (TOTP + recovery codes)
+/// and instance-wide forced 2FA enforcement over the real API host, TestServer HTTP pipeline,
+/// real isolated Postgres database, and real Redis cache.
+/// </summary>
+[Trait("Category", "E2E")]
+public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2EFixture>, IAsyncLifetime
+{
+    private const int SpaceId = 1;
+    private const string Password = "Password123!";
+    private const string ApiKeyHeader = "X-API-KEY";
+
+    private readonly TwoFactorApiHostE2EFixture _fixture;
+
+    private TestCaller _admin;
+    private TestCaller _alice;
+    private TestCaller _bob;
+
+    public TwoFactorAuthenticationE2ETests(TwoFactorApiHostE2EFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _fixture.Run<IRepository>(async repository =>
+        {
+            await repository.ExecuteDeleteAsync<AuthenticationSettings>(_ => true).ConfigureAwait(false);
+            await repository.ExecuteDeleteAsync<MfaRateLimit>(_ => true).ConfigureAwait(false);
+        });
+
+        _admin = await CreateAdministratorAsync();
+        _alice = await CreatePersonAsync("alice");
+        _bob = await CreatePersonAsync("bob");
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task DefaultOffBehavior_And_PreconditionEnforcement_FailClosed()
+    {
+        // 1. Default OFF state: admin sees requireTwoFactor=false, masterKeyReady=true, callerMfaEnabled=false.
+        var initialSettings = await SendJwtAsync(_admin.Jwt, HttpMethod.Get, "/api/v2/authentication-settings");
+        initialSettings.Status.ShouldBe(HttpStatusCode.OK, initialSettings.Raw);
+        initialSettings.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
+        initialSettings.Data["twoFactorPolicyVersion"]!.GetValue<long>().ShouldBe(0);
+        initialSettings.Data["twoFactorEnforcedAt"].ShouldBeNull();
+        initialSettings.Data["masterKeyReady"]!.GetValue<bool>().ShouldBeTrue();
+        initialSettings.Data["callerMfaEnabled"]!.GetValue<bool>().ShouldBeFalse();
+
+        // Regular user signs in directly with password and receives a working JWT.
+        var aliceLogin = await LoginHttpAsync(_alice.UserName, Password);
+        aliceLogin.Status.ShouldBe(HttpStatusCode.OK, aliceLogin.Raw);
+        aliceLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        aliceLogin.Data["mustChangePassword"]!.GetValue<bool>().ShouldBeFalse();
+        aliceLogin.Data["challengeToken"].ShouldBeNull();
+        var aliceToken = aliceLogin.Data["accessToken"]!.GetValue<string>();
+        aliceToken.ShouldNotBeNullOrWhiteSpace();
+
+        var aliceMe = await SendJwtAsync(aliceToken, HttpMethod.Get, "/api/v2/users/me");
+        aliceMe.Status.ShouldBe(HttpStatusCode.OK, aliceMe.Raw);
+        aliceMe.Data["userName"]!.GetValue<string>().ShouldBe(_alice.UserName);
+
+        var aliceMfaStatus = await SendJwtAsync(aliceToken, HttpMethod.Get, "/api/v2/users/me/mfa");
+        aliceMfaStatus.Status.ShouldBe(HttpStatusCode.OK, aliceMfaStatus.Raw);
+        aliceMfaStatus.Data["enabled"]!.GetValue<bool>().ShouldBeFalse();
+        aliceMfaStatus.Data["requiredByPolicy"]!.GetValue<bool>().ShouldBeFalse();
+        aliceMfaStatus.Data["unusedRecoveryCodeCount"]!.GetValue<int>().ShouldBe(0);
+
+        // Non-admin cannot read or update authentication settings.
+        (await SendJwtAsync(aliceToken, HttpMethod.Get, "/api/v2/authentication-settings"))
+            .Status.ShouldBe(HttpStatusCode.Forbidden);
+
+        // 2. Precondition enforcement (fail-closed):
+        // Admin who has NOT enrolled TOTP cannot enable global 2FA.
+        var unenrolledEnable = await SendJwtAsync(_admin.Jwt, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = true,
+            operatorTotpCode = "123456"
+        });
+        unenrolledEnable.Status.ShouldBe(HttpStatusCode.Conflict, unenrolledEnable.Raw);
+        unenrolledEnable.ErrorKind.ShouldBe(MfaNotEnrolledException.ErrorKind);
+
+        var settingsAfterFailedEnable = await SendJwtAsync(_admin.Jwt, HttpMethod.Get, "/api/v2/authentication-settings");
+        settingsAfterFailedEnable.Status.ShouldBe(HttpStatusCode.OK, settingsAfterFailedEnable.Raw);
+        settingsAfterFailedEnable.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
+        settingsAfterFailedEnable.Data["twoFactorPolicyVersion"]!.GetValue<long>().ShouldBe(0);
+
+        // API key (even owned by an administrator) cannot toggle global 2FA policy.
+        var adminApiKey = await CreateMyApiKeyAsync(_admin.Jwt, "admin-automation");
+        var apiKeyEnable = await SendApiKeyAsync(adminApiKey, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = true,
+            operatorTotpCode = "123456"
+        });
+        apiKeyEnable.Status.ShouldBe(HttpStatusCode.Forbidden, apiKeyEnable.Raw);
+        apiKeyEnable.ErrorKind.ShouldBe(InteractiveSessionRequiredException.ErrorKind);
+    }
+
+    [Fact]
+    public async Task FullLifecycle_EnableGlobal2FA_InstantKickoff_ForcedEnrollment_Replay_Recovery_AdminReset_AndDisable()
+    {
+        // Pre-enforcement: Alice has both an active password-only JWT and an API key.
+        var alicePwdJwt = _alice.Jwt;
+        var aliceApiKey = await CreateMyApiKeyAsync(alicePwdJwt, "alice-ci-key");
+
+        (await SendJwtAsync(alicePwdJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+        (await SendApiKeyAsync(aliceApiKey, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+
+        // 3. Admin self-enrollment (with idempotency check) -> pre-enrollment JWT revoked immediately.
+        var adminPwdJwt = _admin.Jwt;
+        var adminStart1 = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        adminStart1.Status.ShouldBe(HttpStatusCode.OK, adminStart1.Raw);
+        var adminSecret = adminStart1.Data["manualEntryKey"]!.GetValue<string>();
+        var adminOtpAuthUri = adminStart1.Data["otpAuthUri"]!.GetValue<string>();
+        adminSecret.ShouldNotBeNullOrWhiteSpace();
+        adminOtpAuthUri.ShouldStartWith("otpauth://totp/");
+        adminOtpAuthUri.ShouldContain(adminSecret);
+
+        // Repeated start call is idempotent and returns the exact same pending secret and URI.
+        var adminStart2 = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        adminStart2.Status.ShouldBe(HttpStatusCode.OK, adminStart2.Raw);
+        adminStart2.Data["manualEntryKey"]!.GetValue<string>().ShouldBe(adminSecret);
+        adminStart2.Data["otpAuthUri"]!.GetValue<string>().ShouldBe(adminOtpAuthUri);
+
+        var adminConfirm = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/confirm", new
+        {
+            code = ComputeTotp(adminSecret)
+        });
+        adminConfirm.Status.ShouldBe(HttpStatusCode.OK, adminConfirm.Raw);
+        adminConfirm.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        adminConfirm.Data["factorType"]!.GetValue<string>().ShouldBe(MfaFactorTypes.Totp);
+        var adminMfaJwt = adminConfirm.Data["accessToken"]!.GetValue<string>();
+        adminMfaJwt.ShouldNotBeNullOrWhiteSpace();
+        var adminRecoveryCodes = ReadStringList(adminConfirm.Data["recoveryCodes"]);
+        adminRecoveryCodes.Count.ShouldBe(TwoFactorAuthenticationSetting.DefaultRecoveryCodeCount);
+        adminRecoveryCodes.Distinct(StringComparer.Ordinal).Count().ShouldBe(adminRecoveryCodes.Count);
+
+        // Admin's old pre-enrollment password-only JWT is IMMEDIATELY rejected with SessionRevoked.
+        var oldAdminMe = await SendJwtAsync(adminPwdJwt, HttpMethod.Get, "/api/v2/users/me");
+        oldAdminMe.Status.ShouldBe(HttpStatusCode.Unauthorized, oldAdminMe.Raw);
+        oldAdminMe.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+
+        // Admin's upgraded MFA JWT works immediately.
+        (await SendJwtAsync(adminMfaJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+
+        // Enable global 2FA with fresh admin TOTP timestep.
+        AdvanceTimestep();
+        var enablePolicy = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = true,
+            operatorTotpCode = ComputeTotp(adminSecret)
+        });
+        enablePolicy.Status.ShouldBe(HttpStatusCode.OK, enablePolicy.Raw);
+        enablePolicy.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeTrue();
+        enablePolicy.Data["twoFactorPolicyVersion"]!.GetValue<long>().ShouldBe(1);
+        enablePolicy.Data["twoFactorEnforcedAt"].ShouldNotBeNull();
+        enablePolicy.Data["masterKeyReady"]!.GetValue<bool>().ShouldBeTrue();
+        enablePolicy.Data["callerMfaEnabled"]!.GetValue<bool>().ShouldBeTrue();
+        enablePolicy.Data["enrolledUserCount"]!.GetValue<int>().ShouldBeGreaterThanOrEqualTo(1);
+
+        // CORE REQUIREMENT: Alice's existing password-only JWT is IMMEDIATELY kicked out with 401 TwoFactorRequired.
+        var kickedOutAlice = await SendJwtAsync(alicePwdJwt, HttpMethod.Get, "/api/v2/users/me");
+        kickedOutAlice.Status.ShouldBe(HttpStatusCode.Unauthorized, kickedOutAlice.Raw);
+        kickedOutAlice.ErrorKind.ShouldBe(TwoFactorRequiredException.ErrorKind);
+
+        // Alice's API key is UNAFFECTED and still returns 200 OK.
+        var aliceKeyStillWorks = await SendApiKeyAsync(aliceApiKey, HttpMethod.Get, "/api/v2/users/me");
+        aliceKeyStillWorks.Status.ShouldBe(HttpStatusCode.OK, aliceKeyStillWorks.Raw);
+
+        // Admin's MFA-verified JWT stays active and still returns 200 OK.
+        var adminMfaStillWorks = await SendJwtAsync(adminMfaJwt, HttpMethod.Get, "/api/v2/users/me");
+        adminMfaStillWorks.Status.ShouldBe(HttpStatusCode.OK, adminMfaStillWorks.Raw);
+
+        // 4. Forced re-login & enrollment flow for kicked-out user (Alice).
+        var aliceForcedLogin = await LoginHttpAsync(_alice.UserName, Password);
+        aliceForcedLogin.Status.ShouldBe(HttpStatusCode.OK, aliceForcedLogin.Raw);
+        aliceForcedLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        aliceForcedLogin.Data["accessToken"].ShouldBeNull();
+        var aliceEnrollChallenge = aliceForcedLogin.Data["challengeToken"]!.GetValue<string>();
+        aliceEnrollChallenge.ShouldNotBeNullOrWhiteSpace();
+
+        // Purpose separation: an enrollment challenge cannot be submitted to /verify.
+        var wrongPurposeVerify = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = aliceEnrollChallenge,
+            code = "123456"
+        });
+        wrongPurposeVerify.Status.ShouldBe(HttpStatusCode.Unauthorized, wrongPurposeVerify.Raw);
+        wrongPurposeVerify.ErrorKind.ShouldBe(MfaChallengeInvalidException.ErrorKind);
+
+        var aliceEnrollStart = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/start", new
+        {
+            challengeToken = aliceEnrollChallenge,
+            factorType = MfaFactorTypes.Totp
+        });
+        aliceEnrollStart.Status.ShouldBe(HttpStatusCode.OK, aliceEnrollStart.Raw);
+        var aliceSecret = aliceEnrollStart.Data["manualEntryKey"]!.GetValue<string>();
+        aliceSecret.ShouldNotBeNullOrWhiteSpace();
+        aliceEnrollStart.Data["otpAuthUri"]!.GetValue<string>().ShouldStartWith("otpauth://totp/");
+
+        // Wrong TOTP code fails with 401 MfaVerificationFailed.
+        var aliceWrongConfirm = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", new
+        {
+            challengeToken = aliceEnrollChallenge,
+            code = ComputeWrongTotp(aliceSecret)
+        });
+        aliceWrongConfirm.Status.ShouldBe(HttpStatusCode.Unauthorized, aliceWrongConfirm.Raw);
+        aliceWrongConfirm.ErrorKind.ShouldBe(MfaVerificationFailedException.ErrorKind);
+
+        // Valid TOTP completes enrollment and issues MFA JWT + recovery codes.
+        var aliceEnrollCode = ComputeTotp(aliceSecret);
+        var aliceConfirm = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", new
+        {
+            challengeToken = aliceEnrollChallenge,
+            code = aliceEnrollCode
+        });
+        aliceConfirm.Status.ShouldBe(HttpStatusCode.OK, aliceConfirm.Raw);
+        aliceConfirm.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        var aliceMfaJwt = aliceConfirm.Data["accessToken"]!.GetValue<string>();
+        aliceMfaJwt.ShouldNotBeNullOrWhiteSpace();
+        var aliceRecoveryCodes = ReadStringList(aliceConfirm.Data["recoveryCodes"]);
+        aliceRecoveryCodes.Count.ShouldBe(TwoFactorAuthenticationSetting.DefaultRecoveryCodeCount);
+
+        // Single-use challenge: reusing the consumed enrollment challenge fails with 401 MfaChallengeInvalid.
+        var replayChallenge = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", new
+        {
+            challengeToken = aliceEnrollChallenge,
+            code = aliceEnrollCode
+        });
+        replayChallenge.Status.ShouldBe(HttpStatusCode.Unauthorized, replayChallenge.Raw);
+        replayChallenge.ErrorKind.ShouldBe(MfaChallengeInvalidException.ErrorKind);
+
+        // Alice's new MFA JWT accesses protected endpoints cleanly.
+        (await SendJwtAsync(aliceMfaJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+
+        // Self-disable while global policy is ON is forbidden (409 MfaDisableForbiddenByPolicy).
+        var disableWhileEnforced = await SendJwtAsync(aliceMfaJwt, HttpMethod.Post, "/api/v2/users/me/mfa/disable", new
+        {
+            currentPassword = Password,
+            code = aliceEnrollCode
+        });
+        disableWhileEnforced.Status.ShouldBe(HttpStatusCode.Conflict, disableWhileEnforced.Raw);
+        disableWhileEnforced.ErrorKind.ShouldBe(MfaDisableForbiddenByPolicyException.ErrorKind);
+
+        // 5. Subsequent TOTP login + replay protection + recovery code re-enrollment.
+        var aliceTotpLogin = await LoginHttpAsync(_alice.UserName, Password);
+        aliceTotpLogin.Status.ShouldBe(HttpStatusCode.OK, aliceTotpLogin.Raw);
+        aliceTotpLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.TotpRequired);
+        aliceTotpLogin.Data["accessToken"].ShouldBeNull();
+        var aliceVerifyChallenge = aliceTotpLogin.Data["challengeToken"]!.GetValue<string>();
+
+        // Replaying the exact same TOTP timestep accepted during enrollment is rejected.
+        var replayTotp = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = aliceVerifyChallenge,
+            code = aliceEnrollCode
+        });
+        replayTotp.Status.ShouldBe(HttpStatusCode.Unauthorized, replayTotp.Raw);
+        replayTotp.ErrorKind.ShouldBe(MfaVerificationFailedException.ErrorKind);
+
+        // Next timestep succeeds and issues a valid MFA JWT.
+        var aliceVerified = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = aliceVerifyChallenge,
+            code = ComputeTotp(aliceSecret, stepOffset: 1)
+        });
+        aliceVerified.Status.ShouldBe(HttpStatusCode.OK, aliceVerified.Raw);
+        aliceVerified.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        var aliceSessionJwt = aliceVerified.Data["accessToken"]!.GetValue<string>();
+        aliceSessionJwt.ShouldNotBeNullOrWhiteSpace();
+        (await SendJwtAsync(aliceSessionJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+
+        // Recovery code login revokes active factor + previous MFA JWT and forces re-enrollment without a JWT.
+        var aliceRecoveryLogin = await LoginHttpAsync(_alice.UserName, Password);
+        aliceRecoveryLogin.Status.ShouldBe(HttpStatusCode.OK, aliceRecoveryLogin.Raw);
+        aliceRecoveryLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.TotpRequired);
+        var aliceRecoveryChallenge = aliceRecoveryLogin.Data["challengeToken"]!.GetValue<string>();
+
+        var recoveryUsed = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = aliceRecoveryChallenge,
+            recoveryCode = aliceRecoveryCodes[0]
+        });
+        recoveryUsed.Status.ShouldBe(HttpStatusCode.OK, recoveryUsed.Raw);
+        recoveryUsed.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        recoveryUsed.Data["accessToken"].ShouldBeNull();
+        var aliceReEnrollChallenge = recoveryUsed.Data["challengeToken"]!.GetValue<string>();
+        aliceReEnrollChallenge.ShouldNotBeNullOrWhiteSpace();
+
+        // Alice's previous MFA JWT is IMMEDIATELY revoked after recovery code use.
+        var revokedAfterRecovery = await SendJwtAsync(aliceSessionJwt, HttpMethod.Get, "/api/v2/users/me");
+        revokedAfterRecovery.Status.ShouldBe(HttpStatusCode.Unauthorized, revokedAfterRecovery.Raw);
+        revokedAfterRecovery.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+
+        // Re-enrolling restores Alice's MFA access with a fresh secret.
+        AdvanceTimestep();
+        var (aliceSecret2, aliceRestoredJwt, _) = await CompleteChallengeEnrollmentAsync(aliceReEnrollChallenge);
+        (await SendJwtAsync(aliceRestoredJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+
+        // 7. Admin MFA reset + immediate session revocation for Bob.
+        var bobForcedLogin = await LoginHttpAsync(_bob.UserName, Password);
+        bobForcedLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        var (_, bobMfaJwt, _) = await CompleteChallengeEnrollmentAsync(bobForcedLogin.Data["challengeToken"]!.GetValue<string>());
+        (await SendJwtAsync(bobMfaJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+
+        AdvanceTimestep();
+        var resetBob = await SendJwtAsync(adminMfaJwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/mfa/reset", new
+        {
+            operatorTotpCode = ComputeTotp(adminSecret)
+        });
+        resetBob.Status.ShouldBe(HttpStatusCode.OK, resetBob.Raw);
+
+        // Bob's existing MFA JWT is IMMEDIATELY rejected with SessionRevoked.
+        var revokedBob = await SendJwtAsync(bobMfaJwt, HttpMethod.Get, "/api/v2/users/me");
+        revokedBob.Status.ShouldBe(HttpStatusCode.Unauthorized, revokedBob.Raw);
+        revokedBob.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+
+        // Bob logging in again under enforced policy is sent to enrollment-required.
+        var bobAfterResetLogin = await LoginHttpAsync(_bob.UserName, Password);
+        bobAfterResetLogin.Status.ShouldBe(HttpStatusCode.OK, bobAfterResetLogin.Raw);
+        bobAfterResetLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        bobAfterResetLogin.Data["accessToken"].ShouldBeNull();
+
+        // 8. Disabling global 2FA preserves existing enrollments and allows unenrolled users + self-disable.
+        AdvanceTimestep();
+        var disablePolicy = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = false,
+            operatorTotpCode = ComputeTotp(adminSecret)
+        });
+        disablePolicy.Status.ShouldBe(HttpStatusCode.OK, disablePolicy.Raw);
+        disablePolicy.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
+        disablePolicy.Data["twoFactorPolicyVersion"]!.GetValue<long>().ShouldBe(1);
+
+        // Unenrolled Bob now logs in directly with password only.
+        var bobDirectLogin = await LoginHttpAsync(_bob.UserName, Password);
+        bobDirectLogin.Status.ShouldBe(HttpStatusCode.OK, bobDirectLogin.Raw);
+        bobDirectLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        bobDirectLogin.Data["accessToken"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+
+        // Already-enrolled Alice STILL requires TOTP (existing enrollment preserved).
+        var aliceStillTotp = await LoginHttpAsync(_alice.UserName, Password);
+        aliceStillTotp.Status.ShouldBe(HttpStatusCode.OK, aliceStillTotp.Raw);
+        aliceStillTotp.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.TotpRequired);
+        aliceStillTotp.Data["accessToken"].ShouldBeNull();
+
+        AdvanceTimestep();
+        var aliceReVerified = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = aliceStillTotp.Data["challengeToken"]!.GetValue<string>(),
+            code = ComputeTotp(aliceSecret2)
+        });
+        aliceReVerified.Status.ShouldBe(HttpStatusCode.OK, aliceReVerified.Raw);
+        var aliceVerifiedJwt = aliceReVerified.Data["accessToken"]!.GetValue<string>();
+
+        // Now that global policy is OFF, Alice can disable her own MFA with current password + TOTP.
+        AdvanceTimestep();
+        var aliceSelfDisable = await SendJwtAsync(aliceVerifiedJwt, HttpMethod.Post, "/api/v2/users/me/mfa/disable", new
+        {
+            currentPassword = Password,
+            code = ComputeTotp(aliceSecret2)
+        });
+        aliceSelfDisable.Status.ShouldBe(HttpStatusCode.OK, aliceSelfDisable.Raw);
+
+        // Subsequent login for Alice succeeds directly without TOTP.
+        var aliceFinalLogin = await LoginHttpAsync(_alice.UserName, Password);
+        aliceFinalLogin.Status.ShouldBe(HttpStatusCode.OK, aliceFinalLogin.Raw);
+        aliceFinalLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        aliceFinalLogin.Data["accessToken"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task MustChangePassword_OrderingEnforcement_RequiresPasswordChangeBeforeMfaEnrollment()
+    {
+        var (_, adminMfaJwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+
+        // 6. Admin resets Bob's password (sets MustChangePassword=true and bumps SignInVersion).
+        const string tempPassword = "TempPassword123!";
+        const string finalPassword = "FinalStrongPassword123!";
+
+        var adminResetPassword = await SendJwtAsync(adminMfaJwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/password", new
+        {
+            newPassword = tempPassword
+        });
+        adminResetPassword.Status.ShouldBe(HttpStatusCode.OK, adminResetPassword.Raw);
+
+        // Bob's prior JWT is revoked immediately.
+        var bobOldMe = await SendJwtAsync(_bob.Jwt, HttpMethod.Get, "/api/v2/users/me");
+        bobOldMe.Status.ShouldBe(HttpStatusCode.Unauthorized, bobOldMe.Raw);
+        bobOldMe.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+
+        // Bob logs in with temporary password -> password-change-required (no JWT yet).
+        var bobLogin = await LoginHttpAsync(_bob.UserName, tempPassword);
+        bobLogin.Status.ShouldBe(HttpStatusCode.OK, bobLogin.Raw);
+        bobLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.PasswordChangeRequired);
+        bobLogin.Data["mustChangePassword"]!.GetValue<bool>().ShouldBeTrue();
+        bobLogin.Data["accessToken"].ShouldBeNull();
+        var pwdChallenge = bobLogin.Data["challengeToken"]!.GetValue<string>();
+        pwdChallenge.ShouldNotBeNullOrWhiteSpace();
+
+        // Cannot bypass password change by passing the password_change challenge to enrollment/start.
+        var bypassAttempt = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/start", new
+        {
+            challengeToken = pwdChallenge
+        });
+        bypassAttempt.Status.ShouldBe(HttpStatusCode.Unauthorized, bypassAttempt.Raw);
+        bypassAttempt.ErrorKind.ShouldBe(MfaChallengeInvalidException.ErrorKind);
+
+        // Complete password change -> transitions directly to enrollment-required (still no JWT!).
+        var pwdCompleted = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/password/complete", new
+        {
+            challengeToken = pwdChallenge,
+            newPassword = finalPassword
+        });
+        pwdCompleted.Status.ShouldBe(HttpStatusCode.OK, pwdCompleted.Raw);
+        pwdCompleted.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        pwdCompleted.Data["mustChangePassword"]!.GetValue<bool>().ShouldBeFalse();
+        pwdCompleted.Data["accessToken"].ShouldBeNull();
+        var enrollChallenge = pwdCompleted.Data["challengeToken"]!.GetValue<string>();
+        enrollChallenge.ShouldNotBeNullOrWhiteSpace();
+
+        // Password-change challenge is single-use and cannot be replayed.
+        var replayPwdChallenge = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/password/complete", new
+        {
+            challengeToken = pwdChallenge,
+            newPassword = "AnotherPassword123!"
+        });
+        replayPwdChallenge.Status.ShouldBe(HttpStatusCode.Unauthorized, replayPwdChallenge.Raw);
+        replayPwdChallenge.ErrorKind.ShouldBe(MfaChallengeInvalidException.ErrorKind);
+
+        // Completing enrollment issues Bob's MFA-verified JWT.
+        var (_, bobMfaJwt, bobRecoveryCodes) = await CompleteChallengeEnrollmentAsync(enrollChallenge);
+        bobRecoveryCodes.Count.ShouldBe(TwoFactorAuthenticationSetting.DefaultRecoveryCodeCount);
+        (await SendJwtAsync(bobMfaJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ChallengeExpiry_And_AttemptCapLockout_EnforcedDeterministically()
+    {
+        await EnrollAdminAndEnableGlobalTwoFactorAsync();
+
+        // Challenge expiry via deterministic clock advance.
+        var aliceLogin = await LoginHttpAsync(_alice.UserName, Password);
+        aliceLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        var expiringChallenge = aliceLogin.Data["challengeToken"]!.GetValue<string>();
+
+        _fixture.Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.DefaultChallengeLifetimeSeconds + 5));
+
+        var expiredAttempt = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/start", new
+        {
+            challengeToken = expiringChallenge
+        });
+        expiredAttempt.Status.ShouldBe(HttpStatusCode.Gone, expiredAttempt.Raw);
+        expiredAttempt.ErrorKind.ShouldBe(MfaChallengeExpiredException.ErrorKind);
+
+        // Per-challenge attempt cap lockout (DefaultMaxChallengeAttempts = 5).
+        var bobLogin = await LoginHttpAsync(_bob.UserName, Password);
+        bobLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        var lockedChallenge = bobLogin.Data["challengeToken"]!.GetValue<string>();
+
+        var bobStart = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/start", new
+        {
+            challengeToken = lockedChallenge
+        });
+        bobStart.Status.ShouldBe(HttpStatusCode.OK, bobStart.Raw);
+        var bobSecret = bobStart.Data["manualEntryKey"]!.GetValue<string>();
+        var wrongCode = ComputeWrongTotp(bobSecret);
+
+        for (var i = 0; i < TwoFactorAuthenticationSetting.DefaultMaxChallengeAttempts; i++)
+        {
+            var failed = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", new
+            {
+                challengeToken = lockedChallenge,
+                code = wrongCode
+            });
+            failed.Status.ShouldBe(HttpStatusCode.Unauthorized, failed.Raw);
+            failed.ErrorKind.ShouldBe(MfaVerificationFailedException.ErrorKind);
+        }
+
+        // Next attempt (even with a valid TOTP code) is rejected with 429 MfaChallengeLocked.
+        var locked = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", new
+        {
+            challengeToken = lockedChallenge,
+            code = ComputeTotp(bobSecret)
+        });
+        locked.Status.ShouldBe(HttpStatusCode.TooManyRequests, locked.Raw);
+        locked.ErrorKind.ShouldBe(MfaChallengeLockedException.ErrorKind);
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private void AdvanceTimestep() => _fixture.Clock.Advance(TimeSpan.FromSeconds(35));
+
+    private string ComputeTotp(string base32Secret, int stepOffset = 0)
+    {
+        TotpFactorProvider.TryBase32Decode(base32Secret, out var secretBytes).ShouldBeTrue();
+        var step = TotpFactorProvider.GetTimestep(_fixture.Clock.GetUtcNow()) + stepOffset;
+        return TotpFactorProvider.ComputeCode(secretBytes, step);
+    }
+
+    private string ComputeWrongTotp(string base32Secret)
+    {
+        var validWindow = new HashSet<string>(StringComparer.Ordinal)
+        {
+            ComputeTotp(base32Secret, -1),
+            ComputeTotp(base32Secret, 0),
+            ComputeTotp(base32Secret, 1)
+        };
+
+        foreach (var candidate in new[] { "000000", "111111", "222222", "333333" })
+        {
+            if (!validWindow.Contains(candidate))
+                return candidate;
+        }
+
+        return "999999";
+    }
+
+    private async Task<(string AdminSecret, string AdminMfaJwt)> EnrollAdminAndEnableGlobalTwoFactorAsync()
+    {
+        var start = await SendJwtAsync(_admin.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        start.Status.ShouldBe(HttpStatusCode.OK, start.Raw);
+        var adminSecret = start.Data["manualEntryKey"]!.GetValue<string>();
+
+        var confirm = await SendJwtAsync(_admin.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/confirm", new
+        {
+            code = ComputeTotp(adminSecret)
+        });
+        confirm.Status.ShouldBe(HttpStatusCode.OK, confirm.Raw);
+        var adminMfaJwt = confirm.Data["accessToken"]!.GetValue<string>();
+
+        AdvanceTimestep();
+        var enable = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = true,
+            operatorTotpCode = ComputeTotp(adminSecret)
+        });
+        enable.Status.ShouldBe(HttpStatusCode.OK, enable.Raw);
+
+        return (adminSecret, adminMfaJwt);
+    }
+
+    private async Task<(string Secret, string AccessToken, List<string> RecoveryCodes)> CompleteChallengeEnrollmentAsync(string challengeToken)
+    {
+        var start = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/start", new
+        {
+            challengeToken,
+            factorType = MfaFactorTypes.Totp
+        });
+        start.Status.ShouldBe(HttpStatusCode.OK, start.Raw);
+        var secret = start.Data["manualEntryKey"]!.GetValue<string>();
+
+        var confirm = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", new
+        {
+            challengeToken,
+            code = ComputeTotp(secret)
+        });
+        confirm.Status.ShouldBe(HttpStatusCode.OK, confirm.Raw);
+
+        return (
+            secret,
+            confirm.Data["accessToken"]!.GetValue<string>(),
+            ReadStringList(confirm.Data["recoveryCodes"])
+        );
+    }
+
+    private async Task<string> CreateMyApiKeyAsync(string jwt, string purpose)
+    {
+        var response = await SendJwtAsync(jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose });
+        response.Status.ShouldBe(HttpStatusCode.OK, response.Raw);
+        return response.Data["apiKey"]!.GetValue<string>();
+    }
+
+    private Task<ApiAnswer> LoginHttpAsync(string userName, string password) =>
+        SendAnonymousAsync(HttpMethod.Post, "/auth/login", new { userName, password });
+
+    private Task<ApiAnswer> SendAnonymousAsync(HttpMethod method, string path, object body = null) =>
+        SendCoreAsync(_ => { }, method, path, body);
+
+    private Task<ApiAnswer> SendJwtAsync(string jwt, HttpMethod method, string path, object body = null) =>
+        SendCoreAsync(r => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt), method, path, body);
+
+    private Task<ApiAnswer> SendApiKeyAsync(string apiKey, HttpMethod method, string path, object body = null) =>
+        SendCoreAsync(r => r.Headers.Add(ApiKeyHeader, apiKey), method, path, body);
+
+    private async Task<ApiAnswer> SendCoreAsync(Action<HttpRequestMessage> authenticate, HttpMethod method, string path, object body)
+    {
+        using var request = new HttpRequestMessage(method, path);
+
+        authenticate(request);
+        request.Headers.Add("X-Space-Id", SpaceId.ToString());
+
+        if (body != null)
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+        using var response = await _fixture.Client.SendAsync(request);
+        var raw = await response.Content.ReadAsStringAsync();
+
+        return new ApiAnswer(response.StatusCode, raw, string.IsNullOrWhiteSpace(raw) ? null : JsonNode.Parse(raw));
+    }
+
+    private static List<string> ReadStringList(JsonNode node) =>
+        node!.AsArray().Select(item => item!.GetValue<string>()).ToList();
+
+    private async Task<TestCaller> CreatePersonAsync(string prefix)
+    {
+        var userName = $"{prefix}-{Guid.NewGuid():N}";
+        var created = await _fixture.CreateUserAsync(userName, Password);
+        var login = await _fixture.LoginAsync(userName, Password);
+
+        return new TestCaller(created.UserAccount.Id, userName, login.AccessToken);
+    }
+
+    private async Task<TestCaller> CreateAdministratorAsync()
+    {
+        var person = await CreatePersonAsync("admin");
+
+        await _fixture.Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(
+            (teams, roles, scopedRoles) => GrantAdministratorAsync(teams, roles, scopedRoles, person.Id));
+
+        return person;
+    }
+
+    private static async Task GrantAdministratorAsync(ITeamDataProvider teams, IUserRoleDataProvider roles, IScopedUserRoleDataProvider scopedRoles, int userId)
+    {
+        var team = new Team { Name = $"administrators-{userId}", SpaceId = SpaceId };
+
+        await teams.AddAsync(team);
+        await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = userId });
+
+        await scopedRoles.AddAsync(new ScopedUserRole
+        {
+            TeamId = team.Id,
+            UserRoleId = (await EnsureRoleAsync(roles, BuiltInRoles.SystemAdministrator)).Id,
+            SpaceId = null
+        });
+        await scopedRoles.AddAsync(new ScopedUserRole
+        {
+            TeamId = team.Id,
+            UserRoleId = (await EnsureRoleAsync(roles, BuiltInRoles.SpaceOwner)).Id,
+            SpaceId = SpaceId
+        });
+    }
+
+    private static async Task<UserRole> EnsureRoleAsync(IUserRoleDataProvider roles, BuiltInRoleDefinition definition)
+    {
+        var existing = await roles.GetByNameAsync(definition.Name);
+        if (existing != null) return existing;
+
+        var role = new UserRole { Name = definition.Name, Description = definition.Description, IsBuiltIn = true };
+        await roles.AddAsync(role);
+        await roles.SetPermissionsAsync(role.Id, definition.Permissions.Select(p => p.ToString()).ToList());
+
+        return role;
+    }
+
+    private sealed record TestCaller(int Id, string UserName, string Jwt);
+
+    private sealed record ApiAnswer(HttpStatusCode Status, string Raw, JsonNode Body)
+    {
+        public JsonNode Data => Body?["data"];
+
+        public string ErrorKind => Body?["errorKind"]?.GetValue<string>();
+    }
+}
+
+/// <summary>
+/// Separate isolated E2E host configured WITHOUT <c>Security:VariableEncryption:MasterKey</c>
+/// to verify that two-factor enrollment and enabling instance-wide 2FA fail closed with HTTP 409 <c>MfaMasterKeyRequired</c>.
+/// </summary>
+[Trait("Category", "E2E")]
+public class MfaMissingMasterKeyE2ETests : IClassFixture<MissingMasterKeyApiHostE2EFixture>, IAsyncLifetime
+{
+    private const int SpaceId = 1;
+    private const string Password = "Password123!";
+
+    private readonly MissingMasterKeyApiHostE2EFixture _fixture;
+    private string _adminJwt;
+
+    public MfaMissingMasterKeyE2ETests(MissingMasterKeyApiHostE2EFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    public async Task InitializeAsync()
+    {
+        var userName = $"admin-nomk-{Guid.NewGuid():N}";
+        var created = await _fixture.CreateUserAsync(userName, Password);
+        var login = await _fixture.LoginAsync(userName, Password);
+        _adminJwt = login.AccessToken;
+
+        await _fixture.Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(async (teams, roles, scopedRoles) =>
+        {
+            var team = new Team { Name = $"administrators-{created.UserAccount.Id}", SpaceId = SpaceId };
+            await teams.AddAsync(team);
+            await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = created.UserAccount.Id });
+
+            var sysAdmin = await roles.GetByNameAsync(BuiltInRoles.SystemAdministrator.Name);
+            if (sysAdmin == null)
+            {
+                sysAdmin = new UserRole
+                {
+                    Name = BuiltInRoles.SystemAdministrator.Name,
+                    Description = BuiltInRoles.SystemAdministrator.Description,
+                    IsBuiltIn = true
+                };
+                await roles.AddAsync(sysAdmin);
+                await roles.SetPermissionsAsync(sysAdmin.Id, BuiltInRoles.SystemAdministrator.Permissions.Select(p => p.ToString()).ToList());
+            }
+
+            await scopedRoles.AddAsync(new ScopedUserRole
+            {
+                TeamId = team.Id,
+                UserRoleId = sysAdmin.Id,
+                SpaceId = null
+            });
+        });
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task MasterKeyMissing_FailsClosed_OnEnrollmentAndEnablingGlobalPolicy()
+    {
+        var settings = await SendJwtAsync(HttpMethod.Get, "/api/v2/authentication-settings");
+        settings.Status.ShouldBe(HttpStatusCode.OK, settings.Raw);
+        settings.Body["data"]!["masterKeyReady"]!.GetValue<bool>().ShouldBeFalse();
+        settings.Body["data"]!["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
+
+        var startEnrollment = await SendJwtAsync(HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        startEnrollment.Status.ShouldBe(HttpStatusCode.Conflict, startEnrollment.Raw);
+        startEnrollment.Body["errorKind"]!.GetValue<string>().ShouldBe(MfaMasterKeyRequiredException.ErrorKind);
+
+        var enablePolicy = await SendJwtAsync(HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = true,
+            operatorTotpCode = "123456"
+        });
+        enablePolicy.Status.ShouldBe(HttpStatusCode.Conflict, enablePolicy.Raw);
+        enablePolicy.Body["errorKind"]!.GetValue<string>().ShouldBe(MfaMasterKeyRequiredException.ErrorKind);
+
+        var afterSettings = await SendJwtAsync(HttpMethod.Get, "/api/v2/authentication-settings");
+        afterSettings.Status.ShouldBe(HttpStatusCode.OK, afterSettings.Raw);
+        afterSettings.Body["data"]!["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
+        afterSettings.Body["data"]!["twoFactorPolicyVersion"]!.GetValue<long>().ShouldBe(0);
+    }
+
+    private async Task<(HttpStatusCode Status, string Raw, JsonNode Body)> SendJwtAsync(HttpMethod method, string path, object body = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _adminJwt);
+        request.Headers.Add("X-Space-Id", SpaceId.ToString());
+
+        if (body != null)
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+        using var response = await _fixture.Client.SendAsync(request);
+        var raw = await response.Content.ReadAsStringAsync();
+
+        return (response.StatusCode, raw, string.IsNullOrWhiteSpace(raw) ? null : JsonNode.Parse(raw));
+    }
+}
+
+public sealed class TwoFactorApiHostE2EFixture : ApiHostE2EFixture<TwoFactorAuthenticationE2ETests>
+{
+    private static readonly string StrongMasterKey =
+        Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+
+    public AdvanceableTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
+
+    protected override void RegisterOverrides(ContainerBuilder builder, IConfiguration configuration)
+    {
+        base.RegisterOverrides(builder, configuration);
+
+        configuration["Security:VariableEncryption:MasterKey"] = StrongMasterKey;
+        builder.RegisterInstance<TimeProvider>(Clock).SingleInstance();
+    }
+
+    protected override void ConfigureAppConfiguration(IConfigurationBuilder configuration)
+    {
+        base.ConfigureAppConfiguration(configuration);
+
+        configuration.AddInMemoryCollection(new Dictionary<string, string>
+        {
+            ["Security:VariableEncryption:MasterKey"] = StrongMasterKey
+        });
+    }
+
+    protected override void ConfigureTestServices(IServiceCollection services)
+    {
+        base.ConfigureTestServices(services);
+
+        services.AddSingleton<TimeProvider>(Clock);
+    }
+}
+
+public sealed class MissingMasterKeyApiHostE2EFixture : ApiHostE2EFixture<MfaMissingMasterKeyE2ETests>
+{
+    protected override void RegisterOverrides(ContainerBuilder builder, IConfiguration configuration)
+    {
+        base.RegisterOverrides(builder, configuration);
+
+        configuration["Security:VariableEncryption:MasterKey"] = string.Empty;
+    }
+
+    protected override void ConfigureAppConfiguration(IConfigurationBuilder configuration)
+    {
+        base.ConfigureAppConfiguration(configuration);
+
+        configuration.AddInMemoryCollection(new Dictionary<string, string>
+        {
+            ["Security:VariableEncryption:MasterKey"] = string.Empty
+        });
+    }
+}
+
+public sealed class AdvanceableTimeProvider(DateTimeOffset startUtc) : TimeProvider
+{
+    private long _utcTicks = startUtc.UtcTicks;
+
+    public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _utcTicks), TimeSpan.Zero);
+
+    public void Advance(TimeSpan delta) => Interlocked.Add(ref _utcTicks, delta.Ticks);
+}

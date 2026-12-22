@@ -9,6 +9,7 @@ using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -68,12 +69,17 @@ public static class SquidErrorResponses
     {
         IdempotentRequestInFlightException => IdempotentRequestInFlightException.RetryAfterSeconds,
         PlanApplyInProgressException => PlanApplyInProgressException.RetryAfterSeconds,
+        MfaRateLimitedException rateLimited => rateLimited.RetryAfterSeconds,
         _ => null
     };
 
     public static HttpStatusCode StatusFor(Exception exception) => exception switch
     {
         ValidationException => HttpStatusCode.BadRequest,
+        TwoFactorRequiredException => HttpStatusCode.Unauthorized,
+        SessionRevokedException => HttpStatusCode.Unauthorized,
+        MfaChallengeInvalidException => HttpStatusCode.Unauthorized,
+        MfaVerificationFailedException => HttpStatusCode.Unauthorized,
         UnauthorizedAccessException => HttpStatusCode.Unauthorized,
         PermissionDeniedException => HttpStatusCode.Forbidden,
         ResourceNotFoundException => HttpStatusCode.NotFound,
@@ -222,12 +228,22 @@ public static class SquidErrorResponses
         RunnerLimitReachedException => HttpStatusCode.Conflict,
         AssistantLocalEnginesDisabledException => HttpStatusCode.Conflict,
         AssistantEngineInvalidException => HttpStatusCode.BadRequest,
+        MfaChallengeExpiredException => HttpStatusCode.Gone,
+        MfaChallengeLockedException => HttpStatusCode.TooManyRequests,
+        MfaRateLimitedException => HttpStatusCode.TooManyRequests,
+        MfaMasterKeyRequiredException => HttpStatusCode.Conflict,
+        MfaNotEnrolledException => HttpStatusCode.Conflict,
+        MfaAlreadyEnrolledException => HttpStatusCode.Conflict,
+        MfaDisableForbiddenByPolicyException => HttpStatusCode.Conflict,
+        MfaUnsupportedFactorException => HttpStatusCode.BadRequest,
+        MfaNotSupportedForAccountException => HttpStatusCode.BadRequest,
+        AuthenticationSettingsConcurrentChangeException => HttpStatusCode.Conflict,
         _ => HttpStatusCode.InternalServerError
     };
 
     private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? TwoFactorErrorKind(exception);
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
@@ -327,6 +343,25 @@ public static class SquidErrorResponses
         RunnerLimitReachedException => RunnerLimitReachedException.ErrorKind,
         AssistantLocalEnginesDisabledException => AssistantLocalEnginesDisabledException.ErrorKind,
         AssistantEngineInvalidException => AssistantEngineInvalidException.ErrorKind,
+        _ => null
+    };
+
+    private static string TwoFactorErrorKind(Exception exception) => exception switch
+    {
+        TwoFactorRequiredException => TwoFactorRequiredException.ErrorKind,
+        SessionRevokedException => SessionRevokedException.ErrorKind,
+        MfaChallengeInvalidException => MfaChallengeInvalidException.ErrorKind,
+        MfaChallengeExpiredException => MfaChallengeExpiredException.ErrorKind,
+        MfaChallengeLockedException => MfaChallengeLockedException.ErrorKind,
+        MfaVerificationFailedException => MfaVerificationFailedException.ErrorKind,
+        MfaRateLimitedException => MfaRateLimitedException.ErrorKind,
+        MfaMasterKeyRequiredException => MfaMasterKeyRequiredException.ErrorKind,
+        MfaNotEnrolledException => MfaNotEnrolledException.ErrorKind,
+        MfaAlreadyEnrolledException => MfaAlreadyEnrolledException.ErrorKind,
+        MfaDisableForbiddenByPolicyException => MfaDisableForbiddenByPolicyException.ErrorKind,
+        MfaUnsupportedFactorException => MfaUnsupportedFactorException.ErrorKind,
+        MfaNotSupportedForAccountException => MfaNotSupportedForAccountException.ErrorKind,
+        AuthenticationSettingsConcurrentChangeException => AuthenticationSettingsConcurrentChangeException.ErrorKind,
         _ => null
     };
 

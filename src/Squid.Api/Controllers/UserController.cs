@@ -103,5 +103,59 @@ public class UserController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "me/mfa")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMyMfaStatusResponse))]
+    public async Task<IActionResult> GetMyMfaStatusAsync(CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetMyMfaStatusRequest, GetMyMfaStatusResponse>(new GetMyMfaStatusRequest(), cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "me/mfa/enrollment/start")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(StartSelfMfaEnrollmentResponse))]
+    public async Task<IActionResult> StartSelfMfaEnrollmentAsync([FromBody] StartSelfMfaEnrollmentCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<StartSelfMfaEnrollmentCommand, StartSelfMfaEnrollmentResponse>(command ?? new StartSelfMfaEnrollmentCommand(), cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "me/mfa/enrollment/confirm")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ConfirmSelfMfaEnrollmentResponse))]
+    public async Task<IActionResult> ConfirmSelfMfaEnrollmentAsync([FromBody] ConfirmSelfMfaEnrollmentCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<ConfirmSelfMfaEnrollmentCommand, ConfirmSelfMfaEnrollmentResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "me/mfa/disable")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DisableSelfMfaResponse))]
+    public async Task<IActionResult> DisableSelfMfaAsync([FromBody] DisableSelfMfaCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<DisableSelfMfaCommand, DisableSelfMfaResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "me/mfa/recovery-codes/rotate")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RotateMfaRecoveryCodesResponse))]
+    public async Task<IActionResult> RotateMfaRecoveryCodesAsync([FromBody] RotateMfaRecoveryCodesCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<RotateMfaRecoveryCodesCommand, RotateMfaRecoveryCodesResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("POST", "{userId:int}/mfa/reset")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ResetUserMfaResponse))]
+    public async Task<IActionResult> ResetUserMfaAsync([FromBody] ResetUserMfaCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<ResetUserMfaCommand, ResetUserMfaResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     private int? CallerId() => int.TryParse(User.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier)?.Value, out var userId) ? userId : null;
 }

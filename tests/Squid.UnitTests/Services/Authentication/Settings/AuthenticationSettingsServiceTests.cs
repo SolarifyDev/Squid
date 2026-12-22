@@ -1,0 +1,492 @@
+using System.Linq;
+using System.Linq.Expressions;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
+using Npgsql;
+using Squid.Core.Persistence;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Authentication.Settings;
+using Squid.Core.Services.Authentication.TwoFactor;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
+using Squid.Core.Services.Events;
+using Squid.Message.Commands.Authentication;
+using Squid.Message.Constants;
+using Squid.Message.Enums.Events;
+using Squid.Message.Models.Events;
+
+namespace Squid.UnitTests.Services.Authentication.Settings;
+
+public sealed class AuthenticationSettingsServiceTests : IDisposable
+{
+    private static readonly DateTimeOffset InitialUtc = DateTimeOffset.Parse("2026-12-22T05:30:00Z");
+
+    private readonly SquidDbContext _db;
+    private readonly EfRepository _repository;
+    private readonly Mock<IMfaSecretProtector> _secretProtector = new();
+    private readonly Mock<IMfaService> _mfaService = new();
+    private readonly Mock<IEventService> _eventService = new();
+    private readonly FakeTimeProvider _time = new(InitialUtc);
+    private readonly List<RecordEventRequest> _recordedEvents = [];
+    private readonly AuthenticationSettingsService _sut;
+
+    public AuthenticationSettingsServiceTests()
+    {
+        var options = new DbContextOptionsBuilder<SquidDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+
+        _db = new SquidDbContext(options);
+        _repository = new EfRepository(_db);
+
+        _secretProtector.Setup(p => p.IsMasterKeyReady()).Returns(true);
+        _eventService
+            .Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordEventRequest, CancellationToken>((req, _) => _recordedEvents.Add(req))
+            .Returns(Task.CompletedTask);
+
+        _sut = new AuthenticationSettingsService(
+            _repository,
+            _db,
+            _secretProtector.Object,
+            new Lazy<IMfaService>(() => _mfaService.Object),
+            _eventService.Object,
+            _time);
+    }
+
+    public void Dispose() => _db.Dispose();
+
+    [Fact]
+    public async Task GetPolicySnapshotAsync_WhenNoRowExists_ReturnsDefault()
+    {
+        var snapshot = await _sut.GetPolicySnapshotAsync();
+
+        snapshot.ShouldBe(TwoFactorPolicySnapshot.Default);
+        snapshot.RequireTwoFactor.ShouldBeFalse();
+        snapshot.PolicyVersion.ShouldBe(0);
+        snapshot.EnforcedAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GetPolicySnapshotAsync_WhenRowExists_ReturnsPersistedValues()
+    {
+        _db.Set<AuthenticationSettings>().Add(new AuthenticationSettings
+        {
+            Id = AuthenticationSettings.SingletonId,
+            RequireTwoFactor = true,
+            TwoFactorPolicyVersion = 3,
+            TwoFactorEnforcedAt = InitialUtc
+        });
+        await _db.SaveChangesAsync();
+
+        var snapshot = await _sut.GetPolicySnapshotAsync();
+
+        snapshot.RequireTwoFactor.ShouldBeTrue();
+        snapshot.PolicyVersion.ShouldBe(3);
+        snapshot.EnforcedAt.ShouldBe(InitialUtc);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetAsync_WhenNoRowExists_ReturnsDefaultPolicyAndAccurateCounts(bool masterKeyReady)
+    {
+        _secretProtector.Setup(p => p.IsMasterKeyReady()).Returns(masterKeyReady);
+        await SeedUsersAndMfaAsync();
+
+        var dto = await _sut.GetAsync(callerUserId: 1);
+
+        dto.RequireTwoFactor.ShouldBeFalse();
+        dto.TwoFactorPolicyVersion.ShouldBe(0);
+        dto.TwoFactorEnforcedAt.ShouldBeNull();
+        dto.MasterKeyReady.ShouldBe(masterKeyReady);
+        dto.CallerMfaEnabled.ShouldBeTrue();
+        dto.TotalInteractiveUserCount.ShouldBe(4);
+        dto.EnrolledUserCount.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)] // pending enrollment only (EnabledAt == null)
+    [InlineData(4)] // interactive user with no MFA row
+    public async Task GetAsync_CallerWithoutActiveMfa_ReportsCallerMfaEnabledFalse(int callerUserId)
+    {
+        await SeedUsersAndMfaAsync();
+
+        var dto = await _sut.GetAsync(callerUserId);
+
+        dto.CallerMfaEnabled.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task UpdateAsync_NullCommand_ThrowsArgumentNullException()
+    {
+        await Should.ThrowAsync<ArgumentNullException>(() => _sut.UpdateAsync(1, null));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Enable_WhenMasterKeyNotReady_FailsClosedWithoutCallingSaveChanges()
+    {
+        var mockRepo = new Mock<IRepository>();
+        var mockUow = new Mock<IUnitOfWork>();
+        var mockProtector = new Mock<IMfaSecretProtector>();
+        var mockMfa = new Mock<IMfaService>();
+        var mockEvents = new Mock<IEventService>();
+
+        mockProtector.Setup(p => p.EnsureMasterKeyReady()).Throws(new MfaMasterKeyRequiredException());
+
+        var service = new AuthenticationSettingsService(
+            mockRepo.Object,
+            mockUow.Object,
+            mockProtector.Object,
+            mockMfa.Object,
+            mockEvents.Object,
+            _time);
+
+        await Should.ThrowAsync<MfaMasterKeyRequiredException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "123456"
+        }));
+
+        mockMfa.Verify(m => m.VerifyActiveFactorForSensitiveActionAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Enable_WhenCallerNotEnrolled_ThrowsMfaNotEnrolledWithoutSaving()
+    {
+        var mockRepo = new Mock<IRepository>();
+        var mockUow = new Mock<IUnitOfWork>();
+        var mockProtector = new Mock<IMfaSecretProtector>();
+        var mockMfa = new Mock<IMfaService>();
+        var mockEvents = new Mock<IEventService>();
+
+        mockMfa
+            .Setup(m => m.VerifyActiveFactorForSensitiveActionAsync(1, "123456", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MfaNotEnrolledException());
+
+        var service = new AuthenticationSettingsService(
+            mockRepo.Object,
+            mockUow.Object,
+            mockProtector.Object,
+            mockMfa.Object,
+            mockEvents.Object,
+            _time);
+
+        await Should.ThrowAsync<MfaNotEnrolledException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "123456"
+        }));
+
+        mockProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
+        mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Enable_WhenTotpInvalid_ThrowsMfaVerificationFailedWithoutSaving()
+    {
+        var mockRepo = new Mock<IRepository>();
+        var mockUow = new Mock<IUnitOfWork>();
+        var mockProtector = new Mock<IMfaSecretProtector>();
+        var mockMfa = new Mock<IMfaService>();
+        var mockEvents = new Mock<IEventService>();
+
+        mockMfa
+            .Setup(m => m.VerifyActiveFactorForSensitiveActionAsync(1, "000000", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MfaVerificationFailedException());
+
+        var service = new AuthenticationSettingsService(
+            mockRepo.Object,
+            mockUow.Object,
+            mockProtector.Object,
+            mockMfa.Object,
+            mockEvents.Object,
+            _time);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "000000"
+        }));
+
+        mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Enable_CreatesSingletonRow_IncrementsVersion_SetsEnforcedAt_AndAuditsWithoutLeakingTotpCode()
+    {
+        await SeedUsersAndMfaAsync();
+        const string operatorCode = "849201";
+
+        var dto = await _sut.UpdateAsync(callerUserId: 1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = operatorCode
+        });
+
+        dto.RequireTwoFactor.ShouldBeTrue();
+        dto.TwoFactorPolicyVersion.ShouldBe(1);
+        dto.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
+        dto.MasterKeyReady.ShouldBeTrue();
+        dto.CallerMfaEnabled.ShouldBeTrue();
+        dto.TotalInteractiveUserCount.ShouldBe(4);
+        dto.EnrolledUserCount.ShouldBe(2);
+
+        var persisted = await _db.Set<AuthenticationSettings>().SingleAsync(s => s.Id == AuthenticationSettings.SingletonId);
+        persisted.RequireTwoFactor.ShouldBeTrue();
+        persisted.TwoFactorPolicyVersion.ShouldBe(1);
+        persisted.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
+
+        _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
+        _mfaService.Verify(m => m.VerifyActiveFactorForSensitiveActionAsync(1, operatorCode, It.IsAny<CancellationToken>()), Times.Once);
+
+        _recordedEvents.Count.ShouldBe(1);
+        var audit = _recordedEvents[0];
+        audit.Category.ShouldBe(EventCategory.TwoFactorPolicyChanged);
+        audit.SpaceId.ShouldBe(0);
+        audit.DocumentId.ShouldBe(AuthenticationSettings.SingletonId);
+
+        var refsJson = JsonSerializer.Serialize(audit.References);
+        refsJson.ShouldNotContain(operatorCode);
+        using var doc = JsonDocument.Parse(refsJson);
+        doc.RootElement.GetProperty("PreviousRequireTwoFactor").GetBoolean().ShouldBeFalse();
+        doc.RootElement.GetProperty("RequireTwoFactor").GetBoolean().ShouldBeTrue();
+        doc.RootElement.GetProperty("TwoFactorPolicyVersion").GetInt64().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Enable_WhenAlreadyEnabled_DoesNotIncrementPolicyVersionOrChangeEnforcedAt()
+    {
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "111222"
+        });
+
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "333444"
+        });
+
+        dto.RequireTwoFactor.ShouldBeTrue();
+        dto.TwoFactorPolicyVersion.ShouldBe(1);
+        dto.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Disable_RequiresTotpVerification_AndLeavesPolicyUnchangedOnFailure()
+    {
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "111222"
+        });
+
+        _recordedEvents.Clear();
+        _mfaService
+            .Setup(m => m.VerifyActiveFactorForSensitiveActionAsync(1, "999999", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MfaVerificationFailedException());
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            OperatorTotpCode = "999999"
+        }));
+
+        var snapshot = await _sut.GetPolicySnapshotAsync();
+        snapshot.RequireTwoFactor.ShouldBeTrue();
+        snapshot.PolicyVersion.ShouldBe(1);
+        _recordedEvents.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Disable_SetsRequireFalse_PreservesPolicyVersion_AndRecordsAuditEvent()
+    {
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "111222"
+        });
+
+        _secretProtector.Invocations.Clear();
+        _recordedEvents.Clear();
+
+        const string disableCode = "774411";
+
+        var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            OperatorTotpCode = disableCode
+        });
+
+        dto.RequireTwoFactor.ShouldBeFalse();
+        dto.TwoFactorPolicyVersion.ShouldBe(1);
+        dto.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
+
+        _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Never);
+        _mfaService.Verify(m => m.VerifyActiveFactorForSensitiveActionAsync(1, disableCode, It.IsAny<CancellationToken>()), Times.Once);
+
+        _recordedEvents.Count.ShouldBe(1);
+        var audit = _recordedEvents[0];
+        audit.Category.ShouldBe(EventCategory.TwoFactorPolicyChanged);
+        audit.SpaceId.ShouldBe(0);
+        audit.DocumentId.ShouldBe(AuthenticationSettings.SingletonId);
+
+        var refsJson = JsonSerializer.Serialize(audit.References);
+        refsJson.ShouldNotContain(disableCode);
+        using var doc = JsonDocument.Parse(refsJson);
+        doc.RootElement.GetProperty("PreviousRequireTwoFactor").GetBoolean().ShouldBeTrue();
+        doc.RootElement.GetProperty("RequireTwoFactor").GetBoolean().ShouldBeFalse();
+        doc.RootElement.GetProperty("TwoFactorPolicyVersion").GetInt64().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ReEnableAfterDisable_IncrementsPolicyVersionAndUpdatesEnforcedAt()
+    {
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorTotpCode = "111222" });
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = false, OperatorTotpCode = "222333" });
+
+        _time.Advance(TimeSpan.FromDays(1));
+        var reEnabledAt = _time.GetUtcNow();
+
+        var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorTotpCode = "333444" });
+
+        dto.RequireTwoFactor.ShouldBeTrue();
+        dto.TwoFactorPolicyVersion.ShouldBe(2);
+        dto.TwoFactorEnforcedAt.ShouldBe(reEnabledAt);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_DbUpdateConcurrencyException_DetachesRowAndThrowsConcurrentChangeException()
+    {
+        var existingRow = new AuthenticationSettings { Id = AuthenticationSettings.SingletonId, RequireTwoFactor = false };
+        var mockRepo = CreateRepositoryWithRow(existingRow);
+        var mockUow = new Mock<IUnitOfWork>();
+        var mockEvents = new Mock<IEventService>();
+
+        mockUow
+            .Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateConcurrencyException("stale row"));
+
+        var service = new AuthenticationSettingsService(
+            mockRepo.Object,
+            mockUow.Object,
+            _secretProtector.Object,
+            _mfaService.Object,
+            mockEvents.Object,
+            _time);
+
+        await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "123456"
+        }));
+
+        mockRepo.Verify(r => r.Detach(existingRow), Times.Once);
+        mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_PostgresUniqueViolation_DetachesRowAndThrowsConcurrentChangeException()
+    {
+        var mockRepo = CreateRepositoryWithRow(null);
+        var mockUow = new Mock<IUnitOfWork>();
+        var mockEvents = new Mock<IEventService>();
+
+        var uniqueViolation = new DbUpdateException(
+            "duplicate singleton insert",
+            new PostgresException("duplicate key", "ERROR", "ERROR", PostgresErrorCodes.UniqueViolation));
+
+        mockUow
+            .Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(uniqueViolation);
+
+        var service = new AuthenticationSettingsService(
+            mockRepo.Object,
+            mockUow.Object,
+            _secretProtector.Object,
+            _mfaService.Object,
+            mockEvents.Object,
+            _time);
+
+        await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorTotpCode = "123456"
+        }));
+
+        mockRepo.Verify(r => r.Detach(It.Is<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId)), Times.Once);
+        mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static Mock<IRepository> CreateRepositoryWithRow(AuthenticationSettings existingRow)
+    {
+        var rows = existingRow == null ? Array.Empty<AuthenticationSettings>() : new[] { existingRow };
+        var mockRepo = new Mock<IRepository>();
+
+        mockRepo
+            .Setup(r => r.Query<AuthenticationSettings>(It.IsAny<Expression<Func<AuthenticationSettings, bool>>>()))
+            .Returns((Expression<Func<AuthenticationSettings, bool>> predicate) => rows.AsQueryable().Where(predicate).BuildMock());
+
+        return mockRepo;
+    }
+
+    private async Task SeedUsersAndMfaAsync()
+    {
+        var users = new[]
+        {
+            CreateUser(1, "admin", isSystem: false, isService: false, isDisabled: false),
+            CreateUser(2, "alice", isSystem: false, isService: false, isDisabled: false),
+            CreateUser(3, "bob", isSystem: false, isService: false, isDisabled: false),
+            CreateUser(4, "carol", isSystem: false, isService: false, isDisabled: false),
+            CreateUser(5, "system", isSystem: true, isService: false, isDisabled: false),
+            CreateUser(6, "ci-bot", isSystem: false, isService: true, isDisabled: false),
+            CreateUser(7, "departed", isSystem: false, isService: false, isDisabled: true)
+        };
+
+        var mfaRows = new[]
+        {
+            CreateMfa(1, enabledAt: InitialUtc),  // interactive + active
+            CreateMfa(2, enabledAt: InitialUtc),  // interactive + active
+            CreateMfa(3, enabledAt: null),        // interactive + pending only
+            CreateMfa(5, enabledAt: InitialUtc),  // system user (must not count)
+            CreateMfa(6, enabledAt: InitialUtc),  // service account (must not count)
+            CreateMfa(7, enabledAt: InitialUtc)   // disabled user (must not count)
+        };
+
+        _db.Set<UserAccount>().AddRange(users);
+        _db.Set<UserAccountMfa>().AddRange(mfaRows);
+        await _db.SaveChangesAsync();
+    }
+
+    private static UserAccount CreateUser(int id, string name, bool isSystem, bool isService, bool isDisabled) => new()
+    {
+        Id = id,
+        UserName = name,
+        NormalizedUserName = name.ToUpperInvariant(),
+        DisplayName = name,
+        PasswordHash = "hash",
+        IsSystem = isSystem,
+        IsService = isService,
+        IsDisabled = isDisabled
+    };
+
+    private static UserAccountMfa CreateMfa(int userId, DateTimeOffset? enabledAt) => new()
+    {
+        UserAccountId = userId,
+        FactorType = MfaFactorTypes.Totp,
+        SecretCiphertext = enabledAt != null ? "enc-secret" : null,
+        PendingSecretCiphertext = enabledAt == null ? "enc-pending" : null,
+        EnabledAt = enabledAt,
+        UpdatedAt = InitialUtc
+    };
+}

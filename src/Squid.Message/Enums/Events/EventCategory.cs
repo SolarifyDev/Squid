@@ -40,6 +40,14 @@ public enum EventCategory : short
     SecretKeptForPerson = 31,
     SecretRevealedToPerson = 32,
 
+    // ── Authentication & MFA ─────────────────────────────────────────────────
+    TwoFactorPolicyChanged = 40,
+    UserTwoFactorEnrolled = 41,
+    UserTwoFactorDisabled = 42,
+    UserTwoFactorReset = 43,
+    UserRecoveryCodesRotated = 44,
+    UserRecoveryCodeUsed = 45,
+
     // ── Imported history ─────────────────────────────────────────────────────
     // An Octopus event with no matching Squid category; its original Octopus
     // category and message are kept in references_json.Octopus.

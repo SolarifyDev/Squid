@@ -11,4 +11,16 @@ public static class SquidClaimTypes
 
     /// <summary>The account's <c>SignInVersion</c> when a web sign-in was made; only on identities a JWT sign-in produces. Sign-ins issued before it existed carry none, which counts as 0.</summary>
     public const string SignInVersion = "squid:sign_in_version";
+
+    /// <summary>Standard OIDC/JWT Authentication Methods References claim (e.g. <c>pwd</c>, <c>mfa</c>, <c>totp</c>).</summary>
+    public const string AuthMethod = "amr";
+
+    /// <summary>Standard Unix-seconds timestamp recording when authentication completed.</summary>
+    public const string AuthTime = "auth_time";
+
+    /// <summary>The MFA factor type that satisfied the second factor (e.g. <c>totp</c>).</summary>
+    public const string MfaFactor = "squid:mfa_factor";
+
+    /// <summary>The instance's <c>two_factor_policy_version</c> at MFA JWT issuance time.</summary>
+    public const string MfaPolicyVersion = "squid:mfa_policy_version";
 }

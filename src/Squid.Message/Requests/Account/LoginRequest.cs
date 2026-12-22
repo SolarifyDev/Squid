@@ -1,3 +1,4 @@
+using Squid.Message.Constants;
 using Squid.Message.Models.Account;
 using Squid.Message.Response;
 using Squid.Message.Attributes;
@@ -18,9 +19,15 @@ public class LoginResponse : SquidResponse<LoginResponseData>
 
 public class LoginResponseData
 {
+    public string Stage { get; set; } = LoginStages.Authenticated;
+
     [SecretField] public string AccessToken { get; set; }
 
-    public DateTime ExpiresAtUtc { get; set; }
+    public DateTime? ExpiresAtUtc { get; set; }
+
+    [SecretField] public string ChallengeToken { get; set; }
+
+    public DateTimeOffset? ChallengeExpiresAtUtc { get; set; }
 
     public UserAccountDto UserAccount { get; set; }
 

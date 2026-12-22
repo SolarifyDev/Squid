@@ -31,6 +31,12 @@ public class AgentAnswerSecretsGuardTests
         ["CreateApiKeyResponseData.ApiKey"] = Masked,
         ["LoginResponseData.AccessToken"] = Masked,
         ["ChangePasswordResponseData.AccessToken"] = Masked,
+        ["LoginResponseData.ChallengeToken"] = Masked,
+        ["MfaEnrollmentSetupDto.ManualEntryKey"] = Masked,
+        ["MfaEnrollmentSetupDto.OtpAuthUri"] = Masked,
+        ["MfaEnrollmentConfirmData.AccessToken"] = Masked,
+        ["MfaEnrollmentConfirmData.RecoveryCodes"] = Masked,
+        ["RotateRecoveryCodesData.RecoveryCodes"] = Masked,
         ["TentacleInstallScript.Content"] = Masked,
         ["TargetEnrollmentTicketDto.Ticket"] = Delivered,
         ["EnrollmentInstallCommand.Content"] = Delivered,
@@ -112,6 +118,8 @@ public class AgentAnswerSecretsGuardTests
         if (type == typeof(JsonElement?) || type == typeof(JsonElement)) return JsonDocument.Parse($"\"{RawSecret}\"").RootElement;
 
         if (type == typeof(Dictionary<string, string>)) return new Dictionary<string, string> { ["k"] = RawSecret };
+
+        if (type == typeof(List<string>)) return new List<string> { RawSecret };
 
         throw new InvalidOperationException($"no sample for a secret of type {type.Name}: add one");
     }

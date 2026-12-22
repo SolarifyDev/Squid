@@ -4,9 +4,11 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Account;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Squid.Message.Requests;
@@ -26,6 +28,8 @@ public interface IAccountService : IScopedDependency
     Task<UserAccountDto?> GetByApiKeyAsync(string apiKey, CancellationToken cancellationToken = default);
     /// <summary>Replaces the password and ends every web sign-in made before. The person's own change returns a new one to carry on with; a reset by somebody else returns null.</summary>
     Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default);
+    /// <summary>Replaces the password and ends every web sign-in made before, preserving verified MFA session claims on the replacement sign-in when the caller changed their own password inside an MFA-verified session.</summary>
+    Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, VerifiedMfaSession verifiedMfa, CancellationToken ct = default);
     /// <summary>Disables or enables an account. Disabling ends its web sign-ins for good; its API keys work again once it is enabled.</summary>
     Task UpdateUserStatusAsync(int userId, bool isDisabled, int currentUserId, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default);
@@ -70,18 +74,49 @@ public class AccountService : IAccountService
     private readonly IUserTokenService _userTokenService;
     private readonly ITeamDataProvider _teamDataProvider;
     private readonly ICacheManager _cacheManager;
+    private readonly IMfaService _mfaService;
+    private readonly IMfaChallengeStore _challengeStore;
     /// <summary>What a service account stores as its password hash: no password verifies against it, and login refuses service accounts before trying.</summary>
     private const string UnusablePasswordHash = "";
 
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
-    public AccountService(IRepository repository, IUnitOfWork unitOfWork, IUserTokenService userTokenService, ITeamDataProvider teamDataProvider, ICacheManager cacheManager)
+    public AccountService(
+        IRepository repository,
+        IUnitOfWork unitOfWork,
+        IUserTokenService userTokenService,
+        ITeamDataProvider teamDataProvider,
+        ICacheManager cacheManager,
+        IMfaService mfaService,
+        IMfaChallengeStore challengeStore)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
         _userTokenService = userTokenService;
         _teamDataProvider = teamDataProvider;
         _cacheManager = cacheManager;
+        _mfaService = mfaService ?? throw new ArgumentNullException(nameof(mfaService));
+        _challengeStore = challengeStore ?? throw new ArgumentNullException(nameof(challengeStore));
+    }
+
+    internal AccountService(
+        IRepository repository,
+        IUnitOfWork unitOfWork,
+        IUserTokenService userTokenService,
+        ITeamDataProvider teamDataProvider,
+        ICacheManager cacheManager,
+        IMfaService mfaService = null,
+        IMfaChallengeStore challengeStore = null,
+        bool allowUnwiredMfaForTests = true)
+    {
+        _ = allowUnwiredMfaForTests;
+        _repository = repository;
+        _unitOfWork = unitOfWork;
+        _userTokenService = userTokenService;
+        _teamDataProvider = teamDataProvider;
+        _cacheManager = cacheManager;
+        _mfaService = mfaService;
+        _challengeStore = challengeStore;
     }
 
     public async Task<CreateUserResponseData> CreateUserAsync(CreateUserCommand command, CancellationToken cancellationToken = default)
@@ -154,10 +189,14 @@ public class AccountService : IAccountService
             await SaveChangeAsync(user, cancellationToken).ConfigureAwait(false);
         }
 
+        if (_mfaService != null)
+            return await _mfaService.EvaluatePostPasswordLoginAsync(user, cancellationToken).ConfigureAwait(false);
+
         var token = _userTokenService.GenerateToken(user);
 
         return new LoginResponseData
         {
+            Stage = LoginStages.Authenticated,
             AccessToken = token.AccessToken,
             ExpiresAtUtc = token.ExpiresAtUtc,
             UserAccount = ToDto(user),
@@ -205,7 +244,10 @@ public class AccountService : IAccountService
         return await GetByIdAsync(apiKeyEntity.UserAccountId, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default)
+    public Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default)
+        => ChangePasswordAsync(userId, currentPassword, newPassword, isSelf, verifiedMfa: null, ct);
+
+    public async Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, VerifiedMfaSession verifiedMfa, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
             throw new ArgumentException("New password must be at least 6 characters");
@@ -230,12 +272,17 @@ public class AccountService : IAccountService
 
         await SaveChangeAsync(user, ct).ConfigureAwait(false);
 
-        return isSelf ? NewSignInOf(user) : null;
+        if (_challengeStore != null)
+            await _challengeStore.RevokeUserChallengesAsync(userId, ct).ConfigureAwait(false);
+
+        return isSelf ? NewSignInOf(user, verifiedMfa) : null;
     }
 
-    private ChangePasswordResponseData NewSignInOf(UserAccount user)
+    private ChangePasswordResponseData NewSignInOf(UserAccount user, VerifiedMfaSession verifiedMfa)
     {
-        var token = _userTokenService.GenerateToken(user);
+        var token = verifiedMfa != null
+            ? _userTokenService.GenerateMfaToken(user, verifiedMfa)
+            : _userTokenService.GenerateToken(user);
 
         return new ChangePasswordResponseData { AccessToken = token.AccessToken, ExpiresAtUtc = token.ExpiresAtUtc };
     }
@@ -261,7 +308,12 @@ public class AccountService : IAccountService
         await SaveChangeAsync(user, ct).ConfigureAwait(false);
 
         if (isDisabled)
+        {
+            if (_challengeStore != null)
+                await _challengeStore.RevokeUserChallengesAsync(userId, ct).ConfigureAwait(false);
+
             await InvalidateApiKeyCacheForUserAsync(userId, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Saves a change to an account, unless another one was saved since the account was read.</summary>

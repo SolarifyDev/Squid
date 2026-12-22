@@ -2,6 +2,7 @@ using System.Net;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
@@ -332,6 +333,22 @@ public static class McpNextSteps
         [RunnerNotFoundException.ErrorKind] = "There is no such computer of this user: list the user's computers and use one of those ids.",
         [AssistantLocalEnginesDisabledException.ErrorKind] = TellTheUser,
         [AssistantEngineInvalidException.ErrorKind] = "The engine cannot be used (the message says why): list the user's computers and pick a ready harness, or start the conversation without an engine.",
+
+        // Two-factor authentication and authentication policy (interactive human sign-in and administration)
+        [TwoFactorRequiredException.ErrorKind] = TellTheUser,
+        [SessionRevokedException.ErrorKind] = TellTheUser,
+        [MfaChallengeInvalidException.ErrorKind] = TellTheUser,
+        [MfaChallengeExpiredException.ErrorKind] = TellTheUser,
+        [MfaChallengeLockedException.ErrorKind] = TellTheUser,
+        [MfaVerificationFailedException.ErrorKind] = TellTheUser,
+        [MfaRateLimitedException.ErrorKind] = TellTheUser,
+        [MfaMasterKeyRequiredException.ErrorKind] = AdministratorFix,
+        [MfaNotEnrolledException.ErrorKind] = TellTheUser,
+        [MfaAlreadyEnrolledException.ErrorKind] = TellTheUser,
+        [MfaDisableForbiddenByPolicyException.ErrorKind] = TellTheUser,
+        [MfaUnsupportedFactorException.ErrorKind] = TellTheUser,
+        [MfaNotSupportedForAccountException.ErrorKind] = TellTheUser,
+        [AuthenticationSettingsConcurrentChangeException.ErrorKind] = "Authentication settings changed at the same moment: read them again, then retry.",
 
         // Package uploads
         [PackageUploadTicketExpiredException.ErrorKind] = ResendUpload,
