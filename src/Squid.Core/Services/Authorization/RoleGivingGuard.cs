@@ -16,8 +16,8 @@ namespace Squid.Core.Services.Authorization;
 /// </summary>
 public interface IRoleGivingGuard : IScopedDependency
 {
-    /// <summary>The role is about to be given in the space (null: at system level), limited to nothing.</summary>
-    Task EnsureMayGiveAsync(UserRole role, int? spaceId, CancellationToken ct);
+    /// <summary>The role is about to be given in the space (null: at system level), limited to <paramref name="scope"/>; null limits it to nothing in particular.</summary>
+    Task EnsureMayGiveAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct);
 
     /// <summary>The scope of one assignment of the team is about to change; only what it did not cover before is handed out.</summary>
     Task EnsureMayChangeScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct);
@@ -44,9 +44,9 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         public IReadOnlyList<PermissionGrants> Held { get; init; } = [];
     }
 
-    public async Task EnsureMayGiveAsync(UserRole role, int? spaceId, CancellationToken ct)
+    public async Task EnsureMayGiveAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct)
     {
-        var given = new ScopedUserRoleWithScope(new ScopedUserRole { UserRoleId = role.Id, SpaceId = spaceId }, RoleScopeGrant.Everything) { IsSpaceOwner = BuiltInRoles.IsSpaceOwner(role) };
+        var given = new ScopedUserRoleWithScope(new ScopedUserRole { UserRoleId = role.Id, SpaceId = spaceId }, LimitedTo(RoleScopeGrant.Everything, scope)) { IsSpaceOwner = BuiltInRoles.IsSpaceOwner(role) };
 
         await EnsureHeldAsync(await GiftsOfAsync([given], ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
@@ -54,7 +54,7 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
     public async Task EnsureMayChangeScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct)
     {
         var held = (await scopedUserRoleDataProvider.GetWithScopesByTeamAsync(command.TeamId, ct).ConfigureAwait(false)).Single(r => r.Role.Id == command.ScopedUserRoleId);
-        var scope = held.Scope with { ProjectIds = command.ProjectIds.ToHashSet(), ProjectGroupIds = command.ProjectGroupIds.ToHashSet(), EnvironmentIds = command.EnvironmentIds.ToHashSet() };
+        var scope = LimitedTo(held.Scope, command);
         var gifts = await GiftsOfAsync([held with { Scope = scope }], ct).ConfigureAwait(false);
 
         await EnsureHeldAsync(gifts.Select(gift => gift with { Before = held.EffectiveScope }), ct).ConfigureAwait(false);
@@ -75,6 +75,10 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
 
         await EnsureHeldAsync(assignments.Select(held => new Gift(held, added)), ct).ConfigureAwait(false);
     }
+
+    private static RoleScopeGrant LimitedTo(RoleScopeGrant grant, IRoleScope scope) => scope == null ? grant : grant with { ProjectIds = Ids(scope.ProjectIds), ProjectGroupIds = Ids(scope.ProjectGroupIds), EnvironmentIds = Ids(scope.EnvironmentIds) };
+
+    private static HashSet<int> Ids(List<int> ids) => ids?.ToHashSet() ?? [];
 
     private async Task<List<Gift>> GiftsOfAsync(IReadOnlyList<ScopedUserRoleWithScope> roles, CancellationToken ct)
     {
@@ -97,8 +101,9 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
 
         if (holds(null, [Permission.AdministerSystem])[0].IsGranted) return;
 
-        gifts = await WithTargetsAsync(gifts.Select(gift => gift with { Held = holds(gift.SpaceId, gift.Permissions.ToList()) }).ToList(), ct).ConfigureAwait(false);
-        var access = await AccessOfAsync(gifts, ct).ConfigureAwait(false);
+        var groups = await GroupsOfAsync(gifts.SelectMany(gift => gift.Scope.ProjectIds).ToHashSet(), ct).ConfigureAwait(false);
+        gifts = gifts.Select(gift => gift with { Held = holds(gift.SpaceId, gift.Permissions.ToList()), Targets = TargetsOf(gift.Scope, groups) }).ToList();
+        var access = MissingAsPrivate(await AccessOfAsync(gifts, ct).ConfigureAwait(false), gifts, groups);
 
         foreach (var gift in gifts)
         {
@@ -115,13 +120,6 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         if (currentUser.Id is { } callerId) return await authorizationService.LoadRoleGrantsAsync(callerId, ct).ConfigureAwait(false);
 
         return (_, permissions) => permissions.Select(p => PermissionGrants.Denied(p, "Nobody is signed in")).ToList();
-    }
-
-    private async Task<List<Gift>> WithTargetsAsync(List<Gift> gifts, CancellationToken ct)
-    {
-        var groups = await GroupsOfAsync(gifts.SelectMany(gift => gift.Scope.ProjectIds).ToHashSet(), ct).ConfigureAwait(false);
-
-        return gifts.Select(gift => gift with { Targets = TargetsOf(gift.Scope, groups) }).ToList();
     }
 
     private async Task<Dictionary<int, int?>> GroupsOfAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct)
@@ -148,6 +146,14 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         var before = gifts.Where(gift => gift.Before != null).Select(gift => new PermissionGrants(gift.Held[0].Permission, [gift.Before]));
 
         return projectAccess.GetLevelsAsync([.. gifts.SelectMany(gift => gift.Held), .. before], gifts.SelectMany(gift => gift.Targets).ToList(), ct);
+    }
+
+    // Whoever a private project is hidden from is answered the same for the id of a project that does not exist.
+    private static ProjectAccessLevels MissingAsPrivate(ProjectAccessLevels access, List<Gift> gifts, Dictionary<int, int?> found)
+    {
+        var missing = gifts.SelectMany(gift => gift.Scope.ProjectIds).Where(id => !found.ContainsKey(id)).ToHashSet();
+
+        return missing.Count == 0 ? access : access with { ByProjectId = access.ByProjectId.Where(p => !missing.Contains(p.Key)).Concat(missing.Select(id => KeyValuePair.Create(id, ProjectAccess.Private))).ToDictionary() };
     }
 
     private static Permission? FirstNotHeld(Gift gift, ProjectAccessLevels access)

@@ -42,6 +42,8 @@ public partial class RoleGivingIntegrationTests
 
     private static Task AssignAsync(IMediator m, World w, string team, string role) => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { SpaceId = w.Main, TeamId = w.Teams[team], UserRoleId = w.Roles[role] });
 
+    private static Task AssignLimitedAsync(IMediator m, World w, string role, List<int> projects = null, List<int> environments = null, List<int> groups = null) => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { SpaceId = w.Main, TeamId = w.Teams["plain"], UserRoleId = w.Roles[role], ProjectIds = projects ?? [], EnvironmentIds = environments ?? [], ProjectGroupIds = groups ?? [] });
+
     private static Task JoinAsync(IMediator m, World w, string team) => JoinAsync(m, w, team, w.Main);
 
     private static Task JoinAsync(IMediator m, World w, string team, int? spaceId) => m.SendAsync<AddTeamMemberCommand, AddTeamMemberResponse>(new AddTeamMemberCommand { SpaceId = spaceId, TeamId = w.Teams[team], UserId = Newcomer });

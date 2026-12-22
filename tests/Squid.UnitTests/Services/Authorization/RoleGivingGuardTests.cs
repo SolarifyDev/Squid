@@ -106,7 +106,7 @@ public sealed class RoleGivingGuardTests : IDisposable
         await ShouldGiveAsync(true);
     }
 
-    private Task GiveAsync() => _sut.EnsureMayGiveAsync(new UserRole { Id = 9, Name = "a role" }, 1, CancellationToken.None);
+    private Task GiveAsync() => _sut.EnsureMayGiveAsync(new UserRole { Id = 9, Name = "a role" }, 1, null, CancellationToken.None);
 
     private Task ShouldGiveAsync(bool allowed) => allowed ? Should.NotThrowAsync(GiveAsync) : Should.ThrowAsync<PermissionDeniedException>(GiveAsync);
 

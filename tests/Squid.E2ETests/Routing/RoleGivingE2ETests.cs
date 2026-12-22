@@ -37,6 +37,14 @@ public class RoleGivingE2ETests(ApiHostE2EFixture<RoleGivingE2ETests> fixture) :
 
         (await _api.PostAsync(ofOneProject, $"/api/v2/teams/{team}/role-assignments", viewer)).Status.ShouldBe(HttpStatusCode.Forbidden);
 
+        foreach (var assign in new[] { $"/api/teams/{await CreateTeamAsync(administrator)}/roles/assign", $"/api/v2/teams/{await CreateTeamAsync(administrator)}/role-assignments" })
+        {
+            var given = await _api.PostAsync(ofOneProject, assign, new { userRoleId = viewerRole, spaceId = 1, projectIds = new[] { world.ProjectId } });
+
+            given.ShouldBeDone("limited to the caller's own project from the start");
+            given.Data["projectIds"].AsArray().Select(id => id.GetValue<int>()).ShouldBe([world.ProjectId]);
+        }
+
         (await _api.PostAsync(ofOneProject, $"/api/teams/{team}/members/add", new { userId = newcomer })).ShouldBeDone("the team holds no role yet");
         (await _api.PostAsync(owner, $"/api/teams/{team}/members/remove", new { userId = newcomer })).ShouldBeDone();
         (await _api.PostAsync(owner, $"/api/teams/{team}/roles/assign", viewer)).ShouldBeDone();
