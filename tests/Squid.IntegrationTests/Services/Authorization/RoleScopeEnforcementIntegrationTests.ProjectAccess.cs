@@ -108,10 +108,13 @@ public partial class RoleScopeEnforcementIntegrationTests
         (await AnswerAsync(m => Cases["Deployment P2/P"].Send(m, w))).ShouldBe(Refused, "which version runs where is seen in lists; a deployment itself tells its log and what was typed in for it");
         (await AnswerAsync(m => m.RequestAsync<GetDeploymentPreviewRequest, GetDeploymentPreviewResponse>(new GetDeploymentPreviewRequest { SpaceId = 1, ReleaseId = w.Release2, EnvironmentId = w.Production }))).ShouldBe(Refused, "a preview tells servers and what a deployment asks for");
         (await AnswerAsync(m => m.RequestAsync<PreviewDeploymentRequest, PreviewDeploymentResponse>(new PreviewDeploymentRequest { SpaceId = 1, DeploymentRequestPayload = new() { ReleaseId = w.Release2, EnvironmentId = w.Production } }))).ShouldBe(Refused);
+        (await AnswerAsync(m => Cases["Events of P2"].Send(m, w))).ShouldBe(Refused, "the history tells who did what with which key, and what an imported event said");
+        (await AnswerAsync(m => m.RequestAsync<ListEventsRequest, ListEventsResponse>(new ListEventsRequest { SpaceId = 1, ProjectId = w.Project2 }))).ShouldBe(Refused);
+        (await AnswerAsync(m => m.RequestAsync<GetDeploymentSettingsRequest, GetDeploymentSettingsResponse>(new GetDeploymentSettingsRequest { SpaceId = 1, ProjectId = w.Project2 }))).ShouldBe(Refused);
         (await AnswerAsync(m => Cases["Deploy R2 to S"].Send(m, w))).ShouldBe(Refused);
     }
 
-    // Permissions add up: a role limited to Staging still shows only Staging of project 1, and all of the open project 2, which runs in Production.
+    // Permissions add up: a role limited to Staging still shows only Staging of project 1, and where the open project 2 runs, which is Production. Its history needs a role on it.
     [Fact]
     public async Task OpenProject_ShowsAllItsDeployments_ToAMemberLimitedToOneEnvironment()
     {
@@ -119,7 +122,7 @@ public partial class RoleScopeEnforcementIntegrationTests
         await SetAccessAsync(w.Project2, ProjectAccess.Open);
         await GiveAsync(Holds.StagingOnly, w);
 
-        (await ListsAsync(w)).ShouldBe("projects: 1,2 | projects v1: 1,2 | groups: A,B | environments: S | machines: S | channels: 1,2 | variable sets: 1,2,L | tasks of P1: 1S | events: -,1S,2P | releases: 1 | dashboard: 1S,2P");
+        (await ListsAsync(w)).ShouldBe("projects: 1,2 | projects v1: 1,2 | groups: A,B | environments: S | machines: S | channels: 1,2 | variable sets: 1,2,L | tasks of P1: 1S | events: -,1S | releases: 1 | dashboard: 1S,2P");
     }
 
     [Fact]

@@ -43,6 +43,10 @@ public class ProjectAccessAtScaleTests : IntegrationTestBase<ProjectAccessAtScal
 
             (await MeasuredAsync($"{person} projects", () => ProjectPageAsync(person))).ShouldBe(visible);
             await MeasuredAsync($"{person} groups", async () => (await As(person, m => m.RequestAsync<GetProjectGroupsRequest, GetProjectGroupsResponse>(new GetProjectGroupsRequest { SpaceId = 1, PageIndex = 1, PageSize = 50 }))).Data.Count);
+
+            // The history needs a role.
+            if (person == Member) continue;
+
             await MeasuredAsync($"{person} events", async () => (await As(person, m => m.RequestAsync<GetEventsRequest, GetEventsResponse>(new GetEventsRequest { SpaceId = 1, Take = 50 }))).Data.Events.Count);
         }
     }
