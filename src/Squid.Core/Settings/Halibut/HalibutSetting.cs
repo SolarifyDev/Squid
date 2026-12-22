@@ -167,6 +167,12 @@ public class ObserverSettings
     /// <summary>Multiplier applied per poll for backoff.</summary>
     public double PollBackoffFactor { get; set; } = 1.5;
 
+    /// <summary>How long an agent that can may hold a status call until the script has something new.</summary>
+    public int StatusWaitMs { get; set; } = 15_000;
+
+    /// <summary>Pause between two such calls, so a script that prints without end is asked a few times a second at most.</summary>
+    public int StatusWaitGapMs { get; set; } = 250;
+
     /// <summary>Hard cap on in-memory log buffer (script-level) before truncation.</summary>
     public int MaxLogEntries { get; set; } = 100_000;
 }

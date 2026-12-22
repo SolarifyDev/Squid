@@ -5,6 +5,7 @@ using Halibut.Diagnostics;
 using Halibut.ServiceModel;
 using Squid.Tentacle.Certificate;
 using Squid.Tentacle.Configuration;
+using Squid.Tentacle.ScriptExecution;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Serilog;
@@ -35,6 +36,8 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
     // Replaces the pre-fix `CancellationToken.None` wired into every Poll() call.
     private readonly CancellationTokenSource _pollCts = new();
 
+    private readonly StatusWaits _statusWaits;
+
     public bool IsListening { get; private set; }
     public int ListeningPort { get; private set; }
 
@@ -55,6 +58,7 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
     {
         _settings = settings;
         _trust = serverTrust ?? new ServerTrustSet(null);
+        _statusWaits = new StatusWaits(scriptService as IScriptNews, _pollCts.Token);
 
         var asyncAdapter = new AsyncScriptServiceAdapter(scriptService);
         var capsAdapter = new AsyncCapabilitiesServiceAdapter(capabilitiesService ?? new Core.CapabilitiesService(metadata: null, advertiseScriptServiceV2: scriptService is IScriptServiceV2));
@@ -67,7 +71,7 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
 
         var serviceFactory = new DelegateServiceFactory();
         serviceFactory.Register<IScriptService, IScriptServiceAsync>(() => asyncAdapter);
-        RegisterScriptServiceV2(serviceFactory, scriptService);
+        RegisterScriptServiceV2(serviceFactory, scriptService, _statusWaits);
         serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => capsAdapter);
         serviceFactory.Register<IFileTransferService, IFileTransferServiceAsync>(() => fileTransferAdapter);
         RegisterServerCertificateService(serviceFactory);
@@ -151,6 +155,7 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
         _halibutProxy = halibutProxy;
         _trust.CanFollowRotation = halibutProxy == null;
         _connectionCount = connectionCount;
+        _statusWaits.LimitTo(connectionCount);
 
         foreach (var serverUrl in serverUrls)
         {
@@ -314,6 +319,7 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
         var trusted = Squid.Tentacle.Certificate.ServerCertificateValidator.ParseThumbprints(serverThumbprint);
 
         _trust.SetConfigured(trusted);
+        _statusWaits.Unlimited();
 
         foreach (var thumbprint in _trust.Effective)
         {
@@ -477,11 +483,11 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
     }
 
     // Halibut routes by interface name, so V2 sits beside V1 on the same agent; old servers only ever call V1.
-    private static void RegisterScriptServiceV2(DelegateServiceFactory serviceFactory, IScriptService scriptService)
+    private static void RegisterScriptServiceV2(DelegateServiceFactory serviceFactory, IScriptService scriptService, StatusWaits statusWaits)
     {
         if (scriptService is not IScriptServiceV2 v2) return;
 
-        var v2Adapter = new AsyncScriptServiceV2Adapter(v2);
+        var v2Adapter = new AsyncScriptServiceV2Adapter(v2, statusWaits);
 
         serviceFactory.Register<IScriptServiceV2, IScriptServiceV2Async>(() => v2Adapter);
     }
@@ -489,14 +495,24 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
     private sealed class AsyncScriptServiceV2Adapter : IScriptServiceV2Async
     {
         private readonly IScriptServiceV2 _inner;
+        private readonly StatusWaits _statusWaits;
 
-        public AsyncScriptServiceV2Adapter(IScriptServiceV2 inner) => _inner = inner;
+        public AsyncScriptServiceV2Adapter(IScriptServiceV2 inner, StatusWaits statusWaits)
+        {
+            _inner = inner;
+            _statusWaits = statusWaits;
+        }
 
         public Task<ScriptStatusResponseV2> StartScriptAsync(StartScriptCommandV2 command, CancellationToken ct)
             => Task.FromResult(_inner.StartScript(command));
 
-        public Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request, CancellationToken ct)
-            => Task.FromResult(_inner.GetStatus(request));
+        public async Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request, CancellationToken ct)
+        {
+            var waited = await _statusWaits.HoldAsync(request, ct).ConfigureAwait(false);
+            var status = _inner.GetStatus(request);
+
+            return waited ? status.AfterWaiting() : status;
+        }
 
         public Task<ScriptStatusResponseV2> CancelScriptAsync(CancelScriptCommandV2 command, CancellationToken ct)
             => Task.FromResult(_inner.CancelScript(command));
