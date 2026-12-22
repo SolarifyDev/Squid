@@ -153,6 +153,47 @@ public class AccountServiceTests
         _repository.Verify(r => r.UpdateAsync(It.Is<UserAccount>(u => u.Id == user.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(true)]     // their own change
+    [InlineData(false)]    // an administrator's reset
+    public async Task ChangePassword_EndsTheSignInsMadeBeforeIt(bool isSelf)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        user.SignInVersion = 4;
+        SetupFindUser(user);
+
+        await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf);
+
+        user.SignInVersion.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task ChangePassword_Self_ReturnsASignInOfTheNewVersion()
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        var expiresAtUtc = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+        user.SignInVersion = 4;
+        SetupFindUser(user);
+        _tokenService.Setup(t => t.GenerateToken(It.Is<UserAccount>(u => u.Id == user.Id && u.SignInVersion == 5))).Returns(("renewed", expiresAtUtc));
+
+        var signIn = await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true);
+
+        signIn.AccessToken.ShouldBe("renewed");
+        signIn.ExpiresAtUtc.ShouldBe(expiresAtUtc);
+    }
+
+    [Fact]
+    public async Task ChangePassword_AdminReset_ReturnsNoSignIn()
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        SetupFindUser(user);
+
+        var signIn = await _sut.ChangePasswordAsync(user.Id, null, "ResetPass123", isSelf: false);
+
+        signIn.ShouldBeNull();
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
     #endregion
 
     #region UpdateUserStatus (Disable/Enable)
@@ -209,6 +250,20 @@ public class AccountServiceTests
         await _sut.UpdateUserStatusAsync(userId: 2, isDisabled: false, currentUserId: 1);
 
         _cacheManager.Verify(c => c.RemoveAsync(It.IsAny<string>(), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, 5)]     // disabling ends the sign-ins the account has
+    [InlineData(false, 4)]    // enabling leaves the version alone, so it revives none
+    public async Task UpdateUserStatus_OnlyDisablingEndsTheSignIns(bool isDisabled, int expectedVersion)
+    {
+        var user = new UserAccount { Id = 2, UserName = "bob", SignInVersion = 4 };
+        SetupFindUser(user);
+        _repository.Setup(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns(new List<UserAccountApiKey>().AsQueryable().BuildMock());
+
+        await _sut.UpdateUserStatusAsync(userId: 2, isDisabled, currentUserId: 1);
+
+        user.SignInVersion.ShouldBe(expectedVersion);
     }
 
     [Fact]

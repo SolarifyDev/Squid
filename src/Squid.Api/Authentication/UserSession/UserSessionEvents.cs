@@ -2,23 +2,25 @@ using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Squid.Core.Services.Authentication;
+using Squid.Message.Constants;
 
 namespace Squid.Api.Authentication.UserSession;
 
-/// <summary>Ends a sign-in with its account: a token issued before the account was disabled is refused on its next request, as the account's API keys are, not when it expires.</summary>
+/// <summary>Ends a sign-in before its token expires: one made before the account was disabled, or before its password was changed or reset, is refused on its next request.</summary>
 public static class UserSessionEvents
 {
-    public static async Task RejectInactiveAccountAsync(TokenValidatedContext context)
+    public static async Task RejectEndedSignInAsync(TokenValidatedContext context)
     {
         var sessions = context.HttpContext.RequestServices.GetRequiredService<IUserSessionValidator>();
-        var userId = UserIdOf(context.Principal);
+        var userId = NumberOf(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier));
+        var signInVersion = NumberOf(context.Principal?.FindFirstValue(SquidClaimTypes.SignInVersion) ?? "0");
 
-        if (userId != null && await sessions.IsActiveAsync(userId.Value, context.HttpContext.RequestAborted).ConfigureAwait(false)) return;
+        if (userId != null && signInVersion != null && await sessions.IsActiveAsync(userId.Value, signInVersion.Value, context.HttpContext.RequestAborted).ConfigureAwait(false)) return;
 
-        Log.Information("Sign-in of user {UserId} rejected: the account is disabled or no longer exists", userId);
+        Log.Information("Sign-in of user {UserId} rejected: the account is disabled or no longer exists, or its password has changed since", userId);
 
-        context.Fail("The account is not active");
+        context.Fail("The sign-in has ended");
     }
 
-    private static int? UserIdOf(ClaimsPrincipal principal) => int.TryParse(principal?.FindFirstValue(ClaimTypes.NameIdentifier), NumberStyles.None, CultureInfo.InvariantCulture, out var userId) ? userId : null;
+    private static int? NumberOf(string claim) => int.TryParse(claim, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
 }

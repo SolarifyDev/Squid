@@ -24,7 +24,9 @@ public interface IAccountService : IScopedDependency
     Task<PagedResult<UserAccountDto>> ListAsync(PagedRequest page, CancellationToken cancellationToken = default);
     Task<UserAccountDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
     Task<UserAccountDto?> GetByApiKeyAsync(string apiKey, CancellationToken cancellationToken = default);
-    Task ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default);
+    /// <summary>Replaces the password and ends every web sign-in made before. The person's own change returns a new one to carry on with; a reset by somebody else returns null.</summary>
+    Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default);
+    /// <summary>Disables or enables an account. Disabling ends its web sign-ins for good; its API keys work again once it is enabled.</summary>
     Task UpdateUserStatusAsync(int userId, bool isDisabled, int currentUserId, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default);
     Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, CreateApiKeyCommand command, CancellationToken ct = default);
@@ -204,7 +206,7 @@ public class AccountService : IAccountService
         return await GetByIdAsync(apiKeyEntity.UserAccountId, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default)
+    public async Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
             throw new ArgumentException("New password must be at least 6 characters");
@@ -224,10 +226,20 @@ public class AccountService : IAccountService
 
         user.PasswordHash = _passwordHasher.HashPassword(user, newPassword);
         user.MustChangePassword = !isSelf;
+        user.SignInVersion++;
         user.LastModifiedDate = DateTime.UtcNow;
 
         await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        return isSelf ? NewSignInOf(user) : null;
+    }
+
+    private ChangePasswordResponseData NewSignInOf(UserAccount user)
+    {
+        var token = _userTokenService.GenerateToken(user);
+
+        return new ChangePasswordResponseData { AccessToken = token.AccessToken, ExpiresAtUtc = token.ExpiresAtUtc };
     }
 
     public async Task UpdateUserStatusAsync(int userId, bool isDisabled, int currentUserId, CancellationToken ct = default)
@@ -245,6 +257,8 @@ public class AccountService : IAccountService
 
         user.IsDisabled = isDisabled;
         user.LastModifiedDate = DateTime.UtcNow;
+
+        if (isDisabled) user.SignInVersion++;
 
         await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
