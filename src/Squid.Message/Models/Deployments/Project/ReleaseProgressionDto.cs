@@ -6,10 +6,10 @@ public class ReleaseProgressionDto
     public ReleaseProgressionChannelDto Channel { get; set; }
     public Dictionary<int, List<ReleaseProgressionDeploymentDto>> Deployments { get; set; }
 
-    /// <summary>The environments the lifecycle opens to the release's channel, whichever of the channel's releases got it that far.</summary>
+    /// <summary>The environments the lifecycle opens to the release's channel, whichever of the project's releases, in any channel, got it that far.</summary>
     public List<int> NextDeployments { get; set; }
 
-    /// <summary>The environments this release itself can be deployed to now.</summary>
+    /// <summary>The environments this release itself can be deployed to now; null for a caller who may not view the project's releases.</summary>
     public List<int> DeployableEnvironments { get; set; }
 }
 

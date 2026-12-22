@@ -26,8 +26,8 @@ public partial class ProjectService
         var deployments = await LoadDeploymentsForReleasesAsync(releases, cancellationToken).ConfigureAwait(false);
         var currentDeploymentIds = currentDeployments.Select(d => d.Id).ToHashSet();
         var nextDeploymentsByChannel = await EvaluateNextDeploymentsAsync(projectId, channels, cancellationToken).ConfigureAwait(false);
-        var deployableEnvironmentsByRelease = await EvaluateDeployableEnvironmentsAsync(projectId, releases, cancellationToken).ConfigureAwait(false);
-        var releaseProgressions = AssembleReleaseProgressions(channels, releases, deployments, currentDeploymentIds, nextDeploymentsByChannel, deployableEnvironmentsByRelease);
+        var releaseProgressions = AssembleReleaseProgressions(channels, releases, deployments, currentDeploymentIds, nextDeploymentsByChannel);
+        await AddDeployableEnvironmentsAsync(projectId, releases, releaseProgressions, cancellationToken).ConfigureAwait(false);
         var channelReleaseCounts = await CountReleasesPerChannelAsync(projectId, channels, cancellationToken).ConfigureAwait(false);
 
         return new GetProjectProgressionResponse
@@ -220,22 +220,7 @@ public partial class ProjectService
         return result;
     }
 
-    private async Task<Dictionary<int, List<int>>> EvaluateDeployableEnvironmentsAsync(int projectId, List<ReleaseEntity> releases, CancellationToken ct)
-    {
-        var result = new Dictionary<int, List<int>>();
-
-        foreach (var channelReleases in releases.GroupBy(r => r.ChannelId, r => r.Id))
-        {
-            var lifecycle = await _lifecycleResolver.ResolveLifecycleAsync(projectId, channelReleases.Key, ct).ConfigureAwait(false);
-            var progressions = await _progressionEvaluator.EvaluateProgressionForReleasesAsync(lifecycle.Id, channelReleases.ToList(), ct).ConfigureAwait(false);
-
-            foreach (var (releaseId, progression) in progressions) result[releaseId] = progression.AllowedEnvironmentIds;
-        }
-
-        return result;
-    }
-
-    private List<ReleaseProgressionDto> AssembleReleaseProgressions(List<Channel> channels, List<ReleaseEntity> releases, List<Deployment> deployments, HashSet<int> currentDeploymentIds, Dictionary<int, List<int>> nextDeploymentsByChannel, Dictionary<int, List<int>> deployableEnvironmentsByRelease)
+    private List<ReleaseProgressionDto> AssembleReleaseProgressions(List<Channel> channels, List<ReleaseEntity> releases, List<Deployment> deployments, HashSet<int> currentDeploymentIds, Dictionary<int, List<int>> nextDeploymentsByChannel)
     {
         var channelMap = channels.ToDictionary(c => c.Id);
 
@@ -281,10 +266,16 @@ public partial class ProjectService
                     ? new ReleaseProgressionChannelDto { Id = channel.Id, Name = channel.Name }
                     : null,
                 Deployments = deploymentsByEnv,
-                NextDeployments = nextEnvIds ?? new List<int>(),
-                DeployableEnvironments = deployableEnvironmentsByRelease[release.Id]
+                NextDeployments = nextEnvIds ?? new List<int>()
             };
         }).ToList();
+    }
+
+    private async Task AddDeployableEnvironmentsAsync(int projectId, List<ReleaseEntity> releases, List<ReleaseProgressionDto> progressions, CancellationToken ct)
+    {
+        var deployable = await _releaseDeployability.GetDeployableEnvironmentsAsync(projectId, releases, ct).ConfigureAwait(false);
+
+        foreach (var progression in progressions) progression.DeployableEnvironments = deployable.GetValueOrDefault(progression.Release.Id);
     }
 
     private static ReleaseProgressionDeploymentDto BuildDeploymentDto(Deployment deployment, Dictionary<int, ReleaseEntity> releaseMap, Dictionary<int, ServerTaskEntity> taskMap, HashSet<int> currentDeploymentIds)
