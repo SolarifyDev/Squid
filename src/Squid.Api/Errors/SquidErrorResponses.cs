@@ -1,6 +1,7 @@
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Runners.Exceptions;
@@ -158,6 +159,7 @@ public static class SquidErrorResponses
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
+        UserAccountConcurrentChangeException => HttpStatusCode.Conflict,
         ApiKeyNotFoundException => HttpStatusCode.NotFound,
         ApiKeyOwnerNotFoundException => HttpStatusCode.NotFound,
         ApiKeyForAnotherPersonException => HttpStatusCode.Forbidden,

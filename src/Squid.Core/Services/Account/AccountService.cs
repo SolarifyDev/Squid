@@ -229,8 +229,7 @@ public class AccountService : IAccountService
         user.SignInVersion++;
         user.LastModifiedDate = DateTime.UtcNow;
 
-        await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
-        await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        await SaveChangeAsync(user, ct).ConfigureAwait(false);
 
         return isSelf ? NewSignInOf(user) : null;
     }
@@ -260,11 +259,27 @@ public class AccountService : IAccountService
 
         if (isDisabled) user.SignInVersion++;
 
-        await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
-        await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        await SaveChangeAsync(user, ct).ConfigureAwait(false);
 
         if (isDisabled)
             await InvalidateApiKeyCacheForUserAsync(userId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Saves a change to an account, unless another one was saved since the account was read.</summary>
+    private async Task SaveChangeAsync(UserAccount user, CancellationToken ct)
+    {
+        await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
+
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _repository.Detach(user);
+
+            throw new UserAccountConcurrentChangeException(user.Id);
+        }
     }
 
     public Task<CreateApiKeyResponseData> CreateApiKeyAsync(int userId, string description, CancellationToken ct = default)

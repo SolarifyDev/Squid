@@ -2,9 +2,12 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Shouldly;
+using Squid.Core.Persistence;
 using Squid.Core.Settings.Authentication;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
@@ -125,6 +128,26 @@ public class EndedSignInsE2ETests : IClassFixture<ApiHostE2EFixture<EndedSignIns
         (await StatusOfAsync(_person.Jwt)).ShouldBe(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData(MyPassword)]
+    [InlineData("/auth/change-password")]
+    public async Task AChangeThatLosesToAnotherOne_SaysSoPlainly_AndIsNotMade(string route)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var anotherServer = scope.ServiceProvider.GetRequiredService<SquidDbContext>().Database;
+        await using var anotherChange = await anotherServer.BeginTransactionAsync();
+        await anotherServer.ExecuteSqlAsync($"UPDATE user_account SET sign_in_version = sign_in_version + 1 WHERE id = {_personId}");
+
+        var losing = ChangeOwnPasswordAsync(_person, Credential.Jwt, route, Original);
+        await WaitUntilSomebodyWaitsForAsync(anotherServer);
+        await anotherChange.CommitAsync();
+        var lost = await losing;
+
+        lost.Code.ShouldBe(409, lost.Raw);
+        lost.Body!["msg"]!.GetValue<string>().ShouldBe("This account was changed at the same time from somewhere else. Try again.");
+        (await SignInAsync(Original)).Code.ShouldBe(200, "the password is still the one from before");
+    }
+
     [Fact]
     public async Task ASignInFromBeforeSignInsCarriedAVersion_WorksUntilThePasswordChanges()
     {
@@ -136,6 +159,19 @@ public class EndedSignInsE2ETests : IClassFixture<ApiHostE2EFixture<EndedSignIns
 
         afterTheUpgrade.ShouldBe(HttpStatusCode.OK, "upgrading the server must sign nobody out");
         afterTheChange.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>Returns once a request has read the account and stands at the row this transaction has changed but not committed.</summary>
+    private static async Task WaitUntilSomebodyWaitsForAsync(DatabaseFacade transaction)
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            if (await transaction.SqlQuery<bool>($"SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid))) AS \"Value\"").SingleAsync()) return;
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("No request reached the locked account within 10 s; see pg_stat_activity for what it is doing instead");
     }
 
     private Task<RoutingAnswer> ChangeOwnPasswordAsync(RoutingCaller caller, Credential credential, string route, string currentPassword) => caller.SendAsync(_fixture.Client, credential, HttpMethod.Post, string.Format(route, _personId), new { userId = _personId, currentPassword, newPassword = Chosen }, spaceId: null);

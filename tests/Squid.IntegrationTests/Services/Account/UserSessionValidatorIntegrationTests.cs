@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
+using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Caching;
 using Squid.Message.Commands.Account;
@@ -91,7 +92,7 @@ public class UserSessionValidatorIntegrationTests : IntegrationTestBase<UserSess
 
             await Run<IAccountService>(otherServer => otherServer.ChangePasswordAsync(alice, null, "given-by-admin", isSelf: false));
 
-            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => MakeAsync(change, alice, accounts));
+            await Should.ThrowAsync<UserAccountConcurrentChangeException>(() => MakeAsync(change, alice, accounts));
         });
 
         (await SignInAsync("alice", "given-by-admin")).ShouldNotBeNullOrEmpty("the password the reset gave still works");

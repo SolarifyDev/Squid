@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.Account.ApiKeys;
+using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Plans;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
@@ -192,6 +195,24 @@ public class AccountServiceTests
 
         signIn.ShouldBeNull();
         _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeThatLosesToAnotherOne_SaysSoPlainly_AndLeavesNothingToSaveLater(bool password)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        SetupFindUser(user);
+        _unitOfWork.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new DbUpdateConcurrencyException("The database operation was expected to affect 1 row(s), but actually affected 0 row(s)"));
+
+        var ex = await Should.ThrowAsync<UserAccountConcurrentChangeException>(() => password ? _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true) : _sut.UpdateUserStatusAsync(user.Id, isDisabled: true, currentUserId: 999));
+
+        ex.UserId.ShouldBe(user.Id);
+        ex.Message.ShouldBe("This account was changed at the same time from somewhere else. Try again.");
+        ex.InnerException.ShouldBeNull("the error answer appends the inner message, which would be the database's");
+        PlanIssues.Single(ex).Code.ShouldBe(PlanIssueCodes.Conflict, "an agent that disables a user through a plan is told what kind of refusal it is");
+        _repository.Verify(r => r.Detach(user), Times.Once);
     }
 
     #endregion
