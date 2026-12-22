@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Message.Contracts.Tentacle;
@@ -16,13 +17,16 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient, IStopRetryingAwa
 {
     private readonly IAsyncScriptServiceV2 _inner;
     private readonly TimeSpan _statusWait;
+    private readonly TimeSpan _scriptTimeout;
     private readonly CancellationToken _ct;
     private CancellationToken _agentGone;
+    private long? _firstAsked;
 
-    public V2ScriptAgentClient(IAsyncScriptServiceV2 inner, TimeSpan statusWait = default, CancellationToken ct = default)
+    public V2ScriptAgentClient(IAsyncScriptServiceV2 inner, TimeSpan statusWait, TimeSpan scriptTimeout, CancellationToken ct)
     {
         _inner = inner;
         _statusWait = statusWait;
+        _scriptTimeout = scriptTimeout;
         _ct = ct;
     }
 
@@ -35,9 +39,19 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient, IStopRetryingAwa
     {
         if (_statusWait <= TimeSpan.Zero) return ToNeutral(await _inner.GetStatusAsync(new ScriptStatusRequestV2(ticket, lastLogSequence)).ConfigureAwait(false));
 
-        var held = _inner.GetStatusAsync(new ScriptStatusRequestV2(ticket, lastLogSequence) { WaitMilliseconds = (int)_statusWait.TotalMilliseconds });
+        var held = _inner.GetStatusAsync(new ScriptStatusRequestV2(ticket, lastLogSequence) { WaitMilliseconds = WaitWithinTheScriptsLimit() });
 
         return ToNeutral(await LeaveWhenInterruptedAsync(held).ConfigureAwait(false));
+    }
+
+    // The observer checks the script's limit between calls only, so no call may be held past it: a silent script would run on until the call ends.
+    private int WaitWithinTheScriptsLimit()
+    {
+        _firstAsked ??= Stopwatch.GetTimestamp();
+
+        var left = _scriptTimeout - Stopwatch.GetElapsedTime(_firstAsked.Value);
+
+        return (int)Math.Max(1, Math.Ceiling(Math.Min(left.TotalMilliseconds, _statusWait.TotalMilliseconds)));
     }
 
     // Halibut's proxies take no token, so a stop, or an agent found gone, leaves the held call behind instead of sitting it out: a cancel

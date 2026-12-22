@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using Halibut;
 using Halibut.Diagnostics;
+using Squid.Core.Halibut;
 using Squid.Core.Halibut.Resilience;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Packages;
@@ -81,9 +82,12 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         // Composed without a selector (tests, V1-only wiring): V1 is the only dispatcher, which is also what
         // every cold-cache machine gets. Production injects the selector with every registered dispatcher.
         _dispatcherSelector = dispatcherSelector ?? new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(halibutClientFactory) }, capabilitiesCache);
-        _statusWait = TimeSpan.FromMilliseconds(halibutSetting.Observer.StatusWaitMs);
+        _statusWait = StatusWaitWithin(TimeSpan.FromMilliseconds(halibutSetting.Observer.StatusWaitMs), HalibutModule.BuildTimeoutsAndLimits().TcpClientReceiveResponseTimeout);
         _defaultScriptTimeout = TimeSpan.FromMinutes(Math.Max(1, halibutSetting.Polling.ScriptTimeoutMinutes));
     }
+
+    // Halibut gives up on an answer that takes longer than its receive limit, which an installation can lower: a call held for longer looks like a lost agent, and the deployment pauses.
+    internal static TimeSpan StatusWaitWithin(TimeSpan wait, TimeSpan receiveLimit) => wait < receiveLimit / 2 ? wait : receiveLimit / 2;
 
     public async Task<ScriptExecutionResult> ExecuteScriptAsync(ScriptExecutionRequest request, CancellationToken ct)
     {

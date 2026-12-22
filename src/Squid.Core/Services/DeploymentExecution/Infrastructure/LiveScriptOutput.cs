@@ -6,7 +6,8 @@ namespace Squid.Core.Services.DeploymentExecution.Infrastructure;
 /// <summary>
 /// Hands the output of a process on this server to the task log while the process runs. The process's reader threads only put a line in a queue; one
 /// reader hands on, in order, whatever has gathered since it last did. Best effort, as for agents: when handing on fails, <see cref="EndAsync"/>
-/// says so and the caller stores the whole output at the end (a line may then be there twice, never missing).
+/// says so and the caller stores the whole output at the end (a line may then be there twice). A sink that keeps its own failure to itself
+/// is taken at its word: what it could not store is missing.
 /// </summary>
 internal sealed class LiveScriptOutput : IDisposable
 {
@@ -44,6 +45,10 @@ internal sealed class LiveScriptOutput : IDisposable
             }
 
             return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return false;
         }
         catch (Exception ex)
         {
