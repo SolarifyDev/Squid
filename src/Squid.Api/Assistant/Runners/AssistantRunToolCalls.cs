@@ -29,25 +29,25 @@ public sealed class AssistantRunToolCalls(IAssistantLocalRunStore localRuns, IAs
     /// <summary>The tools the assistant may run: of those listed, only what the allowlist allows (the read-only tools and the apply of a plan).</summary>
     public IList<Tool> AllowedOf(IEnumerable<Tool> listed) => listed.Where(t => catalog.Find(t.Name) is { } known && AssistantToolAllowlist.Allows(known.Definition)).ToList();
 
-    public async Task<CallToolResult> CallAsync(AssistantRunIdentity run, string toolName, IDictionary<string, JsonElement> arguments, CancellationToken ct)
+    public async Task<CallToolResult> CallAsync(AssistantRunIdentity run, string toolName, IDictionary<string, JsonElement> arguments, Func<string, CancellationToken, Task> onProgress, CancellationToken ct)
     {
         var call = new ModelToolCall($"call_{Guid.NewGuid():N}", toolName ?? string.Empty, arguments == null ? "{}" : JsonSerializer.Serialize(arguments, Json));
         var begun = await localRuns.BeginToolCallAsync(run.RunId, run.Attempt, call.Id, call.Name, call.ArgumentsJson, new RunEvent(AssistantEventKinds.ToolStarted, AssistantToolEvents.Started(call).ToJsonString()), ct).ConfigureAwait(false);
 
         if (!begun.Held) return ToCallToolResult(new AssistantToolResult(RunNoLongerHeldText, true, null));
 
-        var result = begun.AlreadyAwaiting && call.Name == McpTools.ApplyPlan ? new AssistantToolResult(ApplyAlreadyWaitingText, true, null) : await ExecuteAsync(run, call, ct).ConfigureAwait(false);
+        var result = begun.AlreadyAwaiting && call.Name == McpTools.ApplyPlan ? new AssistantToolResult(ApplyAlreadyWaitingText, true, null) : await ExecuteAsync(run, call, onProgress, ct).ConfigureAwait(false);
         var waitingPlanId = await WaitedPlanIdAsync(run, call, result, ct).ConfigureAwait(false);
 
         return await FinishAsync(run, call, result, waitingPlanId, ct).ConfigureAwait(false);
     }
 
     // A tool the harness named wrongly, or with arguments that do not parse, is an error it is told about and can correct; a tool it may not run, or a user the server may not act as, is refused with one fixed sentence.
-    private async Task<AssistantToolResult> ExecuteAsync(AssistantRunIdentity run, ModelToolCall call, CancellationToken ct)
+    private async Task<AssistantToolResult> ExecuteAsync(AssistantRunIdentity run, ModelToolCall call, Func<string, CancellationToken, Task> onProgress, CancellationToken ct)
     {
         try
         {
-            return await tools.ExecuteAsync(new AssistantToolCall(run.UserId, run.SpaceId, call.Name, call.ArgumentsJson) { RunId = run.RunId, HttpBound = true }, ct).ConfigureAwait(false);
+            return await tools.ExecuteAsync(new AssistantToolCall(run.UserId, run.SpaceId, call.Name, call.ArgumentsJson) { RunId = run.RunId, HttpBound = true, OnProgress = onProgress }, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is AssistantToolUnknownException or AssistantToolArgumentsInvalidException)
         {

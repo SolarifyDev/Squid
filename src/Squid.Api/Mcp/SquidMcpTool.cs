@@ -24,19 +24,22 @@ public sealed class SquidMcpTool(string name, McpToolCatalog catalog) : McpServe
     {
         var services = RequestServicesOf(request);
 
-        if (request.Params?.ProgressToken is { } token) services.GetRequiredService<ICallProgress>().Listen(NotifierOf(request.Server, token));
+        if (ProgressListenerOf(request) is { } listener) services.GetRequiredService<ICallProgress>().Listen(listener);
 
         var invoker = services.GetRequiredService<IMcpToolInvoker>();
 
         return await invoker.InvokeAsync(Tool, ToolRequestOf(request), cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>What sends a client that asked for it how its call is going; null for one that did not ask.</summary>
     // The notifications go out on the answer of this very request, so nothing is kept between calls. How much work is left is not known: the number only counts them, as the protocol wants it to grow.
-    private static Func<string, CancellationToken, Task> NotifierOf(McpServer server, ProgressToken token)
+    public static Func<string, CancellationToken, Task> ProgressListenerOf(RequestContext<CallToolRequestParams> request)
     {
+        if (request.Params?.ProgressToken is not { } token) return null;
+
         var told = 0;
 
-        return (message, ct) => server.NotifyProgressAsync(token, new ProgressNotificationValue { Progress = ++told, Message = message }, cancellationToken: ct);
+        return (message, ct) => request.Server.NotifyProgressAsync(token, new ProgressNotificationValue { Progress = ++told, Message = message }, cancellationToken: ct);
     }
 
     private static McpToolRequest ToolRequestOf(RequestContext<CallToolRequestParams> request) => new(request.Params?.Arguments, CanElicit(request.Server), request.Params?.RequestState, request.Params?.InputResponses, CanElicitUrl(request.Server));
