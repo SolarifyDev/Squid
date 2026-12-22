@@ -25,7 +25,7 @@ public class IdentityLegacyListSqlTests : IntegrationTestBase<IdentityLegacyList
         var sql = await CaptureAsync<IAccountService>(service => service.GetAllAsync());
 
         sql.ShouldBe("""
-            SELECT u.id, u.created_by, u.created_date, u.display_name, u.is_disabled, u.is_service, u.is_system, u.last_modified_by, u.last_modified_date, u.must_change_password, u.normalized_user_name, u.password_hash, u.user_name
+            SELECT u.id, u.created_by, u.created_date, u.display_name, u.is_disabled, u.is_service, u.is_system, u.last_modified_by, u.last_modified_date, u.must_change_password, u.normalized_user_name, u.password_hash, u.sign_in_version, u.user_name
             FROM user_account AS u
             WHERE NOT (u.is_system)
             """);

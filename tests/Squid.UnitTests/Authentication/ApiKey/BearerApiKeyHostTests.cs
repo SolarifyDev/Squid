@@ -52,7 +52,7 @@ public sealed class BearerApiKeyHostTests : IAsyncLifetime
         builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Trace).AddProvider(_logs);
         builder.Services.AddCustomAuthentication(_configuration);
         builder.Services.AddSingleton(ApiKeys());
-        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(ActiveUserId, It.IsAny<CancellationToken>()) == Task.FromResult(true)));
+        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(ActiveUserId, It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
 
         _app = builder.Build();
         _app.UseRouting();

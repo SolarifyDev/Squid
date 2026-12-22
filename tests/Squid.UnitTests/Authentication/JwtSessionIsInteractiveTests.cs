@@ -43,7 +43,7 @@ public sealed class JwtSessionIsInteractiveTests
         builder.Services.AddCustomAuthentication(configuration);
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(Mock.Of<IApiKeyAuthenticationService>());
-        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
+        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
         builder.Services.AddSingleton<ICallerOriginAccessor, HttpCallerOriginAccessor>();
 
         await using var app = builder.Build();
