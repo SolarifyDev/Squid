@@ -17,6 +17,9 @@ public partial class TentacleStub : IAsyncDisposable
     /// <summary>How often this agent itself was asked what it can do and how its upgrade goes.</summary>
     public int CapabilitiesCalls => _capabilities.Calls;
 
+    /// <summary>What this agent says of its latest upgrade from now on, as a real one reads it from its files on every call.</summary>
+    public void ReportUpgrade(string statusJson, string eventLines, string log) => _capabilities.Upgrade = new() { [CapabilitiesService.UpgradeStatusMetadataKey] = statusJson, [CapabilitiesService.UpgradeEventsMetadataKey] = eventLines, [CapabilitiesService.UpgradeLogMetadataKey] = log };
+
     private readonly HalibutRuntime _agentRuntime;
     private readonly AsyncCapabilitiesServiceAdapter _capabilities = new(new CapabilitiesService());
 
@@ -119,11 +122,17 @@ public partial class TentacleStub : IAsyncDisposable
 
         public int Calls => Volatile.Read(ref _calls);
 
+        public Dictionary<string, string> Upgrade { get; set; } = new();
+
         public Task<CapabilitiesResponse> GetCapabilitiesAsync(CapabilitiesRequest request, CancellationToken ct)
         {
             Interlocked.Increment(ref _calls);
 
-            return Task.FromResult(_inner.GetCapabilities(request));
+            var response = _inner.GetCapabilities(request);
+
+            foreach (var (key, value) in Upgrade) response.Metadata[key] = value;
+
+            return Task.FromResult(response);
         }
     }
 

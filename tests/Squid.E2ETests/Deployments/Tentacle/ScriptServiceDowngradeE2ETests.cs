@@ -177,6 +177,21 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         (await AskAsHealthCheckAsync(agent)).SupportedServices.ShouldContain(ScriptServiceCapabilities.V2, "a refresh leaves the answer other callers share as it is");
     }
 
+    // The answer the server kept of a minute ago says nothing about an agent that has gone since.
+    [Fact]
+    public async Task AgentThatHasGoneAway_IsNotCalledAlive_BecauseOfWhatItAnsweredBefore()
+    {
+        var probe = new HalibutLivenessProbe(_factory);
+        var agent = new DowngradableAgent(this);
+        await agent.StartAsync(v2: true);
+
+        (await probe.ProbeAsync(agent.Endpoint, TimeSpan.FromSeconds(10), CancellationToken.None)).ShouldBeTrue();
+
+        await agent.StopAsync();
+
+        (await probe.ProbeAsync(agent.Endpoint, TimeSpan.FromSeconds(10), CancellationToken.None)).ShouldBeFalse();
+    }
+
     private Task<CapabilitiesResponse> AskAsHealthCheckAsync(DowngradableAgent agent) => _factory.CreateCapabilitiesClient(agent.Endpoint).GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(Wait);
 
     [Fact]
