@@ -221,7 +221,7 @@ public class IntegrationRunDetails : IntegrationTestBase<IntegrationRunDetails>
             await control.TryAutoResumeAsync(taskId);
         });
 
-        await Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
+        await Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None, resume: true));
     }
 
     // ── Seeding ─────────────────────────────────────────────────────────────
