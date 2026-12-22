@@ -12,7 +12,11 @@
 # One container per project and environment on a host: the process is shared by every environment, so the ids are read at deploy time.
 require_number "The project id" "$PROJECT_ID"
 require_number "The environment id" "$ENVIRONMENT_ID"
-require_port "The host port" "$HOST_PORT"
+require_port "The port the app listens on" "$CONTAINER_PORT"
+
+# "auto" leaves the choice of the host port to this script; see choose_host_port.
+HOST_PORT_IS_FREE_CHOICE=0
+if [ "$HOST_PORT" != "auto" ]; then require_port "The host port" "$HOST_PORT"; fi
 
 CONTAINER_NAME="${CONTAINER_NAME_BASE}-p${PROJECT_ID}-e${ENVIRONMENT_ID}"
 CANDIDATE_NAME="${CONTAINER_NAME}-candidate"
@@ -165,6 +169,44 @@ machine_address() {
   printf '%s' "$address"
 }
 
+port_answers() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
+
+next_free_port() {
+  HOST_PORT="$1"
+
+  while port_answers "$HOST_PORT"; do HOST_PORT=$((HOST_PORT + 1)); done
+}
+
+# The app keeps the port it already has, so its address does not change with a new version. Its first port is looked for from a place that depends only on the
+# project and environment, so it gets the same one again if its container was removed.
+choose_host_port() {
+  if [ "$HOST_PORT" != "auto" ]; then return 0; fi
+
+  HOST_PORT="$(docker inspect --format '{{range .HostConfig.PortBindings}}{{range .}}{{.HostPort}} {{ end }}{{ end }}' "$CONTAINER_NAME" 2>/dev/null | cut -d' ' -f1 || true)"
+
+  if [ -z "$HOST_PORT" ]; then
+    HOST_PORT_IS_FREE_CHOICE=1
+    next_free_port $((20000 + (PROJECT_ID * 31 + ENVIRONMENT_ID) % 9000))
+  fi
+
+  log "The app is published on port $HOST_PORT."
+}
+
+# Starts the new version on its real port. A port nobody answered on can still be held (by a service on another address), so a first port that turns out taken is
+# given up for the next one.
+start_on_host_port() {
+  local tries=0
+
+  while ! start_new "$CONTAINER_NAME" "${HOST_PORT}:${CONTAINER_PORT}"; do
+    if [ "$HOST_PORT_IS_FREE_CHOICE" != "1" ] || ! port_was_taken || [ "$tries" -ge 20 ]; then return 1; fi
+
+    tries=$((tries + 1))
+    remove_container "$CONTAINER_NAME"
+    next_free_port $((HOST_PORT + 1))
+    log "That port is taken; trying port $HOST_PORT."
+  done
+}
+
 live_is_healthy() {
   local port
   port="$(published_port "$CONTAINER_NAME")"
@@ -280,7 +322,7 @@ swap_in() {
 
   local started=0
 
-  if start_new "$CONTAINER_NAME" "${HOST_PORT}:${CONTAINER_PORT}"; then started=1; fi
+  if start_on_host_port; then started=1; fi
 
   if [ "$started" = "1" ] && wait_healthy "$CONTAINER_NAME" "$HOST_PORT"; then
     SWAP_ACTIVE=0
@@ -306,6 +348,7 @@ swap_in() {
 require_docker
 require_http_client
 recover_interrupted_swap
+choose_host_port
 prepare_image
 verify_candidate
 swap_in

@@ -78,7 +78,7 @@ public class RecipeRecommendationServiceTests
         recommended.Inspected.ShouldBeTrue();
         recommended.Facts.Values[PackageFactKeys.DockerfileExposePort].ShouldBe("8080");
         recommended.Selection.Candidates.Select(c => c.Kind).ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
-        recommended.Selection.Candidates.Where(c => c.Kind != KubernetesContainersRecipe.RecipeKind).ShouldAllBe(c => c.Problem == null && c.Inputs.Single().Name == PlanInputNames.HostPort && c.Inputs.Single().Type == PlanInputType.TcpPort);
+        recommended.Selection.Candidates.Where(c => c.Kind != KubernetesContainersRecipe.RecipeKind).ShouldAllBe(c => c.Problem == null && c.Inputs.Single(i => !i.Optional).Name == PlanInputNames.HostPort && c.Inputs.Single(i => !i.Optional).Type == PlanInputType.TcpPort);
         recommended.Selection.Candidates.Single(c => c.Kind == KubernetesContainersRecipe.RecipeKind).Inputs.Select(i => i.Type).ShouldBe([PlanInputType.ContainerImage, PlanInputType.KubernetesNamespace]);
     }
 
@@ -217,7 +217,7 @@ public class RecipeRecommendationServiceTests
 
         (candidates[0].Kind, candidates[0].Problem, candidates[0].Inputs.Count).ShouldBe(("broken", RecipeRecommendationService.CouldNotRender, 0));
         candidates[0].Problem.ShouldNotContain("internal detail");
-        candidates[1].Inputs.Single().Name.ShouldBe(PlanInputNames.HostPort);
+        candidates[1].Inputs.Single(i => !i.Optional).Name.ShouldBe(PlanInputNames.HostPort);
     }
 
     [Fact]

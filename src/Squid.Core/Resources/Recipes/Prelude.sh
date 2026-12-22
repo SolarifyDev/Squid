@@ -40,6 +40,11 @@ read_squid_var() {
   printf -v "$1" '%s' "${decoded%x}"
 }
 
+# read_optional_squid_var TARGET LABEL BASE64: as read_squid_var; TARGET keeps its value when the deployment has none to give.
+read_optional_squid_var() {
+  if [ -n "$3" ]; then read_squid_var "$1" "$2" "$3"; fi
+}
+
 require_port() {
   case "$2" in
     ''|*[!0-9]*) fail "$1 '$2' is not a TCP port." ;;

@@ -63,6 +63,27 @@ public class DockerfileRecipeTests
     }
 
     [Theory]
+    [InlineData("3000", false)]
+    [InlineData(" ", true)]
+    public async Task Render_NoPortAnywhere_TakesTheGivenOne_AndKeepsItOutOfTheProcess(string given, bool refused)
+    {
+        var context = Context(Of(Dockerfile()));
+
+        context.GivenInputs = new Dictionary<string, string> { ["ContainerPort"] = given };
+
+        if (refused)
+        {
+            await Should.ThrowAsync<RecipeInputInvalidException>(() => _recipe.RenderAsync(context, CancellationToken.None));
+            return;
+        }
+
+        var script = ScriptOf(await _recipe.RenderAsync(context, CancellationToken.None));
+
+        script.ShouldNotContain(given, Case.Sensitive, "every environment shares the process, so one environment's port must not be in it");
+        script.ShouldContain("CONTAINER_PORT=0");
+    }
+
+    [Theory]
     [InlineData("abc")]
     [InlineData("0")]
     [InlineData("70000")]
