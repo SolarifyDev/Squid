@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Autofac.Core;
 using Mediator.Net.Contracts;
+using Npgsql;
 using Squid.Core.Services.Authorization.Exceptions;
 
 namespace Squid.IntegrationTests.Services.Authorization.Frozen;
@@ -40,11 +41,14 @@ public static class FrozenReads
 
             return describe(JsonSerializer.SerializeToNode(response, Json));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IsTheDatabaseNotAnswering(ex))
         {
             return ex is DependencyResolutionException ? NeedsTheRunningServer : ex.GetType().Name;
         }
     }
+
+    // A database too busy to answer says nothing about access: the test fails with that, instead of recording it as the answer.
+    private static bool IsTheDatabaseNotAnswering(Exception ex) => ex is TimeoutException or NpgsqlException { IsTransient: true } || (ex.InnerException != null && IsTheDatabaseNotAnswering(ex.InnerException));
 
     private static async Task<object> RequestAsync<TRequest, TResponse>(IMediator mediator, TRequest request, CancellationToken ct) where TRequest : IRequest where TResponse : IResponse => await mediator.RequestAsync<TRequest, TResponse>(request, ct);
 

@@ -6,6 +6,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
@@ -120,6 +121,32 @@ public partial class RoleScopeEnforcementIntegrationTests : IntegrationTestBase<
         var denied = await IsDeniedAsync(caller, mediator => send(mediator, world));
 
         denied.ShouldBe(!expectAuthorized, customMessage: $"{caseName} as {caller}");
+    }
+
+    public static TheoryData<string> CasesOfProject2 => new(Cases.Keys.Where(name => name.Contains("P2", StringComparison.Ordinal) || name.Contains("R2", StringComparison.Ordinal)));
+
+    /// <summary>
+    /// Deleting a project keeps what it holds, and who may reach that does not change: P2's releases, channel, process, deployments and
+    /// variables, and the id of P2 itself, answer every caller as they did while P2 existed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CasesOfProject2))]
+    public async Task WhatADeletedProjectLeft_StaysWithinTheSameScopes(string caseName)
+    {
+        var world = await SeedAsync();
+        await DeleteProjectAsync(world.Project2);
+        var (expected, send) = Cases[caseName];
+
+        // The refused callers first: an authorized one may change what the case names.
+        foreach (var (caller, authorized) in ScopedCallers.Select((caller, i) => (caller, expected[i] == 'Y')).OrderBy(c => c.Item2))
+            (await IsDeniedAsync(caller, mediator => send(mediator, world))).ShouldBe(!authorized, customMessage: $"{caseName} as {caller}, once P2 is deleted");
+    }
+
+    // Deleted as an operator does, then asked for by a server that never saw the project: another process, or this one after a restart.
+    private async Task DeleteProjectAsync(int projectId)
+    {
+        await Run<IMediator>(m => m.SendAsync<DeleteProjectsCommand, DeleteProjectsResponse>(new DeleteProjectsCommand { SpaceId = 1, Ids = [projectId] }), AsCaller(Caller.Internal));
+        await Run<IResourceSpaceCache>(spaces => { spaces.Clear(); return Task.CompletedTask; });
     }
 
     [Theory]

@@ -6,13 +6,14 @@ namespace Squid.IntegrationTests.Services.Authorization.Frozen;
 /// <summary>
 /// One installation, written as plain rows so the same world can be put into a database of an earlier version before it is upgraded. Ids of
 /// different kinds never overlap, so an id read as the wrong kind finds nothing. Space Main has projects Shop and Site in group Front and
-/// Billing in group Back, environments Test and Production; space Other has one of everything.
+/// Billing in group Back, environments Test and Production; space Other has one of everything. Each space also has what a deleted project
+/// leaves behind.
 /// </summary>
 public static class FrozenWorld
 {
     public const int Main = 1, Other = 2;
     public const int Front = 11, Back = 12, OtherGroup = 13;
-    public const int Shop = 101, Billing = 102, Site = 103, OtherProject = 104, Gone = 199;
+    public const int Shop = 101, Billing = 102, Site = 103, OtherProject = 104, Gone = 107, OtherGone = 108;
     public const int Test = 201, Production = 202, OtherEnvironment = 203;
     public const int FirstCaller = 3000;
     public const int Colleague = 2999, SystemTeam = 1803;
@@ -55,6 +56,10 @@ public static class FrozenWorld
     public static readonly Place ShopInProduction = new("Shop in Production", Shop, Front, Production, 302, 802, 902, 1002, 0);
     public static readonly Place BillingInProduction = new("Billing in Production", Billing, Back, Production, 302, 804, 904, 1004, 0);
     public static readonly Place OtherSpace = new("the other space", OtherProject, OtherGroup, OtherEnvironment, 304, 806, 906, 1006, 1);
+
+    /// <summary>The project's own row is gone; everything it had is still there.</summary>
+    public static readonly Place DeletedProject = new("a deleted project", Gone, Front, Test, 301, 807, 909, 1009, 0);
+    public static readonly Place DeletedInOtherSpace = new("a deleted project of the other space", OtherGone, OtherGroup, OtherEnvironment, 304, 808, 910, 1010, 1);
 
     public static int UserIdOf(FrozenCaller caller) => FirstCaller + FrozenCallers.All.ToList().FindIndex(other => other.Name == caller.Name);
 
@@ -162,6 +167,22 @@ public static class FrozenWorld
         INSERT INTO deployment_interruption (id, server_task_id, deployment_id, step_name, action_name, space_id, interruption_type) SELECT 1000 + n, 900 + n, 800 + n, 'Approve', 'Approve', CASE WHEN n = 6 THEN 2 ELSE 1 END, 0 FROM generate_series(1, 6) n;
         INSERT INTO event (id, category, space_id, project_id, environment_id, deployment_id, release_id, server_task_id, machine_id, occurred) SELECT 1100 + d.id - 800, 1, d.space_id, d.project_id, d.environment_id, d.id, d.release_id, d.task_id, d.deployed_to_machine_ids::int, {{Day}} FROM deployment d;
         INSERT INTO event (id, category, space_id, occurred) VALUES (1107, 1, 1, {{Day}});
+        INSERT INTO variable_set (id, owner_type, owner_id, space_id, name, version, last_modified_date) VALUES (407, 1, 107, 1, 'Retired', 1, {{Day}}), (408, 1, 108, 2, 'Retired elsewhere', 1, {{Day}});
+        INSERT INTO variable (id, variable_set_id, name, value, type, is_sensitive, sort_order) VALUES (427, 407, 'Name7', 'value7', 1, false, 0), (428, 408, 'Name8', 'value8', 1, false, 0);
+        INSERT INTO deployment_process (id, version, space_id, project_id, last_modified_date) VALUES (507, 1, 1, 107, {{Day}}), (508, 1, 2, 108, {{Day}});
+        INSERT INTO deployment_step (id, process_id, step_order, name, step_type) VALUES (517, 507, 1, 'Step 7', 'Action'), (518, 508, 1, 'Step 8', 'Action');
+        INSERT INTO deployment_action (id, step_id, action_order, name, action_type) VALUES (527, 517, 1, 'Action 7', 'Squid.Script'), (528, 518, 1, 'Action 8', 'Squid.Script');
+        INSERT INTO channel (id, name, slug, project_id, lifecycle_id, space_id, is_default) VALUES (607, 'Retired channel', 'retired-channel', 107, 1201, 1, true), (608, 'Retired channel elsewhere', 'retired-channel-elsewhere', 108, 1202, 2, true);
+        INSERT INTO release (id, version, created_date, project_id, project_variable_set_snapshot_id, project_deployment_process_snapshot_id, channel_id, space_id, last_modified_date) VALUES
+          (707, '1.0.0', {{Day}}, 107, 0, 0, 607, 1, {{Day}}), (708, '1.0.0', {{Day}}, 108, 0, 0, 608, 2, {{Day}});
+        INSERT INTO server_task (id, name, description, queue_time, start_time, completed_time, state, has_warnings_or_errors, project_id, environment_id, duration_seconds, space_id, last_modified_date, server_task_type, server_node_id, batch_id, state_order, weight, json, data_version, job_id) VALUES
+          (909, 'Deploy', 'Retired to Test', {{Day}}, {{Day}}, {{Day}}, 'Success', false, 107, 201, 1, 1, {{Day}}, 'Deploy', '00000000-0000-0000-0000-000000000001', 0, 0, 0, '{}', '\x00', ''),
+          (910, 'Deploy', 'Retired elsewhere', {{Day}}, {{Day}}, {{Day}}, 'Success', false, 108, 203, 1, 2, {{Day}}, 'Deploy', '00000000-0000-0000-0000-000000000001', 0, 0, 0, '{}', '\x00', '');
+        INSERT INTO deployment (id, name, task_id, space_id, channel_id, project_id, release_id, environment_id, machine_id, json, deployed_by, deployed_to_machine_ids, created_date) VALUES
+          (807, 'Retired to Test', 909, 1, 607, 107, 707, 201, 0, '{}', 2999, '301', {{Day}}), (808, 'Retired elsewhere', 910, 2, 608, 108, 708, 203, 0, '{}', 2999, '304', {{Day}});
+        INSERT INTO deployment_completion (id, deployment_id, state, completed_time, space_id) VALUES (1057, 807, 'Success', {{Day}}, 1), (1058, 808, 'Success', {{Day}}, 2);
+        INSERT INTO deployment_interruption (id, server_task_id, deployment_id, step_name, action_name, space_id, interruption_type) VALUES (1009, 909, 807, 'Approve', 'Approve', 1, 0), (1010, 910, 808, 'Approve', 'Approve', 2, 0);
+        INSERT INTO event (id, category, space_id, project_id, environment_id, deployment_id, release_id, server_task_id, occurred) VALUES (1109, 1, 1, 107, 201, 807, 707, 909, {{Day}}), (1110, 1, 2, 108, 203, 808, 708, 910, {{Day}});
         INSERT INTO deployment_account (id, space_id, name, slug, account_type) VALUES (1301, 1, 'Account', 'account', 1), (1302, 2, 'Other account', 'other-account', 1);
         INSERT INTO certificate (id, space_id, name, certificate_data, thumbprint, not_after, not_before, last_modified_date) VALUES (1401, 1, 'Certificate', 'none', 'aa', {{Day}}, {{Day}}, {{Day}}), (1402, 2, 'Other certificate', 'none', 'bb', {{Day}}, {{Day}}, {{Day}});
         INSERT INTO external_feed (id, feed_type, feed_uri, name, slug, space_id, last_modified_date) VALUES (1501, 'BuiltIn', '', 'Packages', 'packages', 1, {{Day}}), (1502, 'BuiltIn', '', 'Other packages', 'other-packages', 2, {{Day}});

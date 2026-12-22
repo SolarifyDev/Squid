@@ -98,6 +98,13 @@ GetAppRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetAppRequest | the other space | a : DeploymentEntityNotFoundException
 GetAppRequest | the other space | b : ResourceInUngrantedSpaceException
 GetAppRequest | the other space | c : PermissionDeniedException
+GetAppRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetAppRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAppRequest | a deleted project | b : PermissionDeniedException
+GetAppRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetAppRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppRequest | a deleted project of the other space | c : PermissionDeniedException
 GetAppRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetAppRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetAppRequest | ids that do not exist | b : PermissionDeniedException
@@ -195,17 +202,24 @@ GetChannelRequest | the other space : abbbbbbbabcccbcaabbcbbac
 GetChannelRequest | the other space | a : ChannelNotFoundException
 GetChannelRequest | the other space | b : ResourceInUngrantedSpaceException
 GetChannelRequest | the other space | c : PermissionDeniedException
+GetChannelRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetChannelRequest | a deleted project | a : Data(607)
+GetChannelRequest | a deleted project | b : PermissionDeniedException
+GetChannelRequest | a deleted project of the other space : abbbbbbbabcccbcaabbcbbac
+GetChannelRequest | a deleted project of the other space | a : ChannelNotFoundException
+GetChannelRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetChannelRequest | a deleted project of the other space | c : PermissionDeniedException
 GetChannelRequest | ids that do not exist : aaaaaaaaaabbbabaaaaaaaab
 GetChannelRequest | ids that do not exist | a : ChannelNotFoundException
 GetChannelRequest | ids that do not exist | b : PermissionDeniedException
 GetChannelsRequest | naming nothing : aabcabdeaafffafabaabagaf
-GetChannelsRequest | naming nothing | a : Data(Count=3 Channels[603,602,601])
+GetChannelsRequest | naming nothing | a : Data(Count=4 Channels[607,603,602,601])
 GetChannelsRequest | naming nothing | b : Data(Count=1 Channels[601])
 GetChannelsRequest | naming nothing | c : Data(Count=2 Channels[603,601])
 GetChannelsRequest | naming nothing | d : Data(Count=1 Channels[602])
 GetChannelsRequest | naming nothing | e : Data(Count=2 Channels[602,601])
 GetChannelsRequest | naming nothing | f : PermissionDeniedException
-GetChannelsRequest | naming nothing | g : Data(Count=0 Channels[])
+GetChannelsRequest | naming nothing | g : Data(Count=1 Channels[607])
 GetChannelsRequest | Shop in Test : aaaaaabaaabbbabaaaaaabab
 GetChannelsRequest | Shop in Test | a : Data(Count=1 Channels[601])
 GetChannelsRequest | Shop in Test | b : PermissionDeniedException
@@ -216,6 +230,13 @@ GetChannelsRequest | the other space : abbbbbbbabcccbcaabbcbbac
 GetChannelsRequest | the other space | a : Data(Count=0 Channels[])
 GetChannelsRequest | the other space | b : ResourceInUngrantedSpaceException
 GetChannelsRequest | the other space | c : PermissionDeniedException
+GetChannelsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetChannelsRequest | a deleted project | a : Data(Count=1 Channels[607])
+GetChannelsRequest | a deleted project | b : PermissionDeniedException
+GetChannelsRequest | a deleted project of the other space : abbbbbbbabcccbcaabbcbbac
+GetChannelsRequest | a deleted project of the other space | a : Data(Count=0 Channels[])
+GetChannelsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetChannelsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetChannelsRequest | ids that do not exist : aaaaaaaaaabbbabaaaaaaaab
 GetChannelsRequest | ids that do not exist | a : Data(Count=0 Channels[])
 GetChannelsRequest | ids that do not exist | b : PermissionDeniedException
@@ -271,6 +292,13 @@ GetDeploymentPreviewRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetDeploymentPreviewRequest | the other space | a : AvailableMachineCount=0 AllowedEnvironmentIds[203] CandidateTargets[] ExcludedTargets[] Steps[]
 GetDeploymentPreviewRequest | the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentPreviewRequest | the other space | c : PermissionDeniedException
+GetDeploymentPreviewRequest | a deleted project : aabbabbbaabbbababbabaaab
+GetDeploymentPreviewRequest | a deleted project | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | a deleted project | b : PermissionDeniedException
+GetDeploymentPreviewRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetDeploymentPreviewRequest | a deleted project of the other space | a : AvailableMachineCount=0 AllowedEnvironmentIds[203] CandidateTargets[] ExcludedTargets[] Steps[]
+GetDeploymentPreviewRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentPreviewRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentPreviewRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentPreviewRequest | ids that do not exist | a : AvailableMachineCount=0 AllowedEnvironmentIds[] CandidateTargets[] ExcludedTargets[] Steps[]
 GetDeploymentPreviewRequest | ids that do not exist | b : PermissionDeniedException
@@ -293,6 +321,13 @@ GetDeploymentProcessRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetDeploymentProcessRequest | the other space | a : Data(DeploymentProcess(504 Steps[514{Actions[524]}]))
 GetDeploymentProcessRequest | the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentProcessRequest | the other space | c : PermissionDeniedException
+GetDeploymentProcessRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetDeploymentProcessRequest | a deleted project | a : Data(DeploymentProcess(507 Steps[517{Actions[527]}]))
+GetDeploymentProcessRequest | a deleted project | b : PermissionDeniedException
+GetDeploymentProcessRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetDeploymentProcessRequest | a deleted project of the other space | a : Data(DeploymentProcess(508 Steps[518{Actions[528]}]))
+GetDeploymentProcessRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentProcessRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentProcessRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentProcessRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetDeploymentProcessRequest | ids that do not exist | b : PermissionDeniedException
@@ -309,6 +344,13 @@ GetDeploymentProcessesRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetDeploymentProcessesRequest | the other space | a : Data(Count=0 DeploymentProcesses[])
 GetDeploymentProcessesRequest | the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentProcessesRequest | the other space | c : PermissionDeniedException
+GetDeploymentProcessesRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetDeploymentProcessesRequest | a deleted project | a : Data(Count=1 DeploymentProcesses[507{Steps[517{Actions[527]}]}])
+GetDeploymentProcessesRequest | a deleted project | b : PermissionDeniedException
+GetDeploymentProcessesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetDeploymentProcessesRequest | a deleted project of the other space | a : Data(Count=0 DeploymentProcesses[])
+GetDeploymentProcessesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentProcessesRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentProcessesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentProcessesRequest | ids that do not exist | a : Data(Count=0 DeploymentProcesses[])
 GetDeploymentProcessesRequest | ids that do not exist | b : PermissionDeniedException
@@ -328,6 +370,13 @@ GetDeploymentRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetDeploymentRequest | the other space | a : Data(Deployment(806) TaskDetails(Task(906) ActivityLogs[]))
 GetDeploymentRequest | the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentRequest | the other space | c : PermissionDeniedException
+GetDeploymentRequest | a deleted project : aabbabbbaabbbababbabaaab
+GetDeploymentRequest | a deleted project | a : Data(Deployment(807) TaskDetails(Task(909) ActivityLogs[]))
+GetDeploymentRequest | a deleted project | b : PermissionDeniedException
+GetDeploymentRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetDeploymentRequest | a deleted project of the other space | a : Data(Deployment(808) TaskDetails(Task(910) ActivityLogs[]))
+GetDeploymentRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetDeploymentRequest | ids that do not exist | b : PermissionDeniedException
@@ -344,6 +393,13 @@ GetDeploymentSettingsRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetDeploymentSettingsRequest | the other space | a : answered
 GetDeploymentSettingsRequest | the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentSettingsRequest | the other space | c : PermissionDeniedException
+GetDeploymentSettingsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetDeploymentSettingsRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetDeploymentSettingsRequest | a deleted project | b : PermissionDeniedException
+GetDeploymentSettingsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetDeploymentSettingsRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetDeploymentSettingsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentSettingsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentSettingsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentSettingsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetDeploymentSettingsRequest | ids that do not exist | b : PermissionDeniedException
@@ -363,6 +419,13 @@ GetDeploymentStepRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetDeploymentStepRequest | the other space | a : Data(514 Properties[] Actions[524])
 GetDeploymentStepRequest | the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentStepRequest | the other space | c : PermissionDeniedException
+GetDeploymentStepRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetDeploymentStepRequest | a deleted project | a : Data(517 Properties[] Actions[527])
+GetDeploymentStepRequest | a deleted project | b : PermissionDeniedException
+GetDeploymentStepRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetDeploymentStepRequest | a deleted project of the other space | a : Data(518 Properties[] Actions[528])
+GetDeploymentStepRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentStepRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentStepRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentStepRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetDeploymentStepRequest | ids that do not exist | b : PermissionDeniedException
@@ -379,6 +442,13 @@ GetDeploymentStepsRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetDeploymentStepsRequest | the other space | a : Data(Count=1 Steps[514{Actions[524]}])
 GetDeploymentStepsRequest | the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentStepsRequest | the other space | c : PermissionDeniedException
+GetDeploymentStepsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetDeploymentStepsRequest | a deleted project | a : Data(Count=1 Steps[517{Actions[527]}])
+GetDeploymentStepsRequest | a deleted project | b : PermissionDeniedException
+GetDeploymentStepsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetDeploymentStepsRequest | a deleted project of the other space | a : Data(Count=1 Steps[518{Actions[528]}])
+GetDeploymentStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentStepsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentStepsRequest | ids that do not exist | a : Data(Count=0 Steps[])
 GetDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
@@ -413,16 +483,16 @@ GetEnvironmentsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetEnvironmentsRequest | in no space | a : PermissionDeniedException
 GetEnvironmentsRequest | in no space | b : Data(Count=3 Environments[201,202,203])
 GetEventsRequest | naming nothing : aabcdefgaahhbahabiabajah
-GetEventsRequest | naming nothing | a : Data(Events[1107,1105,1104,1103,1102,1101])
+GetEventsRequest | naming nothing | a : Data(Events[1109,1107,1105,1104,1103,1102,1101])
 GetEventsRequest | naming nothing | b : Data(Events[1107,1102,1101])
 GetEventsRequest | naming nothing | c : Data(Events[1107,1105,1102,1101])
-GetEventsRequest | naming nothing | d : Data(Events[1107,1105,1103,1101])
+GetEventsRequest | naming nothing | d : Data(Events[1109,1107,1105,1103,1101])
 GetEventsRequest | naming nothing | e : Data(Events[1107,1101])
 GetEventsRequest | naming nothing | f : Data(Events[1107,1104])
 GetEventsRequest | naming nothing | g : Data(Events[1107,1104,1103,1102,1101])
 GetEventsRequest | naming nothing | h : PermissionDeniedException
 GetEventsRequest | naming nothing | i : Data(Events[1107,1104,1102,1101])
-GetEventsRequest | naming nothing | j : Data(Events[1107])
+GetEventsRequest | naming nothing | j : Data(Events[1109,1107])
 GetEventsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 GetEventsRequest | Shop in Test | a : Data(Events[1101])
 GetEventsRequest | Shop in Test | b : PermissionDeniedException
@@ -439,6 +509,13 @@ GetEventsRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetEventsRequest | the other space | a : Data(Events[])
 GetEventsRequest | the other space | b : ResourceInUngrantedSpaceException
 GetEventsRequest | the other space | c : PermissionDeniedException
+GetEventsRequest | a deleted project : aabbabbbaabbbababbabaaab
+GetEventsRequest | a deleted project | a : Data(Events[])
+GetEventsRequest | a deleted project | b : PermissionDeniedException
+GetEventsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetEventsRequest | a deleted project of the other space | a : Data(Events[])
+GetEventsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetEventsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetEventsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetEventsRequest | ids that do not exist | a : Data(Events[])
 GetEventsRequest | ids that do not exist | b : PermissionDeniedException
@@ -646,6 +723,13 @@ GetPackageReferencesRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetPackageReferencesRequest | the other space | a : Data(PackageReferences[])
 GetPackageReferencesRequest | the other space | b : ResourceInUngrantedSpaceException
 GetPackageReferencesRequest | the other space | c : PermissionDeniedException
+GetPackageReferencesRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetPackageReferencesRequest | a deleted project | a : Data(PackageReferences[])
+GetPackageReferencesRequest | a deleted project | b : PermissionDeniedException
+GetPackageReferencesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetPackageReferencesRequest | a deleted project of the other space | a : Data(PackageReferences[])
+GetPackageReferencesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetPackageReferencesRequest | a deleted project of the other space | c : PermissionDeniedException
 GetPackageReferencesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetPackageReferencesRequest | ids that do not exist | a : Data(PackageReferences[])
 GetPackageReferencesRequest | ids that do not exist | b : PermissionDeniedException
@@ -683,6 +767,13 @@ GetPendingInterruptionsRequest | the other space : abbbbbbbaccccccacbbcbbac
 GetPendingInterruptionsRequest | the other space | a : Interruptions[1006]
 GetPendingInterruptionsRequest | the other space | b : ResourceInUngrantedSpaceException
 GetPendingInterruptionsRequest | the other space | c : PermissionDeniedException
+GetPendingInterruptionsRequest | a deleted project : aabbabbbabbbbbbabbbbaaab
+GetPendingInterruptionsRequest | a deleted project | a : Interruptions[1009]
+GetPendingInterruptionsRequest | a deleted project | b : PermissionDeniedException
+GetPendingInterruptionsRequest | a deleted project of the other space : abbbbbbbaccccccacbbcbbac
+GetPendingInterruptionsRequest | a deleted project of the other space | a : Interruptions[1010]
+GetPendingInterruptionsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetPendingInterruptionsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetPendingInterruptionsRequest | ids that do not exist : aaaaaaaaabbbbbbabaaaaaab
 GetPendingInterruptionsRequest | ids that do not exist | a : Interruptions[]
 GetPendingInterruptionsRequest | ids that do not exist | b : PermissionDeniedException
@@ -733,6 +824,15 @@ GetProjectProgressionRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetProjectProgressionRequest | the other space | a : Data(Environments[203] ChannelEnvironments(604[203]) Releases[{Release(704) Channel(604) Deployments(203[806]) NextDeployments[203]}])
 GetProjectProgressionRequest | the other space | b : ResourceInUngrantedSpaceException
 GetProjectProgressionRequest | the other space | c : PermissionDeniedException
+GetProjectProgressionRequest | a deleted project : aabbcbbbaabbbababdabaaab
+GetProjectProgressionRequest | a deleted project | a : Data(Environments[201,202] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) Deployments(201[807]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | a deleted project | b : PermissionDeniedException
+GetProjectProgressionRequest | a deleted project | c : Data(Environments[201] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) Deployments(201[807]) NextDeployments[201,202]}])
+GetProjectProgressionRequest | a deleted project | d : Data(Environments[201,202] ChannelEnvironments(607[201,202]) Releases[{Release(707) Channel(607) NextDeployments[201,202]}])
+GetProjectProgressionRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectProgressionRequest | a deleted project of the other space | a : Data(Environments[203] ChannelEnvironments(608[203]) Releases[{Release(708) Channel(608) Deployments(203[808]) NextDeployments[203]}])
+GetProjectProgressionRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectProgressionRequest | a deleted project of the other space | c : PermissionDeniedException
 GetProjectProgressionRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetProjectProgressionRequest | ids that do not exist | a : Data(Environments[] Releases[])
 GetProjectProgressionRequest | ids that do not exist | b : PermissionDeniedException
@@ -749,6 +849,13 @@ GetProjectRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetProjectRequest | the other space | a : Data(104 IncludedLibraryVariableSetIds[])
 GetProjectRequest | the other space | b : ResourceInUngrantedSpaceException
 GetProjectRequest | the other space | c : PermissionDeniedException
+GetProjectRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetProjectRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetProjectRequest | a deleted project | b : PermissionDeniedException
+GetProjectRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetProjectRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectRequest | a deleted project of the other space | c : PermissionDeniedException
 GetProjectRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetProjectRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetProjectRequest | ids that do not exist | b : PermissionDeniedException
@@ -836,6 +943,13 @@ GetReleaseDetailRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetReleaseDetailRequest | the other space | a : Data(704 SelectedPackages[])
 GetReleaseDetailRequest | the other space | b : ResourceInUngrantedSpaceException
 GetReleaseDetailRequest | the other space | c : PermissionDeniedException
+GetReleaseDetailRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetReleaseDetailRequest | a deleted project | a : Data(707 SelectedPackages[])
+GetReleaseDetailRequest | a deleted project | b : PermissionDeniedException
+GetReleaseDetailRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetReleaseDetailRequest | a deleted project of the other space | a : Data(708 SelectedPackages[])
+GetReleaseDetailRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetReleaseDetailRequest | a deleted project of the other space | c : PermissionDeniedException
 GetReleaseDetailRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetReleaseDetailRequest | ids that do not exist | a : ReleaseNotFoundException
 GetReleaseDetailRequest | ids that do not exist | b : PermissionDeniedException
@@ -855,6 +969,14 @@ GetReleaseProgressionRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetReleaseProgressionRequest | the other space | a : Data(704 Phases[1213{Environments[203{Deployment(806)}]}])
 GetReleaseProgressionRequest | the other space | b : ResourceInUngrantedSpaceException
 GetReleaseProgressionRequest | the other space | c : PermissionDeniedException
+GetReleaseProgressionRequest | a deleted project : aabbabbbaabbbababcabaaab
+GetReleaseProgressionRequest | a deleted project | a : Data(707 Phases[1211{Environments[201{Deployment(807)}]},1212{Environments[202]}])
+GetReleaseProgressionRequest | a deleted project | b : PermissionDeniedException
+GetReleaseProgressionRequest | a deleted project | c : Data(707 Phases[1211{Environments[201]},1212{Environments[202]}])
+GetReleaseProgressionRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetReleaseProgressionRequest | a deleted project of the other space | a : Data(708 Phases[1213{Environments[203{Deployment(808)}]}])
+GetReleaseProgressionRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetReleaseProgressionRequest | a deleted project of the other space | c : PermissionDeniedException
 GetReleaseProgressionRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetReleaseProgressionRequest | ids that do not exist | a : ReleaseNotFoundException
 GetReleaseProgressionRequest | ids that do not exist | b : PermissionDeniedException
@@ -871,6 +993,13 @@ GetReleaseVariableSnapshotRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetReleaseVariableSnapshotRequest | the other space | a : ArgumentNullException
 GetReleaseVariableSnapshotRequest | the other space | b : ResourceInUngrantedSpaceException
 GetReleaseVariableSnapshotRequest | the other space | c : PermissionDeniedException
+GetReleaseVariableSnapshotRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetReleaseVariableSnapshotRequest | a deleted project | a : ArgumentNullException
+GetReleaseVariableSnapshotRequest | a deleted project | b : PermissionDeniedException
+GetReleaseVariableSnapshotRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetReleaseVariableSnapshotRequest | a deleted project of the other space | a : ArgumentNullException
+GetReleaseVariableSnapshotRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetReleaseVariableSnapshotRequest | a deleted project of the other space | c : PermissionDeniedException
 GetReleaseVariableSnapshotRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetReleaseVariableSnapshotRequest | ids that do not exist | a : ReleaseNotFoundException
 GetReleaseVariableSnapshotRequest | ids that do not exist | b : PermissionDeniedException
@@ -890,6 +1019,13 @@ GetReleasesRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetReleasesRequest | the other space | a : Data(Count=1 Releases[704] CurrentDeployedReleaseIds[704])
 GetReleasesRequest | the other space | b : ResourceInUngrantedSpaceException
 GetReleasesRequest | the other space | c : PermissionDeniedException
+GetReleasesRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetReleasesRequest | a deleted project | a : Data(Count=1 Releases[707] CurrentDeployedReleaseIds[707])
+GetReleasesRequest | a deleted project | b : PermissionDeniedException
+GetReleasesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetReleasesRequest | a deleted project of the other space | a : Data(Count=1 Releases[708] CurrentDeployedReleaseIds[708])
+GetReleasesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetReleasesRequest | a deleted project of the other space | c : PermissionDeniedException
 GetReleasesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetReleasesRequest | ids that do not exist | a : Data(Count=0 Releases[] CurrentDeployedReleaseIds[])
 GetReleasesRequest | ids that do not exist | b : PermissionDeniedException
@@ -917,6 +1053,12 @@ GetServerTaskDetailsRequest | Billing in Production | b : PermissionDeniedExcept
 GetServerTaskDetailsRequest | the other space : abbbbbbbabbbbbaaabbbbbab
 GetServerTaskDetailsRequest | the other space | a : Data(Task(906) ActivityLogs[])
 GetServerTaskDetailsRequest | the other space | b : PermissionDeniedException
+GetServerTaskDetailsRequest | a deleted project : aabbabbbaabbbababbabaaab
+GetServerTaskDetailsRequest | a deleted project | a : Data(Task(909) ActivityLogs[])
+GetServerTaskDetailsRequest | a deleted project | b : PermissionDeniedException
+GetServerTaskDetailsRequest | a deleted project of the other space : abbbbbbbabbbbbaaabbbbbab
+GetServerTaskDetailsRequest | a deleted project of the other space | a : Data(Task(910) ActivityLogs[])
+GetServerTaskDetailsRequest | a deleted project of the other space | b : PermissionDeniedException
 GetServerTaskDetailsRequest | ids that do not exist : abbbbbbbabbbbbbbbbbabbab
 GetServerTaskDetailsRequest | ids that do not exist | a : answered
 GetServerTaskDetailsRequest | ids that do not exist | b : PermissionDeniedException
@@ -935,6 +1077,13 @@ GetServerTaskListRequest | Billing in Production | d : Data(TotalCount=1 Items[9
 GetServerTaskListRequest | the other space : abbbbbbbabbbbbaaabbbbbab
 GetServerTaskListRequest | the other space | a : Data(TotalCount=1 Items[906])
 GetServerTaskListRequest | the other space | b : PermissionDeniedException
+GetServerTaskListRequest | a deleted project : aabbabbbaabbbababcabaaab
+GetServerTaskListRequest | a deleted project | a : Data(TotalCount=1 Items[909])
+GetServerTaskListRequest | a deleted project | b : PermissionDeniedException
+GetServerTaskListRequest | a deleted project | c : Data(TotalCount=0 Items[])
+GetServerTaskListRequest | a deleted project of the other space : abbbbbbbabbbbbaaabbbbbab
+GetServerTaskListRequest | a deleted project of the other space | a : Data(TotalCount=1 Items[910])
+GetServerTaskListRequest | a deleted project of the other space | b : PermissionDeniedException
 GetServerTaskListRequest | ids that do not exist : abbbbbbbabbbbbbbbbbabbab
 GetServerTaskListRequest | ids that do not exist | a : Data(TotalCount=0 Items[])
 GetServerTaskListRequest | ids that do not exist | b : PermissionDeniedException
@@ -953,6 +1102,12 @@ GetServerTaskLogsRequest | Billing in Production | b : PermissionDeniedException
 GetServerTaskLogsRequest | the other space : abbbbbbbabbbbbaaabbbbbab
 GetServerTaskLogsRequest | the other space | a : Data(Items[])
 GetServerTaskLogsRequest | the other space | b : PermissionDeniedException
+GetServerTaskLogsRequest | a deleted project : aabbabbbaabbbababbabaaab
+GetServerTaskLogsRequest | a deleted project | a : Data(Items[])
+GetServerTaskLogsRequest | a deleted project | b : PermissionDeniedException
+GetServerTaskLogsRequest | a deleted project of the other space : abbbbbbbabbbbbaaabbbbbab
+GetServerTaskLogsRequest | a deleted project of the other space | a : Data(Items[])
+GetServerTaskLogsRequest | a deleted project of the other space | b : PermissionDeniedException
 GetServerTaskLogsRequest | ids that do not exist : abbbbbbbabbbbbbbbbbabbab
 GetServerTaskLogsRequest | ids that do not exist | a : Data(Items[])
 GetServerTaskLogsRequest | ids that do not exist | b : PermissionDeniedException
@@ -971,6 +1126,12 @@ GetServerTaskNodeLogsRequest | Billing in Production | b : PermissionDeniedExcep
 GetServerTaskNodeLogsRequest | the other space : abbbbbbbabbbbbaaabbbbbab
 GetServerTaskNodeLogsRequest | the other space | a : Data(Items[])
 GetServerTaskNodeLogsRequest | the other space | b : PermissionDeniedException
+GetServerTaskNodeLogsRequest | a deleted project : aabbabbbaabbbababbabaaab
+GetServerTaskNodeLogsRequest | a deleted project | a : Data(Items[])
+GetServerTaskNodeLogsRequest | a deleted project | b : PermissionDeniedException
+GetServerTaskNodeLogsRequest | a deleted project of the other space : abbbbbbbabbbbbaaabbbbbab
+GetServerTaskNodeLogsRequest | a deleted project of the other space | a : Data(Items[])
+GetServerTaskNodeLogsRequest | a deleted project of the other space | b : PermissionDeniedException
 GetServerTaskNodeLogsRequest | ids that do not exist : abbbbbbbabbbbbbbbbbabbab
 GetServerTaskNodeLogsRequest | ids that do not exist | a : Data(Items[])
 GetServerTaskNodeLogsRequest | ids that do not exist | b : PermissionDeniedException
@@ -989,6 +1150,12 @@ GetServerTaskRequest | Billing in Production | b : PermissionDeniedException
 GetServerTaskRequest | the other space : abbbbbbbabbbbbaaabbbbbab
 GetServerTaskRequest | the other space | a : Data(906)
 GetServerTaskRequest | the other space | b : PermissionDeniedException
+GetServerTaskRequest | a deleted project : aabbabbbaabbbababbabaaab
+GetServerTaskRequest | a deleted project | a : Data(909)
+GetServerTaskRequest | a deleted project | b : PermissionDeniedException
+GetServerTaskRequest | a deleted project of the other space : abbbbbbbabbbbbaaabbbbbab
+GetServerTaskRequest | a deleted project of the other space | a : Data(910)
+GetServerTaskRequest | a deleted project of the other space | b : PermissionDeniedException
 GetServerTaskRequest | ids that do not exist : abbbbbbbabbbbbbbbbbabbab
 GetServerTaskRequest | ids that do not exist | a : answered
 GetServerTaskRequest | ids that do not exist | b : PermissionDeniedException
@@ -1183,6 +1350,13 @@ GetVariableSetDetailRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetVariableSetDetailRequest | the other space | a : VariableSetNotFoundException
 GetVariableSetDetailRequest | the other space | b : ResourceInUngrantedSpaceException
 GetVariableSetDetailRequest | the other space | c : PermissionDeniedException
+GetVariableSetDetailRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetVariableSetDetailRequest | a deleted project | a : Data(VariableSet(407 Variables[427]))
+GetVariableSetDetailRequest | a deleted project | b : PermissionDeniedException
+GetVariableSetDetailRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetVariableSetDetailRequest | a deleted project of the other space | a : VariableSetNotFoundException
+GetVariableSetDetailRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetVariableSetDetailRequest | a deleted project of the other space | c : PermissionDeniedException
 GetVariableSetDetailRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetVariableSetDetailRequest | ids that do not exist | a : VariableSetNotFoundException
 GetVariableSetDetailRequest | ids that do not exist | b : PermissionDeniedException
@@ -1199,17 +1373,24 @@ GetVariableSetRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetVariableSetRequest | the other space | a : Data(VariableSet(404 Variables[424]))
 GetVariableSetRequest | the other space | b : ResourceInUngrantedSpaceException
 GetVariableSetRequest | the other space | c : PermissionDeniedException
+GetVariableSetRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetVariableSetRequest | a deleted project | a : Data(VariableSet(407 Variables[427]))
+GetVariableSetRequest | a deleted project | b : PermissionDeniedException
+GetVariableSetRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetVariableSetRequest | a deleted project of the other space | a : Data(VariableSet(408 Variables[428]))
+GetVariableSetRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetVariableSetRequest | a deleted project of the other space | c : PermissionDeniedException
 GetVariableSetRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetVariableSetRequest | ids that do not exist | a : answered
 GetVariableSetRequest | ids that do not exist | b : PermissionDeniedException
 GetVariableSetsRequest | naming nothing : aabcabdeaaffbafabaabagaf
-GetVariableSetsRequest | naming nothing | a : Data(Count=4 VariableSets[401,402,403,405])
+GetVariableSetsRequest | naming nothing | a : Data(Count=5 VariableSets[401,402,403,405,407])
 GetVariableSetsRequest | naming nothing | b : Data(Count=2 VariableSets[401,405])
 GetVariableSetsRequest | naming nothing | c : Data(Count=3 VariableSets[401,403,405])
 GetVariableSetsRequest | naming nothing | d : Data(Count=2 VariableSets[402,405])
 GetVariableSetsRequest | naming nothing | e : Data(Count=3 VariableSets[401,402,405])
 GetVariableSetsRequest | naming nothing | f : PermissionDeniedException
-GetVariableSetsRequest | naming nothing | g : Data(Count=1 VariableSets[405])
+GetVariableSetsRequest | naming nothing | g : Data(Count=2 VariableSets[405,407])
 GetVariableSetsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 GetVariableSetsRequest | Shop in Test | a : Data(Count=1 VariableSets[401])
 GetVariableSetsRequest | Shop in Test | b : PermissionDeniedException
@@ -1220,6 +1401,13 @@ GetVariableSetsRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetVariableSetsRequest | the other space | a : Data(Count=0 VariableSets[])
 GetVariableSetsRequest | the other space | b : ResourceInUngrantedSpaceException
 GetVariableSetsRequest | the other space | c : PermissionDeniedException
+GetVariableSetsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetVariableSetsRequest | a deleted project | a : Data(Count=1 VariableSets[407])
+GetVariableSetsRequest | a deleted project | b : PermissionDeniedException
+GetVariableSetsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetVariableSetsRequest | a deleted project of the other space | a : Data(Count=0 VariableSets[])
+GetVariableSetsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetVariableSetsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetVariableSetsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetVariableSetsRequest | ids that do not exist | a : Data(Count=0 VariableSets[])
 GetVariableSetsRequest | ids that do not exist | b : PermissionDeniedException
@@ -1270,13 +1458,13 @@ ListCertificatesRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 ListCertificatesRequest | in no space | a : PermissionDeniedException
 ListCertificatesRequest | in no space | b : ValidationException
 ListChannelsRequest | naming nothing : aabcabdeaafffafabaabagaf
-ListChannelsRequest | naming nothing | a : Data(Items[603,602,601] TotalCount=3)
+ListChannelsRequest | naming nothing | a : Data(Items[607,603,602,601] TotalCount=4)
 ListChannelsRequest | naming nothing | b : Data(Items[601] TotalCount=1)
 ListChannelsRequest | naming nothing | c : Data(Items[603,601] TotalCount=2)
 ListChannelsRequest | naming nothing | d : Data(Items[602] TotalCount=1)
 ListChannelsRequest | naming nothing | e : Data(Items[602,601] TotalCount=2)
 ListChannelsRequest | naming nothing | f : PermissionDeniedException
-ListChannelsRequest | naming nothing | g : Data(Items[] TotalCount=0)
+ListChannelsRequest | naming nothing | g : Data(Items[607] TotalCount=1)
 ListChannelsRequest | Shop in Test : aaaaaabaaabbbabaaaaaabab
 ListChannelsRequest | Shop in Test | a : Data(Items[601] TotalCount=1)
 ListChannelsRequest | Shop in Test | b : PermissionDeniedException
@@ -1287,6 +1475,13 @@ ListChannelsRequest | the other space : abbbbbbbabcccbcaabbcbbac
 ListChannelsRequest | the other space | a : Data(Items[] TotalCount=0)
 ListChannelsRequest | the other space | b : ResourceInUngrantedSpaceException
 ListChannelsRequest | the other space | c : PermissionDeniedException
+ListChannelsRequest | a deleted project : aabbabbbaabbbababaabaaab
+ListChannelsRequest | a deleted project | a : Data(Items[607] TotalCount=1)
+ListChannelsRequest | a deleted project | b : PermissionDeniedException
+ListChannelsRequest | a deleted project of the other space : abbbbbbbabcccbcaabbcbbac
+ListChannelsRequest | a deleted project of the other space | a : Data(Items[] TotalCount=0)
+ListChannelsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListChannelsRequest | a deleted project of the other space | c : PermissionDeniedException
 ListChannelsRequest | ids that do not exist : aaaaaaaaaabbbabaaaaaaaab
 ListChannelsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListChannelsRequest | ids that do not exist | b : PermissionDeniedException
@@ -1300,13 +1495,13 @@ ListDeploymentAccountsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 ListDeploymentAccountsRequest | in no space | a : PermissionDeniedException
 ListDeploymentAccountsRequest | in no space | b : ValidationException
 ListDeploymentProcessesRequest | naming nothing : aabcabdeaaffbafabaabagaf
-ListDeploymentProcessesRequest | naming nothing | a : Data(Items[503{Steps[513{Actions[523]}]},502{Steps[512{Actions[522]}]},501{Steps[511{Actions[521]}]}] TotalCount=3)
+ListDeploymentProcessesRequest | naming nothing | a : Data(Items[507{Steps[517{Actions[527]}]},503{Steps[513{Actions[523]}]},502{Steps[512{Actions[522]}]},501{Steps[511{Actions[521]}]}] TotalCount=4)
 ListDeploymentProcessesRequest | naming nothing | b : Data(Items[501{Steps[511{Actions[521]}]}] TotalCount=1)
 ListDeploymentProcessesRequest | naming nothing | c : Data(Items[503{Steps[513{Actions[523]}]},501{Steps[511{Actions[521]}]}] TotalCount=2)
 ListDeploymentProcessesRequest | naming nothing | d : Data(Items[502{Steps[512{Actions[522]}]}] TotalCount=1)
 ListDeploymentProcessesRequest | naming nothing | e : Data(Items[502{Steps[512{Actions[522]}]},501{Steps[511{Actions[521]}]}] TotalCount=2)
 ListDeploymentProcessesRequest | naming nothing | f : PermissionDeniedException
-ListDeploymentProcessesRequest | naming nothing | g : Data(Items[] TotalCount=0)
+ListDeploymentProcessesRequest | naming nothing | g : Data(Items[507{Steps[517{Actions[527]}]}] TotalCount=1)
 ListDeploymentProcessesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 ListDeploymentProcessesRequest | Shop in Test | a : Data(Items[501{Steps[511{Actions[521]}]}] TotalCount=1)
 ListDeploymentProcessesRequest | Shop in Test | b : PermissionDeniedException
@@ -1317,6 +1512,13 @@ ListDeploymentProcessesRequest | the other space : abbbbbbbabccbbcaabbcbbac
 ListDeploymentProcessesRequest | the other space | a : Data(Items[] TotalCount=0)
 ListDeploymentProcessesRequest | the other space | b : ResourceInUngrantedSpaceException
 ListDeploymentProcessesRequest | the other space | c : PermissionDeniedException
+ListDeploymentProcessesRequest | a deleted project : aabbabbbaabbbababaabaaab
+ListDeploymentProcessesRequest | a deleted project | a : Data(Items[507{Steps[517{Actions[527]}]}] TotalCount=1)
+ListDeploymentProcessesRequest | a deleted project | b : PermissionDeniedException
+ListDeploymentProcessesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+ListDeploymentProcessesRequest | a deleted project of the other space | a : Data(Items[] TotalCount=0)
+ListDeploymentProcessesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListDeploymentProcessesRequest | a deleted project of the other space | c : PermissionDeniedException
 ListDeploymentProcessesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 ListDeploymentProcessesRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListDeploymentProcessesRequest | ids that do not exist | b : PermissionDeniedException
@@ -1333,6 +1535,13 @@ ListDeploymentStepsRequest | the other space : abbbbbbbabccbbcaabbcbbac
 ListDeploymentStepsRequest | the other space | a : Data(Items[514{Actions[524]}] TotalCount=1)
 ListDeploymentStepsRequest | the other space | b : ResourceInUngrantedSpaceException
 ListDeploymentStepsRequest | the other space | c : PermissionDeniedException
+ListDeploymentStepsRequest | a deleted project : aabbabbbaabbbababaabaaab
+ListDeploymentStepsRequest | a deleted project | a : Data(Items[517{Actions[527]}] TotalCount=1)
+ListDeploymentStepsRequest | a deleted project | b : PermissionDeniedException
+ListDeploymentStepsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+ListDeploymentStepsRequest | a deleted project of the other space | a : Data(Items[518{Actions[528]}] TotalCount=1)
+ListDeploymentStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListDeploymentStepsRequest | a deleted project of the other space | c : PermissionDeniedException
 ListDeploymentStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 ListDeploymentStepsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
@@ -1348,16 +1557,16 @@ ListEnvironmentsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 ListEnvironmentsRequest | in no space | a : PermissionDeniedException
 ListEnvironmentsRequest | in no space | b : ValidationException
 ListEventsRequest | naming nothing : aabcdefgaahhbahabiabajah
-ListEventsRequest | naming nothing | a : Data(Items[1107,1105,1104,1103,1102,1101] TotalCount=6)
+ListEventsRequest | naming nothing | a : Data(Items[1109,1107,1105,1104,1103,1102,1101] TotalCount=7)
 ListEventsRequest | naming nothing | b : Data(Items[1107,1102,1101] TotalCount=3)
 ListEventsRequest | naming nothing | c : Data(Items[1107,1105,1102,1101] TotalCount=4)
-ListEventsRequest | naming nothing | d : Data(Items[1107,1105,1103,1101] TotalCount=4)
+ListEventsRequest | naming nothing | d : Data(Items[1109,1107,1105,1103,1101] TotalCount=5)
 ListEventsRequest | naming nothing | e : Data(Items[1107,1101] TotalCount=2)
 ListEventsRequest | naming nothing | f : Data(Items[1107,1104] TotalCount=2)
 ListEventsRequest | naming nothing | g : Data(Items[1107,1104,1103,1102,1101] TotalCount=5)
 ListEventsRequest | naming nothing | h : PermissionDeniedException
 ListEventsRequest | naming nothing | i : Data(Items[1107,1104,1102,1101] TotalCount=4)
-ListEventsRequest | naming nothing | j : Data(Items[1107] TotalCount=1)
+ListEventsRequest | naming nothing | j : Data(Items[1109,1107] TotalCount=2)
 ListEventsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 ListEventsRequest | Shop in Test | a : Data(Items[1101] TotalCount=1)
 ListEventsRequest | Shop in Test | b : PermissionDeniedException
@@ -1374,6 +1583,13 @@ ListEventsRequest | the other space : abbbbbbbabccbbcaabbcbbac
 ListEventsRequest | the other space | a : Data(Items[] TotalCount=0)
 ListEventsRequest | the other space | b : ResourceInUngrantedSpaceException
 ListEventsRequest | the other space | c : PermissionDeniedException
+ListEventsRequest | a deleted project : aabbabbbaabbbababbabaaab
+ListEventsRequest | a deleted project | a : Data(Items[] TotalCount=0)
+ListEventsRequest | a deleted project | b : PermissionDeniedException
+ListEventsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+ListEventsRequest | a deleted project of the other space | a : Data(Items[] TotalCount=0)
+ListEventsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListEventsRequest | a deleted project of the other space | c : PermissionDeniedException
 ListEventsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 ListEventsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListEventsRequest | ids that do not exist | b : PermissionDeniedException
@@ -1495,6 +1711,13 @@ ListReleasesRequest | the other space : abbbbbbbabccbbcaabbcbbac
 ListReleasesRequest | the other space | a : Data(Items[] TotalCount=0)
 ListReleasesRequest | the other space | b : ResourceInUngrantedSpaceException
 ListReleasesRequest | the other space | c : PermissionDeniedException
+ListReleasesRequest | a deleted project : aabbabbbaabbbababaabaaab
+ListReleasesRequest | a deleted project | a : Data(Items[707] TotalCount=1)
+ListReleasesRequest | a deleted project | b : PermissionDeniedException
+ListReleasesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+ListReleasesRequest | a deleted project of the other space | a : Data(Items[] TotalCount=0)
+ListReleasesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListReleasesRequest | a deleted project of the other space | c : PermissionDeniedException
 ListReleasesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 ListReleasesRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListReleasesRequest | ids that do not exist | b : PermissionDeniedException
@@ -1513,6 +1736,13 @@ ListServerTasksRequest | Billing in Production | d : Data(Items[904] TotalCount=
 ListServerTasksRequest | the other space : abbbbbbbabbbbbaaabbbbbab
 ListServerTasksRequest | the other space | a : Data(Items[906] TotalCount=1)
 ListServerTasksRequest | the other space | b : PermissionDeniedException
+ListServerTasksRequest | a deleted project : aabbabbbaabbbababcabaaab
+ListServerTasksRequest | a deleted project | a : Data(Items[909] TotalCount=1)
+ListServerTasksRequest | a deleted project | b : PermissionDeniedException
+ListServerTasksRequest | a deleted project | c : Data(Items[] TotalCount=0)
+ListServerTasksRequest | a deleted project of the other space : abbbbbbbabbbbbaaabbbbbab
+ListServerTasksRequest | a deleted project of the other space | a : Data(Items[910] TotalCount=1)
+ListServerTasksRequest | a deleted project of the other space | b : PermissionDeniedException
 ListServerTasksRequest | ids that do not exist : abbbbbbbabbbbbbbbbbabbab
 ListServerTasksRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListServerTasksRequest | ids that do not exist | b : PermissionDeniedException
@@ -1544,6 +1774,13 @@ ListTaskInterruptionsRequest | the other space : abbbbbbbaccccccacbbcbbac
 ListTaskInterruptionsRequest | the other space | a : Data(Items[] TotalCount=0)
 ListTaskInterruptionsRequest | the other space | b : ResourceInUngrantedSpaceException
 ListTaskInterruptionsRequest | the other space | c : PermissionDeniedException
+ListTaskInterruptionsRequest | a deleted project : aabbabbbabbbbbbabbbbaaab
+ListTaskInterruptionsRequest | a deleted project | a : Data(Items[1009] TotalCount=1)
+ListTaskInterruptionsRequest | a deleted project | b : PermissionDeniedException
+ListTaskInterruptionsRequest | a deleted project of the other space : abbbbbbbaccccccacbbcbbac
+ListTaskInterruptionsRequest | a deleted project of the other space | a : Data(Items[] TotalCount=0)
+ListTaskInterruptionsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListTaskInterruptionsRequest | a deleted project of the other space | c : PermissionDeniedException
 ListTaskInterruptionsRequest | ids that do not exist : aaaaaaaaabbbbbbabaaaaaab
 ListTaskInterruptionsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListTaskInterruptionsRequest | ids that do not exist | b : PermissionDeniedException
@@ -1596,13 +1833,13 @@ ListUsersRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 ListUsersRequest | in Main | a : Data(Items[2999,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014,3015,3016,3017,3018,3019,3020,3021,3022,3023,3024,3025,3026,3027,3028,3029,3030,3031,3032,3033,3034,3035,3036,3037,3038,3039,3040,3041,3042,3043,3044,3045,3046,3047,3048,3049,3050,3051,3052,3053,3054,3055,3056,3057,3058,3059,3060,3061,3062,3063,3064,3065,3066,3067,3068,3069,3070,3071,3072,3073,3074,3075,3076,3077,3078,3079,3080,3081,3082,3083] TotalCount=85)
 ListUsersRequest | in Main | b : PermissionDeniedException
 ListVariableSetsRequest | naming nothing : aabcabdeaaffbafabaabagaf
-ListVariableSetsRequest | naming nothing | a : Data(Items[401,402,403,405] TotalCount=4)
+ListVariableSetsRequest | naming nothing | a : Data(Items[401,402,403,405,407] TotalCount=5)
 ListVariableSetsRequest | naming nothing | b : Data(Items[401,405] TotalCount=2)
 ListVariableSetsRequest | naming nothing | c : Data(Items[401,403,405] TotalCount=3)
 ListVariableSetsRequest | naming nothing | d : Data(Items[402,405] TotalCount=2)
 ListVariableSetsRequest | naming nothing | e : Data(Items[401,402,405] TotalCount=3)
 ListVariableSetsRequest | naming nothing | f : PermissionDeniedException
-ListVariableSetsRequest | naming nothing | g : Data(Items[405] TotalCount=1)
+ListVariableSetsRequest | naming nothing | g : Data(Items[405,407] TotalCount=2)
 ListVariableSetsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 ListVariableSetsRequest | Shop in Test | a : Data(Items[401] TotalCount=1)
 ListVariableSetsRequest | Shop in Test | b : PermissionDeniedException
@@ -1613,6 +1850,13 @@ ListVariableSetsRequest | the other space : abbbbbbbabccbbcaabbcbbac
 ListVariableSetsRequest | the other space | a : Data(Items[] TotalCount=0)
 ListVariableSetsRequest | the other space | b : ResourceInUngrantedSpaceException
 ListVariableSetsRequest | the other space | c : PermissionDeniedException
+ListVariableSetsRequest | a deleted project : aabbabbbaabbbababaabaaab
+ListVariableSetsRequest | a deleted project | a : Data(Items[407] TotalCount=1)
+ListVariableSetsRequest | a deleted project | b : PermissionDeniedException
+ListVariableSetsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+ListVariableSetsRequest | a deleted project of the other space | a : Data(Items[] TotalCount=0)
+ListVariableSetsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListVariableSetsRequest | a deleted project of the other space | c : PermissionDeniedException
 ListVariableSetsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 ListVariableSetsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListVariableSetsRequest | ids that do not exist | b : PermissionDeniedException
@@ -1665,6 +1909,13 @@ PreviewDeploymentRequest | the other space : abbbbbbbabccbbcaabbcbbac
 PreviewDeploymentRequest | the other space | a : AvailableMachineCount=0 AllowedEnvironmentIds[203] CandidateTargets[] ExcludedTargets[] Steps[]
 PreviewDeploymentRequest | the other space | b : ResourceInUngrantedSpaceException
 PreviewDeploymentRequest | the other space | c : PermissionDeniedException
+PreviewDeploymentRequest | a deleted project : aabbabbbaabbbababbabaaab
+PreviewDeploymentRequest | a deleted project | a : AvailableMachineCount=0 AllowedEnvironmentIds[201,202] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | a deleted project | b : PermissionDeniedException
+PreviewDeploymentRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+PreviewDeploymentRequest | a deleted project of the other space | a : AvailableMachineCount=0 AllowedEnvironmentIds[203] CandidateTargets[] ExcludedTargets[] Steps[]
+PreviewDeploymentRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+PreviewDeploymentRequest | a deleted project of the other space | c : PermissionDeniedException
 PreviewDeploymentRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 PreviewDeploymentRequest | ids that do not exist | a : AvailableMachineCount=0 AllowedEnvironmentIds[] CandidateTargets[] ExcludedTargets[] Steps[]
 PreviewDeploymentRequest | ids that do not exist | b : PermissionDeniedException
@@ -1713,6 +1964,12 @@ WaitServerTaskProgressRequest | Billing in Production | b : PermissionDeniedExce
 WaitServerTaskProgressRequest | the other space : abbbbbbbabbbbbaaabbbbbab
 WaitServerTaskProgressRequest | the other space | a : Data(906 Steps[] NewLines[])
 WaitServerTaskProgressRequest | the other space | b : PermissionDeniedException
+WaitServerTaskProgressRequest | a deleted project : aabbabbbaabbbababbabaaab
+WaitServerTaskProgressRequest | a deleted project | a : Data(909 Steps[] NewLines[])
+WaitServerTaskProgressRequest | a deleted project | b : PermissionDeniedException
+WaitServerTaskProgressRequest | a deleted project of the other space : abbbbbbbabbbbbaaabbbbbab
+WaitServerTaskProgressRequest | a deleted project of the other space | a : Data(910 Steps[] NewLines[])
+WaitServerTaskProgressRequest | a deleted project of the other space | b : PermissionDeniedException
 WaitServerTaskProgressRequest | ids that do not exist : abbbbbbbabbbbbbbbbbabbab
 WaitServerTaskProgressRequest | ids that do not exist | a : answered
 WaitServerTaskProgressRequest | ids that do not exist | b : PermissionDeniedException

@@ -107,6 +107,12 @@ public static class FrozenMessages
 
         foreach (var message in NamingAnotherKind(type, FrozenWorld.OtherSpace)) yield return message;
 
+        if (kinds.Contains(ResourceKind.Project) || kinds.Overlaps(KindsInsideAProject))
+        {
+            yield return At(type, FrozenWorld.DeletedProject);
+            yield return At(type, FrozenWorld.DeletedInOtherSpace);
+        }
+
         if (hasList) yield return Both(type, FrozenWorld.ShopInTest, FrozenWorld.OtherSpace);
 
         yield return new FrozenMessage(type, "ids that do not exist", () => Fill(type, FrozenWorld.Main, _ => [Missing]));
