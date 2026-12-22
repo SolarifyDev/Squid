@@ -1,5 +1,7 @@
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Squid.Core.Services.AiAgents;
 
 namespace Squid.Api.Mcp;
 
@@ -8,7 +10,7 @@ namespace Squid.Api.Mcp;
 /// call through <see cref="IMcpToolInvoker"/> resolved from the HTTP request's own services (<c>HttpContext.RequestServices</c>, the scope MVC
 /// uses), so the call sees the request's user, space header, agent call context and unit of work. It never touches a service itself. It tells
 /// the invoker whether this request lets the server ask the client to confirm (MRTR with form elicitation), and passes on what the client
-/// brought back when it was asked.
+/// brought back when it was asked. A client that sent a progress token hears how the call is going (<see cref="ICallProgress"/>).
 /// </summary>
 public sealed class SquidMcpTool(string name, McpToolCatalog catalog) : McpServerTool
 {
@@ -20,9 +22,21 @@ public sealed class SquidMcpTool(string name, McpToolCatalog catalog) : McpServe
 
     public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
     {
-        var invoker = RequestServicesOf(request).GetRequiredService<IMcpToolInvoker>();
+        var services = RequestServicesOf(request);
+
+        if (request.Params?.ProgressToken is { } token) services.GetRequiredService<ICallProgress>().Listen(NotifierOf(request.Server, token));
+
+        var invoker = services.GetRequiredService<IMcpToolInvoker>();
 
         return await invoker.InvokeAsync(Tool, ToolRequestOf(request), cancellationToken).ConfigureAwait(false);
+    }
+
+    // The notifications go out on the answer of this very request, so nothing is kept between calls. How much work is left is not known: the number only counts them, as the protocol wants it to grow.
+    private static Func<string, CancellationToken, Task> NotifierOf(McpServer server, ProgressToken token)
+    {
+        var told = 0;
+
+        return (message, ct) => server.NotifyProgressAsync(token, new ProgressNotificationValue { Progress = ++told, Message = message }, cancellationToken: ct);
     }
 
     private static McpToolRequest ToolRequestOf(RequestContext<CallToolRequestParams> request) => new(request.Params?.Arguments, CanElicit(request.Server), request.Params?.RequestState, request.Params?.InputResponses, CanElicitUrl(request.Server));

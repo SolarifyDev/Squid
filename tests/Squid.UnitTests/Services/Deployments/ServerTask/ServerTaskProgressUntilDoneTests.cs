@@ -5,13 +5,16 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.UnitTests.Services.LiveEvents;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.UnitTests.Services.Deployments.ServerTask;
@@ -49,7 +52,7 @@ public class ServerTaskProgressUntilDoneTests
 
         provenance.Setup(p => p.Current).Returns(RequestProvenance.Server with { Origin = origin });
 
-        return new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting(), provenance.Object, run.Object);
+        return new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { UntilDoneReadGapMilliseconds = 1 }, new McpSetting(), new LiveSignal(new FakeLiveRelay()), new LiveEventSetting { FallbackReadMilliseconds = pollMilliseconds, MinReadGapMilliseconds = 1 }, new CallProgress(), provenance.Object, run.Object);
     }
 
     private static WaitServerTaskProgressRequest Request(int waitSeconds = 20, int? take = null) => new() { TaskId = TaskId, UntilDone = true, WaitSeconds = waitSeconds, Take = take };

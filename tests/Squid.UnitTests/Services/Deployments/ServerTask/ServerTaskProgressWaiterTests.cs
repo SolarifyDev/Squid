@@ -1,12 +1,16 @@
 using System.Linq;
 using System.Diagnostics;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.UnitTests.Services.LiveEvents;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.UnitTests.Services.Deployments.ServerTask;
@@ -243,7 +247,7 @@ public class ServerTaskProgressWaiterTests
         _taskReads.Enqueue(TaskIn("Failed"));
 
         var clock = Stopwatch.StartNew();
-        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 50, OutcomeSettleMilliseconds = 300 }, new McpSetting()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
+        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { OutcomeSettleMilliseconds = 300 }, new McpSetting(), new LiveSignal(new FakeLiveRelay()), new LiveEventSetting { FallbackReadMilliseconds = 50, MinReadGapMilliseconds = 1 }, new CallProgress()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
 
         update.IsCompleted.ShouldBeTrue();
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2));
@@ -276,11 +280,11 @@ public class ServerTaskProgressWaiterTests
     public void TheDefaults_ArePinned()
     {
         new WaitServerTaskProgressRequest().WaitSeconds.ShouldBe(20);
-        new ServerTaskProgressWaitSetting().PollIntervalMilliseconds.ShouldBe(1000);
+        new ServerTaskProgressWaitSetting().UntilDoneReadGapMilliseconds.ShouldBe(1000);
         new ServerTaskProgressWaitSetting().OutcomeSettleMilliseconds.ShouldBe(3000);
     }
 
-    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting { MaxResultChars = maxResultChars });
+    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting { MaxResultChars = maxResultChars }, new LiveSignal(new FakeLiveRelay()), new LiveEventSetting { FallbackReadMilliseconds = pollMilliseconds, MinReadGapMilliseconds = 1 }, new CallProgress());
 
     private async Task<(Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto Update, TimeSpan Elapsed)> TimedWaitAsync(WaitServerTaskProgressRequest request)
     {

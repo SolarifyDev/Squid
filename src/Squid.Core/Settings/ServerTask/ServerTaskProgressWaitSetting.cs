@@ -3,10 +3,10 @@ namespace Squid.Core.Settings.ServerTask;
 /// <summary>Tunables of the task progress wait (<c>WaitServerTaskProgressRequest</c>). Code defaults only.</summary>
 public class ServerTaskProgressWaitSetting : IConfigurationSetting
 {
-    public const int DefaultPollIntervalMilliseconds = 1000;
+    public const int DefaultUntilDoneReadGapMilliseconds = 1000;
 
-    /// <summary>How often a waiting call reads the task and its log again. Each read is a short query; no connection is held in between.</summary>
-    public int PollIntervalMilliseconds { get; set; } = DefaultPollIntervalMilliseconds;
+    /// <summary>The shortest time between two reads of a wait for a task's end, which a busy log wakes several times a second.</summary>
+    public int UntilDoneReadGapMilliseconds { get; set; } = DefaultUntilDoneReadGapMilliseconds;
 
     public const int DefaultOutcomeSettleMilliseconds = 3000;
 

@@ -72,6 +72,16 @@ public class AssistantRunToolCallsTests
     }
 
     [Fact]
+    public async Task ACallThatWaitsForATask_SaysWhichWhenItStarts()
+    {
+        _answer = _ => new AssistantToolResult("still running", false, null);
+
+        await Calls().CallAsync(_run, "squid_wait_task", Args("{\"taskId\":42}"), CancellationToken.None);
+
+        JsonDocument.Parse(_recordedStart.PayloadJson).RootElement.GetProperty("taskId").GetInt32().ShouldBe(42);
+    }
+
+    [Fact]
     public async Task ACallFromAHarness_IsMarkedHttpBound_SoAWaitInsideAToolIsCappedLikeAnyMcpClients()
     {
         await Calls().CallAsync(_run, "squid_call_read", Args("{}"), CancellationToken.None);
