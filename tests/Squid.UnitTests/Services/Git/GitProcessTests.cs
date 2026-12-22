@@ -109,12 +109,13 @@ public sealed class GitProcessTests(GitHttpsServer server) : IDisposable
 
     // Linux only: macOS does not let a process limit its data size.
     [Fact]
-    public async Task AChildThatKeepsAllocating_IsRefusedMemory()
+    public async Task AChildThatAsksForTooMuchMemory_IsRefusedIt()
     {
         if (!OperatingSystem.IsLinux()) return;
 
         (await ShellAsync("ulimit -d", Options)).Output.Trim().ShouldBe((1024 * 1024).ToString());
-        (await ShellAsync("tail /dev/zero", Options)).ExitCode.ShouldNotBe(0, "tail keeps an endless line in memory, so only the limit ends it");
+        (await ShellAsync("dd if=/dev/zero of=/dev/null bs=1M count=1", Options)).ExitCode.ShouldBe(0);
+        (await ShellAsync("dd if=/dev/zero of=/dev/null bs=1500M count=1", Options)).ExitCode.ShouldNotBe(0, "dd holds one block in memory, so only the limit can refuse it");
     }
 
     [Fact]
