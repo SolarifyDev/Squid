@@ -38,6 +38,7 @@ public class Startup
         services.AddHttpClientInternal();
         services.AddLogging();
         services.AddCorsPolicy(Configuration);
+        services.AddJsonCompression();
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
         services.AddSquidMcp();
@@ -65,6 +66,7 @@ public class Startup
         app.UseSerilogRequestLogging();
         app.UseCorrelate();
         app.UseBundledSpaFiles(env);
+        app.UseResponseCompression();
         app.UseRouting();
         app.UseAiAgentEntry();
         app.UseCors();

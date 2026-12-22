@@ -275,10 +275,7 @@ public class DeploymentStepService : IDeploymentStepService
     public async Task<ListDeploymentStepsResponse> ListDeploymentStepsAsync(ListDeploymentStepsRequest request, CancellationToken cancellationToken)
     {
         var page = await _stepDataProvider.GetDeploymentStepPageAsync(request.ProcessId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
-        var items = new List<DeploymentStepDto>();
-
-        foreach (var step in page.Items)
-            items.Add(await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false));
+        var items = await MapStepsWithRelatedDataAsync(page.Items, cancellationToken).ConfigureAwait(false);
 
         return new ListDeploymentStepsResponse { Data = new PagedResult<DeploymentStepDto> { Items = items, TotalCount = page.TotalCount } };
     }
@@ -291,14 +288,7 @@ public class DeploymentStepService : IDeploymentStepService
         var (count, data) = await _stepDataProvider.GetDeploymentStepPagingAsync(
             request.ProcessId, request.PageIndex, request.PageSize, cancellationToken).ConfigureAwait(false);
 
-        var steps = new List<DeploymentStepDto>();
-
-        foreach (var step in data)
-        {
-            var stepDto = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
-            
-            steps.Add(stepDto);
-        }
+        var steps = await MapStepsWithRelatedDataAsync(data, cancellationToken).ConfigureAwait(false);
 
         return new GetDeploymentStepsResponse
         {
@@ -309,45 +299,57 @@ public class DeploymentStepService : IDeploymentStepService
     private async Task<DeploymentStepDto> GetStepWithRelatedDataAsync(int stepId, CancellationToken cancellationToken)
     {
         var step = await _stepDataProvider.GetDeploymentStepByIdAsync(stepId, cancellationToken).ConfigureAwait(false);
-        
+
         if (step == null) return null;
 
-        var mappedStep = _mapper.Map<DeploymentStepDto>(step);
-
-        var stepProperties = await _stepPropertyDataProvider.GetDeploymentStepPropertiesByStepIdAsync(step.Id, cancellationToken).ConfigureAwait(false);
-        mappedStep.Properties = _mapper.Map<List<DeploymentStepPropertyDto>>(stepProperties);
-
-        var actions = await _actionDataProvider.GetDeploymentActionsByStepIdAsync(step.Id, cancellationToken).ConfigureAwait(false);
-        mappedStep.Actions = new List<DeploymentActionDto>();
-
-        foreach (var action in actions)
-        {
-            var actionDto = await MapActionWithRelatedDataAsync(action, cancellationToken).ConfigureAwait(false);
-            
-            mappedStep.Actions.Add(actionDto);
-        }
-
-        return mappedStep;
+        return (await MapStepsWithRelatedDataAsync([step], cancellationToken).ConfigureAwait(false))[0];
     }
 
-    private async Task<DeploymentActionDto> MapActionWithRelatedDataAsync(DeploymentAction action, CancellationToken cancellationToken)
+    // One query per table for all the steps together, however many there are: asked step by step and action by action, 14 steps took a hundred queries.
+    private async Task<List<DeploymentStepDto>> MapStepsWithRelatedDataAsync(List<DeploymentStep> steps, CancellationToken cancellationToken)
     {
-        var actionDto = _mapper.Map<DeploymentActionDto>(action);
+        var stepIds = steps.Select(s => s.Id).ToList();
+        var stepProperties = await _stepPropertyDataProvider.GetDeploymentStepPropertiesByStepIdsAsync(stepIds, cancellationToken).ConfigureAwait(false);
+        var actions = await _actionDataProvider.GetDeploymentActionsByStepIdsAsync(stepIds, cancellationToken).ConfigureAwait(false);
+        var actionDtos = await MapActionsWithRelatedDataAsync(actions, cancellationToken).ConfigureAwait(false);
 
-        var properties = await _actionPropertyDataProvider.GetDeploymentActionPropertiesByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
-        actionDto.Properties = _mapper.Map<List<DeploymentActionPropertyDto>>(properties);
-        SecretActionProperties.Mask(actionDto.Properties, _protector);
+        var propertiesByStep = stepProperties.ToLookup(p => p.StepId);
+        var actionsByStep = actionDtos.ToLookup(a => a.StepId);
+        var stepDtos = _mapper.Map<List<DeploymentStepDto>>(steps);
 
-        var environments = await _actionEnvironmentDataProvider.GetActionEnvironmentsByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
-        actionDto.Environments = environments.Select(e => e.EnvironmentId).ToList();
+        foreach (var step in stepDtos)
+        {
+            step.Properties = _mapper.Map<List<DeploymentStepPropertyDto>>(propertiesByStep[step.Id]);
+            step.Actions = actionsByStep[step.Id].ToList();
+        }
 
-        var excludedEnvironments = await _actionExcludedEnvironmentDataProvider.GetActionExcludedEnvironmentsByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
-        actionDto.ExcludedEnvironments = excludedEnvironments.Select(e => e.EnvironmentId).ToList();
+        return stepDtos;
+    }
 
-        var channels = await _actionChannelDataProvider.GetActionChannelsByActionIdAsync(action.Id, cancellationToken).ConfigureAwait(false);
-        actionDto.Channels = channels.Select(c => c.ChannelId).ToList();
+    private async Task<List<DeploymentActionDto>> MapActionsWithRelatedDataAsync(List<DeploymentAction> actions, CancellationToken cancellationToken)
+    {
+        var actionIds = actions.Select(a => a.Id).ToList();
+        var properties = await _actionPropertyDataProvider.GetDeploymentActionPropertiesByActionIdsAsync(actionIds, cancellationToken).ConfigureAwait(false);
+        var environments = await _actionEnvironmentDataProvider.GetActionEnvironmentsByActionIdsAsync(actionIds, cancellationToken).ConfigureAwait(false);
+        var excludedEnvironments = await _actionExcludedEnvironmentDataProvider.GetActionExcludedEnvironmentsByActionIdsAsync(actionIds, cancellationToken).ConfigureAwait(false);
+        var channels = await _actionChannelDataProvider.GetActionChannelsByActionIdsAsync(actionIds, cancellationToken).ConfigureAwait(false);
 
-        return actionDto;
+        var propertiesByAction = properties.ToLookup(p => p.ActionId);
+        var environmentsByAction = environments.ToLookup(e => e.ActionId, e => e.EnvironmentId);
+        var excludedEnvironmentsByAction = excludedEnvironments.ToLookup(e => e.ActionId, e => e.EnvironmentId);
+        var channelsByAction = channels.ToLookup(c => c.ActionId, c => c.ChannelId);
+        var actionDtos = _mapper.Map<List<DeploymentActionDto>>(actions);
+
+        foreach (var action in actionDtos)
+        {
+            action.Properties = _mapper.Map<List<DeploymentActionPropertyDto>>(propertiesByAction[action.Id]);
+            SecretActionProperties.Mask(action.Properties, _protector);
+            action.Environments = environmentsByAction[action.Id].ToList();
+            action.ExcludedEnvironments = excludedEnvironmentsByAction[action.Id].ToList();
+            action.Channels = channelsByAction[action.Id].ToList();
+        }
+
+        return actionDtos;
     }
 
     private async Task ReindexStepOrdersAsync(int processId, CancellationToken cancellationToken)
