@@ -29,6 +29,7 @@ public partial class RoleScopeEnforcementIntegrationTests
     private const string Allowed = "allowed";
     private const string Refused = "refused";
     private const string Missing = "missing";
+    private const int Nothing = 987654;
 
     // A caller whose role would cover the project if it were not private is told it does not exist; one it never covered is refused as before.
     [Theory]
@@ -45,13 +46,24 @@ public partial class RoleScopeEnforcementIntegrationTests
         await SetAccessAsync(w.Project2, ProjectAccess.Private);
         await GiveAsync(holds, w);
 
+        var answers = await AnswersAboutProjectTwoAsync(w);
+
+        // Most say it does not exist; one that names no space is refused, whatever it names.
+        if (expected == Missing) answers.ShouldNotContain(answer => answer.EndsWith(Allowed, StringComparison.Ordinal));
+
+        answers.ShouldBe(expected == Missing ? await AnswersAboutProjectTwoAsync(WithoutProjectTwo(w)) : CasesOnProjectTwo.Select(c => $"{c.Key}: {expected}").ToList());
+    }
+
+    private async Task<List<string>> AnswersAboutProjectTwoAsync(World w)
+    {
         var answers = new List<string>();
 
-        foreach (var (name, @case) in CasesOnProjectTwo.OrderByDescending(c => IsRead(c.Key)))
-            answers.Add($"{name}: {await AnswerAsync(m => @case.Send(m, w))}");
+        foreach (var (name, @case) in CasesOnProjectTwo) answers.Add($"{name}: {await AnswerAsync(m => @case.Send(m, w))}");
 
-        answers.ShouldBe(CasesOnProjectTwo.OrderByDescending(c => IsRead(c.Key)).Select(c => $"{c.Key}: {expected}"));
+        return answers;
     }
+
+    private static World WithoutProjectTwo(World w) => w with { Project2 = Nothing, Process2 = Nothing, Step2 = Nothing, Channel2 = Nothing, Release2 = Nothing, Deployment2P = Nothing, Task2P = Nothing, VariableSet2 = Nothing, Interruption2 = Nothing };
 
     [Theory]
     [InlineData(Holds.WholeSpace, "projects: 1 | projects v1: 1 | groups: A,B | environments: P,S | machines: P,S | channels: 1 | variable sets: 1,L | tasks of P1: 1P,1S | events: -,1S | releases: 1 | dashboard: 1P,1S")]
@@ -158,7 +170,7 @@ public partial class RoleScopeEnforcementIntegrationTests
         saved.Access.ShouldBe(ProjectAccess.Private);
     }
 
-    private static IEnumerable<KeyValuePair<string, (string Expected, Func<IMediator, World, Task> Send)>> CasesOnProjectTwo => Cases.Where(c => (c.Key.Contains("P2", StringComparison.Ordinal) && !c.Key.Contains("P1", StringComparison.Ordinal)) || c.Key.StartsWith("Deploy R2", StringComparison.Ordinal));
+    private static IEnumerable<KeyValuePair<string, (string Expected, Func<IMediator, World, Task> Send)>> CasesOnProjectTwo => Cases.Where(c => (c.Key.Contains("P2", StringComparison.Ordinal) && !c.Key.Contains("P1", StringComparison.Ordinal)) || c.Key.StartsWith("Deploy R2", StringComparison.Ordinal)).OrderByDescending(c => IsRead(c.Key));
 
     private async Task<string> AnswerAsync(Func<IMediator, Task> send)
     {
