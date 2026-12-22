@@ -1,7 +1,6 @@
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
-using System.Net;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Moq;
@@ -10,12 +9,17 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Git;
+using Squid.Core.Services.Git.Exceptions;
+using Squid.Core.Settings.Git;
 using Squid.Core.Settings.Scripts;
+using Squid.Message.Enums;
+using Squid.UnitTests.Services.Git;
 using Xunit;
 
 namespace Squid.UnitTests.Services.Deployments.Script;
 
-public class ScriptSourceReaderTests
+[Collection(GitHttpsServerCollection.Name)]
+public class ScriptSourceReaderTests(GitHttpsServer server)
 {
     // ── Git: validation happens before any network call ──────────────────────
 
@@ -29,60 +33,55 @@ public class ScriptSourceReaderTests
     [InlineData("https://example.com/repository", "main:other", "deploy.sh")]
     [InlineData("https://example.com/repository", "main", "scripts/../deploy.sh")]
     [InlineData("https://example.com/repository", "main", "scripts:deploy.sh")]
-    [InlineData("https://127.0.0.1:8443/repository", "main", "deploy.sh")]
-    [InlineData("https://[::1]/repository", "main", "deploy.sh")]
-    [InlineData("https://169.254.169.254/latest/meta-data", "main", "deploy.sh")]
     public async Task GitReader_RejectsUnsafeInputs(string url, string reference, string scriptPath)
     {
-        var reader = new GitScriptSourceReader();
+        var reader = new GitScriptSourceReader(new Mock<IGitRemoteReader>(MockBehavior.Strict).Object);
 
         await Assert.ThrowsAsync<DeploymentValidationException>(
             () => reader.ReadAsync(url, reference, scriptPath, CancellationToken.None));
     }
 
-    // ── Git: loopback and metadata hosts need an explicit operator override ───
-
-    [Theory]
-    [InlineData("https://127.0.0.1/repository")]
-    [InlineData("https://[::1]/repository")]
-    [InlineData("https://169.254.169.254/latest/meta-data")]
-    [InlineData("https://[fe80::1]/repository")]
-    public void GitRepositoryUrl_RejectsLoopbackAndLinkLocalHosts(string url)
+    [Fact]
+    public async Task GitReader_UsesTheSharedModuleToReadTheScriptAtATag()
     {
-        Assert.False(GitProcess.IsHttpsRepositoryUrl(url, new GitRepositoryOptions()));
-    }
+        var name = $"run-script-{Guid.NewGuid():N}";
+        var repository = server.Create(name, ("scripts/deploy.ps1", "\uFEFFecho tagged"));
+        repository.Git("tag", "v1.0");
+        repository.Commit("change the script", ("scripts/deploy.ps1", "echo main"));
+        var reader = new GitScriptSourceReader(new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }));
+        var url = $"{server.Url}/{name}.git";
 
-    [Theory]
-    [InlineData("https://example.com/repository")]
-    [InlineData("https://git.internal.example:8443/repository")]
-    public void GitRepositoryUrl_AcceptsPublicHttpsHosts(string url)
-    {
-        Assert.True(GitProcess.IsHttpsRepositoryUrl(url, new GitRepositoryOptions()));
+        Assert.Equal("echo tagged", await reader.ReadAsync(url, "v1.0", "scripts/deploy.ps1", CancellationToken.None));
+        Assert.Equal("echo main", await reader.ReadAsync(url, "main", "scripts/deploy.ps1", CancellationToken.None));
     }
 
     [Fact]
-    public void GitRepositoryUrl_AllowsAnExplicitlyAllowedLoopbackHost()
+    public async Task GitReader_ReportsMissingFilesAndRejectsFilesOverTheScriptLimit()
     {
-        var options = new GitRepositoryOptions { AllowedHosts = ["127.0.0.1"] };
+        var name = $"run-script-limits-{Guid.NewGuid():N}";
+        server.Create(name, ("large.sh", new string('x', 1024 * 1024 + 1)));
+        var reader = new GitScriptSourceReader(new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }));
+        var url = $"{server.Url}/{name}.git";
 
-        Assert.True(GitProcess.IsHttpsRepositoryUrl("https://127.0.0.1/repository", options));
-        Assert.False(GitProcess.IsHttpsRepositoryUrl("https://127.0.0.2/repository", options));
+        var missing = await Assert.ThrowsAsync<DeploymentValidationException>(() => reader.ReadAsync(url, "main", "missing.sh", CancellationToken.None));
+        var oversized = await Assert.ThrowsAsync<DeploymentValidationException>(() => reader.ReadAsync(url, "main", "large.sh", CancellationToken.None));
+
+        Assert.Contains("was not found", missing.Message);
+        Assert.Contains("1048576 byte limit", oversized.Message);
     }
 
     [Fact]
-    public void GitRepositoryUrl_AllowsLoopbackEverywhereWhenConfigured()
+    public async Task GitReader_PreservesTheSharedReadersSafeError()
     {
-        Assert.True(GitProcess.IsHttpsRepositoryUrl("https://[::1]/repository", new GitRepositoryOptions { AllowLoopback = true }));
-    }
+        const string url = "https://example.com/repo.git";
+        var error = new GitSourceException(GitSourceErrorKind.ReferenceNotFound);
+        var sharedReader = new Mock<IGitRemoteReader>(MockBehavior.Strict);
+        sharedReader.Setup(reader => reader.FetchAsync(new GitSource(url, "missing", null), 1, It.IsAny<CancellationToken>())).ThrowsAsync(error);
+        var reader = new GitScriptSourceReader(sharedReader.Object);
 
-    [Fact]
-    public void GitRepository_UsesTheOriginalHostAndPortWithValidatedAddresses()
-    {
-        var repository = new Uri("https://git.example.test:8443/repository");
+        var exception = await Assert.ThrowsAsync<DeploymentValidationException>(() => reader.ReadAsync(url, "missing", "deploy.sh", CancellationToken.None));
 
-        var resolve = GitProcess.CurlResolveEntry(repository, [IPAddress.Parse("192.0.2.10"), IPAddress.Parse("2001:db8::10")]);
-
-        Assert.Equal("git.example.test:8443:192.0.2.10,[2001:db8::10]", resolve);
+        Assert.Equal(error.Message, exception.Message);
     }
 
     [Fact]

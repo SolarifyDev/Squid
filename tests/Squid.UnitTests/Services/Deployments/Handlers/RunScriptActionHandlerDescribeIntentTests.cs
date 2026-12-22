@@ -20,7 +20,7 @@ namespace Squid.UnitTests.Services.Deployments.Handlers;
 /// </summary>
 public class RunScriptActionHandlerDescribeIntentTests
 {
-    private readonly RunScriptActionHandler _handler = new();
+    private readonly RunScriptActionHandler _handler = new(new FakeGitScriptSourceReader());
 
     private static DeploymentActionDto CreateAction(
         string actionName = "run-web",
@@ -382,7 +382,7 @@ public class RunScriptActionHandlerDescribeIntentTests
             (SpecialVariables.Action.ScriptSource, "LegacySource"),
             (SpecialVariables.Action.ScriptBody, "echo hi"));
 
-        var intent = await ((IActionHandler)new RunScriptActionHandler()).DescribeIntentAsync(ctx, CancellationToken.None);
+        var intent = await ((IActionHandler)_handler).DescribeIntentAsync(ctx, CancellationToken.None);
 
         intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo hi");
     }

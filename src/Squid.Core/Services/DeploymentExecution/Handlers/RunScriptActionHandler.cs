@@ -11,10 +11,9 @@ using Squid.Message.Models.Deployments.Process;
 namespace Squid.Core.Services.DeploymentExecution.Handlers;
 
 public class RunScriptActionHandler(
-    IGitScriptSourceReader gitScriptSourceReader = null,
+    IGitScriptSourceReader gitScriptSourceReader,
     IPackageScriptSourceReader packageScriptSourceReader = null) : IActionHandler
 {
-    private readonly IGitScriptSourceReader _gitScriptSourceReader = gitScriptSourceReader ?? new GitScriptSourceReader();
     private readonly IPackageScriptSourceReader _packageScriptSourceReader = packageScriptSourceReader ?? new PackageScriptSourceReader();
 
     public string ActionType => SpecialVariables.ActionTypes.Script;
@@ -156,7 +155,7 @@ public class RunScriptActionHandler(
 
         try
         {
-            return await _gitScriptSourceReader.ReadAsync(repositoryUrl, string.IsNullOrWhiteSpace(reference) ? "main" : reference, scriptPath, ct).ConfigureAwait(false);
+            return await gitScriptSourceReader.ReadAsync(repositoryUrl, string.IsNullOrWhiteSpace(reference) ? "main" : reference, scriptPath, ct).ConfigureAwait(false);
         }
         catch (DeploymentValidationException ex)
         {

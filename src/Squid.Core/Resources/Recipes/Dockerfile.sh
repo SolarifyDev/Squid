@@ -11,6 +11,8 @@ read_squid_var INSTALL_DIR "the folder the package was extracted into" {{Install
 read_squid_var PROJECT_ID "the project id" {{ProjectIdB64}}
 read_squid_var ENVIRONMENT_ID "the environment id" {{EnvironmentIdB64}}
 read_squid_var HOST_PORT "the host port" {{HostPortB64}}
+read_optional_squid_var CONTAINER_PORT "the port the app listens on" {{ContainerPortInputB64}}
+read_optional_squid_var HEALTH_PATH "the health check path" {{HealthPathInputB64}}
 read_squid_var RELEASE_VERSION "the release number" {{ReleaseVersionB64}}
 
 # A Docker tag is at most 128 characters of [A-Za-z0-9_.-] and cannot start with '.' or '-'.
@@ -37,8 +39,12 @@ prepare_image() {
   IMAGE_TAG="$(docker_tag "$RELEASE_VERSION")"
   IMAGE="${IMAGE_REPO}:${IMAGE_TAG}"
 
+  # Docker sends a file of the build folder again only when its size or time changed. The files of an archive can carry the same fixed time in every version, so a
+  # change that keeps a file's size would be missed and the old content built again. The layer cache compares contents, so it still works.
+  find "$BUILD_DIR" -type f -exec touch {} + || log "The files' times could not be updated."
+
   log "Building image $IMAGE"
-  docker build -t "$IMAGE" "$BUILD_DIR" || fail "docker build failed for $IMAGE."
+  docker build -t "$IMAGE" "$BUILD_DIR" || fail_because build_failed "" "docker build failed for $IMAGE."
 }
 
 start_container() {

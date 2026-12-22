@@ -1,0 +1,136 @@
+using System.Text.Json.Serialization;
+
+namespace Squid.Message.Models.Apps;
+
+/// <summary>A published app in the words of someone who only wants it online: is it up, where, and what is wrong.</summary>
+public class AppDto
+{
+    public int ProjectId { get; set; }
+
+    public string Name { get; set; }
+
+    /// <summary>Its project's slug, for opening the project itself.</summary>
+    public string Slug { get; set; }
+
+    /// <summary>The recipe it is made with, such as <c>dockerfile</c> or <c>static-site</c>.</summary>
+    public string Kind { get; set; }
+
+    /// <summary>The built-in package its versions are pushed as.</summary>
+    public string PackageId { get; set; }
+
+    public AppStatus Status { get; set; }
+
+    /// <summary>Where it answers, as <c>http://host:port</c>; null when it is not known. It can be one only the server's own network reaches.</summary>
+    public string Address { get; set; }
+
+    /// <summary>The version that is online; null when none is.</summary>
+    public string Version { get; set; }
+
+    /// <summary>The servers it runs on. Empty for one published by role, which runs on every target of its roles, and for servers the caller may not see.</summary>
+    public List<AppServerRefDto> Servers { get; set; } = new();
+
+    /// <summary>Why it needs attention or never came online; null when nothing is wrong.</summary>
+    public AppProblemDto Problem { get; set; }
+
+    /// <summary>When its last publish was asked for.</summary>
+    public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>The environment its last publish went to.</summary>
+    public int? EnvironmentId { get; set; }
+
+    /// <summary>Whether a new version can be published here. An app made with the Kubernetes recipe needs an image, so it is published from its project.</summary>
+    public bool CanPublish { get; set; }
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum AppStatus
+{
+    /// <summary>The last publish worked and its server can be reached.</summary>
+    Online = 0,
+
+    /// <summary>A publish is queued or running.</summary>
+    Publishing = 1,
+
+    /// <summary>A version is online, but the last publish failed, waits for someone, or the server cannot be reached.</summary>
+    NeedsAttention = 2,
+
+    /// <summary>No version ever came online.</summary>
+    NotOnline = 3
+}
+
+public class AppServerRefDto
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; }
+}
+
+public class AppProblemDto
+{
+    /// <summary>One of <c>PublishFailureCodes</c>, or one of <see cref="AppProblemCodes"/>.</summary>
+    public string Code { get; set; }
+
+    /// <summary>The fact behind the code, where it has one (a port, a status, an exit code).</summary>
+    public string Detail { get; set; }
+
+    /// <summary>The version it is about; null when it is about the server.</summary>
+    public string Version { get; set; }
+}
+
+public static class AppProblemCodes
+{
+    public const string ServerUnreachable = "server_unreachable";
+    public const string Waiting = "waiting";
+    public const string Cancelled = "cancelled";
+    public const string TimedOut = "timed_out";
+}
+
+public class AppDetailDto : AppDto
+{
+    /// <summary>The task of the last publish, for its progress and log.</summary>
+    public int? LastTaskId { get; set; }
+
+    /// <summary>The port given for the app; null when its package's own is used.</summary>
+    public int? ContainerPort { get; set; }
+
+    /// <summary>The page given to check it by; null when its package's own is used.</summary>
+    public string HealthPath { get; set; }
+
+    /// <summary>Its publishes in this environment, newest first, up to a fixed number.</summary>
+    public List<AppVersionDto> Versions { get; set; } = new();
+}
+
+public class AppVersionDto
+{
+    public int ReleaseId { get; set; }
+
+    public int DeploymentId { get; set; }
+
+    public int? TaskId { get; set; }
+
+    public string Version { get; set; }
+
+    /// <summary>The state of its deployment task, as in <c>TaskState</c>.</summary>
+    public string State { get; set; }
+
+    public DateTimeOffset At { get; set; }
+
+    public bool IsOnline { get; set; }
+
+    /// <summary>Whether going back to it is possible: it was online before and is not now, and the caller sees every server it would go to. It is a rollback (<c>POST deployments/rollback</c>) to its release, on the app's servers.</summary>
+    public bool CanGoBackTo { get; set; }
+
+    public AppProblemDto Problem { get; set; }
+}
+
+public class AppServerDto
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; }
+
+    public bool Available { get; set; }
+
+    /// <summary>Why it cannot be chosen, in plain words; null when it can.</summary>
+    public string Reason { get; set; }
+}

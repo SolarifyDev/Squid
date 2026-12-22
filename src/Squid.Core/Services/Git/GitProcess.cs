@@ -1,232 +1,282 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
+using System.Globalization;
 using System.Text;
-using Serilog;
+using Squid.Core.Services.Git.Exceptions;
+using Squid.Message.Enums;
 
 namespace Squid.Core.Services.Git;
 
+/// <summary>How one Git command connects and where it is stopped.</summary>
+internal sealed record GitProcessOptions(TimeSpan Timeout)
+{
+    public string AuthorizationHeader { get; init; }
+
+    public bool UseProxy { get; init; }
+
+    /// <summary>curl's host:port:address entry: the connection goes to the addresses that were checked, not to what the name resolves to a moment later.</summary>
+    public string Resolve { get; init; }
+
+    public long MaxOutputBytes { get; init; } = 1024 * 1024;
+
+    /// <summary>The working directory may not grow past this while the command runs.</summary>
+    public long MaxDirectoryBytes { get; init; } = long.MaxValue;
+}
+
+internal sealed record GitProcessResult(int ExitCode, string Output, string Error);
+
+/// <summary>
+/// Runs Git with nothing inherited from the server: no config files, credential helpers, prompts or hooks, HTTPS only, no redirects. A command that runs too
+/// long, prints too much or downloads too much is killed with its children, and one that needs too much memory is refused it.
+/// </summary>
 internal static class GitProcess
 {
-    private const string ErrorMessage = "Git repository could not be read.";
+    private const int MaxErrorBytes = 16 * 1024;
+    private const int MaxMemoryMegabytes = 1024;
+    private const int CommandNotFound = 127;
 
-    private static readonly string[] HttpsProxyEnvironmentVariables = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
-
-    // Proxy variables are passed through when the operator trusts Git to use the configured proxy.
-    private static readonly string[] ProxyEnvironmentVariables =
-    [
-        .. HttpsProxyEnvironmentVariables, "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"
-    ];
-
-    // Enterprise Git servers with a private CA and container temp mounts are configured through the environment, so the variables that
-    // carry them must survive the otherwise-cleared child environment.
-    private static readonly string[] PreservedEnvironmentVariables =
-    [
-        "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH",
-        "TMPDIR", "TEMP", "TMP"
-    ];
+    // The limit holds for Git and each of its children: a hostile server can make them allocate without printing or storing anything.
+    private static readonly string LimitedGit = $"ulimit -d {MaxMemoryMegabytes * 1024} 2>/dev/null; exec git \"$@\"";
 
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
-    private static readonly IPAddress[] MetadataAddresses =
-        [IPAddress.Parse("100.100.100.200"), IPAddress.Parse("168.63.129.16"), IPAddress.Parse("fd00:ec2::254")];
+    private static readonly TimeSpan DirectoryCheckInterval = TimeSpan.FromMilliseconds(200);
 
-    internal static bool HasHttpsProxy() => HttpsProxyEnvironmentVariables
-        .Any(variable => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable)));
+    private static readonly string[] PreservedVariables = ["PATH", "SystemRoot", "TMPDIR", "TEMP", "TMP", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH"];
+    private static readonly string[] ProxyVariables = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
 
-    internal static bool IsHttpsRepositoryUrl(string url) => IsHttpsRepositoryUrl(url, GitRepositoryOptions.FromEnvironment());
-
-    internal static bool IsHttpsRepositoryUrl(string url, GitRepositoryOptions options)
+    public static async Task<GitProcessResult> RunAsync(string directory, IReadOnlyList<string> arguments, GitProcessOptions options, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(url) || url.Length > 2048) return false;
-        if (url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))) return false;
-        if (url.IndexOfAny(['\\', '@', '?', '#']) >= 0) return false;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo)
-            || uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6)) return false;
+        ct.ThrowIfCancellationRequested();
 
-        // A literal loopback or link-local host is refused here, before any process runs: a step editor must not read a repository from the
-        // server itself or from a cloud metadata endpoint. Named hosts are resolved and checked at execution time.
-        var host = uri.IdnHost.TrimEnd('.');
-        if (options.AllowsHost(host)) return true;
-        if (!options.AllowLoopback && (uri.IsLoopback || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))) return false;
+        using var process = Start(directory, arguments, options);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
-        return !IPAddress.TryParse(host, out var address) || !IsDeniedAddress(address, options);
-    }
+        stop.CancelAfter(options.Timeout);
 
-    internal static bool IsDeniedAddress(IPAddress address, GitRepositoryOptions options)
-    {
-        var candidate = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        var output = ReadBoundedAsync(process.StandardOutput.BaseStream, options.MaxOutputBytes, stop.Token);
+        var error = ReadTailAsync(process.StandardError.BaseStream, MaxErrorBytes, stop.Token);
+        var watch = WatchDirectoryAsync(directory, options.MaxDirectoryBytes, stop.Token);
 
-        if (IsLoopback(candidate)) return !options.AllowLoopback;
-
-        return IsLinkLocal(candidate) || candidate.Equals(IPAddress.Any) || candidate.Equals(IPAddress.IPv6Any)
-            || MetadataAddresses.Contains(candidate);
-    }
-
-    // libcurl uses these addresses for the HTTPS connection while retaining the original hostname for TLS.
-    internal static string CurlResolveEntry(Uri repository, IEnumerable<IPAddress> addresses) =>
-        $"{repository.IdnHost}:{repository.Port}:{string.Join(',', addresses.Select(address =>
-            address.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{address}]" : address.ToString()))}";
-
-    // The whole 127/8 block is loopback, not only the conventional 127.0.0.1.
-    private static bool IsLoopback(IPAddress address)
-        => address.AddressFamily == AddressFamily.InterNetwork
-            ? address.GetAddressBytes()[0] == 127
-            : address.Equals(IPAddress.IPv6Loopback);
-
-    private static bool IsLinkLocal(IPAddress address)
-        => address.AddressFamily == AddressFamily.InterNetworkV6
-            ? address.IsIPv6LinkLocal
-            : address.GetAddressBytes() is [169, 254, _, _];
-
-    internal static bool IsShortReference(string branch) => !string.IsNullOrWhiteSpace(branch) && branch.Length <= 255
-        && !branch.StartsWith('-') && !branch.StartsWith('/') && !branch.StartsWith("refs/", StringComparison.Ordinal)
-        && !branch.EndsWith('/') && !branch.EndsWith('.') && !branch.Contains("..") && !branch.Contains("@{")
-        && branch != "@" && !branch.Split('/').Any(p => p.Length == 0 || p.StartsWith('.') || p.EndsWith(".lock", StringComparison.Ordinal))
-        && !branch.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || "~^:?*[\\".Contains(c));
-
-    internal static bool IsCommit(string value) => value != null && value.Length is 40 or 64 && value.All(char.IsAsciiHexDigit);
-
-    internal static void DeleteTemporaryRepository(string directory)
-    {
-        try { Directory.Delete(directory, recursive: true); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        try
         {
-            // Windows keeps git's pack and index files read-only, which makes the first delete fail; clearing the attribute lets it succeed.
-            try
-            {
-                ClearReadOnlyAttributes(directory);
-                Directory.Delete(directory, recursive: true);
-            }
-            catch (Exception retry) when (retry is IOException or UnauthorizedAccessException)
-            {
-                Log.Warning("Could not remove temporary Git repository ({ErrorType})", retry.GetType().Name);
-            }
+            await WaitAsync(process, output, error, watch, stop.Token).ConfigureAwait(false);
+
+            EnsureDirectoryWithin(directory, options.MaxDirectoryBytes);
+
+            if (process.ExitCode == CommandNotFound) throw new GitSourceException(GitSourceErrorKind.GitUnavailable);
+
+            return new GitProcessResult(process.ExitCode, await output.ConfigureAwait(false), await error.ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new GitSourceException(GitSourceErrorKind.TimedOut);
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            await KillAsync(process).ConfigureAwait(false);
+            await ObserveAsync(output, error, watch).ConfigureAwait(false);
         }
     }
 
-    private static void ClearReadOnlyAttributes(string directory)
+    private static Process Start(string directory, IReadOnlyList<string> arguments, GitProcessOptions options)
     {
-        if (!OperatingSystem.IsWindows() || !Directory.Exists(directory)) return;
-
-        foreach (var path in Directory.EnumerateFileSystemEntries(directory, "*", SearchOption.AllDirectories))
+        var start = new ProcessStartInfo
         {
-            try { File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        SetCommand(start, arguments);
+        IsolateEnvironment(start.Environment, directory, options);
+
+        try
+        {
+            var process = Process.Start(start);
+
+            process.StandardInput.Close();
+
+            return process;
+        }
+        catch (Win32Exception)
+        {
+            throw new GitSourceException(GitSourceErrorKind.GitUnavailable);
         }
     }
 
-    internal static async Task<(int ExitCode, string Output)> RunAsync(
-        string directory, string[] arguments, string authorizationHeader, CancellationToken ct, bool allowFailure = false,
-        bool useProxy = true, string resolve = null)
+    // The limit works on Linux, where Squid is deployed. Elsewhere only Git's own cap on a single allocation applies.
+    private static void SetCommand(ProcessStartInfo start, IReadOnlyList<string> arguments)
+    {
+        start.FileName = OperatingSystem.IsWindows() ? "git" : "/bin/sh";
+
+        string[] prefix = OperatingSystem.IsWindows() ? [] : ["-c", LimitedGit, "git"];
+
+        foreach (var argument in prefix.Concat(arguments)) start.ArgumentList.Add(argument);
+    }
+
+    private static void IsolateEnvironment(IDictionary<string, string> environment, string directory, GitProcessOptions options)
+    {
+        var kept = (options.UseProxy ? PreservedVariables.Concat(ProxyVariables) : PreservedVariables)
+            .Where(environment.ContainsKey).ToDictionary(name => name, name => environment[name]);
+
+        environment.Clear();
+
+        foreach (var (name, value) in kept) environment[name] = value;
+
+        var nothing = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
+
+        // Without a home, curl looks up the account's own and would use its .netrc.
+        environment["HOME"] = directory;
+        environment["GIT_ALLOC_LIMIT"] = $"{MaxMemoryMegabytes}m";
+        environment["GIT_CONFIG_NOSYSTEM"] = "1";
+        environment["GIT_CONFIG_SYSTEM"] = nothing;
+        environment["GIT_CONFIG_GLOBAL"] = nothing;
+        environment["GIT_TERMINAL_PROMPT"] = "0";
+        environment["GCM_INTERACTIVE"] = "Never";
+        environment["GIT_ALLOW_PROTOCOL"] = "https";
+        environment["GIT_NO_REPLACE_OBJECTS"] = "1";
+        environment["LC_ALL"] = "C";
+
+        SetConfiguration(environment, ConfigurationOf(options));
+    }
+
+    private static List<(string Key, string Value)> ConfigurationOf(GitProcessOptions options)
+    {
+        var configuration = new List<(string Key, string Value)>
+        {
+            ("credential.helper", ""),
+            ("protocol.allow", "never"),
+            ("protocol.https.allow", "always"),
+            ("http.followRedirects", "false"),
+            ("core.hooksPath", OperatingSystem.IsWindows() ? "NUL" : "/dev/null"),
+            ("maintenance.auto", "false"),
+            ("gc.auto", "0")
+        };
+
+        if (options.AuthorizationHeader != null) configuration.Add(("http.extraHeader", options.AuthorizationHeader));
+        if (!options.UseProxy) configuration.Add(("http.proxy", ""));
+        if (options.Resolve != null) configuration.Add(("http.curloptResolve", options.Resolve));
+
+        return configuration;
+    }
+
+    // Through the environment, not arguments: any local user can read a process's arguments, and one value is the credential.
+    private static void SetConfiguration(IDictionary<string, string> environment, List<(string Key, string Value)> configuration)
+    {
+        environment["GIT_CONFIG_COUNT"] = configuration.Count.ToString(CultureInfo.InvariantCulture);
+
+        for (var i = 0; i < configuration.Count; i++)
+        {
+            environment[$"GIT_CONFIG_KEY_{i}"] = configuration[i].Key;
+            environment[$"GIT_CONFIG_VALUE_{i}"] = configuration[i].Value;
+        }
+    }
+
+    // The output and the directory are watched while Git runs, so a breach ends it at once instead of after it has filled the disk or memory.
+    private static async Task WaitAsync(Process process, Task output, Task error, Task watch, CancellationToken ct)
+    {
+        var done = Task.WhenAll(process.WaitForExitAsync(ct), output, error);
+        var pending = new List<Task> { done, output, watch };
+
+        while (!done.IsCompleted)
+        {
+            var next = await Task.WhenAny(pending).ConfigureAwait(false);
+
+            await next.ConfigureAwait(false);
+
+            pending.Remove(next);
+        }
+
+        await done.ConfigureAwait(false);
+    }
+
+    private static async Task<string> ReadBoundedAsync(Stream stream, long limit, CancellationToken ct)
+    {
+        using var kept = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+
+        while (await stream.ReadAsync(buffer, ct).ConfigureAwait(false) is var read and > 0)
+        {
+            if (kept.Length + read > limit) throw new GitSourceException(GitSourceErrorKind.TooLarge);
+
+            kept.Write(buffer, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(kept.GetBuffer(), 0, (int)kept.Length);
+    }
+
+    // Reads to the end so Git never blocks on a full pipe, and keeps the last part: the fatal line comes last, after whatever the remote chose to print.
+    private static async Task<string> ReadTailAsync(Stream stream, int limit, CancellationToken ct)
+    {
+        var kept = new List<byte>();
+        var buffer = new byte[4 * 1024];
+
+        while (await stream.ReadAsync(buffer, ct).ConfigureAwait(false) is var read and > 0)
+        {
+            kept.AddRange(buffer.AsSpan(0, read));
+
+            if (kept.Count > limit) kept.RemoveRange(0, kept.Count - limit);
+        }
+
+        return Encoding.UTF8.GetString(kept.ToArray());
+    }
+
+    private static async Task WatchDirectoryAsync(string directory, long limit, CancellationToken ct)
+    {
+        if (limit == long.MaxValue) return;
+
+        while (true)
+        {
+            await Task.Delay(DirectoryCheckInterval, ct).ConfigureAwait(false);
+
+            EnsureDirectoryWithin(directory, limit);
+        }
+    }
+
+    private static void EnsureDirectoryWithin(string directory, long limit)
+    {
+        if (limit != long.MaxValue && SizeOf(directory) > limit)
+            throw new GitSourceException(GitSourceErrorKind.TooLarge);
+    }
+
+    internal static long SizeOf(string directory)
+    {
+        var total = 0L;
+
+        foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+        {
+            // Git renames and removes its temporary files while this runs.
+            try { total += file.Length; }
+            catch (IOException) { }
+        }
+
+        return total;
+    }
+
+    // Best effort: failing to clean up must not replace the result or the error the caller is waiting for.
+    private static async Task KillAsync(Process process)
     {
         try
         {
-            ct.ThrowIfCancellationRequested();
-            var start = new ProcessStartInfo("git")
-            {
-                WorkingDirectory = directory,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                RedirectStandardInput = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8
-            };
-            start.Environment.TryGetValue("PATH", out var path);
-            start.Environment.TryGetValue("SystemRoot", out var systemRoot);
-            start.Environment.Clear();
-            if (path != null) start.Environment["PATH"] = path;
-            if (systemRoot != null) start.Environment["SystemRoot"] = systemRoot;
-            var inheritedVariables = useProxy ? PreservedEnvironmentVariables.Concat(ProxyEnvironmentVariables) : PreservedEnvironmentVariables;
-            foreach (var variable in inheritedVariables)
-            {
-                var value = Environment.GetEnvironmentVariable(variable);
-                if (!string.IsNullOrEmpty(value)) start.Environment[variable] = value;
-            }
-            var nullFile = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
-            start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
-            start.Environment["GIT_CONFIG_SYSTEM"] = nullFile;
-            start.Environment["GIT_CONFIG_GLOBAL"] = nullFile;
-            start.Environment["GIT_TERMINAL_PROMPT"] = "0";
-            start.Environment["GCM_INTERACTIVE"] = "Never";
-            start.Environment["GIT_ALLOW_PROTOCOL"] = "https";
-            start.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
-            start.Environment["LC_ALL"] = "C";
-            var config = new List<(string Key, string Value)>
-            {
-                ("credential.helper", ""),
-                ("protocol.allow", "never"),
-                ("protocol.https.allow", "always"),
-                ("protocol.file.allow", "never"),
-                ("http.followRedirects", "false"),
-                ("core.hooksPath", directory),
-                ("maintenance.auto", "false"),
-                ("gc.auto", "0")
-            };
-            if (authorizationHeader != null) config.Add(("http.extraHeader", authorizationHeader));
-            if (!useProxy) config.Add(("http.proxy", ""));
-            if (resolve != null) config.Add(("http.curloptResolve", resolve));
-            start.Environment["GIT_CONFIG_COUNT"] = config.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            for (var i = 0; i < config.Count; i++)
-            {
-                start.Environment[$"GIT_CONFIG_KEY_{i}"] = config[i].Key;
-                start.Environment[$"GIT_CONFIG_VALUE_{i}"] = config[i].Value;
-            }
-            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+            if (process.HasExited) return;
 
-            using var process = new Process { StartInfo = start };
-            process.Start();
-            process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEndAsync();
-            var error = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
-            try
-            {
-                await process.WaitForExitAsync(ct).ConfigureAwait(false);
-                await Task.WhenAll(output, error).WaitAsync(ct).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Kill can fail with more than InvalidOperationException (a tree kill aggregates child failures, a missing binary raises
-                // Win32Exception), and a failed kill must not replace the cancellation the caller is waiting on.
-                try { process.Kill(entireProcessTree: true); }
-                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or NotSupportedException) { }
-                await WaitForExitQuietlyAsync(process).ConfigureAwait(false);
-                await DrainQuietlyAsync(output, error).ConfigureAwait(false);
-                throw;
-            }
-            ct.ThrowIfCancellationRequested();
-            if (process.ExitCode != 0 && !allowFailure)
-            {
-                var host = arguments.Select(value => Uri.TryCreate(value, UriKind.Absolute, out var uri)
-                    && uri.Scheme == Uri.UriSchemeHttps ? uri.IdnHost : null).FirstOrDefault(value => value != null);
-                Log.Warning("Git {Command} failed for {Host} with exit code {ExitCode}", arguments[0], host, process.ExitCode);
-                throw new InvalidOperationException(ErrorMessage);
-            }
-            return (process.ExitCode, await output.ConfigureAwait(false));
+            process.Kill(entireProcessTree: true);
+
+            await process.WaitForExitAsync(CancellationToken.None).WaitAsync(CleanupTimeout).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex)
         {
-            throw new OperationCanceledException(ct);
-        }
-        catch
-        {
-            throw new InvalidOperationException(ErrorMessage);
+            Log.Warning("Could not stop a Git process ({ErrorType})", ex.GetType().Name);
         }
     }
 
-    // Bounded and silent: a process that survived the kill attempt, or a stream that faulted while it was killed, must not replace the
-    // cancellation the caller is waiting on.
-    private static async Task WaitForExitQuietlyAsync(Process process)
+    private static async Task ObserveAsync(params Task[] tasks)
     {
-        try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(CleanupTimeout).ConfigureAwait(false); }
-        catch (Exception) { }
-    }
-
-    private static async Task DrainQuietlyAsync(Task<string> output, Task error)
-    {
-        try { await Task.WhenAll(output, error).WaitAsync(CleanupTimeout).ConfigureAwait(false); }
-        catch (Exception) { }
+        try { await Task.WhenAll(tasks).WaitAsync(CleanupTimeout).ConfigureAwait(false); }
+        catch (Exception) { /* each was already reported, or was cancelled above */ }
     }
 }

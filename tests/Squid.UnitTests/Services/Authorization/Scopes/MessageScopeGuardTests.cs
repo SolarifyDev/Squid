@@ -55,6 +55,8 @@ public class MessageScopeGuardTests
         "FetchOctopusImportHistoryCommand",
         "GenerateKubernetesAgentInstallScriptCommand",
         "GenerateTentacleInstallScriptCommand",
+        "GetAppServersRequest",
+        "GetAppsRequest",
         "GetAssistantEngineSettingsRequest",
         "GetAssistantModelSettingsRequest",
         "GetBuiltInPackageVersionRequest",

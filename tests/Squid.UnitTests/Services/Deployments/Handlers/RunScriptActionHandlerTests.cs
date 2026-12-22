@@ -1,5 +1,7 @@
+using Moq;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 
@@ -7,7 +9,7 @@ namespace Squid.UnitTests.Services.Deployments.Handlers;
 
 public class RunScriptActionHandlerTests
 {
-    private readonly RunScriptActionHandler _handler = new();
+    private readonly RunScriptActionHandler _handler = new(new Mock<IGitScriptSourceReader>(MockBehavior.Strict).Object);
 
     private static DeploymentActionDto CreateAction(
         string actionType = "Squid.Script",

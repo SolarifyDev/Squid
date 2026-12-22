@@ -57,9 +57,9 @@ internal static class RunScriptSourceConfiguration
             var reference = ConcreteValue(action, SpecialVariables.Action.GitReference);
             var path = ConcreteValue(action, SpecialVariables.Action.ScriptPath);
 
-            if (url != null && !GitProcess.IsHttpsRepositoryUrl(url))
+            if (url != null && !GitNames.TryParseUrl(url, out _))
                 throw new DeploymentValidationException("A Git-sourced Run Script needs an absolute HTTPS repository URL without credentials, query or fragment.");
-            if (reference != null && !GitProcess.IsShortReference(reference))
+            if (reference != null && !GitNames.IsShortReference(reference))
                 throw new DeploymentValidationException("The Git reference must be a valid branch, tag or commit SHA.");
             if (path != null && !GitScriptSourceReader.TryNormalizeScriptPath(path, out _))
                 throw new DeploymentValidationException("The Git script path must be a relative path inside the repository.");

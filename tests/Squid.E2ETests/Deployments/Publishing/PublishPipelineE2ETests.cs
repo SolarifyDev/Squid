@@ -3,6 +3,7 @@ using System.Text;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Script;
@@ -10,6 +11,7 @@ using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Commands.Publishing;
@@ -109,6 +111,26 @@ public class PublishPipelineE2ETests : IClassFixture<DeploymentPipelineFixture<P
         script.ShouldNotContain("#{");
     }
 
+    [Theory]
+    [InlineData(true, "publishResult port=\"ODA4OA==\" host=\"MTAuMC4wLjU=\"", 8088, null)]
+    [InlineData(false, "publishFailure code=\"cG9ydF9taXNtYXRjaA==\" detail=\"MzAwMA==\"", null, "port_mismatch")]
+    public async Task WhatTheScriptReports_IsKeptWithTheTask_WhetherItSucceedsOrFails(bool succeeds, string report, int? port, string failure)
+    {
+        var published = await PublishAsync(Zip(("index.html", "<h1>hi</h1>")), hostPort: 8088);
+
+        await RunAsync(published, new ScriptExecutionResult { Success = succeeds, ExitCode = succeeds ? 0 : 1, LogLines = [$"##squid[{report}]"] }, succeeds ? TaskState.Success : TaskState.Failed);
+
+        await _fixture.Run<IServerTaskDataProvider>(async provider =>
+        {
+            var task = (await provider.GetAllServerTasksAsync(CancellationToken.None)).Single(t => t.Id == published.Data.TaskId);
+            var outcome = PublishOutcomeJson.Read(task.JSON).ShouldHaveSingleItem("the task's final state must not have overwritten the outcome recorded before it");
+
+            outcome.MachineId.ShouldBeGreaterThan(0);
+            outcome.Port.ShouldBe(port);
+            outcome.FailureCode.ShouldBe(failure);
+        });
+    }
+
     // The value a script's read_squid_var line was given, decoded the way the script decodes it.
     private static string Decoded(string script, string label)
     {
@@ -152,20 +174,25 @@ public class PublishPipelineE2ETests : IClassFixture<DeploymentPipelineFixture<P
         return new Published(new PublishPackageResponse { Data = data }, feedId);
     }
 
-    private async Task<List<ScriptExecutionRequest>> RunAsync(Published published)
+    private async Task<List<ScriptExecutionRequest>> RunAsync(Published published, ScriptExecutionResult scriptResult = null, string expectedState = TaskState.Success)
     {
         _fixture.ExecutionCapture.Clear();
         _fixture.ExecutionCapture.ResultFactory = request => request.CalamariCommand == "deploy-package"
             ? new ScriptExecutionResult { Success = true, LogLines = [$"##squid[setVariable name='Squid.Action.Package.InstallationDirectoryPath' value='{InstallDir}']"] }
-            : new ScriptExecutionResult { Success = true };
+            : scriptResult ?? new ScriptExecutionResult { Success = true };
 
-        await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(published.Data.TaskId, CancellationToken.None));
+        var run = _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(published.Data.TaskId, CancellationToken.None));
+
+        if (expectedState == TaskState.Failed)
+            await Should.ThrowAsync<DeploymentScriptException>(() => run);
+        else
+            await run;
 
         await _fixture.Run<IServerTaskDataProvider>(async provider =>
         {
             var tasks = await provider.GetAllServerTasksAsync(CancellationToken.None);
 
-            tasks.Single(t => t.Id == published.Data.TaskId).State.ShouldBe(TaskState.Success);
+            tasks.Single(t => t.Id == published.Data.TaskId).State.ShouldBe(expectedState);
         });
 
         var captured = _fixture.ExecutionCapture.CapturedRequests.ToList();

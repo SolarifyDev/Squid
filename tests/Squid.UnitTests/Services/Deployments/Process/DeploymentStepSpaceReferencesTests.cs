@@ -84,8 +84,7 @@ public class DeploymentStepSpaceReferencesTests
 
     [Theory]
     [InlineData(SpecialVariables.Action.GitRepositoryUrl, "http://example.com/scripts.git", "HTTPS repository")]
-    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "https://169.254.169.254/scripts.git", "HTTPS repository")]
-    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "https://127.0.0.1/scripts.git", "HTTPS repository")]
+    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "https://example.com/scripts.git?key=value", "HTTPS repository")]
     [InlineData(SpecialVariables.Action.GitReference, "refs/heads/main", "branch, tag or commit SHA")]
     [InlineData(SpecialVariables.Action.ScriptPath, "/scripts/deploy.sh", "relative path")]
     public async Task RunScriptSave_RejectsInvalidLiteralGitConfiguration(string key, string value, string message)
@@ -96,6 +95,18 @@ public class DeploymentStepSpaceReferencesTests
             () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
 
         exception.Message.ShouldContain(message);
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RunScriptSave_LeavesGitHostPolicyToTheReader()
+    {
+        var action = Script(SpecialVariables.ScriptSources.GitRepository,
+            (SpecialVariables.Action.GitRepositoryUrl, "https://localhost/scripts.git"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
+
+        _validator.VerifyNoOtherCalls();
         _repository.VerifyNoOtherCalls();
     }
 

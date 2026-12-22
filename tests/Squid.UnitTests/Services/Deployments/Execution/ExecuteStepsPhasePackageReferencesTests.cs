@@ -180,7 +180,7 @@ public class ExecuteStepsPhasePackageReferencesTests : IDisposable
         _ctx.AllTargetsContext = [MakeTargetContext()];
         var reader = new Mock<IPackageScriptSourceReader>(MockBehavior.Strict);
         reader.Setup(r => r.Read(expected.LocalPath, "deploy.sh")).Returns("echo selected-release-script");
-        var handler = new RunScriptActionHandler(packageScriptSourceReader: reader.Object);
+        var handler = new RunScriptActionHandler(new Mock<IGitScriptSourceReader>(MockBehavior.Strict).Object, reader.Object);
         _handlerRegistryMock.Setup(r => r.ResolveScope(It.IsAny<DeploymentActionDto>())).Returns(ExecutionScope.TargetLevel);
         _handlerRegistryMock.Setup(r => r.Resolve(It.IsAny<DeploymentActionDto>())).Returns(handler);
 
