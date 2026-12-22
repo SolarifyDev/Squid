@@ -6,6 +6,7 @@ using Halibut;
 using Halibut.Diagnostics;
 using NSubstitute;
 using Shouldly;
+using Squid.Core.Halibut.Resilience;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
@@ -228,6 +229,27 @@ public sealed class ScriptServiceV2DispatchE2ETests : IAsyncLifetime
 
         result.ExitCode.ShouldBe(ScriptExitCodes.Timeout);
         Stopwatch.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromSeconds(9), "the held call would have let the script run for 15 s");
+    }
+
+    // What the wait is kept short for: Halibut applies its receive limit to a held call too.
+    [Fact]
+    public async Task AHeldCall_LongerThanTheReceiveLimit_FailsAlthoughTheAgentIsThere()
+    {
+        var limit = TimeSpan.FromSeconds(3);
+        _limits.TcpClientReceiveResponseTimeout = limit;
+        var agent = await StartAgentAsync(v2: true, canWait: true);
+        var client = _factory.Inner.CreateScriptServiceV2Client(agent.Endpoint);
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        await client.StartScriptAsync(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = "sleep 30", ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) }).WaitAsync(Wait);
+
+        var kept = HalibutMachineExecutionStrategy.StatusWaitWithin(TimeSpan.FromSeconds(15), limit);
+        var answer = await client.GetStatusAsync(new ScriptStatusRequestV2(ticket, 0) { WaitMilliseconds = (int)kept.TotalMilliseconds }).WaitAsync(Wait);
+        var failure = await Should.ThrowAsync<HalibutClientException>(() => client.GetStatusAsync(new ScriptStatusRequestV2(ticket, 0) { WaitMilliseconds = 15_000 })).WaitAsync(Wait);
+        await client.CancelScriptAsync(new CancelScriptCommandV2(ticket, 0)).WaitAsync(Wait);
+
+        answer.State.ShouldBe(ScriptStateV2.Running);
+        answer.Waited.ShouldBeTrue("the agent held the call for as long as it was asked to");
+        TransientFailureClassifier.IsTransient(failure).ShouldBeTrue($"this is what pauses a deployment: {failure.Message}");
     }
 
     // ── harness ──────────────────────────────────────────────────────────────
