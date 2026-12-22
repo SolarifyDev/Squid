@@ -2,12 +2,15 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Shouldly;
 using Squid.Core.Persistence;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Settings.Authentication;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
@@ -28,6 +31,7 @@ public class EndedSignInsE2ETests : IClassFixture<ApiHostE2EFixture<EndedSignIns
     private const string GivenByAdministrator = "given-by-admin";
     private const string Chosen = "chosen-by-the-person";
     private const string MyPassword = "/api/v2/users/me/password";
+    private const string SignIn = "/auth/login";
     private const string VersionClaim = "squid:sign_in_version";
 
     private readonly ApiHostE2EFixture<EndedSignInsE2ETests> _fixture;
@@ -131,14 +135,16 @@ public class EndedSignInsE2ETests : IClassFixture<ApiHostE2EFixture<EndedSignIns
     [Theory]
     [InlineData(MyPassword)]
     [InlineData("/auth/change-password")]
+    [InlineData(SignIn)]
     public async Task AChangeThatLosesToAnotherOne_SaysSoPlainly_AndIsNotMade(string route)
     {
         await using var scope = _fixture.Services.CreateAsyncScope();
         var anotherServer = scope.ServiceProvider.GetRequiredService<SquidDbContext>().Database;
+        await anotherServer.ExecuteSqlAsync($"UPDATE user_account SET password_hash = {AsAnOlderVersionStoredIt(Original)} WHERE id = {_personId}");
         await using var anotherChange = await anotherServer.BeginTransactionAsync();
         await anotherServer.ExecuteSqlAsync($"UPDATE user_account SET sign_in_version = sign_in_version + 1 WHERE id = {_personId}");
 
-        var losing = ChangeOwnPasswordAsync(_person, Credential.Jwt, route, Original);
+        var losing = route == SignIn ? SignInAsync(Original) : ChangeOwnPasswordAsync(_person, Credential.Jwt, route, Original);
         await WaitUntilSomebodyWaitsForAsync(anotherServer);
         await anotherChange.CommitAsync();
         var lost = await losing;
@@ -177,7 +183,10 @@ public class EndedSignInsE2ETests : IClassFixture<ApiHostE2EFixture<EndedSignIns
     private Task<RoutingAnswer> ChangeOwnPasswordAsync(RoutingCaller caller, Credential credential, string route, string currentPassword) => caller.SendAsync(_fixture.Client, credential, HttpMethod.Post, string.Format(route, _personId), new { userId = _personId, currentPassword, newPassword = Chosen }, spaceId: null);
 
     /// <summary>Signs in over HTTP with the header the browser may still send: the sign-in that ended.</summary>
-    private Task<RoutingAnswer> SignInAsync(string password) => _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/auth/login", new { userName = _personName, password }, spaceId: null);
+    private Task<RoutingAnswer> SignInAsync(string password) => _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, SignIn, new { userName = _personName, password }, spaceId: null);
+
+    /// <summary>A hash made with fewer rounds than today's: the next sign-in saves the account to store the password again.</summary>
+    private static string AsAnOlderVersionStoredIt(string password) => new PasswordHasher<UserAccount>(Options.Create(new PasswordHasherOptions { IterationCount = 1000 })).HashPassword(null, password);
 
     private static string NewSignInOf(RoutingAnswer answer)
     {

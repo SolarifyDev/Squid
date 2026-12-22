@@ -1,6 +1,8 @@
 using System.IdentityModel.Tokens.Jwt;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
@@ -28,7 +30,7 @@ public class UserSessionValidatorIntegrationTests : IntegrationTestBase<UserSess
     {
     }
 
-    public enum Change { TheirOwn, Reset, Disabling }
+    public enum Change { TheirOwn, Reset, Disabling, SigningIn }
 
     [Theory]
     [InlineData(Change.TheirOwn)]
@@ -79,12 +81,15 @@ public class UserSessionValidatorIntegrationTests : IntegrationTestBase<UserSess
     public async Task AnAccountThatDoesNotExist_IsNotActive() => (await IsActiveAsync(Missing, signInVersion: 0)).ShouldBeFalse();
 
     // Two servers handle a request for the same account at once: this one read the account, then the other one reset the password.
+    // Signing in changes the account as well when an older version stored its password, and must not bring that password back.
     [Theory]
     [InlineData(Change.TheirOwn)]
     [InlineData(Change.Disabling)]
+    [InlineData(Change.SigningIn)]
     public async Task AChangeMadeFromAnAccountReadBeforeAReset_Fails_AndTheResetStands(Change change)
     {
         var alice = await AddUserAsync("alice");
+        await StorePasswordAsAnOlderVersionDidAsync(alice);
 
         await Run<IRepository, IAccountService>(async (repository, accounts) =>
         {
@@ -118,6 +123,7 @@ public class UserSessionValidatorIntegrationTests : IntegrationTestBase<UserSess
     {
         Change.TheirOwn => accounts.ChangePasswordAsync(userId, Password, Password, isSelf: true),
         Change.Reset => accounts.ChangePasswordAsync(userId, null, Password, isSelf: false),
+        Change.SigningIn => accounts.LoginAsync(new LoginRequest { UserName = "alice", Password = Password }),
         _ => accounts.UpdateUserStatusAsync(userId, isDisabled: true, currentUserId: CurrentUsers.InternalUser.Id)
     };
 
@@ -136,6 +142,14 @@ public class UserSessionValidatorIntegrationTests : IntegrationTestBase<UserSess
     }
 
     private Task<bool> IsActiveAsync(int userId, int signInVersion) => Run<IUserSessionValidator, bool>(sessions => sessions.IsActiveAsync(userId, signInVersion));
+
+    /// <summary>Stores a hash made with fewer rounds than today's, so the next sign-in stores the password again.</summary>
+    private Task StorePasswordAsAnOlderVersionDidAsync(int userId)
+    {
+        var hash = new PasswordHasher<UserAccount>(Options.Create(new PasswordHasherOptions { IterationCount = 1000 })).HashPassword(null, Password);
+
+        return ExecuteSqlAsync($"UPDATE user_account SET password_hash = '{hash}' WHERE id = {userId}");
+    }
 
     private Task ExecuteSqlAsync(string sql) => Run<SquidDbContext>(context => context.Database.ExecuteSqlRawAsync(sql));
 

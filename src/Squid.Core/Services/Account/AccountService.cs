@@ -151,8 +151,7 @@ public class AccountService : IAccountService
         {
             user.PasswordHash = _passwordHasher.HashPassword(user, password);
             user.LastModifiedDate = DateTime.UtcNow;
-            await _repository.UpdateAsync(user, cancellationToken).ConfigureAwait(false);
-            await _unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await SaveChangeAsync(user, cancellationToken).ConfigureAwait(false);
         }
 
         var token = _userTokenService.GenerateToken(user);

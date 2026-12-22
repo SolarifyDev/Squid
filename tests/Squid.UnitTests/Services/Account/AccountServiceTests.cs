@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
@@ -197,16 +198,20 @@ public class AccountServiceTests
         _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
     }
 
+    public enum Saving { ANewPassword, ANewStatus, ThePasswordAgainAtSignIn }
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AChangeThatLosesToAnotherOne_SaysSoPlainly_AndLeavesNothingToSaveLater(bool password)
+    [InlineData(Saving.ANewPassword)]
+    [InlineData(Saving.ANewStatus)]
+    [InlineData(Saving.ThePasswordAgainAtSignIn)]
+    public async Task AChangeThatLosesToAnotherOne_SaysSoPlainly_AndLeavesNothingToSaveLater(Saving saving)
     {
         var user = CreateUserWithPassword("OldPass123");
+        user.PasswordHash = AsAnOlderVersionStoredIt(user, "OldPass123");
         SetupFindUser(user);
         _unitOfWork.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new DbUpdateConcurrencyException("The database operation was expected to affect 1 row(s), but actually affected 0 row(s)"));
 
-        var ex = await Should.ThrowAsync<UserAccountConcurrentChangeException>(() => password ? _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true) : _sut.UpdateUserStatusAsync(user.Id, isDisabled: true, currentUserId: 999));
+        var ex = await Should.ThrowAsync<UserAccountConcurrentChangeException>(() => SaveAsync(saving, user));
 
         ex.UserId.ShouldBe(user.Id);
         ex.Message.ShouldBe("This account was changed at the same time from somewhere else. Try again.");
@@ -619,6 +624,16 @@ public class AccountServiceTests
 
         return user;
     }
+
+    /// <summary>A hash made with fewer rounds than today's: the next sign-in stores the password again.</summary>
+    private static string AsAnOlderVersionStoredIt(UserAccount user, string password) => new PasswordHasher<UserAccount>(Options.Create(new PasswordHasherOptions { IterationCount = 1000 })).HashPassword(user, password);
+
+    private Task SaveAsync(Saving saving, UserAccount user) => saving switch
+    {
+        Saving.ANewPassword => _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true),
+        Saving.ANewStatus => _sut.UpdateUserStatusAsync(user.Id, isDisabled: true, currentUserId: 999),
+        _ => _sut.LoginAsync(new LoginRequest { UserName = user.UserName, Password = "OldPass123" })
+    };
 
     private void SetupFindUser(UserAccount user)
     {
