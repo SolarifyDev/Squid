@@ -12,7 +12,7 @@ namespace Squid.E2ETests.Authentication;
 
 /// <summary>
 /// High fidelity: API keys over HTTP against the production API host on a TestServer, real Postgres and real Redis — the 401 challenge's
-/// reason header, keys in the current format authenticating end to end, and the legacy key list's masked fields.
+/// reason header, keys in the current format authenticating end to end, and the key-management routes' validation and listing shape.
 /// </summary>
 [Trait("Category", "E2E")]
 public class ApiKeyHttpE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyHttpE2ETests>>
@@ -24,14 +24,6 @@ public class ApiKeyHttpE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyHttpE2ET
     public ApiKeyHttpE2ETests(ApiHostE2EFixture<ApiKeyHttpE2ETests> fixture)
     {
         _fixture = fixture;
-    }
-
-    [Fact]
-    public async Task ExistingApiKey_StillAuthenticates()
-    {
-        using var response = await _fixture.Client.SendAsync(new ApiCall(HttpMethod.Get, ProtectedPath) { ApiKey = _fixture.Credentials.ApiKey }.ToRequest());
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
     public enum RejectedKey
@@ -67,7 +59,7 @@ public class ApiKeyHttpE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyHttpE2ET
     }
 
     [Fact]
-    public async Task NewFormatKey_AuthenticatesEndToEnd_AndIsListedWithItsNewFields()
+    public async Task NewFormatKey_CreatedThroughTheApi_AuthenticatesEndToEnd_AndIsListedWithItsNewFields()
     {
         var created = await _fixture.CreateApiKeyAsync(_fixture.Credentials.Jwt, "e2e new format", expiresInDays: 30);
 

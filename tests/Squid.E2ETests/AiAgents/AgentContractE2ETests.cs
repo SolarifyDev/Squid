@@ -28,8 +28,8 @@ namespace Squid.E2ETests.AiAgents;
 /// <summary>
 /// High fidelity: the agent contract routes (<c>GET api/v2/agents/context</c>, <c>/operations</c>, <c>/operations/{operationId}</c>) over HTTP
 /// through the production API host (API-key and JWT authentication, canonical routes, the whole Mediator pipe with the AI-agent gate) on a
-/// TestServer over a real, isolated Postgres database, with the real canonical route table and OpenAPI document. An AI-agent key seeded through
-/// the test fixture reads its context, searches (filtered by its owner's role) and describes operations, in a ReadOnly and a
+/// TestServer over a real, isolated Postgres database, with the real canonical route table and OpenAPI document. An AI-agent key created through
+/// <c>POST api/v2/users/me/api-keys</c> reads its context, searches (filtered by its owner's role) and describes operations, in a ReadOnly and a
 /// Disabled space alike; a person's JWT and User key read the same. Every cataloged operation is checked against the published canonical
 /// document field by field, its body schema included, so the two cannot drift.
 /// </summary>

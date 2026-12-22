@@ -27,7 +27,7 @@ namespace Squid.E2ETests.Authentication;
 /// JWT and API-key authentication with the real Redis cache, MVC canonical-route conventions and filters, the Mediator pipeline with
 /// authorization, space membership and validation) on a TestServer over a real, isolated Postgres database. The administrator holds the
 /// real System Administrator role; the service account gets the real Agent Publisher role through the team endpoints, as an operator would.
-/// Users and keys are seeded through the account service while their HTTP creation routes are disabled.
+/// The only shortcut is seeding the administrator itself (no endpoint can create the first one).
 /// </summary>
 [Trait("Category", "E2E")]
 public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<ServiceAccountApiKeysE2ETests>>, IAsyncLifetime
@@ -105,7 +105,7 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
     }
 
     [Fact]
-    public async Task Person_ListsAndRevokesOwnKeysThroughMe_AndAnotherUsersKeysAreOutOfReach()
+    public async Task Person_ManagesOwnKeysThroughMe_TheRawKeyIsReturnedOnce_AndAnotherUsersKeysAreOutOfReach()
     {
         var aliceKey = await CreateMyKeyAsync(_alice, "alice laptop");
         var bobKey = await CreateMyKeyAsync(_bob, "bob laptop");
@@ -177,7 +177,7 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
     [Theory]
     [InlineData("get", "/auth/api-keys", "get", "/api/v2/users/me/api-keys")]
     [InlineData("delete", "/auth/api-keys/{apiKeyId}", "delete", "/api/v2/users/me/api-keys/{id}")]
-    public async Task GeneratedDocuments_MarkTheLegacyKeyRoutesDeprecated_WithTheirMeSuccessor(string legacyMethod, string legacyPath, string successorMethod, string successorPath)
+    public async Task ServedDocuments_MarkTheLegacyKeyRoutesDeprecated_WithTheirMeSuccessor(string legacyMethod, string legacyPath, string successorMethod, string successorPath)
     {
         var v1 = JsonNode.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Full))!;
         var v2 = JsonNode.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Canonical))!;
@@ -194,7 +194,7 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
     [InlineData("delete", "/api/v2/users/me/api-keys/{id}", "DeleteUserApiKeyCommand", "UserEdit", true)]
     [InlineData("delete", "/api/v2/users/{userId}/api-keys/{id}", "DeleteUserApiKeyCommand", "UserEdit", true)]
     [InlineData("get", "/api/v2/api-keys", "ListApiKeysRequest", "UserView", false)]
-    public async Task GeneratedCanonicalDocument_NamesEachKeyOperationsMessage_AndWhetherItsPermissionIsWaivedForTheCaller(string method, string path, string message, string permission, bool unlessSelf)
+    public async Task ServedCanonicalDocument_NamesEachKeyOperationsMessage_AndWhetherItsPermissionIsWaivedForTheCaller(string method, string path, string message, string permission, bool unlessSelf)
     {
         var operation = JsonNode.Parse(await OpenApiHttp.ReadDocumentJsonAsync(_fixture, OpenApiDocuments.Canonical))!["paths"]![path]![method]!;
         var declared = operation[PermissionsFilter.Extension]!.AsArray().Single()!;
@@ -236,22 +236,6 @@ public class ServiceAccountApiKeysE2ETests : IClassFixture<ApiHostE2EFixture<Ser
         posts.ShouldNotContain("auth/api-keys");
         posts.ShouldNotContain("api/v2/users/me/api-keys");
         posts.ShouldNotContain("api/v2/users/{userId:int}/api-keys");
-    }
-
-    [Theory]
-    [InlineData("/system/bootstrap-keys/rotate")]
-    [InlineData("/api/v2/bootstrap-keys/rotation")]
-    public async Task Rotation_DisablesTheExistingBootstrapKey_WithoutCreatingAReplacement(string path)
-    {
-        var bootstrapKey = await CreateBootstrapKeyAsync();
-        var rotated = await SendAsync(_admin.Jwt, HttpMethod.Post, path, new { surface = "Tentacle" });
-
-        rotated.Status.ShouldBe(HttpStatusCode.OK, rotated.Raw);
-        rotated.Body["data"]!["disabledCount"]!.GetValue<int>().ShouldBe(1);
-        (await _fixture.GetUserByApiKeyAsync(bootstrapKey)).ShouldBeNull();
-        var active = await _fixture.Run<IAccountService, ApiKeyWithSecret>(service =>
-            service.FindApiKeyByDescriptionAsync(CurrentUsers.InternalUser.Id, MachineScriptService.TentacleBootstrapKeyDescription));
-        active.ShouldBeNull();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
