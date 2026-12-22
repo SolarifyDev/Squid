@@ -55,6 +55,26 @@ public class ScriptSourceReaderTests(GitHttpsServer server)
         Assert.Equal("echo main", await reader.ReadAsync(url, "main", "scripts/deploy.ps1", CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(1200)] // UTF-16 LE
+    [InlineData(1201)] // UTF-16 BE
+    [InlineData(12000)] // UTF-32 LE
+    public async Task GitReader_PreservesTheEncodingOfScriptsWithALegacyBom(int codePage)
+    {
+        const string script = "Write-Output 'déploiement 完成'\n";
+        var name = $"run-script-encoding-{Guid.NewGuid():N}";
+        var repository = server.Create(name, ("deploy.ps1", ""));
+        var scriptPath = Path.Combine(server.Root, $"{name}.git", "deploy.ps1");
+        await File.WriteAllTextAsync(scriptPath, script, Encoding.GetEncoding(codePage));
+        repository.Git("add", "--", "deploy.ps1");
+        repository.CommitIndex("Store the script with a byte order mark");
+        var reader = new GitScriptSourceReader(new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }));
+
+        var text = await reader.ReadAsync($"{server.Url}/{name}.git", "main", "deploy.ps1", CancellationToken.None);
+
+        Assert.Equal(script, text);
+    }
+
     [Fact]
     public async Task GitReader_ReportsMissingFilesAndRejectsFilesOverTheScriptLimit()
     {

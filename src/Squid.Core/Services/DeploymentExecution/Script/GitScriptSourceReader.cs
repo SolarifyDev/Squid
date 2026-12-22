@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Git;
 using Squid.Core.Services.Git.Exceptions;
@@ -96,7 +97,12 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
                 throw new DeploymentValidationException($"The Git script file exceeds the {MaxScriptBytes} byte limit.");
 
             var script = await fetched.RunAsync(["cat-file", "blob", objectName], MaxScriptBytes, token).ConfigureAwait(false);
-            return script.StartsWith('\uFEFF') ? script[1..] : script;
+
+            if (Encoding.UTF8.GetByteCount(script) == length)
+                return script.StartsWith('\uFEFF') ? script[1..] : script;
+
+            // The shared reader decodes stdout as UTF-8. Recover the original bytes for scripts with a non-UTF-8 BOM.
+            return await ReadOriginalScriptAsync(fetched, objectName, length, token).ConfigureAwait(false);
         }
         catch (GitSourceException ex)
         {
@@ -106,10 +112,25 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         {
             throw new DeploymentValidationException("Fetching the Git script timed out.");
         }
-        catch (InvalidOperationException ex) when (ex is not DeploymentValidationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or (InvalidOperationException and not DeploymentValidationException))
         {
             throw new DeploymentValidationException("The Git script could not be read from the selected repository and reference.");
         }
+    }
+
+    private static async Task<string> ReadOriginalScriptAsync(GitFetchedRepository repository, string objectName, long length, CancellationToken ct)
+    {
+        // Git chooses a temporary name inside the bare repository. Disposing the repository cleans up the file.
+        var fileName = (await repository.RunAsync(["unpack-file", objectName], 128, ct).ConfigureAwait(false)).Trim();
+        if (fileName.Length == 0 || fileName != Path.GetFileName(fileName))
+            throw new DeploymentValidationException("The temporary Git script file could not be read.");
+
+        using var file = File.OpenRead(Path.Combine(repository.Directory, fileName));
+        if (file.Length != length)
+            throw new DeploymentValidationException("The temporary Git script file did not match the recorded size.");
+
+        using var text = new StreamReader(file, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return await text.ReadToEndAsync(ct).ConfigureAwait(false);
     }
 
     internal static bool TryNormalizeScriptPath(string scriptPath, out string path)
