@@ -73,9 +73,9 @@ public class IdentityLegacyListSqlTests : IntegrationTestBase<IdentityLegacyList
         var sql = await CaptureAsync<IScopedUserRoleDataProvider>(provider => provider.GetByTeamIdsAsync([7]));
 
         sql.ShouldBe("""
-            SELECT s.id, s.created_by, s.created_date, s.last_modified_by, s.last_modified_date, s.space_id, s.team_id, s.user_role_id
+            SELECT s.id, s.created_by, s.created_date, s.last_modified_by, s.last_modified_date, s.limited_to_projects, s.space_id, s.team_id, s.user_id, s.user_role_id
             FROM scoped_user_role AS s
-            WHERE s.team_id = ANY (@__teamIds_0)
+            WHERE s.team_id IS NOT NULL AND s.team_id = ANY (@__teamIds_0)
             """);
     }
 

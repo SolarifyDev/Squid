@@ -38,7 +38,7 @@ public class UserRoleServiceTests
 
         _sut = new UserRoleService(
             _userRoleDataProvider.Object,
-            _scopedUserRoleDataProvider.Object,
+            _scopedUserRoleDataProvider.ServeRolesWithScopes().Object,
             _teamDataProvider.Object,
             _resourceScopeResolvers.Object,
             _authorizationService.Object,

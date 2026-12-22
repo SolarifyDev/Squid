@@ -108,7 +108,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
 
         var teams = await repository.QueryNoTracking<ScopedUserRole>()
             .Where(sr => sr.SpaceId == spaceId && sr.UserRoleId == spaceOwnerRoleId)
-            .Join(repository.QueryNoTracking<Team>(), sr => sr.TeamId, t => t.Id, (sr, t) => new SpaceManagerTeamDto { TeamId = t.Id, TeamName = t.Name })
+            .Join(repository.QueryNoTracking<Team>(), sr => sr.TeamId, t => (int?)t.Id, (sr, t) => new SpaceManagerTeamDto { TeamId = t.Id, TeamName = t.Name })
             .ToListAsync(ct).ConfigureAwait(false);
 
         var result = new SpaceManagersDto();
@@ -165,17 +165,17 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         var autoTeamId = space?.OwnerTeamId;
 
         var currentScopedRoles = await repository.QueryNoTracking<ScopedUserRole>()
-            .Where(sr => sr.SpaceId == spaceId && sr.UserRoleId == spaceOwnerRoleId)
+            .Where(sr => sr.SpaceId == spaceId && sr.UserRoleId == spaceOwnerRoleId && sr.TeamId != null)
             .ToListAsync(ct).ConfigureAwait(false);
 
         if (autoTeamId != null)
             currentScopedRoles.RemoveAll(sr => sr.TeamId == autoTeamId.Value);
 
-        var currentTeamIds = currentScopedRoles.Select(sr => sr.TeamId).ToHashSet();
+        var currentTeamIds = currentScopedRoles.Select(sr => sr.TeamId.Value).ToHashSet();
         var newTeamIdSet = newTeamIds.ToHashSet();
 
         var toAdd = newTeamIdSet.Except(currentTeamIds).ToList();
-        var toRemove = currentScopedRoles.Where(sr => !newTeamIdSet.Contains(sr.TeamId)).ToList();
+        var toRemove = currentScopedRoles.Where(sr => !newTeamIdSet.Contains(sr.TeamId.Value)).ToList();
 
         foreach (var scopedRole in toRemove)
         {

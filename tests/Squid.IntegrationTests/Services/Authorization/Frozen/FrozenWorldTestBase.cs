@@ -4,12 +4,14 @@ using Microsoft.EntityFrameworkCore;
 using Moq;
 using Squid.Core.Middlewares.Authorization;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Identity;
 using Squid.IntegrationTests.Helpers;
+using Squid.Message.Commands.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Authorization.Frozen;
 
@@ -35,6 +37,16 @@ public abstract class FrozenWorldTestBase<TClass> : IntegrationTestBase<TClass>
 
     // What every start of the server does.
     private Task SeedBuiltInRolesAsync() => Run<ILifetimeScope>(scope => new BuiltInRoleSeeder().SeedAsync(scope));
+
+    /// <summary>Deleted the way it is in the product, which leaves everything but the project itself.</summary>
+    protected async Task DeleteProjectAsync(int projectId)
+    {
+        await using var scope = ScopeOf(FrozenCallers.All.Single(caller => caller.IsInternal));
+
+        await scope.Resolve<IMediator>().SendAsync<DeleteProjectsCommand, DeleteProjectsResponse>(new DeleteProjectsCommand { Ids = [projectId] });
+
+        (await Run<SquidDbContext, bool>(db => db.Set<Project>().AnyAsync(p => p.Id == projectId))).ShouldBeFalse();
+    }
 
     protected string ConnectionString => CurrentScope.Resolve<SquidDbContext>().Database.GetConnectionString();
 
@@ -80,6 +92,7 @@ public abstract class FrozenWorldTestBase<TClass> : IntegrationTestBase<TClass>
         PermissionDeniedException => '-',
         ResourcesInSeveralSpacesException => 'm',
         ResourceInUngrantedSpaceException => 'x',
+        PrivateProjectException => 'p',
         _ => throw new InvalidOperationException($"{message.Name} failed instead of being allowed or refused", ex)
     };
 

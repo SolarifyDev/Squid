@@ -25,11 +25,11 @@ public interface ISpaceMembershipResolver : IScopedDependency
     /// <summary>
     /// True iff <paramref name="userId"/> has at least one
     /// <see cref="TeamMember"/> row whose <see cref="Team"/> belongs to
-    /// <paramref name="spaceId"/>.
+    /// <paramref name="spaceId"/>, or holds a role there through a team or in person.
     /// </summary>
     Task<bool> IsMemberAsync(int userId, int spaceId, CancellationToken ct = default);
 
-    /// <summary>Which of <paramref name="spaceIds"/> <paramref name="userId"/> is a member of, by the same two paths as <see cref="IsMemberAsync"/>, in three queries whatever the number of spaces.</summary>
+    /// <summary>Which of <paramref name="spaceIds"/> <paramref name="userId"/> is a member of, by the same paths as <see cref="IsMemberAsync"/>, in three queries whatever the number of spaces.</summary>
     Task<IReadOnlySet<int>> GetMemberSpaceIdsAsync(int userId, IReadOnlyCollection<int> spaceIds, CancellationToken ct = default);
 }
 
@@ -44,7 +44,7 @@ public sealed class SpaceMembershipResolver : ISpaceMembershipResolver
 
     public async Task<bool> IsMemberAsync(int userId, int spaceId, CancellationToken ct = default)
     {
-        // Membership is the UNION of two paths:
+        // Membership is the UNION of three paths:
         //
         //   Path 1 (direct): User → TeamMember → Team where Team.SpaceId == spaceId.
         //                    Covers space-local teams created inside a Space.
@@ -56,6 +56,9 @@ public sealed class SpaceMembershipResolver : ISpaceMembershipResolver
         //                      role assignments — the seeded "Squid Administrators" path
         //                      where the global team owns the default Space via SpaceOwner.
         //
+        //   Path 3 (personal): User → ScopedUserRole, a role given to the person alone, even on
+        //                      a single project. What it reaches is decided by authorization.
+        //
         // CRITICAL: must use ToListAsync / AnyAsync — sync ToList() / Any() on EF
         // blocks the Mediator pipeline thread, which on a hot HTTP path can
         // exhaust the threadpool under bursty load. Same async-discipline as
@@ -65,8 +68,6 @@ public sealed class SpaceMembershipResolver : ISpaceMembershipResolver
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
-        if (userTeamIds.Count == 0) return false;
-
         var directMatch = await _repository.Query<Team>(t => t.SpaceId == spaceId)
             .AnyAsync(t => userTeamIds.Contains(t.Id), ct)
             .ConfigureAwait(false);
@@ -74,7 +75,7 @@ public sealed class SpaceMembershipResolver : ISpaceMembershipResolver
         if (directMatch) return true;
 
         var indirectMatch = await _repository
-            .Query<ScopedUserRole>(sur => userTeamIds.Contains(sur.TeamId) && (sur.SpaceId == spaceId || sur.SpaceId == null))
+            .Query<ScopedUserRole>(sur => (sur.UserId == userId || (sur.TeamId != null && userTeamIds.Contains(sur.TeamId.Value))) && (sur.SpaceId == spaceId || sur.SpaceId == null))
             .AnyAsync(ct)
             .ConfigureAwait(false);
 
@@ -85,10 +86,10 @@ public sealed class SpaceMembershipResolver : ISpaceMembershipResolver
     {
         var userTeamIds = await _repository.Query<TeamMember>(tm => tm.UserId == userId).Select(tm => tm.TeamId).ToListAsync(ct).ConfigureAwait(false);
 
-        if (userTeamIds.Count == 0 || spaceIds.Count == 0) return new HashSet<int>();
+        if (spaceIds.Count == 0) return new HashSet<int>();
 
         var direct = await _repository.Query<Team>(t => spaceIds.Contains(t.SpaceId) && userTeamIds.Contains(t.Id)).Select(t => t.SpaceId).ToListAsync(ct).ConfigureAwait(false);
-        var granted = await _repository.Query<ScopedUserRole>(sur => userTeamIds.Contains(sur.TeamId)).Select(sur => sur.SpaceId).Distinct().ToListAsync(ct).ConfigureAwait(false);
+        var granted = await _repository.Query<ScopedUserRole>(sur => sur.UserId == userId || (sur.TeamId != null && userTeamIds.Contains(sur.TeamId.Value))).Select(sur => sur.SpaceId).Distinct().ToListAsync(ct).ConfigureAwait(false);
 
         // A system-wide grant (no space) makes the user a member of every space, as it does for IsMemberAsync.
         if (granted.Contains(null)) return spaceIds.ToHashSet();

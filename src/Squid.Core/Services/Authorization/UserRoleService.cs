@@ -331,13 +331,13 @@ public partial class UserRoleService(
     public async Task<UserPermissionSetDto> GetUserPermissionsAsync(int userId, CancellationToken ct = default)
     {
         var teamIds = await teamDataProvider.GetTeamIdsByUserIdAsync(userId, ct).ConfigureAwait(false);
-        var scopedRoles = await scopedUserRoleDataProvider.GetByTeamIdsAsync(teamIds, ct).ConfigureAwait(false);
+        var userRoleIds = await scopedUserRoleDataProvider.GetUserRoleIdsByHolderAsync(userId, teamIds, ct).ConfigureAwait(false);
 
         var allPermissions = new HashSet<string>();
 
-        foreach (var scopedRole in scopedRoles)
+        foreach (var userRoleId in userRoleIds)
         {
-            var permissions = await userRoleDataProvider.GetPermissionsAsync(scopedRole.UserRoleId, ct).ConfigureAwait(false);
+            var permissions = await userRoleDataProvider.GetPermissionsAsync(userRoleId, ct).ConfigureAwait(false);
             allPermissions.UnionWith(permissions);
         }
 
@@ -380,7 +380,7 @@ public partial class UserRoleService(
         return new ScopedUserRoleDto
         {
             Id = scopedRole.Id,
-            TeamId = scopedRole.TeamId,
+            TeamId = scopedRole.TeamId.GetValueOrDefault(),
             UserRoleId = scopedRole.UserRoleId,
             UserRoleName = role?.Name,
             SpaceId = scopedRole.SpaceId,

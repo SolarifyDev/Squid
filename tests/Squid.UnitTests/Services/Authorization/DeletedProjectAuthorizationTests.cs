@@ -188,7 +188,7 @@ public class DeletedProjectAuthorizationTests
         var resolvers = typeof(IResourceScopeResolver).Assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IResourceScopeResolver).IsAssignableFrom(t)).Select(t => (IResourceScopeResolver)Activator.CreateInstance(t, _repository.Object));
         var targets = new MessageScopeTargetResolver(new ResourceScopeResolverRegistry(resolvers), _spaces);
         var user = Mock.Of<ICurrentUser>(u => u.Id == 1 && !u.IsInternal);
-        var spec = new AuthorizationSpecification<IContext<IMessage>>(new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object), user, targets, Mock.Of<IResourceScopeContext>());
+        var spec = new AuthorizationSpecification<IContext<IMessage>>(new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader()), user, targets, Mock.Of<IResourceScopeContext>());
 
         try
         {

@@ -71,7 +71,7 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 
         EnsureSpaceContext(required, spaceId);
 
-        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, required.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct)) { ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct), ChangesResources = message is ICommand };
+        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, required.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct)) { ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct), ChangesResources = message is ICommand, ThroughRolesOnly = required.Any(a => a.ThroughRoleOnly), NamesMissing = ct => _targetResolver.NamesMissingAsync(message, ct), ResolveTargetsWithout = (projectIds, ct) => _targetResolver.ResolveWithoutAsync(message, projectIds, ct) };
 
         var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
 
