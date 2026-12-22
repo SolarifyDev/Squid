@@ -7,7 +7,7 @@ public class GetAppServersRequestHandler(IAppQueryService apps) : IRequestHandle
 {
     public async Task<GetAppServersResponse> Handle(IReceiveContext<GetAppServersRequest> context, CancellationToken cancellationToken)
     {
-        var data = await apps.GetServersAsync(context.Message.SpaceId.GetValueOrDefault(), cancellationToken).ConfigureAwait(false);
+        var data = await apps.GetServersAsync(context.Message.SpaceId.GetValueOrDefault(), context.Message, cancellationToken).ConfigureAwait(false);
 
         return new GetAppServersResponse { Data = data };
     }
