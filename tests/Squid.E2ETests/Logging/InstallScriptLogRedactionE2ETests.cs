@@ -1,23 +1,27 @@
-using Mediator.Net;
-using Microsoft.AspNetCore.Routing;
+using System.Net;
+using System.Net.Http;
 using Shouldly;
+using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Machines;
 using Squid.E2ETests.Infrastructure;
-using Squid.Message.Commands.Machine;
+using Squid.E2ETests.Routing;
 using Squid.Message.Constants;
 using Xunit;
 
 namespace Squid.E2ETests.Logging;
 
 /// <summary>
-/// The HTTP routes stay disabled. Exercise the install commands through the real Mediator pipeline with seeded test keys
-/// and capture the logs to verify that the script is redacted while other response fields remain visible.
+/// High fidelity: the production API host on a TestServer over a real, isolated Postgres database, logging through the production Mediator
+/// pipeline into a capturing Serilog sink. Each install-script call answers the caller the script with the shared bootstrap key in it, exactly
+/// as before, while the pipeline's log of that answer leaves the <c>[SecretField]</c> script out and keeps the rest.
 /// </summary>
 [Trait("Category", "E2E")]
 public class InstallScriptLogRedactionE2ETests : IClassFixture<ApiHostE2EFixture<InstallScriptLogRedactionE2ETests>>, IAsyncLifetime
 {
     private static readonly string TentacleKey = $"log-e2e-tentacle-bootstrap-{Guid.NewGuid():N}";
     private static readonly string KubernetesAgentKey = $"log-e2e-k8s-bootstrap-{Guid.NewGuid():N}";
+
+    private static RoutingCaller _owner;
 
     private readonly ApiHostE2EFixture<InstallScriptLogRedactionE2ETests> _fixture;
     private readonly CapturingLogSink _logs = new();
@@ -27,11 +31,11 @@ public class InstallScriptLogRedactionE2ETests : IClassFixture<ApiHostE2EFixture
         _fixture = fixture;
     }
 
-    public Task InitializeAsync()
+    public async Task InitializeAsync()
     {
         MultiplexCapturingSink.Instance.Register(_logs);
 
-        return Task.CompletedTask;
+        _owner ??= await SeedAsync();
     }
 
     public Task DisposeAsync()
@@ -42,34 +46,28 @@ public class InstallScriptLogRedactionE2ETests : IClassFixture<ApiHostE2EFixture
     }
 
     [Fact]
-    public void BootstrapKeyInstallScriptRoutes_AreNotRegistered()
-    {
-        var routes = _fixture.ControllerEndpoints().OfType<RouteEndpoint>().Select(e => e.RoutePattern.RawText).ToArray();
-
-        routes.ShouldNotContain("api/machines/generate-tentacle-install-script");
-        routes.ShouldNotContain("api/machines/generate-kubernetes-agent-install-script");
-    }
-
-    [Fact]
     public async Task TentacleInstallScript_AnswersTheKey_ButNeverLogsIt()
     {
-        await _fixture.AddApiKeyAsync(CurrentUsers.InternalUser.Id, TentacleKey, MachineScriptService.TentacleBootstrapKeyDescription);
-        var command = new GenerateTentacleInstallScriptCommand { MachineName = $"log-e2e-{Guid.NewGuid():N}", ServerUrl = "https://squid.example", Environments = ["Dev"] };
-        var answer = await _fixture.Run<IMediator, GenerateTentacleInstallScriptResponse>(mediator => mediator.SendAsync<GenerateTentacleInstallScriptCommand, GenerateTentacleInstallScriptResponse>(command));
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/machines/generate-tentacle-install-script", new { machineName = $"log-e2e-{Guid.NewGuid():N}", serverUrl = "https://squid.example", environments = new[] { "Dev" } });
 
-        answer.Data.Scripts.ShouldContain(script => script.Content.Contains(TentacleKey));
+        AssertAnsweredWithKey(answer, TentacleKey);
         AssertLoggedWithoutKey("GenerateTentacleInstallScriptCommand", TentacleKey, "ServerThumbprint");
     }
 
     [Fact]
     public async Task KubernetesAgentInstallScript_AnswersTheKey_ButNeverLogsIt()
     {
-        await _fixture.AddApiKeyAsync(CurrentUsers.InternalUser.Id, KubernetesAgentKey, MachineScriptService.KubernetesAgentBootstrapKeyDescription);
-        var command = new GenerateKubernetesAgentInstallScriptCommand { AgentName = $"log-e2e-{Guid.NewGuid():N}", ServerUrl = "https://squid.example", Environments = ["Dev"] };
-        var answer = await _fixture.Run<IMediator, GenerateKubernetesAgentInstallScriptResponse>(mediator => mediator.SendAsync<GenerateKubernetesAgentInstallScriptCommand, GenerateKubernetesAgentInstallScriptResponse>(command));
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/machines/generate-kubernetes-agent-install-script", new { agentName = $"log-e2e-{Guid.NewGuid():N}", serverUrl = "https://squid.example", environments = new[] { "Dev" } });
 
-        answer.Data.AgentInstallScript.ShouldContain(KubernetesAgentKey, Case.Sensitive);
+        AssertAnsweredWithKey(answer, KubernetesAgentKey);
         AssertLoggedWithoutKey("GenerateKubernetesAgentInstallScriptCommand", KubernetesAgentKey, "SubscriptionId");
+    }
+
+    private static void AssertAnsweredWithKey(RoutingAnswer answer, string key)
+    {
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        answer.Code.ShouldBe(200, answer.Raw);
+        answer.Raw.ShouldContain(key, Case.Sensitive, "the caller must still receive the script with the bootstrap key in it");
     }
 
     private void AssertLoggedWithoutKey(string messageName, string key, string keptField)
@@ -79,5 +77,13 @@ public class InstallScriptLogRedactionE2ETests : IClassFixture<ApiHostE2EFixture
         handled.ShouldNotBeEmpty($"no '{messageName} handled' line was captured; check that LoggerSpecification is still in the Mediator pipeline (MediatorModule UseLogger)");
         handled.ShouldAllBe(m => m.Contains(keptField));
         _logs.Messages.Where(m => m.Contains(key, StringComparison.Ordinal)).ShouldBeEmpty("a captured log line holds the bootstrap key");
+    }
+
+    private async Task<RoutingCaller> SeedAsync()
+    {
+        await _fixture.AddApiKeyAsync(CurrentUsers.InternalUser.Id, TentacleKey, MachineScriptService.TentacleBootstrapKeyDescription);
+        await _fixture.AddApiKeyAsync(CurrentUsers.InternalUser.Id, KubernetesAgentKey, MachineScriptService.KubernetesAgentBootstrapKeyDescription);
+
+        return await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, [], 1);
     }
 }

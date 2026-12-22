@@ -23,7 +23,7 @@ namespace Squid.E2ETests.AiAgents;
 /// High fidelity: the production API host (API-key and JWT authentication, canonical routes, the whole Mediator pipe with the agent gate,
 /// idempotency and the reveal step, MVC's own JSON output with the agents' masking filter) on a TestServer over a real, isolated Postgres
 /// database. API key creation is unavailable. The remaining checks cover secret masking for other supported
-/// operations and verify that enrollment tickets remain usable while bootstrap install-script routes stay closed.
+/// operations and verify that enrollment tickets remain usable while bootstrap install scripts stay refused to agents.
 /// </summary>
 [Trait("Category", "AiAgentE2E")]
 public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentSecretMaskingE2ETests>>
@@ -74,12 +74,10 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
         ticket["installCommands"]!.AsArray().ShouldAllBe(c => c!["content"]!.GetValue<string>() != EndpointSecretFields.MaskedValue);
         ticket["installCommands"]!.AsArray().ShouldContain(c => c!["content"]!.GetValue<string>().Contains(raw), "the agent runs the command, or hands it to the person, as it is");
 
-        var request = new ApiCall(HttpMethod.Post, "/api/machines/generate-tentacle-install-script") { ApiKey = agentKey, SpaceId = spaceId, Body = new { machineName = $"m-{Guid.NewGuid():N}", serverUrl = "https://squid.example" } };
-        using var script = await _fixture.Client.SendAsync(request.ToRequest());
-        var scriptBody = await script.Content.ReadAsStringAsync();
+        var script = await SendAsync(HttpMethod.Post, "/api/machines/generate-tentacle-install-script", apiKey: agentKey, body: new JsonObject { ["machineName"] = $"m-{Guid.NewGuid():N}", ["serverUrl"] = "https://squid.example" }, spaceId: spaceId);
 
-        script.StatusCode.ShouldBe(HttpStatusCode.MethodNotAllowed, scriptBody);
-        scriptBody.ShouldNotContain("content", Case.Insensitive);
+        script.Body["code"]!.GetValue<int>().ShouldBe(403, script.Raw);
+        script.Raw.ShouldNotContain("content", Case.Insensitive);
         new Squid.Message.Commands.Machine.TentacleInstallScript { Content = "bootstrap-key-script" }.ShouldSatisfyAllConditions(s => System.Text.Json.JsonSerializer.Serialize(s, AgentOptions).ShouldNotContain("bootstrap-key-script", customMessage: "were one ever answered to an agent, the bootstrap script would be masked"));
     }
 

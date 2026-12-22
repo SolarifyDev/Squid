@@ -68,7 +68,8 @@ public class ConnectTargetPlanE2ETests : IClassFixture<ApiHostE2EFixture<Connect
         var direct = await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, legacyPath, body);
         var plan = await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, Plans, new { operations = new object[] { new { @ref = "script", operationId, body } } });
 
-        direct.Status.ShouldBe(HttpStatusCode.MethodNotAllowed, direct.Raw);
+        direct.Code.ShouldBe(403, direct.Raw);
+        direct.Body!["errorKind"]!.GetValue<string>().ShouldBe("NotAvailableToAiAgents");
         direct.Data.ShouldBeNull(direct.Raw);
         plan.Status.ShouldBe(HttpStatusCode.OK, plan.Raw);
         plan.Data!["token"].ShouldBeNull("a plan naming an install script is blocked, so no token is issued");

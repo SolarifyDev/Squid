@@ -408,11 +408,12 @@ public class AiAgentRiskGateE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentRi
     }
 
     [Fact]
-    public async Task AnAgentAskingForAnInstallScript_GetsMethodNotAllowed()
+    public async Task AnAgentAskingForAnInstallScript_IsRefused403_NeverToldToPlanIt()
     {
         var script = await SendAsync(Caller.AiAgentKey, HttpMethod.Post, "/api/machines/generate-tentacle-install-script", new { machineName = $"m-{Guid.NewGuid():N}", serverUrl = "https://squid.example" }, key: $"k-{Guid.NewGuid():N}");
 
-        script.Status.ShouldBe(HttpStatusCode.MethodNotAllowed, script.Raw);
+        script.Body!["code"]!.GetValue<int>().ShouldBe(403, script.Raw);
+        script.Body["errorKind"]!.GetValue<string>().ShouldBe("NotAvailableToAiAgents");
         script.Raw.ShouldNotContain("apiKey", Case.Insensitive);
     }
 

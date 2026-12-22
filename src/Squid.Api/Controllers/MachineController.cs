@@ -76,23 +76,23 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
 
-    // [HttpPost("generate-tentacle-install-script")]
-    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GenerateTentacleInstallScriptResponse))]
-    // public async Task<IActionResult> GenerateTentacleInstallScriptAsync([FromBody] GenerateTentacleInstallScriptCommand command, CancellationToken ct)
-    // {
-    //     var response = await _mediator.SendAsync<GenerateTentacleInstallScriptCommand, GenerateTentacleInstallScriptResponse>(command, ct).ConfigureAwait(false);
-    //
-    //     return Ok(response);
-    // }
+    [HttpPost("generate-tentacle-install-script")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GenerateTentacleInstallScriptResponse))]
+    public async Task<IActionResult> GenerateTentacleInstallScriptAsync([FromBody] GenerateTentacleInstallScriptCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<GenerateTentacleInstallScriptCommand, GenerateTentacleInstallScriptResponse>(command, ct).ConfigureAwait(false);
 
-    // [HttpPost("generate-kubernetes-agent-install-script")]
-    // [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GenerateKubernetesAgentInstallScriptResponse))]
-    // public async Task<IActionResult> GenerateKubernetesAgentInstallScriptAsync([FromBody] GenerateKubernetesAgentInstallScriptCommand command, CancellationToken ct)
-    // {
-    //     var response = await _mediator.SendAsync<GenerateKubernetesAgentInstallScriptCommand, GenerateKubernetesAgentInstallScriptResponse>(command, ct).ConfigureAwait(false);
-    //
-    //     return Ok(response);
-    // }
+        return Ok(response);
+    }
+
+    [HttpPost("generate-kubernetes-agent-install-script")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GenerateKubernetesAgentInstallScriptResponse))]
+    public async Task<IActionResult> GenerateKubernetesAgentInstallScriptAsync([FromBody] GenerateKubernetesAgentInstallScriptCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<GenerateKubernetesAgentInstallScriptCommand, GenerateKubernetesAgentInstallScriptResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 
     [HttpPost("generate-kubernetes-agent-upgrade-script")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GenerateKubernetesAgentUpgradeScriptResponse))]
