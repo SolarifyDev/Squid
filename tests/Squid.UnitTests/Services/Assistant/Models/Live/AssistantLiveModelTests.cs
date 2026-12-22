@@ -133,9 +133,9 @@ public class AssistantLiveModelTests(ITestOutputHelper output)
 
     private static ModelClientRegistry BuildRegistry(LiveModelRecorder recorder)
     {
-        var factory = new Mock<ISquidHttpClientFactory>();
+        var factory = new Mock<IModelHttpClientFactory>();
 
-        factory.Setup(f => f.CreateClient(It.IsAny<TimeSpan?>(), It.IsAny<bool>(), It.IsAny<Dictionary<string, string>>())).Returns(() => new HttpClient(recorder, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan });
+        factory.Setup(f => f.Create()).Returns(() => new HttpClient(recorder, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan });
 
         var http = new ModelHttp(factory.Object);
 

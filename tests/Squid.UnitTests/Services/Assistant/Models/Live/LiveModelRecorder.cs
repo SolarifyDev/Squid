@@ -1,13 +1,14 @@
 using System.IO;
 using System.Net.Http;
+using Squid.Core.Services.Http;
 
 namespace Squid.UnitTests.Services.Assistant.Models.Live;
 
 /// <summary>
 /// An HTTP handler that tees the raw response bytes (and the request body) of each call so they can be saved as regression fixtures.
-/// Headers are never recorded, and the key is scrubbed from everything written, so Authorization / x-api-key cannot reach the disk.
+/// It calls through the handler the product uses, so what is checked is the real connection. Headers are never recorded, and the key is scrubbed from everything written, so Authorization / x-api-key cannot reach the disk.
 /// </summary>
-internal sealed class LiveModelRecorder(string apiKey) : DelegatingHandler(new HttpClientHandler())
+internal sealed class LiveModelRecorder(string apiKey) : DelegatingHandler(ModelHttpClient.CreateHandler())
 {
     private readonly List<(string Request, MemoryStream Response)> _calls = [];
 
