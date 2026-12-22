@@ -42,12 +42,6 @@ public class ServerTaskDataProviderListTests : IntegrationTestBase<ServerTaskDat
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM server_task AS s
             WHERE s.project_id = @__projectId_0 AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)

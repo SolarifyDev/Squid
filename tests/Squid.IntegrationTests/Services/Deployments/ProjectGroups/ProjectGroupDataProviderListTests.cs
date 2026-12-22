@@ -36,12 +36,6 @@ public class ProjectGroupDataProviderListTests : IntegrationTestBase<ProjectGrou
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM project_group AS p
             WHERE p.space_id = @__spaceId_Value_0 AND (p.id <= 0 OR p.id = 201)

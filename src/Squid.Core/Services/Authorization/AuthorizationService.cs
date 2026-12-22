@@ -77,7 +77,7 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
 
         var access = await projectAccess.GetLevelsAsync(grants, targets, ct).ConfigureAwait(false);
 
-        ResourceScopeRules.EnsureCovered(grants, targets, access, NotGrantedReason);
+        ResourceScopeRules.EnsureCovered(grants, targets, access, NotGrantedReason, () => HiddenOrMissing(caller, request));
 
         await EnsureNothingMissingAsync(caller, request, ct).ConfigureAwait(false);
 
@@ -90,8 +90,10 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
     {
         if (!caller.PrivateProjectsExist || request.NamesMissing == null) return;
 
-        if (await request.NamesMissing(ct).ConfigureAwait(false)) throw new PrivateProjectException();
+        if (await request.NamesMissing(ct).ConfigureAwait(false)) throw HiddenOrMissing(caller, request);
     }
+
+    private static Exception HiddenOrMissing(CallerRoles caller, MessageAuthorizationRequest request) => RefusalAsMissing(GrantsIn(caller, request.Permissions, request.SpaceId), new PrivateProjectException());
 
     private static void EnsureGranted(IReadOnlyList<PermissionGrants> grants)
     {

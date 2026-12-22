@@ -37,12 +37,6 @@ public class VariableSetDataProviderListTests : IntegrationTestBase<VariableSetD
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM variable_set AS v
             WHERE v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE

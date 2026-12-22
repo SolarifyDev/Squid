@@ -27,13 +27,18 @@ public static class FrozenReads
 
     public static IEnumerable<FrozenMessage> All() => FrozenMessages.All().Where(message => typeof(IRequest).IsAssignableFrom(message.Type));
 
-    public static async Task<string> ReadAsync(IMediator mediator, FrozenMessage read, CancellationToken ct)
+    public static Task<string> ReadAsync(IMediator mediator, FrozenMessage read, CancellationToken ct) => ReadAsync(mediator, read, answer => Describe(answer) is { Length: > 0 } rows ? rows : "answered", ct);
+
+    /// <summary>Everything the read answered, as a client gets it.</summary>
+    public static Task<string> ReadInFullAsync(IMediator mediator, FrozenMessage read, CancellationToken ct) => ReadAsync(mediator, read, answer => answer?.ToJsonString() ?? string.Empty, ct);
+
+    private static async Task<string> ReadAsync(IMediator mediator, FrozenMessage read, Func<JsonNode, string> describe, CancellationToken ct)
     {
         try
         {
             var response = await (Task<object>)Request.MakeGenericMethod(read.Type, ResponseOf[read.Type]).Invoke(null, [mediator, read.Create(), ct])!;
 
-            return Describe(JsonSerializer.SerializeToNode(response, Json)) is { Length: > 0 } rows ? rows : "answered";
+            return describe(JsonSerializer.SerializeToNode(response, Json));
         }
         catch (Exception ex)
         {

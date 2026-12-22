@@ -41,12 +41,6 @@ public class DeploymentProcessDataProviderListTests : IntegrationTestBase<Deploy
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM deployment_process AS d
             WHERE d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)

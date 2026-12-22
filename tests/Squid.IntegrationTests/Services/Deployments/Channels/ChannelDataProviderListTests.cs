@@ -38,12 +38,6 @@ public class ChannelDataProviderListTests : IntegrationTestBase<ChannelDataProvi
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM channel AS c
             WHERE c.project_id = @__projectId_Value_0 AND c.space_id = @__spaceId_Value_1 AND c.name LIKE @__keyword_2_contains AND (c.project_id <= 0 OR c.project_id = 301)

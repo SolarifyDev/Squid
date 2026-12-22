@@ -80,6 +80,7 @@ public abstract class FrozenWorldTestBase<TClass> : IntegrationTestBase<TClass>
         PermissionDeniedException => '-',
         ResourcesInSeveralSpacesException => 'm',
         ResourceInUngrantedSpaceException => 'x',
+        PrivateProjectException => 'p',
         _ => throw new InvalidOperationException($"{message.Name} failed instead of being allowed or refused", ex)
     };
 

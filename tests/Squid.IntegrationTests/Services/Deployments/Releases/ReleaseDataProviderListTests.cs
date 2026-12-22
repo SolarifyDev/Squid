@@ -40,12 +40,6 @@ public class ReleaseDataProviderListTests : IntegrationTestBase<ReleaseDataProvi
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM release AS r
             WHERE r.channel_id = @__channelId_Value_0 AND r.project_id = @__projectId_1 AND (r.project_id <= 0 OR r.project_id = 101)

@@ -22,14 +22,14 @@ public static class ResourceScopeRules
     /// <summary>Every target is covered by ONE of the granting roles; a target two roles cover only between them is not covered.</summary>
     public static bool Covers(IReadOnlyList<RoleScopeGrant> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access) => targets.All(target => grants.Any(grant => Allows(grant, target, access)));
 
-    /// <summary>Refuses the first permission whose roles do not cover every target. A project only its privacy hides is answered as one that does not exist.</summary>
-    public static void EnsureCovered(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access, Func<Permission, string> reason)
+    /// <summary>Refuses the first permission whose roles do not cover every target. A project only its privacy hides is answered as one that does not exist, which <paramref name="hidden"/> says for a message.</summary>
+    public static void EnsureCovered(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access, Func<Permission, string> reason, Func<Exception> hidden = null)
     {
         var uncovered = grants.FirstOrDefault(permission => !Covers(permission.Grants, targets, access));
 
         if (uncovered == null) return;
 
-        if (Covers(uncovered.Grants, targets, ProjectAccessLevels.AllFollowSpace)) throw new PrivateProjectException();
+        if (Covers(uncovered.Grants, targets, ProjectAccessLevels.AllFollowSpace)) throw hidden?.Invoke() ?? new PrivateProjectException();
 
         throw new PermissionDeniedException(uncovered.Permission, reason(uncovered.Permission));
     }

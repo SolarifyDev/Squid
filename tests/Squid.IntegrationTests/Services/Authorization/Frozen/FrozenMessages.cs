@@ -48,6 +48,21 @@ public static class FrozenMessages
         return kinds.Count == 0 ? WithoutResources(type) : WithResources(type, kinds, hasList);
     }
 
+    /// <summary>Whether messages of the type name a project or something inside one.</summary>
+    public static bool NamesSomethingOfAProject(Type type) => NamesOneOfAProject(type, _ => true);
+
+    /// <summary>Whether they name several at once.</summary>
+    public static bool ListsSomethingOfAProject(Type type) => NamesOneOfAProject(type, property => IsCollection(property.PropertyType));
+
+    private static bool NamesOneOfAProject(Type type, Func<PropertyInfo, bool> matches)
+    {
+        var found = false;
+
+        Visit(type, 0, (property, kind) => found |= (kind == ResourceKind.Project || KindsInsideAProject.Contains(kind)) && matches(property));
+
+        return found;
+    }
+
     private static IEnumerable<FrozenMessage> WithoutResources(Type type)
     {
         yield return new FrozenMessage(type, "in Main", () => Fill(type, FrozenWorld.Main, _ => []));
