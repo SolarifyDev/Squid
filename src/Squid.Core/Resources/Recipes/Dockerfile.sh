@@ -37,8 +37,12 @@ prepare_image() {
   IMAGE_TAG="$(docker_tag "$RELEASE_VERSION")"
   IMAGE="${IMAGE_REPO}:${IMAGE_TAG}"
 
+  # Docker sends a file of the build folder again only when its size or time changed. The files of an archive can carry the same fixed time in every version, so a
+  # change that keeps a file's size would be missed and the old content built again. The layer cache compares contents, so it still works.
+  find "$BUILD_DIR" -type f -exec touch {} + || log "The files' times could not be updated."
+
   log "Building image $IMAGE"
-  docker build -t "$IMAGE" "$BUILD_DIR" || fail "docker build failed for $IMAGE."
+  docker build -t "$IMAGE" "$BUILD_DIR" || fail_because build_failed "" "docker build failed for $IMAGE."
 }
 
 start_container() {
