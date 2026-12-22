@@ -1,14 +1,12 @@
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.IO;
+using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi.Models;
-using Microsoft.OpenApi.Writers;
 using Microsoft.OpenApi.Readers;
-using Swashbuckle.AspNetCore.Swagger;
-using Shouldly;
 using Squid.Api.Authentication.ApiKey;
+using Squid.Api.OpenApi;
 using Squid.E2ETests.Infrastructure;
 
 namespace Squid.E2ETests.OpenApi;
@@ -31,11 +29,9 @@ public static class OpenApiHttp
 
     public static Task<string> ReadDocumentJsonAsync<TTestClass>(ApiHostE2EFixture<TTestClass> fixture, string documentName)
     {
-        var document = fixture.Services.GetRequiredService<ISwaggerProvider>().GetSwagger(documentName);
-        using var text = new StringWriter();
-        document.SerializeAsV3(new OpenApiJsonWriter(text, new OpenApiJsonWriterSettings { Terse = true }));
+        var payload = fixture.Services.GetRequiredService<OpenApiDocumentCache>().Get(documentName);
 
-        return Task.FromResult(text.ToString());
+        return Task.FromResult(Encoding.UTF8.GetString(payload.Json));
     }
 
     public static (OpenApiDocument Document, OpenApiDiagnostic Diagnostic) Parse(string json)

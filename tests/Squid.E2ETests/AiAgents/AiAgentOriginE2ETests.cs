@@ -4,10 +4,12 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
+using Squid.Core.Services.Account.ApiKeys;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Teams;
 using Squid.E2ETests.Authentication;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Commands.Account;
 using Squid.Message.Enums.Account;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
@@ -24,7 +26,10 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
 
     private readonly ApiHostE2EFixture<AiAgentOriginE2ETests> _fixture;
 
-    public AiAgentOriginE2ETests(ApiHostE2EFixture<AiAgentOriginE2ETests> fixture) => _fixture = fixture;
+    public AiAgentOriginE2ETests(ApiHostE2EFixture<AiAgentOriginE2ETests> fixture)
+    {
+        _fixture = fixture;
+    }
 
     [Fact]
     public async Task AiAgentKey_Authenticates_AndItsWritesAreRecordedAsComingFromAnAiAgent()
@@ -32,6 +37,7 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
         var person = await CreateAdministratorAsync();
         var agentKey = await CreateKeyAsync(person, ApiKeyKind.AiAgent);
 
+        agentKey.Kind.ShouldBe(ApiKeyKind.AiAgent);
         (await StoredKindAsync(agentKey.Id)).ShouldBe(ApiKeyKind.AiAgent);
         (await OriginOfAWriteAsync(jwt: null, apiKey: agentKey.ApiKey)).ShouldBe(CallerOrigin.AiAgentKey);
     }
@@ -56,35 +62,59 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
         (await OriginOfAWriteAsync(jwt: null, apiKey: null, bearerApiKey: key.ApiKey)).ShouldBe(expected);
     }
 
-    [Fact]
-    public async Task JwtAndExistingCallers_AreNotAiAgents()
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.UserKeyWithoutKind)]
+    [InlineData(Credential.UserKeyAskedForExplicitly)]
+    [InlineData(Credential.JwtAndUserKey)]
+    [InlineData(Credential.BootstrapKey)]
+    public async Task ExistingCallers_AreNotAiAgents(Credential credential)
     {
         var person = await CreateAdministratorAsync();
+        var (jwt, apiKey) = await CredentialsAsync(person, credential);
 
-        (await OriginOfAWriteAsync(jwt: person.Jwt, apiKey: null)).ShouldBe(CallerOrigin.None);
-        (await OriginOfAWriteAsync(jwt: null, apiKey: (await CreateKeyAsync(person, ApiKeyKind.User)).ApiKey)).ShouldBe(CallerOrigin.None);
-        (await OriginOfAWriteAsync(jwt: person.Jwt, apiKey: (await CreateKeyAsync(person, ApiKeyKind.User)).ApiKey)).ShouldBe(CallerOrigin.None);
-        (await OriginOfAWriteAsync(jwt: null, apiKey: await BootstrapKeyHeldByAnAdministratorAsync(person))).ShouldBe(CallerOrigin.None);
+        (await OriginOfAWriteAsync(jwt, apiKey)).ShouldBe(CallerOrigin.None);
     }
 
     [Fact]
     public async Task AKeyCreatedWithoutAnExplicitKind_IsAUserKey()
     {
         var person = await CreateAdministratorAsync();
-        var key = await _fixture.CreateApiKeyAsync(person.Jwt, $"origin e2e {Guid.NewGuid():N}");
+        var key = await CreateKeyAsync(person);
 
+        key.Kind.ShouldBe(ApiKeyKind.User);
         (await StoredKindAsync(key.Id)).ShouldBe(ApiKeyKind.User);
+    }
+
+    public enum Credential
+    {
+        Jwt,
+        UserKeyWithoutKind,
+        UserKeyAskedForExplicitly,
+        JwtAndUserKey,
+        BootstrapKey
     }
 
     private sealed record Person(int UserId, string Jwt);
 
-    private Task<Squid.Message.Commands.Account.CreateApiKeyResponseData> CreateKeyAsync(Person person, ApiKeyKind kind) =>
-        _fixture.CreateApiKeyAsync(person.Jwt, $"origin e2e {Guid.NewGuid():N}", kind);
+    private async Task<(string Jwt, string ApiKey)> CredentialsAsync(Person person, Credential credential) => credential switch
+    {
+        Credential.Jwt => (person.Jwt, null),
+        Credential.UserKeyWithoutKind => (null, (await CreateKeyAsync(person)).ApiKey),
+        Credential.UserKeyAskedForExplicitly => (null, (await CreateKeyAsync(person, ApiKeyKind.User)).ApiKey),
+        Credential.JwtAndUserKey => (person.Jwt, (await CreateKeyAsync(person)).ApiKey),
+        Credential.BootstrapKey => (null, await BootstrapKeyHeldByAnAdministratorAsync(person)),
+        _ => throw new ArgumentOutOfRangeException(nameof(credential))
+    };
+
+    private Task<CreateUserApiKeyResponseData> CreateKeyAsync(Person person, ApiKeyKind? kind = null) =>
+        _fixture.Run<IApiKeyManagementService, CreateUserApiKeyResponseData>(service => service.CreateForUserAsync(
+            person.UserId, person.UserId, new CreateUserApiKeyCommand { Purpose = $"origin e2e {Guid.NewGuid():N}", Kind = kind }));
 
     /// <summary>The kind is what makes a key a bootstrap key; the row is re-kinded so the caller still has the administrator's permissions to write.</summary>
     private async Task<string> BootstrapKeyHeldByAnAdministratorAsync(Person person)
     {
-        var created = await CreateKeyAsync(person, ApiKeyKind.User);
+        var created = await CreateKeyAsync(person);
 
         await _fixture.Run<IRepository>(r => r.ExecuteUpdateAsync<UserAccountApiKey>(k => k.Id == created.Id, s => s.SetProperty(k => k.Kind, ApiKeyKind.Bootstrap)));
 
@@ -100,6 +130,7 @@ public class AiAgentOriginE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentOrig
         var name = $"origin-{Guid.NewGuid():N}";
         var body = new { ProjectGroup = new CreateOrUpdateProjectGroupModel { Name = name, Slug = name, Description = "", SpaceId = spaceId } };
 
+        // An AI agent's direct change needs an Idempotency-Key; for anyone else the key only makes a retry safe.
         var response = await new ApiCall(HttpMethod.Post, "/api/project-groups/create") { Jwt = jwt, ApiKey = apiKey, BearerApiKey = bearerApiKey, SpaceId = spaceId, Body = body, IdempotencyKey = $"origin-{Guid.NewGuid():N}" }.SendAsync<ProjectGroupDto>(_fixture.Client);
 
         response.Data.ShouldNotBeNull(customMessage: $"project group creation was not accepted: {response.Code} {response.Msg}");

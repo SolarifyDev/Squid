@@ -398,7 +398,7 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
         var elsewhere = new (HttpMethod Method, string Path)[]
         {
             (HttpMethod.Get, $"{Conversations}/availability"), (HttpMethod.Get, Runners), (HttpMethod.Post, $"{Runners}/pairings"), (HttpMethod.Delete, $"{Runners}/{runner.Id}"), (HttpMethod.Get, "/api/v2/agents/context"),
-            (HttpMethod.Get, "/api/v2/spaces"), (HttpMethod.Post, Conversations), (HttpMethod.Post, "/mcp"), (HttpMethod.Post, "/api/v2/package-uploads/anything")
+            (HttpMethod.Get, "/api/v2/spaces"), (HttpMethod.Post, Conversations), (HttpMethod.Get, "/api/v2/users/me/api-keys"), (HttpMethod.Post, "/mcp"), (HttpMethod.Post, "/api/v2/package-uploads/anything")
         };
 
         foreach (var (method, path) in elsewhere)
@@ -415,7 +415,6 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
                 response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"{method} {path} with the runner token in {header}: {await response.Content.ReadAsStringAsync()}");
             }
         }
-
     }
 
     [Fact]

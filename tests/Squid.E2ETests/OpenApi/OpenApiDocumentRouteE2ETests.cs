@@ -14,7 +14,10 @@ public class OpenApiDocumentRouteE2ETests : IClassFixture<ApiHostE2EFixture<Open
 {
     private readonly ApiHostE2EFixture<OpenApiDocumentRouteE2ETests> _fixture;
 
-    public OpenApiDocumentRouteE2ETests(ApiHostE2EFixture<OpenApiDocumentRouteE2ETests> fixture) => _fixture = fixture;
+    public OpenApiDocumentRouteE2ETests(ApiHostE2EFixture<OpenApiDocumentRouteE2ETests> fixture)
+    {
+        _fixture = fixture;
+    }
 
     [Fact]
     public void OpenApiDocumentRoute_IsNotRegistered()
@@ -27,9 +30,18 @@ public class OpenApiDocumentRouteE2ETests : IClassFixture<ApiHostE2EFixture<Open
         routes.ShouldNotContain(OpenApiDocuments.RoutePattern);
     }
 
+    [Fact]
+    public void EachDocument_HasItsOwnTag()
+    {
+        var cache = _fixture.Services.GetRequiredService<OpenApiDocumentCache>();
+
+        cache.Get(OpenApiDocuments.Full).ETag.ShouldNotBe(cache.Get(OpenApiDocuments.Canonical).ETag);
+    }
+
     [Theory]
     [InlineData("/api/openapi/v1.json")]
     [InlineData("/api/openapi/v2.json")]
+    [InlineData("/api/openapi/v9.json")]
     [InlineData("/swagger/index.html")]
     [InlineData("/swagger/v1/swagger.json")]
     public async Task DocumentationRequest_ReturnsNotFound(string path)
