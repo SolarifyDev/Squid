@@ -4,7 +4,9 @@ using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Deployments.Variables;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Enums;
 using Squid.Message.Requests;
 using Xunit;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
@@ -121,6 +123,34 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
         refreshed.Status.ShouldBe(HttpStatusCode.OK);
         refreshed.Code.ShouldBe(200);
         snapshot.Data!["variableSnapshot"]!["id"]!.GetValue<int>().ShouldBeGreaterThan(0);
+    }
+
+    [Theory]
+    [InlineData("Project Viewer", "/api/v2/releases/{0}/variable-snapshot")]
+    [InlineData("Project Viewer", "/api/releases/{0}/variable-snapshot")]
+    [InlineData("Project Deployer", "/api/v2/releases/{0}/variable-snapshot")]
+    [InlineData("Release Reader", "/api/v2/releases/{0}/variable-snapshot")]
+    [InlineData("Release Reader", "/api/releases/{0}/variable-snapshot")]
+    [InlineData("Space Owner", "/api/v2/releases/{0}/variable-snapshot")]
+    public async Task VariableSnapshot_ShowsEveryReaderTheMask_NeverTheSensitiveValue(string roleName, string path)
+    {
+        const string secret = "s3cret-of-the-release";
+
+        await AddVariablesAsync(("Password", secret, true), ("LogLevel", "info", false));
+
+        var id = await CreateAsync();
+        var reader = await DeliverySeed.CreateCallerAsync(_fixture, ReaderRole(roleName), 1);
+
+        foreach (var credential in new[] { Credential.Jwt, Credential.ApiKey })
+        {
+            var response = await _api.SendAsync(reader, credential, 1, HttpMethod.Get, string.Format(path, id));
+            var variables = response.Data!["variableSnapshot"]!["data"]!["variables"]!.AsArray();
+
+            response.Status.ShouldBe(HttpStatusCode.OK);
+            response.Raw.ShouldNotContain(secret, Case.Sensitive, $"{roleName} read a sensitive value from {path} by {credential}");
+            variables.Single(v => v!["name"]!.GetValue<string>() == "Password")!["value"]!.GetValue<string>().ShouldBe(MaskedSensitiveValues.Mask);
+            variables.Single(v => v!["name"]!.GetValue<string>() == "LogLevel")!["value"]!.GetValue<string>().ShouldBe("info");
+        }
     }
 
     [Fact]
@@ -243,6 +273,22 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
     }
 
     private static string Version() => $"1.0.{Guid.NewGuid().GetHashCode() & 0x7fffffff}";
+
+    private static BuiltInRoleDefinition ReaderRole(string name) => name switch
+    {
+        "Project Viewer" => BuiltInRoles.ProjectViewer,
+        "Project Deployer" => BuiltInRoles.ProjectDeployer,
+        "Space Owner" => BuiltInRoles.SpaceOwner,
+        _ => new BuiltInRoleDefinition { Name = name, Permissions = [Permission.ReleaseView] }
+    };
+
+    private Task AddVariablesAsync(params (string Name, string Value, bool IsSensitive)[] variables) => _fixture.Run<IRepository, IVariableDataProvider>(async (repository, provider) =>
+    {
+        var project = await repository.GetByIdAsync<Project>(_world.ProjectId).ConfigureAwait(false);
+        var rows = variables.Select(v => new Variable { VariableSetId = project.VariableSetId, Name = v.Name, Value = v.Value, Description = string.Empty, Type = VariableType.String, IsSensitive = v.IsSensitive, LastModifiedDate = DateTimeOffset.UtcNow }).ToList();
+
+        await provider.AddVariablesAsync(project.VariableSetId, rows).ConfigureAwait(false);
+    });
 
     private async Task<int> CreateAsync()
     {
