@@ -290,7 +290,6 @@ public partial class RoleGivingIntegrationTests : IntegrationTestBase<RoleGiving
         (await WhoHoldsWhatAsync()).ShouldBe(before);
     }
 
-    /// <summary>A number is accepted where a permission's name is, and grants nothing: replacing it by the name gives the permission.</summary>
     /// <summary>A team that holds the role everywhere already keeps it so, also when somebody gives it again with limits.</summary>
     [Fact]
     public async Task RoleGivenWithLimits_LeavesTheAssignmentWithoutLimitsAsItWas()
@@ -318,6 +317,7 @@ public partial class RoleGivingIntegrationTests : IntegrationTestBase<RoleGiving
         (await WhoHoldsWhatAsync()).ShouldBe(before);
     }
 
+    /// <summary>A number is accepted where a permission's name is, and grants nothing: replacing it by the name gives the permission.</summary>
     [Fact]
     public async Task PermissionWrittenAsANumber_IsGivenWhenItIsReplacedByItsName()
     {

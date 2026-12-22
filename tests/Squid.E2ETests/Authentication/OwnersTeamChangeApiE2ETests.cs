@@ -34,6 +34,9 @@ public class OwnersTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Owner
     private int _newcomerId;
     private int _projectViewerRoleId;
 
+    // Each space here is a new one without projects.
+    private const int NoSuchProjectId = 987654;
+
     public OwnersTeamChangeApiE2ETests(ApiHostE2EFixture<OwnersTeamChangeApiE2ETests> fixture)
     {
         _fixture = fixture;
@@ -127,8 +130,8 @@ public class OwnersTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Owner
         var own = await SeedOwnedSpaceAsync(withSystemRole: false);
         var twin = await SeedOwnedSpaceAsync(withSystemRole: false);
         var systemCompatibleRole = await TaskViewerRoleAsync();
-        var attempt = TeamChangeAttempts.For(own.TeamId, new TeamChangeSubject(own.AssignmentId, own.MemberId, _newcomerId, systemCompatibleRole), TeamChange.AssignRole, canonical);
-        var byAdministrator = TeamChangeAttempts.For(twin.TeamId, new TeamChangeSubject(twin.AssignmentId, twin.MemberId, _newcomerId, systemCompatibleRole), TeamChange.AssignRole, canonical);
+        var attempt = TeamChangeAttempts.For(own.TeamId, new TeamChangeSubject(own.AssignmentId, own.MemberId, _newcomerId, systemCompatibleRole, NoSuchProjectId), TeamChange.AssignRole, canonical);
+        var byAdministrator = TeamChangeAttempts.For(twin.TeamId, new TeamChangeSubject(twin.AssignmentId, twin.MemberId, _newcomerId, systemCompatibleRole, NoSuchProjectId), TeamChange.AssignRole, canonical);
 
         var answer = await own.Owner.SendAsync(_fixture.Client, credential, attempt.Method, attempt.Path, attempt.Body, spaceId: null);
         var allowed = await _administrator.SendAsync(_fixture.Client, credential, byAdministrator.Method, byAdministrator.Path, byAdministrator.Body, spaceId: null);
@@ -141,7 +144,7 @@ public class OwnersTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Owner
 
     // ── Requests ─────────────────────────────────────────────────────────────────────────────────
 
-    private TeamChangeAttempt AttemptOn(OwnedSpace space, TeamChange change, bool canonical) => TeamChangeAttempts.For(space.TeamId, new TeamChangeSubject(space.AssignmentId, space.MemberId, _newcomerId, _projectViewerRoleId), change, canonical);
+    private TeamChangeAttempt AttemptOn(OwnedSpace space, TeamChange change, bool canonical) => TeamChangeAttempts.For(space.TeamId, new TeamChangeSubject(space.AssignmentId, space.MemberId, _newcomerId, _projectViewerRoleId, NoSuchProjectId), change, canonical);
 
     private static void ShouldBeDenied(RoutingAnswer answer, bool canonical, string what)
     {
