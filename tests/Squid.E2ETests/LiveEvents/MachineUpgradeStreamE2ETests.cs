@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Squid.Core.Persistence.Db;
@@ -30,7 +31,7 @@ public class MachineUpgradeStreamE2ETests(ApiHostE2EFixture<MachineUpgradeStream
         await using var stream = await LiveHttpStream.OpenAsync(fixture.Client, LiveHttpStream.Request(viewer, PathOf(machineId)));
 
         await stream.Reader.UntilAsync(r => r.Frames.Count == 1, "the first snapshot");
-        Report(machineId, "Downloading 1.9.16");
+        await ReportAsync(machineId, "Downloading 1.9.16");
         await stream.Reader.UntilAsync(r => r.Frames.Count == 2, "what the agent reported", TimeSpan.FromSeconds(1));
 
         var last = stream.Reader.Frames[^1];
@@ -38,6 +39,9 @@ public class MachineUpgradeStreamE2ETests(ApiHostE2EFixture<MachineUpgradeStream
         last.Name.ShouldBe(LiveEventNames.Snapshot);
         last.Data["log"]!.GetValue<string>().ShouldBe("Downloading 1.9.16");
         last.Data["events"]!.AsArray().ShouldHaveSingleItem()!["message"]!.GetValue<string>().ShouldBe("Upgrade started");
+        (await ReadAsync(viewer, machineId, "upgrade-events"))["events"]!.AsArray().ShouldHaveSingleItem()!["message"]!.GetValue<string>().ShouldBe("Upgrade started");
+        (await ReadAsync(viewer, machineId, "upgrade-log"))["log"]!.GetValue<string>().ShouldBe("Downloading 1.9.16");
+        (await ReadAsync(viewer, machineId, "upgrade-status"))["status"]!["status"]!.GetValue<string>().ShouldBe("IN_PROGRESS");
     }
 
     [Theory]
@@ -64,12 +68,12 @@ public class MachineUpgradeStreamE2ETests(ApiHostE2EFixture<MachineUpgradeStream
 
     private static string PathOf(int machineId) => $"/api/v2/machines/{machineId}/upgrade-progress";
 
-    private void Report(int machineId, string log)
-    {
-        var store = fixture.Services.GetRequiredService<IUpgradeEventTimelineStore>();
+    private async Task<JsonNode> ReadAsync(RoutingCaller viewer, int machineId, string what) => (await viewer.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/v2/machines/{machineId}/{what}", spaceId: 1)).Data;
 
-        store.StoreLog(machineId, log);
-        store.Store(machineId, [new UpgradeEvent { Phase = "A", Kind = "start", Message = "Upgrade started" }]);
+    // As the health check of any server does: this one keeps nothing of it in memory.
+    private async Task ReportAsync(int machineId, string log)
+    {
+        await fixture.Run<IUpgradeTracePersistence>(traces => traces.SaveAsync(machineId, new UpgradeTraceSnapshot { Status = new UpgradeStatusPayload { Status = "IN_PROGRESS" }, Events = [new UpgradeEvent { Phase = "A", Kind = "start", Message = "Upgrade started" }], Log = log }, CancellationToken.None));
         fixture.Services.GetRequiredService<ILiveSignal>().Changed(LiveTopic.MachineUpgrade(machineId));
     }
 

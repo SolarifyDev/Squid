@@ -162,6 +162,39 @@ public sealed class UpgradeTracePersistenceIntegrationTests : IntegrationTestBas
             .ShouldBeTrue("hydration must prime the gate so the first post-restart probe doesn't re-write the on-disk snapshot.");
     }
 
+    [Fact]
+    public async Task LoadAsync_BringsATrace_OnlyWhenItIsNotTheKnownOne()
+    {
+        var machineId = await SeedMachineAsync();
+
+        (await LoadAsync(machineId)).ShouldBeNull("the machine reported no upgrade");
+
+        await Run<IUpgradeTracePersistence>(p => p.SaveAsync(machineId, SnapshotFor("IN_PROGRESS", exitCode: 0), CancellationToken.None));
+        var first = await LoadAsync(machineId);
+
+        first.Snapshot.Status.Status.ShouldBe("IN_PROGRESS");
+        (await LoadAsync(machineId, first.SavedAt)).ShouldBeNull("nothing was saved since");
+
+        await Run<IUpgradeTracePersistence>(p => p.SaveAsync(machineId, SnapshotFor("SUCCESS", exitCode: 0), CancellationToken.None));
+
+        (await LoadAsync(machineId, first.SavedAt)).Snapshot.Status.Status.ShouldBe("SUCCESS");
+    }
+
+    // One such character in the log would keep every later change of this upgrade from being saved, and so from being shown.
+    [Fact]
+    public async Task ALogWithACharacterPostgresRefuses_IsSavedWithoutIt()
+    {
+        var machineId = await SeedMachineAsync();
+        var heard = new InMemoryUpgradeEventTimelineStore();
+        heard.StoreLog(machineId, "Down\0loading");
+
+        await Run<IUpgradeTracePersistence>(p => new UpgradeTracePersister(heard, p, new UpgradeTracePersistenceGate()).PersistIfChangedAsync(machineId, CancellationToken.None));
+
+        (await LoadAsync(machineId)).Snapshot.Log.ShouldBe("Downloading");
+    }
+
+    private Task<SavedUpgradeTrace> LoadAsync(int machineId, DateTimeOffset? known = null) => Run<IUpgradeTracePersistence, SavedUpgradeTrace>(p => p.LoadAsync(machineId, known, CancellationToken.None));
+
     private async Task<string> LoadStatusAsync(int machineId)
     {
         return await Run<IUpgradeTracePersistence, string>(async p =>
