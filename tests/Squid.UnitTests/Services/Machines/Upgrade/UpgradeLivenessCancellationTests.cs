@@ -16,7 +16,7 @@ namespace Squid.UnitTests.Services.Machines.Upgrade;
 /// <para>If a future refactor disconnects the probe from the upgrade
 /// observer — for example, by adding a parameterless ctor path that
 /// skips the probe — these tests catch it before a real agent hang
-/// stretches the Redis-lock recovery window past the designed 10s.</para>
+/// stretches the Redis-lock recovery window past about a minute.</para>
 /// </summary>
 public sealed class UpgradeLivenessCancellationTests
 {
@@ -41,23 +41,15 @@ public sealed class UpgradeLivenessCancellationTests
             customMessage: "Must not directly depend on the concrete type — that would bypass DI and lose the liveness probe wiring.");
     }
 
+    // Shorter, and the restart of an agent or a short break of the network pauses every deployment on it, for somebody to resume. Longer, and an agent that is gone goes unnoticed.
     [Fact]
-    public void LivenessSettings_FailureThreshold_IsTight_ForFastAgentUnreachableDetection()
+    public void LivenessSettings_ByDefault_AnAgentIsGoneAfterAboutAMinuteWithoutAnAnswer()
     {
-        // Default must give us sub-30-second detection of an unresponsive
-        // agent during upgrade. Too high (say 10) → 50s+ before
-        // AgentUnreachableException → Redis lock held longer than A2's
-        // 10-min staleness threshold considers reasonable.
         var defaults = new LivenessSettings();
 
-        defaults.FailureThreshold.ShouldBeLessThanOrEqualTo(5,
-            customMessage: $"FailureThreshold ({defaults.FailureThreshold}) too high — >5 consecutive failures at " +
-                           $"{defaults.ProbeIntervalSeconds}s interval = >25s before we cancel. An operator clicking " +
-                           "Upgrade on an already-dead agent would wait unreasonably long before getting a failure response.");
-
-        defaults.FailureThreshold.ShouldBeGreaterThanOrEqualTo(2,
-            customMessage: $"FailureThreshold ({defaults.FailureThreshold}) too low — a single transient probe failure " +
-                           "would falsely cancel a healthy upgrade. 2+ consecutive = absorbs ordinary network hiccups.");
+        (defaults.ProbeIntervalSeconds, defaults.ProbeTimeoutSeconds, defaults.FailureThreshold).ShouldBe((5, 3, 10));
+        (defaults.FailureThreshold * defaults.ProbeIntervalSeconds).ShouldBe(50, "when each question is refused at once");
+        (defaults.FailureThreshold * (defaults.ProbeIntervalSeconds + defaults.ProbeTimeoutSeconds)).ShouldBe(80, "when each question is left without an answer");
     }
 
     [Fact]
@@ -66,7 +58,7 @@ public sealed class UpgradeLivenessCancellationTests
         var defaults = new LivenessSettings();
 
         defaults.ProbeIntervalSeconds.ShouldBeLessThanOrEqualTo(10,
-            customMessage: "ProbeIntervalSeconds > 10 makes detection too slow (see FailureThreshold analysis).");
+            customMessage: "ProbeIntervalSeconds > 10 makes detection too slow.");
 
         defaults.ProbeIntervalSeconds.ShouldBeGreaterThanOrEqualTo(2,
             customMessage: "ProbeIntervalSeconds < 2 hammers the agent with capabilities probes — noisy on slow/cross-border links.");

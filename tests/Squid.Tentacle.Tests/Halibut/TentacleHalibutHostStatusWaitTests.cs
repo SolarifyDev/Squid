@@ -136,6 +136,34 @@ public sealed class TentacleHalibutHostStatusWaitTests : IAsyncLifetime
         (await Task.WhenAll(calls.Except(held))).ShouldAllBe(answer => !answer.Waited);
     }
 
+    // The server gives a probe 3 s. Six silent scripts ask for more held calls than the agent has connections, two more print a lot, and none of that may keep a probe out.
+    [Fact]
+    public async Task AProbe_IsAnsweredInTime_WhileSeveralBusyScriptsAreWatched()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var client = Start(polling: true);
+        var capabilities = _server.CreateAsyncClient<ICapabilitiesService, IAsyncCapabilitiesService>(new ServiceEndPoint(new Uri($"poll://{_subscription}/"), _agentCert.Thumbprint, _limits));
+        using var watching = new CancellationTokenSource();
+        var watched = new List<Task>();
+
+        for (var i = 0; i < 8; i++)
+        {
+            var ticket = await RunAsync(client, i < 6 ? "sleep 60" : "for i in $(seq 1 100000); do echo line $i; done; sleep 60");
+            watched.Add(Task.Run(async () => { while (!watching.IsCancellationRequested) await client.GetStatusAsync(Ask(ticket, 0, LongWait)); }));
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => capabilities.GetCapabilitiesAsync(CapabilitiesRequest.AnsweredByTheAgent()))).WaitAsync(TimeSpan.FromSeconds(3));
+            await Task.Delay(500);
+        }
+
+        watching.Cancel();
+        _tickets.ForEach(ticket => _backend.CancelScript(new CancelScriptCommandV2(ticket, 0)));
+        await Task.WhenAll(watched).WaitAsync(Limit);
+    }
+
     [Fact]
     public async Task AServerThatDoesNotAsk_IsAnsweredAtOnce()
     {

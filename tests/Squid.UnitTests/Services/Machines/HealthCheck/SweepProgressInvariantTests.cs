@@ -161,7 +161,7 @@ public class SweepProgressInvariantTests
             var transport = new Mock<IDeploymentTransport>();
             var registry = new Mock<ITransportRegistry>();
 
-            checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>())).Returns<Machine, MachineConnectivityPolicyDto, CancellationToken, MachineHealthCheckPolicyDto>((m, _, ct, _) => ProbeAsync(m, ct));
+            checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>())).Returns<Machine, MachineConnectivityPolicyDto, CancellationToken, MachineHealthCheckPolicyDto, bool>((m, _, ct, _, _) => ProbeAsync(m, ct));
             transport.Setup(t => t.HealthChecker).Returns(checker.Object);
             transport.Setup(t => t.CommunicationStyle).Returns(CommunicationStyle.KubernetesApi);
             registry.Setup(r => r.Resolve(It.IsAny<CommunicationStyle>())).Returns(transport.Object);

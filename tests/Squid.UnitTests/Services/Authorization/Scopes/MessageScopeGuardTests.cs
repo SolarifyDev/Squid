@@ -175,6 +175,16 @@ public class MessageScopeGuardTests
         actual.ShouldBe(PinnedSpaceLevelMessages.OrderBy(n => n, StringComparer.Ordinal).ToArray(), customMessage: "declaring a permissioned message space-level exempts it from every project/environment/project group scope: update the pinned list deliberately");
     }
 
+    // An import reads what the space holds and writes over it, without naming a project: every step of it, and nothing else, needs a role that reaches every project.
+    [Fact]
+    public void MessagesActingOnEveryProject_AreExactlyTheStepsOfAnImport()
+    {
+        var actual = PermissionedMessages().Where(t => t.GetCustomAttribute<SpaceLevelResourceAttribute>()?.ActsOnEveryProject == true).ToList();
+
+        actual.ShouldNotBeEmpty();
+        actual.ShouldBe(PermissionedMessages().Where(t => t.Namespace!.EndsWith(".OctopusImport", StringComparison.Ordinal)), ignoreOrder: true);
+    }
+
     [Fact]
     public void PinnedSpaceLevelMessages_IsSortedWithoutDuplicates()
     {
