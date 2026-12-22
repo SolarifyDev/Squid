@@ -33,7 +33,7 @@ public partial class PublishPackageIntegrationTests
         preview.Steps.Select(s => (s.Name, s.ActionTypeName)).ShouldBe([("Deploy package", "Deploy a Package"), ("Serve site", "Run a Script")]);
         (preview.Release.IsNew, preview.Release.Version).ShouldBe((true, "1.0.0"));
         (preview.Deployment.EnvironmentName, preview.Deployment.Targets.Single()).ShouldBe(("Prod", "web-1"));
-        preview.Inputs.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8080" });
+        preview.Inputs.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8080", ["healthPath"] = "" });
 
         var published = await PublishAsync(space, "1.0.0", name: "Acme Site");
 

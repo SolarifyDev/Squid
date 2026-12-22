@@ -20,6 +20,9 @@ public interface IResourceScopeResolver : IScopedDependency
 
     Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
 
-    /// <summary>Every resource found, each with its own space and placements, read in the same single query; missing ids are left out.</summary>
+    /// <summary>
+    /// Every resource found, each with its own space and placements, read in the same single query; missing ids are left out. What a deleted
+    /// project left behind is found, still placed in that project but in no group, which is not known any more.
+    /// </summary>
     Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
 }
