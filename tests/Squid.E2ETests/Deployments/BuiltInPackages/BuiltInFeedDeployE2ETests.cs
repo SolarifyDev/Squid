@@ -35,6 +35,7 @@ namespace Squid.E2ETests.Deployments.BuiltInPackages;
 [Collection(Squid.E2ETests.Deployments.Publishing.PublishCollections.Pipeline)]
 public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.DeploymentPipelineFixture<BuiltInFeedDeployE2ETests>>, IDisposable
 {
+    private const int DefaultSpaceId = 1;
     private const string ActionName = "Run packaged script";
     private const string PackageId = "Acme.Web";
 
@@ -250,8 +251,6 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
 
     private static string Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private int _spaceId;
-
     private async Task<int> SeedBuiltInFeedAsync()
     {
         var storeId = await _fixture.Run<IPackageStoreService, int>(async s =>
@@ -267,23 +266,20 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
 
         await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
-            var slug = $"e2e{Guid.NewGuid():N}"[..12];
-            var space = new Space { Name = slug, Slug = slug, Json = "{}" };
+            if (await repository.GetByIdAsync<Space>(DefaultSpaceId) != null) return;
 
-            await repository.InsertAsync(space);
+            await repository.InsertAsync(new Space { Id = DefaultSpaceId, Name = "Default", Slug = "default", Json = "{}" });
             await unitOfWork.SaveChangesAsync();
-
-            _spaceId = space.Id;
         });
 
-        await _fixture.Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(_spaceId, CancellationToken.None));
+        await _fixture.Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(DefaultSpaceId, CancellationToken.None));
 
-        return (await _fixture.Run<IBuiltInFeedLocator, ExternalFeed>(l => l.GetAsync(_spaceId, CancellationToken.None))).Id;
+        return (await _fixture.Run<IBuiltInFeedLocator, ExternalFeed>(l => l.GetAsync(DefaultSpaceId, CancellationToken.None))).Id;
     }
 
     private Task<PushBuiltInPackageResponseData> PushAsync(byte[] bytes, string fileName, string version, bool replace = false, bool deleteAfterDeploy = false)
     {
-        var command = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = fileName, Version = version, Replace = replace, DeleteAfterDeploy = deleteAfterDeploy, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+        var command = new PushBuiltInPackageCommand { SpaceId = DefaultSpaceId, FileName = fileName, Version = version, Replace = replace, DeleteAfterDeploy = deleteAfterDeploy, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
 
         return _fixture.Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
     }
@@ -335,7 +331,7 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
         var deployment = new Deployment
         {
             Name = $"E2E BuiltIn Deployment {Guid.NewGuid().ToString("N")[..6]}",
-            SpaceId = 1,
+            SpaceId = DefaultSpaceId,
             ChannelId = of.ChannelId,
             ProjectId = of.ProjectId,
             ReleaseId = of.ReleaseId,
@@ -371,10 +367,10 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
             ResourceReferences = new[] { new { Type = (int)EndpointResourceType.AuthenticationAccount, ResourceId = 1 } }
         });
 
-        await repository.InsertAsync(new Machine { Name = $"E2E BuiltIn Target {Guid.NewGuid().ToString("N")[..6]}", IsDisabled = false, Roles = "k8s", EnvironmentIds = environment.Id.ToString(), Endpoint = endpointJson, SpaceId = 1, Slug = $"e2e-builtin-target-{Guid.NewGuid().ToString("N")[..6]}" });
+        await repository.InsertAsync(new Machine { Name = $"E2E BuiltIn Target {Guid.NewGuid().ToString("N")[..6]}", IsDisabled = false, Roles = "k8s", EnvironmentIds = environment.Id.ToString(), Endpoint = endpointJson, SpaceId = DefaultSpaceId, Slug = $"e2e-builtin-target-{Guid.NewGuid().ToString("N")[..6]}" });
         await repository.InsertAsync(new DeploymentAccount
         {
-            SpaceId = 1,
+            SpaceId = DefaultSpaceId,
             Name = $"E2E BuiltIn Account {Guid.NewGuid().ToString("N")[..6]}",
             Slug = $"e2e-builtin-account-{Guid.NewGuid().ToString("N")[..6]}",
             AccountType = AccountType.Token,
@@ -394,7 +390,7 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
             ServerTaskType = "Deploy",
             ProjectId = projectId,
             EnvironmentId = environmentId,
-            SpaceId = 1,
+            SpaceId = DefaultSpaceId,
             LastModifiedDate = DateTimeOffset.UtcNow,
             BusinessProcessState = "Queued",
             StateOrder = 1,
