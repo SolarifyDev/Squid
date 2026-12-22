@@ -6,6 +6,7 @@ using Squid.Core.Services.Deployments.Interruptions.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Teams;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Interruption;
@@ -51,7 +52,7 @@ public interface IDeploymentInterruptionService : IScopedDependency
     Task CancelPendingInterruptionsAsync(int serverTaskId, CancellationToken ct = default);
 }
 
-public class DeploymentInterruptionService(IRepository repository, IUnitOfWork unitOfWork, IServerTaskService serverTaskService, IInterruptionAuthorizationService authService, ICurrentUser currentUser, ITeamDataProvider teams, IScopedDbGate dbGate = null) : IDeploymentInterruptionService
+public class DeploymentInterruptionService(IRepository repository, IUnitOfWork unitOfWork, IServerTaskService serverTaskService, IInterruptionAuthorizationService authService, ICurrentUser currentUser, ITeamDataProvider teams, IScopedDbGate dbGate = null, ILiveSignal live = null) : IDeploymentInterruptionService
 {
     // Parallel steps and targets look up and raise interruptions on the run's one scoped DbContext, so those two calls go through the gate.
     private readonly IScopedDbGate _dbGate = dbGate ?? new ScopedDbGate();
@@ -112,6 +113,8 @@ public class DeploymentInterruptionService(IRepository repository, IUnitOfWork u
 
         if (remaining.Count == 0)
             await serverTaskService.SetHasPendingInterruptionsAsync(interruption.ServerTaskId, false, ct).ConfigureAwait(false);
+
+        live?.Changed(LiveTopic.ServerTask(interruption.ServerTaskId));
     }
 
     public async Task TakeResponsibilityAsync(int interruptionId, string userId, CancellationToken ct = default)
@@ -133,6 +136,8 @@ public class DeploymentInterruptionService(IRepository repository, IUnitOfWork u
 
         await repository.UpdateAsync(interruption, ct).ConfigureAwait(false);
         await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        live?.Changed(LiveTopic.ServerTask(interruption.ServerTaskId));
     }
 
     // An imported Octopus interruption is a resolved historical record; answering or claiming it would rewrite history.
