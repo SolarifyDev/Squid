@@ -13,14 +13,15 @@ using Xunit.Abstractions;
 namespace Squid.IntegrationTests.Services.Authorization;
 
 /// <summary>
-/// Lists with 5,000 projects and 500 people: every person owns ten projects through a role of their own on each, one person owns 2,500, half of
-/// the projects are private and a few open. The bound is far above what a list takes, and far below what reading per project or per grant costs.
+/// Lists with 5,000 projects and 500 people: every person owns ten projects through a role of their own on each, one person owns 2,500, one
+/// is only a member of the space, half of the projects are private and fifty are open. The bound is far above what a list takes, and far below what reading per project or per grant costs.
 /// </summary>
 public class ProjectAccessAtScaleTests : IntegrationTestBase<ProjectAccessAtScaleTests>
 {
     private const int FirstPerson = 20000;
     private const int OwnerOfHalf = 30000;
     private const int WideRoleHolder = 30001;
+    private const int Member = 30002;
 
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(2);
 
@@ -36,7 +37,7 @@ public class ProjectAccessAtScaleTests : IntegrationTestBase<ProjectAccessAtScal
     {
         await SeedAsync();
 
-        foreach (var (person, visible) in new[] { (FirstPerson, 10), (OwnerOfHalf, 2500), (WideRoleHolder, 2500) })
+        foreach (var (person, visible) in new[] { (FirstPerson, 10), (OwnerOfHalf, 2500), (WideRoleHolder, 2500), (Member, 50) })
         {
             await ProjectPageAsync(person);
 
@@ -85,8 +86,10 @@ public class ProjectAccessAtScaleTests : IntegrationTestBase<ProjectAccessAtScal
                 DELETE FROM channel WHERE project_id = {template.Id};
                 DELETE FROM project WHERE id = {template.Id};
                 INSERT INTO project SELECT (jsonb_populate_record(c, jsonb_build_object('id', 100000 + n, 'name', 'project ' || n, 'slug', 'project-' || n))).* FROM copied c, generate_series(1, 5000) n;
-                INSERT INTO project_access (project_id, space_id, access) SELECT 100000 + n, 1, 1 FROM generate_series(2, 5000, 2) n;
-                INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, created_date, last_modified_date) SELECT id, 'person' || id, 'PERSON' || id, 'Person', 'unused', now(), now() FROM (SELECT {FirstPerson} + n AS id FROM generate_series(0, 499) n UNION ALL VALUES ({OwnerOfHalf}), ({WideRoleHolder})) p;
+                INSERT INTO project_access (project_id, space_id, access) SELECT 100000 + n, 1, CASE WHEN n % 2 = 0 THEN 1 ELSE 2 END FROM generate_series(1, 5000) n WHERE n % 2 = 0 OR n % 100 = 1;
+                INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, created_date, last_modified_date) SELECT id, 'person' || id, 'PERSON' || id, 'Person', 'unused', now(), now() FROM (SELECT {FirstPerson} + n AS id FROM generate_series(0, 499) n UNION ALL VALUES ({OwnerOfHalf}), ({WideRoleHolder}), ({Member})) p;
+                INSERT INTO team (id, name, space_id) VALUES (400000, 'Members', 1);
+                INSERT INTO team_member (team_id, user_id) VALUES (400000, {Member});
                 INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id, limited_to_projects) SELECT 100000 + n, {FirstPerson} + (n - 1) / 10, r.id, 1, true FROM user_role r, generate_series(1, 5000) n WHERE r.name = 'Project Contributor';
                 INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id, limited_to_projects) SELECT 200000 + n, {OwnerOfHalf}, r.id, 1, true FROM user_role r, generate_series(1, 2500) n WHERE r.name = 'Project Contributor';
                 INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id) SELECT 300000, {WideRoleHolder}, r.id, 1 FROM user_role r WHERE r.name = 'Project Contributor';

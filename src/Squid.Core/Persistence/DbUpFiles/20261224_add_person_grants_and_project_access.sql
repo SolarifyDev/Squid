@@ -1,6 +1,6 @@
 -- Who may see and change a project. A role can be granted to one person as well as to a team, and a project can stop following the roles held on its space or group.
 -- Additive and re-runnable. Every existing grant keeps its team and every existing project follows the access of its space, which is today's behaviour.
--- Gives up instead of holding every request behind a long transaction; the next start tries again.
+-- Gives up instead of holding every request behind a long transaction; the next start tries again. The scripts after this one run in the same transaction, with these locks held, so the limit is left on for them.
 SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE scoped_user_role ALTER COLUMN team_id DROP NOT NULL;
@@ -22,6 +22,3 @@ CREATE TABLE IF NOT EXISTS project_access (
     access integer NOT NULL,
     CONSTRAINT pk_project_access PRIMARY KEY (project_id)
 );
-
--- The scripts after this one wait as they did.
-SET LOCAL lock_timeout TO DEFAULT;

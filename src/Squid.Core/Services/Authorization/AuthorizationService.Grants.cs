@@ -15,7 +15,7 @@ public partial class AuthorizationService
         public IReadOnlySet<int> SpacesWithOpenProjects { get; init; } = new HashSet<int>();
     }
 
-    /// <summary>What "every member can see it" means for an open project: the app, its versions and where they run.</summary>
+    /// <summary>What "every member can see it" means for an open project: the app, its versions and where they run. What tells more with one of these permissions says so with <see cref="Message.Attributes.RequiresPermissionAttribute.ThroughRoleOnly"/>.</summary>
     public static readonly IReadOnlyList<Permission> OpenProjectPermissions = [Permission.ProjectView, Permission.ReleaseView, Permission.DeploymentView];
 
     private async Task<PermissionGrants> LoadPermissionGrantsAsync(int userId, int? spaceId, Permission permission, CancellationToken ct)

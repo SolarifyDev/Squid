@@ -13,6 +13,7 @@ using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Project;
+using Squid.Message.Requests.Deployments.Deployment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.Release;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -98,13 +99,15 @@ public partial class RoleScopeEnforcementIntegrationTests
 
         (await AnswerAsync(m => Cases["Project P2"].Send(m, w))).ShouldBe(answer);
         (await AnswerAsync(m => Cases["Release of P2"].Send(m, w))).ShouldBe(answer);
-        (await AnswerAsync(m => Cases["Deployment P2/P"].Send(m, w))).ShouldBe(answer);
         (await ListsAsync(w)).ShouldStartWith($"projects: {projects} | projects v1: {projects} |");
 
         if (holds == Holds.WholeSpace) return;
 
         (await AnswerAsync(m => Cases["Variable set of P2"].Send(m, w))).ShouldBe(Refused, "seeing an open project does not show its variables");
         (await AnswerAsync(m => m.RequestAsync<GetReleaseVariableSnapshotRequest, GetReleaseVariableSnapshotResponse>(new GetReleaseVariableSnapshotRequest { SpaceId = 1, ReleaseId = w.Release2 }))).ShouldBe(Refused, "nor those of its releases");
+        (await AnswerAsync(m => Cases["Deployment P2/P"].Send(m, w))).ShouldBe(Refused, "which version runs where is seen in lists; a deployment itself tells its log and what was typed in for it");
+        (await AnswerAsync(m => m.RequestAsync<GetDeploymentPreviewRequest, GetDeploymentPreviewResponse>(new GetDeploymentPreviewRequest { SpaceId = 1, ReleaseId = w.Release2, EnvironmentId = w.Production }))).ShouldBe(Refused, "a preview tells servers and what a deployment asks for");
+        (await AnswerAsync(m => m.RequestAsync<PreviewDeploymentRequest, PreviewDeploymentResponse>(new PreviewDeploymentRequest { SpaceId = 1, DeploymentRequestPayload = new() { ReleaseId = w.Release2, EnvironmentId = w.Production } }))).ShouldBe(Refused);
         (await AnswerAsync(m => Cases["Deploy R2 to S"].Send(m, w))).ShouldBe(Refused);
     }
 
@@ -181,6 +184,20 @@ public partial class RoleScopeEnforcementIntegrationTests
         (await AccessOfAsync(w.Project2)).ShouldBe(ProjectAccess.Private);
     }
 
+    // Somebody deletes the project they read a moment ago, somebody else has made it private since: it stays private.
+    [Fact]
+    public async Task DeletingAProjectReadBefore_LeavesTheAccessSetSince()
+    {
+        var w = await SeedAsync();
+        await GiveAsync(Holds.WholeSpace, w);
+        var readBefore = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
+        await SetAccessAsync(w.Project2, ProjectAccess.Private);
+
+        await Run<IProjectDataProvider>(p => p.DeleteProjectsAsync([readBefore]));
+
+        (await AnswersAboutWhatStaysAsync(w)).ShouldBe([Missing, Missing, Refused]);
+    }
+
     // The access setting stays when the project goes, so what the project leaves is reached by those who reached it before, and by nobody else.
     [Theory]
     [MemberData(nameof(DeletedProjects))]
@@ -208,9 +225,9 @@ public partial class RoleScopeEnforcementIntegrationTests
         { ProjectAccess.Private, Holds.ProductionOnly, Missing, Missing, Refused },
         { ProjectAccess.Private, Holds.ProjectOneInPerson, Refused, Refused, Refused },
         { ProjectAccess.Private, Holds.MembershipOnly, Refused, Refused, Refused },
-        { ProjectAccess.Open, Holds.MembershipOnly, Allowed, Allowed, Refused },
+        { ProjectAccess.Open, Holds.MembershipOnly, Allowed, Refused, Refused },
         { ProjectAccess.Open, Holds.ProjectOneInPerson, Refused, Refused, Refused },
-        { ProjectAccess.Open, Holds.StagingOnly, Allowed, Allowed, Refused },
+        { ProjectAccess.Open, Holds.StagingOnly, Allowed, Refused, Refused },
         { ProjectAccess.Open, Holds.WholeSpace, Allowed, Allowed, Allowed },
         { ProjectAccess.FollowsSpace, Holds.WholeSpace, Allowed, Allowed, Allowed },
         { ProjectAccess.FollowsSpace, Holds.ProjectOneInPerson, Refused, Refused, Refused },

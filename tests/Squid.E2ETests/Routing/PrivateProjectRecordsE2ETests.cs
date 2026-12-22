@@ -34,8 +34,8 @@ public class PrivateProjectRecordsE2ETests(ApiHostE2EFixture<PrivateProjectRecor
         TaskEvents
     ];
 
-    // What seeing an open project comes with: its releases and deployments, not its tasks.
-    private static readonly string[] SeenByMembers = ["/api/v2/releases/{release}", "/api/v2/releases?projectId={project}", "/api/v2/deployments/{deployment}"];
+    // What seeing an open project comes with: its releases, not what a deployment and its task logged.
+    private static readonly string[] SeenByMembers = ["/api/v2/releases/{release}", "/api/v2/releases?projectId={project}"];
 
     private static readonly Dictionary<string, int> Nothing = new() { ["project"] = 987654, ["release"] = 987654, ["deployment"] = 987654, ["task"] = 987654 };
 
