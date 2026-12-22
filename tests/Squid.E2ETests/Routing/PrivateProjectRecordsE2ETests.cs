@@ -31,7 +31,7 @@ public class PrivateProjectRecordsE2ETests(ApiHostE2EFixture<PrivateProjectRecor
         "/api/v2/tasks/{task}",
         "/api/v2/tasks/{task}/logs",
         "/api/v2/tasks?projectId={project}",
-        "/api/v2/events?projectId={project}",
+        "/api/v2/events?releaseId={release}",
         TaskEvents
     ];
 
