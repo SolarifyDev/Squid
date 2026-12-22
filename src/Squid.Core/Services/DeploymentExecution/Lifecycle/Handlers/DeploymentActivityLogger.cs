@@ -614,7 +614,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         if (execResult?.LogLines == null || execResult.LogLines.Count == 0) return;
 
         // Output already streamed live (line-by-line) while the script ran — skip the bulk persist
-        // so those lines are not duplicated. (Set only on the live-streaming Halibut path.)
+        // so those lines are not duplicated.
         if (execResult.OutputStreamed) return;
 
         var stderrSet = execResult.StderrLines?.Count > 0 ? new HashSet<string>(execResult.StderrLines, StringComparer.Ordinal) : null;
