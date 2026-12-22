@@ -10,6 +10,7 @@ using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Release;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
@@ -26,6 +27,7 @@ public class ReleaseServiceDeleteReleaseTests
         Mock.Of<IReleaseSelectedPackageDataProvider>(),
         Mock.Of<IDeploymentCompletionDataProvider>(),
         Mock.Of<IDeploymentSnapshotService>(),
+        new SensitiveVariableHandler(),
         Mock.Of<IChannelVersionRuleDataProvider>(),
         Mock.Of<IChannelVersionRuleValidator>(),
         Mock.Of<ILifecycleResolver>(),
