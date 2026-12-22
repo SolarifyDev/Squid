@@ -1,7 +1,7 @@
 using System.Formats.Tar;
-using System.Globalization;
 using System.IO.Compression;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Settings.Scripts;
 
 namespace Squid.Core.Services.DeploymentExecution.Packages;
 
@@ -12,21 +12,18 @@ namespace Squid.Core.Services.DeploymentExecution.Packages;
 /// </summary>
 internal static class PackageArchiveSafety
 {
-    internal const string ScriptArchiveLimitEnvVar = "SQUID_SCRIPT_TAR_MAX_SCAN_MIB";
-    private const int DefaultScriptArchiveLimitMiB = 512;
-
-    public static void EnsureArchiveEntriesAreSafe(byte[] archiveBytes, string packageId, string version, bool scriptPackage = false)
+    public static void EnsureArchiveEntriesAreSafe(byte[] archiveBytes, string packageId, string version, int? tarScanLimitMiB = null)
     {
         if (archiveBytes is null || archiveBytes.Length == 0)
             return;
 
         using var stream = new MemoryStream(archiveBytes, writable: false);
 
-        EnsureArchiveEntriesAreSafe(stream, packageId, version, scriptPackage);
+        EnsureArchiveEntriesAreSafe(stream, packageId, version, tarScanLimitMiB);
     }
 
     /// <summary>The same checks over a seekable stream, so a large upload is checked from its file instead of being loaded into memory. The stream is left open and rewound.</summary>
-    public static void EnsureArchiveEntriesAreSafe(Stream archive, string packageId, string version, bool scriptPackage = false)
+    public static void EnsureArchiveEntriesAreSafe(Stream archive, string packageId, string version, int? tarScanLimitMiB = null)
     {
         var header = ReadHeader(archive);
 
@@ -36,10 +33,10 @@ internal static class PackageArchiveSafety
         if (IsZip(header))
             EnsureZipEntriesAreSafe(archive, packageId, version);
         else if (IsTarGz(header))
-            EnsureTarGzEntriesAreSafe(archive, packageId, version, scriptPackage);
+            EnsureTarGzEntriesAreSafe(archive, packageId, version, tarScanLimitMiB);
         else
             // Plain tar has no reliable magic header; only validate when entries can be read.
-            EnsurePlainTarEntriesAreSafeIfPossible(archive, packageId, version, scriptPackage);
+            EnsurePlainTarEntriesAreSafeIfPossible(archive, packageId, version, tarScanLimitMiB);
 
         archive.Position = 0;
     }
@@ -116,12 +113,12 @@ internal static class PackageArchiveSafety
         }
     }
 
-    private static void EnsureTarGzEntriesAreSafe(Stream stream, string packageId, string version, bool scriptPackage)
+    private static void EnsureTarGzEntriesAreSafe(Stream stream, string packageId, string version, int? tarScanLimitMiB)
     {
         try
         {
             using var gzip = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
-            using var bounded = scriptPackage ? BoundScriptArchive(gzip) : null;
+            using var bounded = tarScanLimitMiB is int limit ? BoundScriptArchive(gzip, limit) : null;
             using var reader = new TarReader(bounded ?? gzip, leaveOpen: true);
             while (reader.GetNextEntry(copyData: false) is { } entry)
             {
@@ -141,11 +138,11 @@ internal static class PackageArchiveSafety
         }
     }
 
-    private static void EnsurePlainTarEntriesAreSafeIfPossible(Stream stream, string packageId, string version, bool scriptPackage)
+    private static void EnsurePlainTarEntriesAreSafeIfPossible(Stream stream, string packageId, string version, int? tarScanLimitMiB)
     {
         try
         {
-            using var bounded = scriptPackage ? BoundScriptArchive(stream) : null;
+            using var bounded = tarScanLimitMiB is int limit ? BoundScriptArchive(stream, limit) : null;
             using var reader = new TarReader(bounded ?? stream, leaveOpen: true);
             var sawEntry = false;
             while (reader.GetNextEntry(copyData: false) is { } entry)
@@ -185,13 +182,7 @@ internal static class PackageArchiveSafety
         bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B;
 
     // Counts headers, skipped entries and scripts after decompression. The caller owns the underlying stream.
-    internal static Stream BoundScriptArchive(Stream stream) =>
-        new BoundedReadStream(stream, ParseScriptArchiveLimitMiB(Environment.GetEnvironmentVariable(ScriptArchiveLimitEnvVar)));
-
-    internal static int ParseScriptArchiveLimitMiB(string value) =>
-        int.TryParse(value?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var limit) && limit > 0
-            ? limit
-            : DefaultScriptArchiveLimitMiB;
+    internal static Stream BoundScriptArchive(Stream stream, int limitMiB) => new BoundedReadStream(stream, limitMiB);
 
     private sealed class BoundedReadStream(Stream inner, int limitMiB) : Stream
     {
@@ -210,7 +201,7 @@ internal static class PackageArchiveSafety
             var read = inner.Read(buffer[..(int)Math.Min(buffer.Length, _remaining + 1)]);
             if (read > _remaining)
                 throw new DeploymentValidationException($"The Run Script TAR archive exceeds the {limitMiB} MiB scan limit. " +
-                    $"Use a smaller archive or ask the server administrator to adjust {ScriptArchiveLimitEnvVar}.");
+                    $"Use a smaller archive or ask the server administrator to adjust {RunScriptSetting.TarMaxScanMiBKey}.");
 
             _remaining -= read;
             return read;

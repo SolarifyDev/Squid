@@ -3,9 +3,14 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
+using Microsoft.Extensions.Configuration;
+using Moq;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Git;
+using Squid.Core.Settings.Scripts;
 using Xunit;
 
 namespace Squid.UnitTests.Services.Deployments.Script;
@@ -136,6 +141,35 @@ public class ScriptSourceReaderTests
             }
 
             Assert.Equal("echo from-tar", new PackageScriptSourceReader().Read(package, "scripts/deploy.sh"));
+        }
+        finally { File.Delete(package); }
+    }
+
+    [Fact]
+    public async Task TarScanLimit_AppliesToSkippedEntriesDuringAcquisitionAndReading()
+    {
+        var package = CreateCompressedTarPackage([("data.txt", new string('a', 1024 * 1024)), ("deploy.sh", "echo ready")]);
+
+        try
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["RunScript:TarMaxScanMiB"] = "1"
+            }).Build();
+            var setting = new RunScriptSetting(configuration);
+            var feed = new ExternalFeed { Id = 1, FeedType = "Generic" };
+            var fetcher = new Mock<IPackageContentFetcher>();
+            fetcher.Setup(f => f.FetchArchiveAsync(feed, "scripts", "1.0.0", CancellationToken.None))
+                .ReturnsAsync(new PackageFetchResult([], [], File.ReadAllBytes(package)));
+            var acquisition = new PackageAcquisitionService(fetcher.Object, runScriptSetting: setting);
+
+            var acquisitionError = await Assert.ThrowsAsync<DeploymentValidationException>(() => acquisition.AcquireScriptPackageAsync(feed, "scripts", "1.0.0", 1, CancellationToken.None));
+            var readError = Assert.Throws<DeploymentValidationException>(() => new PackageScriptSourceReader(setting).Read(package, "deploy.sh"));
+
+            Assert.Contains("1 MiB scan limit", acquisitionError.Message);
+            Assert.Contains("RunScript:TarMaxScanMiB", acquisitionError.Message);
+            Assert.Equal(acquisitionError.Message, readError.Message);
+            Assert.Equal("echo ready", new PackageScriptSourceReader().Read(package, "deploy.sh"));
         }
         finally { File.Delete(package); }
     }

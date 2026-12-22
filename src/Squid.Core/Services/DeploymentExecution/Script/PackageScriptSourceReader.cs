@@ -3,6 +3,7 @@ using System.IO.Compression;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Settings.Scripts;
 
 namespace Squid.Core.Services.DeploymentExecution.Script;
 
@@ -12,7 +13,7 @@ public interface IPackageScriptSourceReader : IScopedDependency
     string Read(string packageFilePath, string scriptFileName);
 }
 
-public sealed class PackageScriptSourceReader : IPackageScriptSourceReader
+public sealed class PackageScriptSourceReader(RunScriptSetting setting = null) : IPackageScriptSourceReader
 {
     public string Read(string packageFilePath, string scriptFileName)
     {
@@ -68,10 +69,10 @@ public sealed class PackageScriptSourceReader : IPackageScriptSourceReader
         return ReadScript(content, entry.Length);
     }
 
-    private static string ReadTar(Stream package, string path, bool compressed)
+    private string ReadTar(Stream package, string path, bool compressed)
     {
         using Stream decoded = compressed ? new GZipStream(package, CompressionMode.Decompress, leaveOpen: true) : null;
-        using var bounded = PackageArchiveSafety.BoundScriptArchive(decoded ?? package);
+        using var bounded = PackageArchiveSafety.BoundScriptArchive(decoded ?? package, setting?.TarMaxScanMiB ?? RunScriptSetting.DefaultTarMaxScanMiB);
         using var tar = new TarReader(bounded, leaveOpen: true);
 
         // The exact casing wins as soon as it is seen; a differently cased entry is used only when it is the single match.

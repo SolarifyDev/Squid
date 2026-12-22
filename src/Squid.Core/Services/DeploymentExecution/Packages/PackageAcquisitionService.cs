@@ -3,10 +3,11 @@ using Squid.Core.DependencyInjection;
 using Squid.Core.Services.Common;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Http;
+using Squid.Core.Settings.Scripts;
 
 namespace Squid.Core.Services.DeploymentExecution.Packages;
 
-public class PackageAcquisitionService(IPackageContentFetcher packageContentFetcher, IEnumerable<IPackageFileStreamSource> fileStreamSources = null) : IPackageAcquisitionService
+public class PackageAcquisitionService(IPackageContentFetcher packageContentFetcher, IEnumerable<IPackageFileStreamSource> fileStreamSources = null, RunScriptSetting runScriptSetting = null) : IPackageAcquisitionService
 {
     public Task<PackageAcquisitionResult> AcquireAsync(ExternalFeed feed, string packageId, string version, int deploymentId, CancellationToken ct)
         => AcquireAsync(feed, packageId, version, deploymentId, scriptPackage: false, ct);
@@ -47,7 +48,8 @@ public class PackageAcquisitionService(IPackageContentFetcher packageContentFetc
 
         // Reject hostile archive entries before caching/uploading. BusyBox unzip rewrites
         // traversal names during listing, so remote shell guards alone are not sufficient.
-        PackageArchiveSafety.EnsureArchiveEntriesAreSafe(fetchResult.RawBytes, packageId, version, scriptPackage);
+        int? tarScanLimitMiB = scriptPackage ? runScriptSetting?.TarMaxScanMiB ?? RunScriptSetting.DefaultTarMaxScanMiB : null;
+        PackageArchiveSafety.EnsureArchiveEntriesAreSafe(fetchResult.RawBytes, packageId, version, tarScanLimitMiB);
 
         // Content-address under the deployment dir so concurrent acquisitions of the same
         // package id/version (common in parallel E2E fixtures that each mint deploymentId=1)

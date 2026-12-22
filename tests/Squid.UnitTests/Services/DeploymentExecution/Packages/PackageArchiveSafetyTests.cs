@@ -2,7 +2,9 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Formats.Tar;
+using Microsoft.Extensions.Configuration;
 using Squid.Core.Services.DeploymentExecution.Packages;
+using Squid.Core.Settings.Scripts;
 
 namespace Squid.UnitTests.Services.DeploymentExecution.Packages;
 
@@ -14,9 +16,14 @@ public class PackageArchiveSafetyTests
     [InlineData("-1", 512)]
     [InlineData("1 GiB", 512)]
     [InlineData(" 1024 ", 1024)]
-    public void RunScriptTarScanLimit_OnlyAcceptsPositiveMiBValues(string value, int expected)
+    public void RunScriptTarScanLimit_UsesDefaultUnlessConfiguredWithPositiveMiB(string value, int expected)
     {
-        PackageArchiveSafety.ParseScriptArchiveLimitMiB(value).ShouldBe(expected);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+        {
+            ["RunScript:TarMaxScanMiB"] = value
+        }).Build();
+
+        new RunScriptSetting(configuration).TarMaxScanMiB.ShouldBe(expected);
     }
 
     [Theory]
