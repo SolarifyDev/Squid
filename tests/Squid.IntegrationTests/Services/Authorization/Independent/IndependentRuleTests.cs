@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using Mediator.Net.Context;
 using Mediator.Net.Contracts;
 using Microsoft.EntityFrameworkCore;
@@ -54,9 +55,19 @@ public class IndependentRuleTests : IntegrationTestBase<IndependentRuleTests>
         [Kind.Task] = ("TaskView", t => new GetServerTaskRequest { TaskId = t.Id })
     };
 
+    /// <summary>Worlds nobody has looked at yet, other ones every day.</summary>
+    public static TheoryData<int> SeedsOfToday => new(Enumerable.Range(0, 30).Select(i => int.Parse(DateTime.UtcNow.ToString("yyMMdd", CultureInfo.InvariantCulture)) * 100 + i));
+
     [Theory]
     [MemberData(nameof(Seeds))]
-    public async Task SquidAnswersAsTheRuleSays(int seed)
+    public Task SquidAnswersAsTheRuleSays(int seed) => CompareWorldsAsync(seed);
+
+    [Theory]
+    [Trait("Category", "AccessLongRun")]
+    [MemberData(nameof(SeedsOfToday))]
+    public Task SquidAnswersAsTheRuleSays_InWorldsOfToday(int seed) => CompareWorldsAsync(seed);
+
+    private async Task CompareWorldsAsync(int seed)
     {
         var worlds = RandomWorlds.Make(seed, WorldsPerSeed);
         var differences = new ConcurrentBag<string>();
