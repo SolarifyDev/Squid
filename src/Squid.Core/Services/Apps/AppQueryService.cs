@@ -3,6 +3,8 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
+using Squid.Message.Requests;
+using Squid.Message.Response;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.Core.Services.Apps;
@@ -10,27 +12,29 @@ namespace Squid.Core.Services.Apps;
 public interface IAppQueryService : IScopedDependency
 {
     /// <summary>The apps of the space the caller may see, by name. Every one is a project publishing made; nothing is kept beside it.</summary>
-    Task<List<AppDto>> GetAppsAsync(int spaceId, CancellationToken ct);
+    Task<PagedResult<AppDto>> GetAppsAsync(int spaceId, PagedRequest page, CancellationToken ct);
 
     Task<AppDetailDto> GetAppAsync(int spaceId, int projectId, CancellationToken ct);
 
     /// <summary>The servers an app can run on, usable ones first, the others with why not.</summary>
-    Task<List<AppServerDto>> GetServersAsync(int spaceId, CancellationToken ct);
+    Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct);
 }
 
 public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement) : IAppQueryService
 {
     public const int MaxVersions = 30;
 
-    public async Task<List<AppDto>> GetAppsAsync(int spaceId, CancellationToken ct)
+    public async Task<PagedResult<AppDto>> GetAppsAsync(int spaceId, PagedRequest page, CancellationToken ct)
     {
         var projects = await data.GetAppsAsync(spaceId, ct).ConfigureAwait(false);
 
-        if (projects.Count == 0) return [];
+        var shown = projects.Skip(page.Skip).Take(page.Take).ToList();
 
-        var facts = await LoadFactsAsync(spaceId, projects, ct).ConfigureAwait(false);
+        if (shown.Count == 0) return new PagedResult<AppDto> { TotalCount = projects.Count };
 
-        return facts.Select(AppProjection.Describe<AppDto>).ToList();
+        var facts = await LoadFactsAsync(spaceId, shown, ct).ConfigureAwait(false);
+
+        return new PagedResult<AppDto> { Items = facts.Select(AppProjection.Describe<AppDto>).ToList(), TotalCount = projects.Count };
     }
 
     public async Task<AppDetailDto> GetAppAsync(int spaceId, int projectId, CancellationToken ct)
@@ -47,14 +51,14 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         return app;
     }
 
-    public async Task<List<AppServerDto>> GetServersAsync(int spaceId, CancellationToken ct)
+    public async Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct)
     {
         var machines = await data.GetMachinesAsync(spaceId, ct).ConfigureAwait(false);
         var servers = machines.Where(AppServerRules.IsServer).Select(m => new AppServerDto { Id = m.Id, Name = m.Name, Reason = AppServerRules.ProblemOf(m) }).ToList();
 
         foreach (var server in servers) server.Available = server.Reason == null;
 
-        return servers.OrderByDescending(s => s.Available).ToList();
+        return new PagedResult<AppServerDto> { Items = servers.OrderByDescending(s => s.Available).Skip(page.Skip).Take(page.Take).ToList(), TotalCount = servers.Count };
     }
 
     private async Task<List<AppProjection.AppFacts>> LoadFactsAsync(int spaceId, List<ProjectEntity> projects, CancellationToken ct)

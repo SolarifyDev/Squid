@@ -11,6 +11,7 @@ using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Apps;
+using Squid.Message.Response;
 
 namespace Squid.IntegrationTests.Services.Publishing;
 
@@ -119,6 +120,12 @@ public partial class PublishPackageIntegrationTests
             a => a.Problem.Code.ShouldBe(PublishFailureCodes.ExitedAtStart),
             a => a.Servers.Single().Name.ShouldBe("web-1"));
 
+        PagedResult<AppDto> beyond = null;
+
+        await Run<IMediator>(async mediator => beyond = (await mediator.RequestAsync<GetAppsRequest, GetAppsResponse>(new GetAppsRequest { SpaceId = space.SpaceId, Skip = 1 })).Data);
+
+        beyond.ShouldSatisfyAllConditions(p => p.Items.ShouldBeEmpty(), p => p.TotalCount.ShouldBe(1));
+
         var app = await GetAppAsync(space, first.ProjectId);
 
         app.LastTaskId.ShouldBe(third.TaskId);
@@ -134,7 +141,7 @@ public partial class PublishPackageIntegrationTests
 
         List<AppServerDto> servers = null;
 
-        await Run<IMediator>(async mediator => servers = (await mediator.RequestAsync<GetAppServersRequest, GetAppServersResponse>(new GetAppServersRequest { SpaceId = space.SpaceId })).Data);
+        await Run<IMediator>(async mediator => servers = (await mediator.RequestAsync<GetAppServersRequest, GetAppServersResponse>(new GetAppServersRequest { SpaceId = space.SpaceId })).Data.Items);
 
         servers[0].ShouldSatisfyAllConditions(s => s.Name.ShouldBe("web-1"), s => s.Available.ShouldBeTrue(), s => s.Reason.ShouldBeNull());
         servers.Single(s => s.Name == "a-web").ShouldSatisfyAllConditions(s => s.Available.ShouldBeFalse(), s => s.Reason.ShouldContain("turned off"));
@@ -144,13 +151,19 @@ public partial class PublishPackageIntegrationTests
 
         clusters.ShouldNotBeEmpty();
         servers.Select(s => s.Name).Intersect(clusters).ShouldBeEmpty("a cluster is no server");
+
+        PagedResult<AppServerDto> second = null;
+
+        await Run<IMediator>(async mediator => second = (await mediator.RequestAsync<GetAppServersRequest, GetAppServersResponse>(new GetAppServersRequest { SpaceId = space.SpaceId, Skip = 1, Take = 1 })).Data);
+
+        second.ShouldSatisfyAllConditions(p => p.Items.Single().Id.ShouldBe(servers[1].Id), p => p.TotalCount.ShouldBe(servers.Count));
     }
 
     private async Task<List<AppDto>> GetAppsAsync(Space space)
     {
         List<AppDto> apps = null;
 
-        await Run<IMediator>(async mediator => apps = (await mediator.RequestAsync<GetAppsRequest, GetAppsResponse>(new GetAppsRequest { SpaceId = space.SpaceId })).Data);
+        await Run<IMediator>(async mediator => apps = (await mediator.RequestAsync<GetAppsRequest, GetAppsResponse>(new GetAppsRequest { SpaceId = space.SpaceId })).Data.Items);
 
         return apps;
     }

@@ -10,12 +10,12 @@ namespace Squid.Message.Requests.Apps;
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
 [MessageSummary("List published apps with their status, address and version.")]
-public class GetAppsRequest : IRequest, ISpaceScoped
+public class GetAppsRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 }
 
-public class GetAppsResponse : SquidResponse<List<AppDto>>
+public class GetAppsResponse : SquidResponse<PagedResult<AppDto>>
 {
 }
 
@@ -38,11 +38,11 @@ public class GetAppResponse : SquidResponse<AppDetailDto>
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
 [MessageSummary("List the servers an app can run on, and why some cannot be chosen now.")]
-public class GetAppServersRequest : IRequest, ISpaceScoped
+public class GetAppServersRequest : PagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 }
 
-public class GetAppServersResponse : SquidResponse<List<AppServerDto>>
+public class GetAppServersResponse : SquidResponse<PagedResult<AppServerDto>>
 {
 }
