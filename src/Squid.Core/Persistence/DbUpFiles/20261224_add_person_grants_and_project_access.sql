@@ -1,5 +1,5 @@
 -- Who may see and change a project. A role can be granted to one person as well as to a team, and a project can stop following the roles held on its space or group.
--- Additive and re-runnable. Every existing grant keeps its team and every existing project keeps access 0 (follows space access), which is today's behaviour.
+-- Additive and re-runnable. Every existing grant keeps its team and every existing project follows the access of its space, which is today's behaviour.
 -- Gives up instead of holding every request behind a long transaction; the next start tries again.
 SET LOCAL lock_timeout = '10s';
 
@@ -14,10 +14,14 @@ ALTER TABLE scoped_user_role ADD CONSTRAINT ck_scoped_user_role_one_holder CHECK
 
 CREATE INDEX IF NOT EXISTS ix_scoped_user_role_user_id ON scoped_user_role (user_id) WHERE user_id IS NOT NULL;
 
--- 0 follows space access, 1 private, 2 open to the space.
-ALTER TABLE project ADD COLUMN IF NOT EXISTS access integer NOT NULL DEFAULT 0;
-
-CREATE INDEX IF NOT EXISTS ix_project_access ON project (space_id, access) WHERE access <> 0;
+-- 1 private, 2 open to the space; a project without a row follows the access of its space. No foreign key: the row stays when its project is deleted, so what the project
+-- leaves behind (releases, deployments, tasks, events) is not shown to more people than before.
+CREATE TABLE IF NOT EXISTS project_access (
+    project_id integer NOT NULL,
+    space_id integer NOT NULL,
+    access integer NOT NULL,
+    CONSTRAINT pk_project_access PRIMARY KEY (project_id)
+);
 
 -- The scripts after this one wait as they did.
 SET LOCAL lock_timeout TO DEFAULT;

@@ -2,12 +2,14 @@ using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Mediator.Net;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
+using Squid.Message.Enums;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
 /// <summary>
 /// One project of <see cref="FrozenWorld"/> made private, then every message sent and every read made by every caller it is hidden from:
-/// nothing about it is allowed, nothing tells it from a project that does not exist, and no answer mentions it.
+/// nothing about it is allowed, nothing tells it from a project that does not exist, and no answer mentions it. All of it again once the
+/// project is deleted, which leaves its releases, deployments, tasks and events stored.
 /// </summary>
 public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectEverywhereTests>
 {
@@ -26,12 +28,16 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
     {
     }
 
-    protected override Task PutWorldIntoDatabaseAsync() => RunSqlAsync(FrozenWorld.Sql() + $"UPDATE project SET access = 1 WHERE id = {FrozenWorld.Billing};");
+    protected override Task PutWorldIntoDatabaseAsync() => RunSqlAsync(FrozenWorld.Sql() + FrozenWorld.AccessSql(FrozenWorld.Billing, ProjectAccess.Private));
 
-    [Fact]
-    public async Task NothingAboutIt_IsAllowed_NorAnsweredUnlikeWhatDoesNotExist()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NothingAboutIt_IsAllowed_NorAnsweredUnlikeWhatDoesNotExist(bool deleted)
     {
         await SeedAsync();
+
+        if (deleted) await DeleteProjectAsync(FrozenWorld.Billing);
 
         var messages = FrozenMessages.All().Where(message => FrozenMessages.NamesSomethingOfAProject(message.Type)).ToList();
         var wrong = new ConcurrentBag<string>();
@@ -55,10 +61,14 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
         string.Join("\n", wrong.Order(StringComparer.Ordinal)).ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task NoAnswer_MentionsIt()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoAnswer_MentionsIt(bool deleted)
     {
         await SeedAsync();
+
+        if (deleted) await DeleteProjectAsync(FrozenWorld.Billing);
 
         var reads = FrozenReads.All().Where(read => !read.Case.Contains("Billing", StringComparison.Ordinal)).ToList();
         var mentions = new ConcurrentBag<string>();

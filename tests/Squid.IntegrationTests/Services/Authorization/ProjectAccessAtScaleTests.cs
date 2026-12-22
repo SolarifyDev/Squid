@@ -84,7 +84,8 @@ public class ProjectAccessAtScaleTests : IntegrationTestBase<ProjectAccessAtScal
                 ALTER TABLE copied ALTER COLUMN id DROP NOT NULL;
                 DELETE FROM channel WHERE project_id = {template.Id};
                 DELETE FROM project WHERE id = {template.Id};
-                INSERT INTO project SELECT (jsonb_populate_record(c, jsonb_build_object('id', 100000 + n, 'name', 'project ' || n, 'slug', 'project-' || n, 'access', CASE WHEN n % 2 = 0 THEN 1 ELSE 0 END))).* FROM copied c, generate_series(1, 5000) n;
+                INSERT INTO project SELECT (jsonb_populate_record(c, jsonb_build_object('id', 100000 + n, 'name', 'project ' || n, 'slug', 'project-' || n))).* FROM copied c, generate_series(1, 5000) n;
+                INSERT INTO project_access (project_id, space_id, access) SELECT 100000 + n, 1, 1 FROM generate_series(2, 5000, 2) n;
                 INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, created_date, last_modified_date) SELECT id, 'person' || id, 'PERSON' || id, 'Person', 'unused', now(), now() FROM (SELECT {FirstPerson} + n AS id FROM generate_series(0, 499) n UNION ALL VALUES ({OwnerOfHalf}), ({WideRoleHolder})) p;
                 INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id, limited_to_projects) SELECT 100000 + n, {FirstPerson} + (n - 1) / 10, r.id, 1, true FROM user_role r, generate_series(1, 5000) n WHERE r.name = 'Project Contributor';
                 INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id, limited_to_projects) SELECT 200000 + n, {OwnerOfHalf}, r.id, 1, true FROM user_role r, generate_series(1, 2500) n WHERE r.name = 'Project Contributor';

@@ -119,6 +119,10 @@ public partial class RoleScopeEnforcementIntegrationTests
         {
             return $"{list}: refused";
         }
+        catch (Squid.Core.Services.Authorization.Exceptions.PrivateProjectException)
+        {
+            return $"{list}: missing";
+        }
     }
 
     // Recorded on f4636ed6, not worked out by hand.

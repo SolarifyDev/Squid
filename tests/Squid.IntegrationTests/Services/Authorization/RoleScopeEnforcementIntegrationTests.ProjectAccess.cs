@@ -5,7 +5,6 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.Project;
-using Squid.Core.Services.Deployments.Project.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -16,6 +15,8 @@ using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.Release;
+using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Requests.Events;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
@@ -163,28 +164,8 @@ public partial class RoleScopeEnforcementIntegrationTests
 
         await AsAsync(Caller.Internal, m => m.SendAsync<UpdateProjectCommand, UpdateProjectResponse>(new UpdateProjectCommand { Id = w.Project2, Project = new CreateOrUpdateProjectModel { Name = "Renamed", Slug = project.Slug, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, SpaceId = 1, Json = "{}" } }));
 
-        var saved = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
-        saved.Name.ShouldBe("Renamed");
-        saved.Access.ShouldBe(ProjectAccess.Private);
-    }
-
-    // What a project leaves behind has no access setting of its own, so deleting may never show it to more people.
-    [Theory]
-    [InlineData(ProjectAccess.Private, true)]
-    [InlineData(ProjectAccess.Open, false)]
-    [InlineData(ProjectAccess.FollowsSpace, false)]
-    public async Task DeletingAProject_NeverShowsWhatItLeavesToMorePeople(ProjectAccess access, bool refused)
-    {
-        var w = await SeedAsync();
-        await SetAccessAsync(w.Project2, access);
-        await GiveAsync(Holds.WholeSpace, w);
-        var releaseSeenBefore = await AnswerAsync(m => Cases["Release of P2"].Send(m, w));
-
-        var answer = await Record.ExceptionAsync(() => AsAsync(Caller.Internal, m => m.SendAsync<DeleteProjectsCommand, DeleteProjectsResponse>(new DeleteProjectsCommand { Ids = [w.Project1, w.Project2] })));
-
-        (answer is PrivateProjectNotDeletableException).ShouldBe(refused, answer?.ToString());
-        (await Run<SquidDbContext, int>(db => db.Set<Project>().CountAsync(p => p.Id == w.Project1 || p.Id == w.Project2))).ShouldBe(refused ? 2 : 0);
-        (await AnswerAsync(m => Cases["Release of P2"].Send(m, w))).ShouldBe(releaseSeenBefore);
+        (await Run<SquidDbContext, string>(db => db.Set<Project>().Where(p => p.Id == w.Project2).Select(p => p.Name).SingleAsync())).ShouldBe("Renamed");
+        (await AccessOfAsync(w.Project2)).ShouldBe(ProjectAccess.Private);
     }
 
     // Two people save at once: one edits the project they read a moment ago, the other has made it private since.
@@ -195,13 +176,55 @@ public partial class RoleScopeEnforcementIntegrationTests
         var readBefore = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
         await SetAccessAsync(w.Project2, ProjectAccess.Private);
 
-        readBefore.Name = "Renamed";
         await Run<IProjectDataProvider>(p => p.UpdateProjectAsync(readBefore));
 
-        var saved = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
-        saved.Name.ShouldBe("Renamed");
-        saved.Access.ShouldBe(ProjectAccess.Private);
+        (await AccessOfAsync(w.Project2)).ShouldBe(ProjectAccess.Private);
     }
+
+    // The access setting stays when the project goes, so what the project leaves is reached by those who reached it before, and by nobody else.
+    [Theory]
+    [MemberData(nameof(DeletedProjects))]
+    public async Task DeletingAProject_ChangesNobodysViewOfWhatItLeaves(ProjectAccess access, Holds holds, string release, string deployment, string task)
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, access);
+        await GiveAsync(holds, w);
+        var (answers, lists) = (await AnswersAboutWhatStaysAsync(w), await WhatStaysInListsAsync(w));
+
+        await AsAsync(Caller.Internal, m => m.SendAsync<DeleteProjectsCommand, DeleteProjectsResponse>(new DeleteProjectsCommand { Ids = [w.Project2] }));
+
+        answers.ShouldBe([release, deployment, task]);
+        (await AnswersAboutWhatStaysAsync(w)).ShouldBe(answers);
+        (await WhatStaysInListsAsync(w)).ShouldBe(lists);
+    }
+
+    // A task that does not exist is refused to these people as well: nothing says in which space it would be.
+    public static TheoryData<ProjectAccess, Holds, string, string, string> DeletedProjects => new()
+    {
+        { ProjectAccess.Private, Holds.SpaceOwner, Allowed, Allowed, Allowed },
+        { ProjectAccess.Private, Holds.ProjectTwoInPerson, Allowed, Allowed, Allowed },
+        { ProjectAccess.Private, Holds.WholeSpace, Missing, Missing, Refused },
+        { ProjectAccess.Private, Holds.WholeSpaceInPerson, Missing, Missing, Refused },
+        { ProjectAccess.Private, Holds.ProductionOnly, Missing, Missing, Refused },
+        { ProjectAccess.Private, Holds.ProjectOneInPerson, Refused, Refused, Refused },
+        { ProjectAccess.Private, Holds.MembershipOnly, Refused, Refused, Refused },
+        { ProjectAccess.Open, Holds.MembershipOnly, Allowed, Allowed, Refused },
+        { ProjectAccess.Open, Holds.ProjectOneInPerson, Refused, Refused, Refused },
+        { ProjectAccess.Open, Holds.StagingOnly, Allowed, Allowed, Refused },
+        { ProjectAccess.Open, Holds.WholeSpace, Allowed, Allowed, Allowed },
+        { ProjectAccess.FollowsSpace, Holds.WholeSpace, Allowed, Allowed, Allowed },
+        { ProjectAccess.FollowsSpace, Holds.ProjectOneInPerson, Refused, Refused, Refused },
+        { ProjectAccess.FollowsSpace, Holds.MembershipOnly, Refused, Refused, Refused }
+    };
+
+    private async Task<List<string>> AnswersAboutWhatStaysAsync(World w) => [await AnswerAsync(m => Cases["Release of P2"].Send(m, w)), await AnswerAsync(m => Cases["Deployment P2/P"].Send(m, w)), await AnswerAsync(m => Cases["Task P2/P"].Send(m, w))];
+
+    private async Task<string> WhatStaysInListsAsync(World w) => string.Join(" | ",
+    [
+        await SeenAsync<GetReleasesRequest, GetReleasesResponse>("releases", new() { SpaceId = 1, ProjectId = w.Project2, PageIndex = 1, PageSize = 50 }, r => r.Data.Releases.Select(x => $"{x.Id}")),
+        await SeenAsync<GetServerTaskListRequest, GetServerTaskListResponse>("tasks", new() { ProjectId = w.Project2, PageIndex = 1, PageSize = 50 }, r => r.Data.Items.Select(t => $"{t.Id}")),
+        await SeenAsync<GetEventsRequest, GetEventsResponse>("events", new() { SpaceId = 1, Take = 50 }, r => r.Data.Events.Where(e => e.Id == w.Event2P).Select(e => $"{e.Id}"))
+    ]);
 
     private static IEnumerable<KeyValuePair<string, (string Expected, Func<IMediator, World, Task> Send)>> CasesOnProjectTwo => Cases.Where(c => (c.Key.Contains("P2", StringComparison.Ordinal) && !c.Key.Contains("P1", StringComparison.Ordinal)) || c.Key.StartsWith("Deploy R2", StringComparison.Ordinal)).OrderByDescending(c => IsRead(c.Key));
 
@@ -217,7 +240,12 @@ public partial class RoleScopeEnforcementIntegrationTests
         }
     }
 
-    private Task SetAccessAsync(int projectId, ProjectAccess access) => Run<SquidDbContext>(db => db.Set<Project>().Where(p => p.Id == projectId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Access, access)));
+    private async Task SetAccessAsync(int projectId, ProjectAccess access)
+    {
+        if (access != ProjectAccess.FollowsSpace) await Run<SquidDbContext>(db => AddAsync(db, new ProjectAccessSetting { ProjectId = projectId, SpaceId = 1, Access = access }));
+    }
+
+    private Task<ProjectAccess> AccessOfAsync(int projectId) => Run<SquidDbContext, ProjectAccess>(db => db.Set<ProjectAccessSetting>().Where(a => a.ProjectId == projectId).Select(a => a.Access).SingleAsync());
 
     private async Task GiveAsync(Holds holds, World w)
     {

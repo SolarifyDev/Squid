@@ -33,6 +33,7 @@ public class ResourceScopeFilterTests
         Serve(Groups);
         Serve(Environments);
         Serve(Tasks);
+        Serve<ProjectAccessSetting>([]);
     }
 
     private void Serve<T>(T[] rows) where T : class, IEntity => _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<T, bool>>>())).Returns((Expression<Func<T, bool>> predicate) => (predicate == null ? rows.AsQueryable() : rows.AsQueryable().Where(predicate)).BuildMock());
@@ -219,7 +220,7 @@ public class ResourceScopeFilterTests
     [Fact]
     public async Task GrantsOnManyGroups_KeepWhetherTheyReachPrivateProjects()
     {
-        Serve<Project>([new() { Id = 1, ProjectGroupId = 10 }, new() { Id = 2, ProjectGroupId = 20, Access = ProjectAccess.Private }, new() { Id = 3, ProjectGroupId = 10, Access = ProjectAccess.Private }]);
+        Serve<ProjectAccessSetting>([new() { ProjectId = 2, Access = ProjectAccess.Private }, new() { ProjectId = 3, Access = ProjectAccess.Private }]);
         _sut.Enter(new object(), Frame((Permission.ProjectView, [Grant("-|20|-"), Grant("-|10|-") with { CoversPrivateProjects = false }])));
 
         (await VisibleProjectsAsync()).ShouldBe([1, 2]);
@@ -238,7 +239,21 @@ public class ResourceScopeFilterTests
         (ex is PrivateProjectException).ShouldBe(refused);
     }
 
-    private void GivenPrivateAndOpenProjects() => Serve<Project>([new() { Id = 1, ProjectGroupId = 10, Access = ProjectAccess.Private }, new() { Id = 2, ProjectGroupId = 20, Access = ProjectAccess.Open }, new() { Id = 3, ProjectGroupId = 10 }]);
+    // Projects 8 (private) and 9 (open) are deleted: their tasks are stored, and so are their settings.
+    [Theory]
+    [InlineData(true, new[] { 1, 8, 9, 0 })]
+    [InlineData(false, new[] { 1, 9, 0 })]
+    [InlineData(null, new[] { 9 })]
+    public async Task WhatADeletedProjectLeft_IsListedByItsSetting(bool? reachesPrivateOrOnlyOpen, int[] projects)
+    {
+        Serve<ProjectAccessSetting>([new() { ProjectId = 8, Access = ProjectAccess.Private }, new() { ProjectId = 9, Access = ProjectAccess.Open }]);
+        _sut.Enter(new object(), Frame((Permission.DeploymentView, [reachesPrivateOrOnlyOpen is { } reaches ? Grant("-|-|-") with { CoversPrivateProjects = reaches } : RoleScopeGrant.OpenProjects])));
+        var tasks = new[] { 1, 8, 9, 0 }.Select(projectId => new ServerTask { Id = projectId + 1, ProjectId = projectId });
+
+        (await _sut.RestrictAsync(tasks.AsQueryable(), CancellationToken.None)).Select(task => task.ProjectId).ShouldBe(projects);
+    }
+
+    private void GivenPrivateAndOpenProjects() => Serve<ProjectAccessSetting>([new() { ProjectId = 1, Access = ProjectAccess.Private }, new() { ProjectId = 2, Access = ProjectAccess.Open }]);
 
     private async Task<List<int>> VisibleProjectsAsync() => (await _sut.RestrictAsync(_repository.Object.QueryNoTracking<Project>(), CancellationToken.None)).Select(p => p.Id).ToList();
 

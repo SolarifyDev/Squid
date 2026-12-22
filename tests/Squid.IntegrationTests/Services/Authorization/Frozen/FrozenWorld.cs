@@ -16,8 +16,11 @@ public static class FrozenWorld
     public const int Shop = 101, Billing = 102, Site = 103, OtherProject = 104, Gone = 107, OtherGone = 108;
     public const int Test = 201, Production = 202, OtherEnvironment = 203;
     public const int FirstCaller = 3000;
+    public const int FirstIdMadeLater = 1000001;
     public const int Colleague = 2999, SystemTeam = 1803;
     private const int EveryoneTeam = 1805;
+
+    public static string AccessSql(int projectId, ProjectAccess access) => $"INSERT INTO project_access (project_id, space_id, access) VALUES ({projectId}, {Main}, {(int)access});";
 
     /// <summary>A project (or the other space's) together with everything that hangs off it in one environment.</summary>
     public sealed record Place(string Name, int Project, int Group, int Environment, int Machine, int Deployment, int Task, int Interruption, int SpaceShelf)

@@ -34,7 +34,7 @@ public class PersonGrantStorageTests : IntegrationTestBase<PersonGrantStorageTes
                 ALTER TABLE scoped_user_role DROP CONSTRAINT ck_scoped_user_role_one_holder;
                 ALTER TABLE scoped_user_role DROP COLUMN user_id, DROP COLUMN limited_to_projects;
                 ALTER TABLE scoped_user_role ALTER COLUMN team_id SET NOT NULL;
-                ALTER TABLE project DROP COLUMN access;
+                DROP TABLE project_access;
                 INSERT INTO user_role (id, name, is_built_in) VALUES (900, 'legacy', false);
                 INSERT INTO team (id, name, space_id) VALUES (900, 'legacy', 1);
                 INSERT INTO scoped_user_role (id, team_id, user_role_id, space_id) VALUES (901, 900, 900, NULL), (902, 900, 900, 1);
@@ -55,7 +55,25 @@ public class PersonGrantStorageTests : IntegrationTestBase<PersonGrantStorageTes
             var builder = new TestDataBuilder(repository, unitOfWork);
             var project = await builder.CreateProjectAsync(0, 0, (await builder.CreateProjectGroupAsync()).Id, (await builder.CreateLifecycleAsync()).Id, "After the upgrade");
 
-            (await db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == project.Id)).Access.ShouldBe(ProjectAccess.FollowsSpace);
+            (await db.Set<Project>().AnyAsync(p => p.Id == project.Id)).ShouldBeTrue();
+            (await db.Set<ProjectAccessSetting>().AnyAsync()).ShouldBeFalse("no project is private or open until somebody makes it so");
+        });
+    }
+
+    // An older server beside the upgraded database writes a project the way it always did, knows nothing of the setting, and leaves it when it deletes the project.
+    [Fact]
+    public async Task OlderServer_WritesAndDeletesAProject_WithoutTouchingItsAccess()
+    {
+        await Run<SquidDbContext>(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO project (id, name, slug, is_disabled, variable_set_id, deployment_process_id, project_group_id, lifecycle_id, auto_create_release, json, included_library_variable_set_ids, discrete_channel_release, space_id, last_modified_date) VALUES (900, 'old', 'old', false, 0, 0, 0, 0, false, '{{}}', '', false, 1, now());
+                INSERT INTO project_access (project_id, space_id, access) VALUES (900, 1, 1);
+                UPDATE project SET name = 'renamed' WHERE id = 900;
+                DELETE FROM project WHERE id = 900;
+                """);
+
+            (await db.Set<ProjectAccessSetting>().AsNoTracking().SingleAsync()).ShouldBeEquivalentTo(new ProjectAccessSetting { ProjectId = 900, SpaceId = 1, Access = ProjectAccess.Private });
         });
     }
 

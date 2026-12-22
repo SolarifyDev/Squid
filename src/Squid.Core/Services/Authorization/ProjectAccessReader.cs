@@ -7,7 +7,7 @@ using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization;
 
-/// <summary>Reads the access settings of projects that authorization decides by. An installation where no project was made private or open pays one read of an empty index.</summary>
+/// <summary>Reads the access settings of projects that authorization decides by. An installation where no project was made private or open pays one read of an empty table.</summary>
 public interface IProjectAccessReader : IScopedDependency
 {
     Task<ProjectAccessInUse> GetInUseAsync(CancellationToken ct);
@@ -23,7 +23,7 @@ public sealed class ProjectAccessReader(IRepository repository) : IProjectAccess
 {
     public async Task<ProjectAccessInUse> GetInUseAsync(CancellationToken ct)
     {
-        var inUse = await repository.QueryNoTracking<Project>(p => p.Access != ProjectAccess.FollowsSpace).Select(p => new { p.SpaceId, p.Access }).Distinct().TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
+        var inUse = await repository.QueryNoTracking<ProjectAccessSetting>().Select(a => new { a.SpaceId, a.Access }).Distinct().TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
 
         if (inUse.Count == 0) return ProjectAccessInUse.None;
 
@@ -36,9 +36,9 @@ public sealed class ProjectAccessReader(IRepository repository) : IProjectAccess
 
         if (projectIds.Count == 0 || !grants.Any(ResourceScopeRules.DependsOnProjectAccess)) return ProjectAccessLevels.AllFollowSpace;
 
-        var levels = await repository.QueryNoTracking<Project>(p => projectIds.Contains(p.Id) && p.Access != ProjectAccess.FollowsSpace).Select(p => new { p.Id, p.Access }).TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
+        var levels = await repository.QueryNoTracking<ProjectAccessSetting>(a => projectIds.Contains(a.ProjectId)).TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
 
-        return new ProjectAccessLevels(levels.ToDictionary(p => p.Id, p => p.Access));
+        return new ProjectAccessLevels(levels.ToDictionary(a => a.ProjectId, a => a.Access));
     }
 
     public async Task<HashSet<int>> GetTeamSpaceIdsAsync(IReadOnlyCollection<int> teamIds, CancellationToken ct)

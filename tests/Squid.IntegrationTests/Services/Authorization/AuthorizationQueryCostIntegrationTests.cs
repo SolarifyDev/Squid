@@ -25,7 +25,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// command is classified: authorization (team / role / permission / scope tables), scope resolution (tagged resource-scope-resolver) and
 /// list visibility (tagged resource-scope-visibility). Before scopes were enforced, a message with one [RequiresPermission] cost exactly
 /// 3 authorization commands (the caller's teams, their roles, the role's permissions) and nothing else; that is the baseline asserted.
-/// Project access (tagged resource-scope-project-access) adds one read of an index that is empty until a project is made private or open.
+/// Project access (tagged resource-scope-project-access) adds one read of a table that is empty until a project is made private or open.
 /// </summary>
 public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<AuthorizationQueryCostIntegrationTests>
 {
