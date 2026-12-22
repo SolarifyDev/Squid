@@ -28,7 +28,7 @@ public class AuthorizationServiceProjectAccessTests
 
     [Theory]
     [InlineData(Holder.SpaceOwner, true, true, true)]
-    [InlineData(Holder.SpaceOwnerOfOneGroup, false, true, false)]          // an owner of part of the space is not the space's owner
+    [InlineData(Holder.SpaceOwnerOfOneGroup, false, true, true)]           // held on the projects' group: an owner of part of the space is not the space's owner
     [InlineData(Holder.WideRoleThroughTeam, false, true, true)]
     [InlineData(Holder.WideRoleInPerson, false, true, true)]
     [InlineData(Holder.RoleOnPrivateInPerson, true, false, false)]         // a guest: given one project and nothing else, open ones included
@@ -101,7 +101,7 @@ public class AuthorizationServiceProjectAccessTests
     private static ScopedUserRoleWithScope HeldBy(Holder holder) => holder switch
     {
         Holder.SpaceOwner => Held(Team, []) with { IsSpaceOwner = true },
-        Holder.SpaceOwnerOfOneGroup => new ScopedUserRoleWithScope(new ScopedUserRole { TeamId = Team, UserRoleId = SomeRole, SpaceId = 1 }, new RoleScopeGrant(new HashSet<int>(), new HashSet<int> { 99 }, new HashSet<int>())) { IsSpaceOwner = true },
+        Holder.SpaceOwnerOfOneGroup => new ScopedUserRoleWithScope(new ScopedUserRole { TeamId = Team, UserRoleId = SomeRole, SpaceId = 1 }, new RoleScopeGrant(new HashSet<int>(), new HashSet<int> { 10 }, new HashSet<int>())) { IsSpaceOwner = true },
         Holder.WideRoleThroughTeam or Holder.OtherPermissionThroughTeam => Held(Team, []),
         Holder.WideRoleInPerson => Held(null, []),
         Holder.RoleOnPrivateInPerson => Held(null, [Private], limited: true),

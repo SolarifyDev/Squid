@@ -21,8 +21,8 @@ public interface IAuthorizationService : IScopedDependency
     /// <summary>
     /// Authorizes one message: loads the caller's roles and scopes once for all its permissions, evaluates them in the space the message's
     /// resources belong to (all of which must share one space), refuses a permission no role grants there, and only when every granting role
-    /// of some permission is restricted (or may not reach a private project) resolves the message's targets and requires each to be covered by one role. Returns the grants so the
-    /// rest of the message reuses them.
+    /// of some permission is restricted (or may not reach a private project) resolves the message's targets and requires each to be covered by
+    /// one role. Returns the grants so the rest of the message reuses them.
     /// </summary>
     Task<IReadOnlyList<PermissionGrants>> AuthorizeAsync(MessageAuthorizationRequest request, CancellationToken ct = default);
 }
