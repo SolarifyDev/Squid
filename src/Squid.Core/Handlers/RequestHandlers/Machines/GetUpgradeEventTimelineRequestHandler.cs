@@ -32,13 +32,7 @@ public sealed class GetUpgradeEventTimelineRequestHandler : IRequestHandler<GetU
         var data = new GetUpgradeEventTimelineResponseData
         {
             MachineId = machineId,
-            Events = events.Select(e => new UpgradeEventDto
-            {
-                Timestamp = e.Timestamp,
-                Phase = e.Phase,
-                Kind = e.Kind,
-                Message = e.Message
-            }).ToList()
+            Events = events.Select(MachineUpgradeFeed.ToDto).ToList()
         };
 
         return Task.FromResult(new GetUpgradeEventTimelineResponse { Data = data });

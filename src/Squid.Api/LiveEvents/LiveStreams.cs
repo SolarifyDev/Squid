@@ -15,13 +15,18 @@ public interface ILiveStreams
     /// request does, and again every now and then while the stream is open.
     /// </summary>
     Task AnswerAsync(HttpContext http, LiveTopic topic, LiveStreamQuery query, LiveStreamRead read);
+
+    /// <summary>The same for work that keeps its own numbered events: <paramref name="follow"/> gives them, from where the client left off.</summary>
+    Task AnswerAsync(HttpContext http, LiveTopic topic, LiveStreamRead read, Func<CancellationToken, IAsyncEnumerable<LiveEvent>> follow);
 }
 
 public sealed class LiveStreams(ILiveHub hub, LiveStreamAccess access, LiveStreamPlaces places, ICurrentUser currentUser, LiveEventSetting setting, IHostApplicationLifetime lifetime) : ILiveStreams
 {
     public const int DefaultTail = 200;
 
-    public async Task AnswerAsync(HttpContext http, LiveTopic topic, LiveStreamQuery query, LiveStreamRead read)
+    public Task AnswerAsync(HttpContext http, LiveTopic topic, LiveStreamQuery query, LiveStreamRead read) => AnswerAsync(http, topic, read, ct => hub.FollowAsync(topic, query.After, TailOf(query), ct));
+
+    public async Task AnswerAsync(HttpContext http, LiveTopic topic, LiveStreamRead read, Func<CancellationToken, IAsyncEnumerable<LiveEvent>> follow)
     {
         await access.EnsureAsync(http.Request, read, http.RequestAborted).ConfigureAwait(false);
 
@@ -29,7 +34,7 @@ public sealed class LiveStreams(ILiveHub hub, LiveStreamAccess access, LiveStrea
         using var open = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, lifetime.ApplicationStopping);
 
         var reason = KeepAskingAsync(http.Request, read, open);
-        var isDone = await WriteAsync(http, topic, hub.FollowAsync(topic, query.After, TailOf(query), open.Token)).ConfigureAwait(false);
+        var isDone = await WriteAsync(http, topic, follow(open.Token)).ConfigureAwait(false);
 
         await open.CancelAsync().ConfigureAwait(false);
 
