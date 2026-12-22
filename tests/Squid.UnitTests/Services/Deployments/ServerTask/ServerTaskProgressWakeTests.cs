@@ -16,55 +16,88 @@ using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 namespace Squid.UnitTests.Services.Deployments.ServerTask;
 
 /// <summary>
-/// When the wait reads again, and what it tells meanwhile: a change wakes it, a quiet task is hardly read, a busy one no more often than the gap; a caller that hears progress is told the step and the last line, and nothing is read
-/// for that when nobody hears it.
+/// When the wait looks again, and what it tells meanwhile: a change wakes it, on whichever server it was made; however many wait, a change costs one shared read; a caller that hears progress is told the step and the last line.
+/// Nobody speaking up for a minute shows that it was the change, and not the next look of its own, that ended a wait.
 /// </summary>
 public class ServerTaskProgressWakeTests
 {
     private const int TaskId = 42;
 
     private static readonly LiveTopic Topic = LiveTopic.ServerTask(TaskId);
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(20);
 
     private readonly Mock<IServerTaskDataProvider> _tasks = new();
     private readonly Mock<IServerTaskLogDataProvider> _logs = new();
     private readonly Mock<IActivityLogDataProvider> _activities = new();
-    private readonly LiveSignal _live = new(new FakeLiveRelay());
+    private readonly FakeLiveRelay.Channel _servers = new();
+    private readonly LiveSignal _live;
+    private readonly CountingWatcher _watcher;
     private readonly CallProgress _progress = new();
     private readonly List<string> _told = [];
 
+    private volatile TaskCompletionSource _held = new();
     private volatile string _state = "Executing";
     private volatile string _line = "Compiling";
-    private int _reads;
 
     public ServerTaskProgressWakeTests()
     {
-        _tasks.Setup(t => t.GetServerTaskByIdNoTrackingAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        _held.SetResult();
+        _live = new LiveSignal(new FakeLiveRelay(_servers));
+        _watcher = new CountingWatcher(_live);
+        _tasks.Setup(t => t.GetServerTaskByIdNoTrackingAsync(TaskId, It.IsAny<CancellationToken>())).Returns(async () =>
         {
-            Interlocked.Increment(ref _reads);
+            await _held.Task.WaitAsync(Soon);
 
             return new ServerTaskEntity { Id = TaskId, State = _state };
         });
         _logs.Setup(l => l.GetLogsByTaskIdAfterSequenceAsync(TaskId, It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _logs.Setup(l => l.GetLatestLogsByTaskAsync(TaskId, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => [new ServerTaskLog { SequenceNumber = 1, MessageText = _line }]);
         _logs.Setup(l => l.GetLastLogPerNodeAsync(TaskId, It.IsAny<IReadOnlyCollection<long>>(), ServerTaskLogCategory.Error, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        _activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([new ActivityLog { Id = 1, NodeType = DeploymentActivityLogNodeType.Step, Name = "Step 1: Build", SortOrder = 1, Status = DeploymentActivityLogNodeStatus.Running }]);
+        _activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([RunningStep]);
+        _activities.Setup(a => a.GetRunningNodesAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([RunningStep]);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AChange_EndsTheWaitAtOnce_AndAQuietTaskIsReadOnce(bool untilDone)
-    {
-        var wait = WaitAsync(untilDone);
+    private static ActivityLog RunningStep => new() { Id = 1, NodeType = DeploymentActivityLogNodeType.Step, Name = "Step 1: Build", SortOrder = 1, Status = DeploymentActivityLogNodeStatus.Running };
 
-        await Task.Delay(300);
-        _reads.ShouldBe(1, "nobody said that anything changed");
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AChange_EndsTheWaitAtOnce_WhicheverServerItWasMadeOn(bool untilDone, bool elsewhere)
+    {
+        var maker = elsewhere ? new LiveSignal(new FakeLiveRelay(_servers)) : _live;
+        var wait = WaitAsync(untilDone);
+        await _watcher.SleptAsync(1);
+
+        _state = "Success";
+        maker.Changed(Topic);
+
+        (await wait.WaitAsync(Soon)).State.ShouldBe("Success");
+    }
+
+    // 50 callers on one task, woken by a change that is no news to them: all of them look again, and one read answers them. The first read after the change is held until everyone has asked.
+    [Fact]
+    public async Task AChangeThatIsNoNews_CostsTwoReadsAtMost_HoweverManyWait()
+    {
+        const int callers = 50;
+        var pulses = new CountedPulses(Pulses());
+        var waits = Enumerable.Range(0, callers).Select(_ => WaitAsync(untilDone: true, pulses)).ToList();
+        await _watcher.SleptAsync(callers);
+        var before = SharedReads();
+
+        _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _live.Changed(Topic);
+        await pulses.AskedAsync(2 * callers);
+        _held.SetResult();
+        await _watcher.SleptAsync(2 * callers);
+
+        (SharedReads() - before).ShouldBeInRange(1, 2);
+        _activities.Verify(a => a.GetTreeByTaskIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never, "the whole step tree is only read for the answer");
 
         _state = "Success";
         _live.Changed(Topic);
-
-        (await wait.WaitAsync(Soon)).State.ShouldBe("Success");
+        (await Task.WhenAll(waits).WaitAsync(Soon)).ShouldAllBe(u => u.State == "Success");
     }
 
     [Fact]
@@ -86,24 +119,6 @@ public class ServerTaskProgressWakeTests
     }
 
     [Fact]
-    public async Task ABusyLog_DoesNotMakeAWaitForTheEndReadMoreOftenThanTheGap()
-    {
-        var wait = WaitAsync(untilDone: true, gap: 300);
-
-        for (var i = 0; i < 50; i++)
-        {
-            _live.Changed(Topic);
-            await Task.Delay(20);
-        }
-
-        _reads.ShouldBeInRange(2, 8);
-
-        _state = "Success";
-        _live.Changed(Topic);
-        await wait.WaitAsync(Soon);
-    }
-
-    [Fact]
     public async Task ACallerThatHearsProgress_IsToldTheStepAndTheLastLine_EachOnce_AndCleaned()
     {
         _progress.Listen((message, _) =>
@@ -115,12 +130,12 @@ public class ServerTaskProgressWakeTests
 
         var wait = WaitAsync(untilDone: true);
 
-        await ToldAsync(1);
+        await _watcher.SleptAsync(1);
         _live.Changed(Topic);
-        await Task.Delay(100);
+        await _watcher.SleptAsync(2);
         _line = "Linking\u202e\u001b[31m " + new string('x', 5000);
         _live.Changed(Topic);
-        await ToldAsync(2);
+        await _watcher.SleptAsync(3);
         _state = "Success";
         _live.Changed(Topic);
         await wait.WaitAsync(Soon);
@@ -131,23 +146,6 @@ public class ServerTaskProgressWakeTests
         _told[1].ShouldNotContain('\u001b');
         _told[1].Length.ShouldBeLessThan(1000);
         _told.Count.ShouldBe(2);
-    }
-
-    [Fact]
-    public async Task WhenNobodyHearsIt_NothingIsReadForProgress()
-    {
-        var wait = WaitAsync(untilDone: true);
-
-        await Task.Delay(100);
-        _live.Changed(Topic);
-        await Task.Delay(100);
-
-        _activities.Verify(a => a.GetTreeByTaskIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
-        _logs.Verify(l => l.GetLatestLogsByTaskAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
-
-        _state = "Success";
-        _live.Changed(Topic);
-        await wait.WaitAsync(Soon);
     }
 
     [Fact]
@@ -164,10 +162,10 @@ public class ServerTaskProgressWakeTests
 
         var wait = WaitAsync(untilDone: true);
 
-        await Task.Delay(100);
+        await _watcher.SleptAsync(1);
         _line = "Linking";
         _live.Changed(Topic);
-        await Task.Delay(100);
+        await _watcher.SleptAsync(2);
         _state = "Success";
         _live.Changed(Topic);
 
@@ -175,20 +173,30 @@ public class ServerTaskProgressWakeTests
         heard.ShouldBe(1);
     }
 
-    private async Task ToldAsync(int count)
+    private sealed class CountedPulses(IServerTaskPulses pulses) : IServerTaskPulses
     {
-        for (var i = 0; i < 100; i++)
-        {
-            lock (_told) if (_told.Count >= count) return;
+        private readonly SemaphoreSlim _asked = new(0);
 
-            await Task.Delay(50);
+        public Task<ServerTaskPulse> ReadAsync(int taskId, CancellationToken ct)
+        {
+            var pulse = pulses.ReadAsync(taskId, ct);
+            _asked.Release();
+
+            return pulse;
         }
 
-        throw new InvalidOperationException($"only {_told.Count} of {count} messages were told within 5 s");
+        /// <summary>Until this many have asked since the last call.</summary>
+        public async Task AskedAsync(int times)
+        {
+            for (var i = 0; i < times; i++) (await _asked.WaitAsync(Soon)).ShouldBeTrue($"only {i} of {times} asked");
+        }
     }
 
-    // Nobody speaking up for a minute shows that it was the change, and not the next read of its own, that ended a wait.
-    private Task<ServerTaskProgressUpdateDto> WaitAsync(bool untilDone, int gap = 1)
-        => new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { UntilDoneReadGapMilliseconds = gap }, new McpSetting(), _live, new LiveEventSetting { FallbackReadMilliseconds = 60_000, MinReadGapMilliseconds = 1 }, _progress)
-            .WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, UntilDone = untilDone, WaitSeconds = 20 });
+    private ServerTaskPulses Pulses() => TaskPulseFakes.PulsesOver(_tasks.Object, _logs.Object, _activities.Object);
+
+    private int SharedReads() => _activities.Invocations.Count(i => i.Method.Name == nameof(IActivityLogDataProvider.GetRunningNodesAsync));
+
+    private Task<ServerTaskProgressUpdateDto> WaitAsync(bool untilDone, IServerTaskPulses pulses = null)
+        => new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting(), pulses ?? Pulses(), _watcher, new LiveEventSetting { FallbackReadMilliseconds = 60_000 }, _progress)
+            .WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, UntilDone = untilDone, WaitSeconds = 25, AfterSequenceNumber = 1 });
 }

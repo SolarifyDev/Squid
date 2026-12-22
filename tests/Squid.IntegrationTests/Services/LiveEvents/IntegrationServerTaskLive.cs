@@ -11,12 +11,15 @@ using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.LiveEvents;
+using Squid.Core.Services.LiveEvents.Relays;
+using Squid.Core.Settings.Caching;
 using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.System;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Models.LiveEvents;
+using Squid.Message.Requests.Deployments.ServerTask;
 
 namespace Squid.IntegrationTests.Services.LiveEvents;
 
@@ -203,12 +206,58 @@ public class IntegrationServerTaskLive : IntegrationTestBase<IntegrationServerTa
         (Sql.SelectsOf(taskId) - before).ShouldBeLessThanOrEqualTo(8, "one batch of lines is read once, or twice when its write is caught halfway, for all 200 readers");
     }
 
+    // The change is written straight into the table and told by a second server's own signal and Redis connection: nothing on this server speaks up.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWaitingCall_IsWokenByAChangeMadeOnAnotherServer(bool untilDone)
+    {
+        var taskId = await CreateTaskAsync(TaskState.Executing);
+        using var relay = new RedisLiveRelay(CurrentScope.Resolve<RedisCacheConnectionStringSetting>());
+        var otherServer = new LiveSignal(relay);
+        var waits = WaitAsync(taskId, 1, untilDone);
+        await UntilQuietAsync(taskId);
+
+        await Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, TaskState.Success)));
+        // The first messages may be sent before both servers are connected to Redis.
+        while (!waits.IsCompleted && !_closing.IsCancellationRequested)
+        {
+            otherServer.Changed(LiveTopic.ServerTask(taskId));
+            await Task.WhenAny(waits, Task.Delay(500));
+        }
+
+        (await waits).ShouldHaveSingleItem().State.ShouldBe(TaskState.Success);
+    }
+
+    [Fact]
+    public async Task OneChange_IsAFewShortQueries_HoweverManyCallsWait()
+    {
+        const int callers = 50;
+        var taskId = await CreateTaskAsync(TaskState.Executing);
+        var waits = WaitAsync(taskId, callers, untilDone: false);
+        // Each call reads twice for itself when it begins.
+        await UntilQuietAsync(taskId, atLeast: 2 * callers + 1, quiet: 1_500);
+        var before = Sql.SelectsOf(taskId);
+
+        // A step that begins is no news to them: all of them look, and all of them wait on.
+        await CurrentScope.Resolve<IDeploymentLogWriter>().AddActivityNodeAsync(taskId, null, "Ship", DeploymentActivityLogNodeType.Step, DeploymentActivityLogNodeStatus.Running, 1);
+        await UntilQuietAsync(taskId, atLeast: before + 1, quiet: 1_500);
+
+        (Sql.SelectsOf(taskId) - before).ShouldBeLessThanOrEqualTo(6, "a look is three queries: one look for those who asked first, one for those who asked while it ran");
+
+        await Run<IServerTaskService>(tasks => tasks.TransitionStateAsync(taskId, TaskState.Executing, TaskState.Success));
+        (await waits).ShouldAllBe(update => update.State == TaskState.Success);
+    }
+
+    private Task<ServerTaskProgressUpdateDto[]> WaitAsync(int taskId, int callers, bool untilDone)
+        => Task.WhenAll(Enumerable.Range(0, callers).Select(_ => Run<IServerTaskProgressWaiter, ServerTaskProgressUpdateDto>(waiter => waiter.WaitAsync(new WaitServerTaskProgressRequest { TaskId = taskId, UntilDone = untilDone, WaitSeconds = 25 }, _closing.Token))));
+
     private LiveReader Follow(int taskId, long? after = null, int? tail = null) => LiveReader.Of(CurrentScope.Resolve<ILiveHub>().FollowAsync(LiveTopic.ServerTask(taskId), after, tail, _closing.Token));
 
     // A read still due from the step before would show the next one too, although nobody signalled it.
-    private static async Task UntilQuietAsync(int taskId)
+    private static async Task UntilQuietAsync(int taskId, int atLeast = 0, int quiet = 300)
     {
-        for (var reads = -1; reads != Sql.SelectsOf(taskId); await Task.Delay(300)) reads = Sql.SelectsOf(taskId);
+        for (var reads = -1; reads < atLeast || reads != Sql.SelectsOf(taskId); await Task.Delay(quiet)) reads = Sql.SelectsOf(taskId);
     }
 
     // The handlers the production container gives a deployment, as its runner drives them.

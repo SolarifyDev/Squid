@@ -17,7 +17,7 @@ public class McpSetting : IConfigurationSetting
     /// <summary>How many operations <c>squid_search_operations</c> returns when the call does not say.</summary>
     public int SearchLimit { get; set; } = DefaultSearchLimit;
 
-    /// <summary>How many log lines <c>squid_get_task_log</c> returns when the call does not say.</summary>
+    /// <summary>How many log lines <c>squid_get_task_log</c>, and <c>squid_wait_task</c> for new lines, return when the call does not say.</summary>
     public int LogTailLines { get; set; } = DefaultLogTailLines;
 
     /// <summary>How many step types <c>squid_list_step_types</c> returns when the call does not say: enough for the whole catalog in one call.</summary>

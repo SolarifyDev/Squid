@@ -26,11 +26,10 @@ public interface IServerTaskProgressWaiter : IScopedDependency
 }
 
 /// <summary>
-/// Reads the database again when somebody says that the task changed (<see cref="ILiveWatcher"/>, on any pod), and every few seconds when nobody
-/// does: each read is two short no-tracking queries (the task, then its lines after the cursor), and nothing is held open while it sleeps. A
-/// caller that hears progress (<see cref="ICallProgress"/>) is told the step and the last line while it waits for the end. The lines it carries are bounded by count (take) and by characters (what an MCP answer
-/// holds whole), so the answer, cursor included, is never cut. The task is read before its lines, so lines written before the task finished
-/// are in the answer that reports it finished.
+/// Looks at the task again when somebody says that it changed (<see cref="ILiveWatcher"/>, on any pod), and every few seconds when nobody does. Everyone who waits for one task shares these looks (<see cref="IServerTaskPulses"/>);
+/// a call reads for itself only once when it begins and once when it answers, and holds nothing open while it sleeps. A caller that hears progress (<see cref="ICallProgress"/>) is told the step and the last line while it waits for
+/// the end. The lines an answer carries are bounded by count (take) and by characters (what an MCP answer holds whole), so the answer, cursor included, is never cut. The task is read before its lines, so lines written before the
+/// task finished are in the answer that reports it finished.
 /// </summary>
 public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
 {
@@ -47,6 +46,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private readonly ServerTaskProgressWaitSetting _setting;
     private readonly ILiveWatcher _watcher;
     private readonly LiveEventSetting _liveSetting;
+    private readonly IServerTaskPulses _pulses;
     private readonly ICallProgress _progress;
     private readonly McpSetting _mcpSetting;
     private readonly IServerTaskStepReader _stepReader;
@@ -56,7 +56,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     /// <summary>The longest one call waits for a task to finish for the in-product assistant, whose calls run in the server and have no HTTP time limit; a longer deployment is waited for again by a second call.</summary>
     public static readonly TimeSpan MaxAssistantUntilDoneWait = TimeSpan.FromMinutes(30);
 
-    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, ILiveWatcher watcher, LiveEventSetting liveSetting, ICallProgress progress, IRequestProvenanceAccessor provenance = null, IAssistantRunAccessor assistantRun = null)
+    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IServerTaskPulses pulses, ILiveWatcher watcher, LiveEventSetting liveSetting, ICallProgress progress, IRequestProvenanceAccessor provenance = null, IAssistantRunAccessor assistantRun = null)
     {
         _assistantRun = assistantRun;
         _provenance = provenance;
@@ -69,83 +69,83 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         _watcher = watcher;
         _liveSetting = liveSetting;
         _progress = progress;
+        _pulses = pulses;
     }
 
     public async Task<ServerTaskProgressUpdateDto> WaitAsync(WaitServerTaskProgressRequest request, CancellationToken ct = default)
     {
         using var watch = _watcher.Watch(LiveTopic.ServerTask(request.TaskId));
 
-        if (request.UntilDone) return await WaitUntilDoneAsync(request, watch, ct).ConfigureAwait(false);
-
-        var clock = Stopwatch.StartNew();
-        var take = TakeOf(request);
-
-        var baseline = await ObserveAsync(request, take, ct).ConfigureAwait(false);
-
-        if (baseline == null) return null;
-
-        var latest = await WaitForNewsAsync(request, baseline, watch, clock, ct).ConfigureAwait(false);
-
-        latest = await SettleOutcomeAsync(request, latest, take, watch, ct).ConfigureAwait(false);
-
-        if (latest == null) return null;
-
-        return await BuildUpdateAsync(latest, request.AfterSequenceNumber, take, fromEnd: false, ct).ConfigureAwait(false);
+        return request.UntilDone ? await WaitForEndAsync(request, watch, ct).ConfigureAwait(false) : await WaitForNewsAsync(request, watch, ct).ConfigureAwait(false);
     }
 
-    // The wait for the end: no answer for a new line, only for a task that finished or needs a person, with the end of the log.
-    private async Task<ServerTaskProgressUpdateDto> WaitUntilDoneAsync(WaitServerTaskProgressRequest request, ILiveWatch watch, CancellationToken ct)
+    private async Task<ServerTaskProgressUpdateDto> WaitForNewsAsync(WaitServerTaskProgressRequest request, ILiveWatch watch, CancellationToken ct)
     {
-        var take = UntilDoneTakeOf(request);
-        var task = await WaitForEndAsync(request, UntilDoneLimitOf(request), watch, ct).ConfigureAwait(false);
+        var take = TakeOf(request, _mcpSetting.LogTailLines);
+        var first = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+
+        if (first == null) return null;
+
+        if (first.Lines.Count > 0 && !TaskState.IsTerminal(first.Task.State)) return await BuildUpdateAsync(first, request.AfterSequenceNumber, take, fromEnd: false, ct).ConfigureAwait(false);
+
+        var pulse = await LookUntilAsync(request, p => HasNews(first.Task, request.AfterSequenceNumber, p), TimeSpan.FromSeconds(WaitSecondsOf(request)), watch, ct).ConfigureAwait(false);
+
+        await LetOutcomeSettleAsync(request, pulse, watch, ct).ConfigureAwait(false);
+
+        var latest = await ObserveAsync(request, take, ct).ConfigureAwait(false);
+
+        return latest == null ? null : await BuildUpdateAsync(latest, request.AfterSequenceNumber, take, fromEnd: false, ct).ConfigureAwait(false);
+    }
+
+    // No answer for a new line, only for a task that finished or needs a person, with the end of the log.
+    private async Task<ServerTaskProgressUpdateDto> WaitForEndAsync(WaitServerTaskProgressRequest request, ILiveWatch watch, CancellationToken ct)
+    {
+        var take = TakeOf(request, WaitServerTaskProgressRequest.DefaultUntilDoneTake);
+        var pulse = await LookUntilAsync(request, p => IsDoneOrNeedsAPerson(p.Task), UntilDoneLimitOf(request), watch, ct).ConfigureAwait(false);
+
+        await LetOutcomeSettleAsync(request, pulse, watch, ct).ConfigureAwait(false);
+
+        var task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
 
         if (task == null) return null;
 
-        var settled = await SettleOutcomeAsync(request, new Observation(task, []), 1, watch, ct).ConfigureAwait(false);
-
-        if (settled == null) return null;
-
         var tail = await _logDataProvider.GetLatestLogsByTaskAsync(request.TaskId, take, ct).ConfigureAwait(false);
 
-        return await BuildUpdateAsync(new Observation(settled.Task, tail), request.AfterSequenceNumber, take, fromEnd: true, ct).ConfigureAwait(false);
+        return await BuildUpdateAsync(new Observation(task, tail), request.AfterSequenceNumber, take, fromEnd: true, ct).ConfigureAwait(false);
     }
 
-    private async Task<Persistence.Entities.Deployments.ServerTask> WaitForEndAsync(WaitServerTaskProgressRequest request, TimeSpan limit, ILiveWatch watch, CancellationToken ct)
+    // Looks at the task now, and each time it changed or nobody said so for a while, until that is enough, the task is gone or the time is up.
+    private async Task<ServerTaskPulse> LookUntilAsync(WaitServerTaskProgressRequest request, Func<ServerTaskPulse, bool> isEnough, TimeSpan limit, ILiveWatch watch, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
-        var task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
 
-        while (task != null && !IsDoneOrNeedsAPerson(task) && clock.Elapsed < limit)
+        while (true)
         {
-            await TellProgressAsync(task, ct).ConfigureAwait(false);
-            await WaitForChangeAsync(watch, TimeSpan.FromMilliseconds(_setting.UntilDoneReadGapMilliseconds), limit - clock.Elapsed, ct).ConfigureAwait(false);
+            var pulse = await _pulses.ReadAsync(request.TaskId, ct).ConfigureAwait(false);
 
-            task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
+            if (pulse == null || isEnough(pulse) || clock.Elapsed >= limit) return pulse;
+
+            if (request.UntilDone) await TellProgressAsync(pulse, ct).ConfigureAwait(false);
+
+            await watch.WaitAsync(Bounded(_liveSetting.FallbackRead, limit - clock.Elapsed), ct).ConfigureAwait(false);
         }
+    }
 
-        return task;
+    // A run writes its definitive outcome line right after the state write, then marks its task node; a finished task whose node still runs is waited for
+    // (bounded) so the answer that says it finished carries that line. A node that never leaves Running (a crashed run) costs only the bound.
+    private async Task LetOutcomeSettleAsync(WaitServerTaskProgressRequest request, ServerTaskPulse pulse, ILiveWatch watch, CancellationToken ct)
+    {
+        if (pulse is not { IsOutcomePending: true }) return;
+
+        await LookUntilAsync(request, p => !p.IsOutcomePending, TimeSpan.FromMilliseconds(_setting.OutcomeSettleMilliseconds), watch, ct).ConfigureAwait(false);
     }
 
     // "Step 2: Build — Compiling…", or the task's state while no step runs. The line is what a script printed: cleaned and cut, as all text of others shown to a person is.
-    private async Task TellProgressAsync(Persistence.Entities.Deployments.ServerTask task, CancellationToken ct)
+    private Task TellProgressAsync(ServerTaskPulse pulse, CancellationToken ct)
     {
-        if (!_progress.IsHeard) return;
+        var now = pulse.CurrentStep ?? pulse.Task.State;
 
-        var nodes = await _activityLogDataProvider.GetTreeByTaskIdAsync(task.Id, ct).ConfigureAwait(false);
-        var last = await _logDataProvider.GetLatestLogsByTaskAsync(task.Id, 1, ct).ConfigureAwait(false);
-        var now = CurrentStepOf(nodes)?.Name ?? task.State;
-
-        await _progress.TellAsync(PersonText.Line(last.Count == 0 ? now : $"{now} — {last[0].MessageText}"), ct).ConfigureAwait(false);
-    }
-
-    // Until the task changed, or nobody said so for a while; changes that come in a burst are read together, the gap after the last read.
-    private async Task WaitForChangeAsync(ILiveWatch watch, TimeSpan gap, TimeSpan left, CancellationToken ct)
-    {
-        var clock = Stopwatch.StartNew();
-
-        await watch.WaitAsync(Bounded(_liveSetting.FallbackRead, left), ct).ConfigureAwait(false);
-
-        if (clock.Elapsed < Bounded(gap, left)) await Task.Delay(Bounded(gap, left) - clock.Elapsed, ct).ConfigureAwait(false);
+        return _progress.TellAsync(PersonText.Line(pulse.LastLine == null ? now : $"{now} — {pulse.LastLine.MessageText}"), ct);
     }
 
     private static TimeSpan Bounded(TimeSpan wait, TimeSpan left) => TimeSpan.FromMilliseconds(Math.Max(1, Math.Min(wait.TotalMilliseconds, left.TotalMilliseconds)));
@@ -156,48 +156,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     // The in-product assistant's call runs in the server: it waits as long as the task needs. Anyone else, and the assistant's own call when a harness on a person's computer makes it over HTTP (its proxy and the harness cut a call off), is bound by the HTTP request that carries the call, so by the seconds asked for (at most 25).
     private TimeSpan UntilDoneLimitOf(WaitServerTaskProgressRequest request) => _provenance?.Current.Origin == CallerOrigin.Assistant && _assistantRun?.HttpBound != true ? MaxAssistantUntilDoneWait : TimeSpan.FromSeconds(WaitSecondsOf(request));
 
-    internal static int UntilDoneTakeOf(WaitServerTaskProgressRequest request) => Math.Clamp(request.Take ?? WaitServerTaskProgressRequest.DefaultUntilDoneTake, 1, WaitServerTaskProgressRequest.MaxTake);
-
     internal sealed record Observation(Persistence.Entities.Deployments.ServerTask Task, List<ServerTaskLog> Lines);
-
-    private async Task<Observation> WaitForNewsAsync(WaitServerTaskProgressRequest request, Observation baseline, ILiveWatch watch, Stopwatch clock, CancellationToken ct)
-    {
-        var limit = TimeSpan.FromSeconds(WaitSecondsOf(request));
-        var latest = baseline;
-
-        while (latest != null && !HasNews(baseline, latest) && clock.Elapsed < limit)
-        {
-            await WaitForChangeAsync(watch, _liveSetting.MinReadGap, limit - clock.Elapsed, ct).ConfigureAwait(false);
-
-            latest = await ObserveAsync(request, TakeOf(request), ct).ConfigureAwait(false);
-        }
-
-        return latest;
-    }
-
-    // A run writes its definitive outcome line right after the state write, then marks its task node; a finished task whose node still runs is read
-    // again (bounded) so the answer that says it finished carries that line. A node that never leaves Running (a crashed run) costs only the bound.
-    private async Task<Observation> SettleOutcomeAsync(WaitServerTaskProgressRequest request, Observation latest, int take, ILiveWatch watch, CancellationToken ct)
-    {
-        var clock = Stopwatch.StartNew();
-        var limit = TimeSpan.FromMilliseconds(_setting.OutcomeSettleMilliseconds);
-
-        while (latest != null && TaskState.IsTerminal(latest.Task.State) && clock.Elapsed < limit && await IsOutcomePendingAsync(latest.Task.Id, ct).ConfigureAwait(false))
-        {
-            await WaitForChangeAsync(watch, _liveSetting.MinReadGap, limit - clock.Elapsed, ct).ConfigureAwait(false);
-
-            latest = await ObserveAsync(request, take, ct).ConfigureAwait(false);
-        }
-
-        return latest;
-    }
-
-    private async Task<bool> IsOutcomePendingAsync(int taskId, CancellationToken ct)
-    {
-        var nodes = await _activityLogDataProvider.GetTreeByTaskIdAsync(taskId, ct).ConfigureAwait(false);
-
-        return IsOutcomePending(nodes);
-    }
 
     internal static bool IsOutcomePending(IReadOnlyCollection<Persistence.Entities.Deployments.ActivityLog> nodes) => nodes.FirstOrDefault(n => n.NodeType == DeploymentActivityLogNodeType.Task && n.ParentId == null)?.Status == DeploymentActivityLogNodeStatus.Running;
 
@@ -305,7 +264,10 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     internal const string CutMarker = "… [cut: ";
 
     // A finished task is news even with no new lines: there is nothing more to wait for.
-    internal static bool HasNews(Observation baseline, Observation latest) => latest.Lines.Count > 0 || TaskState.IsTerminal(latest.Task.State) || !string.Equals(baseline.Task.State, latest.Task.State, StringComparison.OrdinalIgnoreCase) || baseline.Task.HasPendingInterruptions != latest.Task.HasPendingInterruptions;
+    internal static bool HasNews(Persistence.Entities.Deployments.ServerTask before, long? cursor, ServerTaskPulse now)
+        => HasLineAfter(cursor, now) || TaskState.IsTerminal(now.Task.State) || !string.Equals(before.State, now.Task.State, StringComparison.OrdinalIgnoreCase) || before.HasPendingInterruptions != now.Task.HasPendingInterruptions;
+
+    private static bool HasLineAfter(long? cursor, ServerTaskPulse now) => now.LastLine != null && (cursor == null || now.LastLine.SequenceNumber > cursor);
 
     internal static long? NextCursor(IReadOnlyList<ServerTaskLogElementDto> lines, long? cursor) => lines.Count == 0 ? cursor : lines[^1].SequenceNumber;
 
@@ -318,7 +280,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         return step == null ? null : new ServerTaskCurrentStepDto { Name = step.Name, Index = step.SortOrder, Status = step.Status };
     }
 
-    internal static int TakeOf(WaitServerTaskProgressRequest request) => Math.Clamp(request.Take ?? WaitServerTaskProgressRequest.DefaultTake, 1, WaitServerTaskProgressRequest.MaxTake);
+    internal static int TakeOf(WaitServerTaskProgressRequest request, int usual) => Math.Clamp(request.Take ?? usual, 1, WaitServerTaskProgressRequest.MaxTake);
 
     internal static int WaitSecondsOf(WaitServerTaskProgressRequest request) => Math.Clamp(request.WaitSeconds, WaitServerTaskProgressRequest.MinWaitSeconds, WaitServerTaskProgressRequest.MaxWaitSeconds);
 }
