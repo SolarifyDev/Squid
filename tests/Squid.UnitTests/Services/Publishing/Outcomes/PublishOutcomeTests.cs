@@ -1,0 +1,86 @@
+using System.Linq;
+using System.Text;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
+using Squid.Core.Services.Publishing.Outcomes;
+using Squid.Message.Models.Publishing;
+
+namespace Squid.UnitTests.Services.Publishing.Outcomes;
+
+public class PublishOutcomeTests
+{
+    private static readonly ServiceMessageParser Parser = new();
+
+    private static string B64(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+
+    private static string Result(string port, string host) => $"##squid[publishResult port=\"{B64(port)}\" host=\"{B64(host)}\"]";
+
+    private static string Failure(string code, string detail) => $"##squid[publishFailure code=\"{B64(code)}\" detail=\"{B64(detail)}\"]";
+
+    [Theory]
+    [InlineData("8080", "10.0.0.5", 8080, "10.0.0.5")]
+    [InlineData("8080", "", 8080, null)]
+    [InlineData("8080", "evil.example.com/x", 8080, null)]
+    public void AResult_GivesThePort_AndTheHostOnlyWhenItIsAnAddress(string port, string host, int expectedPort, string expectedHost)
+    {
+        var outcome = PublishOutcomeMessages.Read(Parser, ["building", Result(port, host), "done"]);
+
+        outcome.ShouldSatisfyAllConditions(o => o.Port.ShouldBe(expectedPort), o => o.Host.ShouldBe(expectedHost), o => o.FailureCode.ShouldBeNull());
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("65536")]
+    [InlineData("80/x")]
+    public void AResultWithNoValidPort_IsNoOutcome(string port) => PublishOutcomeMessages.Read(Parser, [Result(port, "10.0.0.5")]).ShouldBeNull();
+
+    [Theory]
+    [InlineData("port_mismatch", "3000", "port_mismatch", "3000")]
+    [InlineData("build_failed", "", "build_failed", null)]
+    [InlineData("made_up", "<script>", "unknown", null)]
+    public void AFailure_IsAKnownCode_AndANumericDetail(string code, string detail, string expectedCode, string expectedDetail)
+    {
+        var outcome = PublishOutcomeMessages.Read(Parser, [Failure(code, detail)]);
+
+        outcome.ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(expectedCode), o => o.FailureDetail.ShouldBe(expectedDetail), o => o.Port.ShouldBeNull());
+    }
+
+    [Fact]
+    public void TheLastReportCounts_SoOneTheAppPrintedWhileBuildingDoesNot()
+    {
+        PublishOutcomeMessages.Read(Parser, [Result("9999", "6.6.6.6"), Failure("exited_at_start", "1")]).FailureCode.ShouldBe("exited_at_start");
+    }
+
+    [Fact]
+    public void OtherOutput_IsNoOutcome()
+    {
+        PublishOutcomeMessages.Read(Parser, ["hello", "##squid[setVariable name='a' value='b']"]).ShouldBeNull();
+        PublishOutcomeMessages.Read(Parser, null).ShouldBeNull();
+    }
+
+    [Fact]
+    public void TheJson_KeepsOneOutcomePerTarget_AndWhateverElseIsThere()
+    {
+        var json = PublishOutcomeJson.With("{\"other\":1}", new PublishOutcome { MachineId = 1, FailureCode = "no_answer" });
+
+        json = PublishOutcomeJson.With(json, new PublishOutcome { MachineId = 2, Port = 81 });
+        json = PublishOutcomeJson.With(json, new PublishOutcome { MachineId = 1, Port = 80 });
+
+        json.ShouldContain("\"other\":1");
+        PublishOutcomeJson.Read(json).OrderBy(o => o.MachineId).Select(o => (o.MachineId, o.Port, o.FailureCode)).ShouldBe([(1, 80, null), (2, 81, null)]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{\"squidPublishOutcomes\":\"text\"}")]
+    public void AnyOtherJson_HasNoOutcomes(string json) => PublishOutcomeJson.Read(json).ShouldBeEmpty();
+
+    [Fact]
+    public void TheStoredKeyAndTheCodes_ArePinned()
+    {
+        PublishOutcomeJson.JsonKey.ShouldBe("squidPublishOutcomes", "tasks already stored with it are read by it");
+        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["build_failed", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "port_mismatch", "port_taken", "unknown"]);
+    }
+}

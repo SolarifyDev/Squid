@@ -38,7 +38,7 @@ prepare_image() {
   IMAGE="${IMAGE_REPO}:${IMAGE_TAG}"
 
   log "Building image $IMAGE"
-  docker build -t "$IMAGE" "$BUILD_DIR" || fail "docker build failed for $IMAGE."
+  docker build -t "$IMAGE" "$BUILD_DIR" || fail_because build_failed "" "docker build failed for $IMAGE."
 }
 
 start_container() {
