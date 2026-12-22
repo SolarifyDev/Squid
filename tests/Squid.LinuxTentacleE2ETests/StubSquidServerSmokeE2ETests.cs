@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.LinuxTentacleE2ETests;
@@ -33,21 +35,39 @@ namespace Squid.LinuxTentacleE2ETests;
 [Trait("Category", LinuxTentacleE2ECategories.TentacleBinary)]
 public sealed class StubSquidServerSmokeE2ETests
 {
-    // ========================================================================
-    // StubSquidServer_Start_ExposesUrisAndThumbprint
-    //
-    // The smallest viable smoke: start the stub, verify it returns
-    // working URIs (polling + REST) + a 40-char hex thumbprint, then
-    // dispose cleanly. Catches:
-    //   - Cert generation failure on Linux (CryptographicException)
-    //   - HttpListener bind failure (port allocation race)
-    //   - HalibutRuntime startup failure (Halibut Linux compatibility)
-    //   - DisposeAsync hang or throw
-    //
-    // Intentionally does NOT register an agent or dispatch a script —
-    // those paths are exercised by full Linux deploy E2E tests in
-    // follow-up PRs.
-    // ========================================================================
+    [Fact]
+    public void HttpListener_WhosePortWasTaken_TriesAnother()
+    {
+        using var taken = TakePort();
+        var takenPort = ((IPEndPoint)taken.LocalEndpoint).Port;
+        var ports = new Queue<int>([takenPort, takenPort, LoopbackHttpListener.FreePort()]);
+
+        using var listener = LoopbackHttpListener.Start("127.0.0.1", ports.Dequeue, out var port);
+
+        listener.IsListening.ShouldBeTrue();
+        port.ShouldNotBe(takenPort);
+        ports.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void HttpListener_ThatNeverGetsAPort_Fails()
+    {
+        using var taken = TakePort();
+        var tried = 0;
+
+        Should.Throw<Exception>(() => LoopbackHttpListener.Start("127.0.0.1", () => { tried++; return ((IPEndPoint)taken.LocalEndpoint).Port; }, out _));
+
+        tried.ShouldBe(LoopbackHttpListener.Attempts);
+    }
+
+    // Windows binds an HttpListener to every address, the others to the one it names.
+    private static TcpListener TakePort()
+    {
+        var listener = new TcpListener(OperatingSystem.IsWindows() ? IPAddress.Any : IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
+        listener.Start();
+
+        return listener;
+    }
 
     [Fact]
     public async Task StubSquidServer_Start_ExposesUrisAndThumbprint()
