@@ -19,6 +19,15 @@ public static class ResourceScopeRules
         return !IsHiddenAsPrivate(grant, target.ProjectId, access) && AllowsProjectDimension(grant, target) && AllowsEnvironment(grant, target.EnvironmentId);
     }
 
+    /// <summary>Like <see cref="Allows"/> for something as wide as a role: what the target leaves open means every project or every environment, so only a role that leaves it open too covers it.</summary>
+    public static bool AllowsAll(RoleScopeGrant grant, ResourceScopeTarget target, ProjectAccessLevels access)
+    {
+        if (!IsBound(target.ProjectId) && !IsBound(target.ProjectGroupId) && IsProjectDimensionRestricted(grant)) return false;
+        if (!IsBound(target.EnvironmentId) && IsEnvironmentRestricted(grant)) return false;
+
+        return Allows(grant, target, access);
+    }
+
     /// <summary>Every target is covered by ONE of the granting roles; a target two roles cover only between them is not covered.</summary>
     public static bool Covers(IReadOnlyList<RoleScopeGrant> grants, IReadOnlyCollection<ResourceScopeTarget> targets, ProjectAccessLevels access) => targets.All(target => grants.Any(grant => Allows(grant, target, access)));
 

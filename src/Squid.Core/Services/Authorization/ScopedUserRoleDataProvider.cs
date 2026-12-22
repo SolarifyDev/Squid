@@ -14,6 +14,12 @@ public interface IScopedUserRoleDataProvider : IScopedDependency
     /// <summary>The roles held by the person or by one of the teams, each with its project, project group and environment scope, in ONE query.</summary>
     Task<List<ScopedUserRoleWithScope>> GetWithScopesByHolderAsync(int userId, List<int> teamIds, CancellationToken ct = default);
 
+    /// <summary>The roles the team holds, each with its scope, in one query.</summary>
+    Task<List<ScopedUserRoleWithScope>> GetWithScopesByTeamAsync(int teamId, CancellationToken ct = default);
+
+    /// <summary>Every assignment of the user role, to a team or a person, each with its scope, in one query.</summary>
+    Task<List<ScopedUserRoleWithScope>> GetWithScopesByUserRoleAsync(int userRoleId, CancellationToken ct = default);
+
     /// <summary>The ids of the user roles held by the person or by one of the teams.</summary>
     Task<List<int>> GetUserRoleIdsByHolderAsync(int userId, List<int> teamIds, CancellationToken ct = default);
 
@@ -48,9 +54,15 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
 
     private IQueryable<ScopedUserRole> OfTeams(List<int> teamIds) => repository.Query<ScopedUserRole>(x => x.TeamId != null && teamIds.Contains(x.TeamId.Value));
 
-    public async Task<List<ScopedUserRoleWithScope>> GetWithScopesByHolderAsync(int userId, List<int> teamIds, CancellationToken ct = default)
+    public Task<List<ScopedUserRoleWithScope>> GetWithScopesByHolderAsync(int userId, List<int> teamIds, CancellationToken ct = default) => WithScopesAsync(HeldBy(userId, teamIds), ct);
+
+    public Task<List<ScopedUserRoleWithScope>> GetWithScopesByTeamAsync(int teamId, CancellationToken ct = default) => WithScopesAsync(repository.QueryNoTracking<ScopedUserRole>(r => r.TeamId == teamId), ct);
+
+    public Task<List<ScopedUserRoleWithScope>> GetWithScopesByUserRoleAsync(int userRoleId, CancellationToken ct = default) => WithScopesAsync(repository.QueryNoTracking<ScopedUserRole>(r => r.UserRoleId == userRoleId), ct);
+
+    private async Task<List<ScopedUserRoleWithScope>> WithScopesAsync(IQueryable<ScopedUserRole> held, CancellationToken ct)
     {
-        var rows = await QueryRoleAndScopeRows(HeldBy(userId, teamIds)).ToListAsync(ct).ConfigureAwait(false);
+        var rows = await QueryRoleAndScopeRows(held).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.GroupBy(r => r.RoleId).Select(ToRoleWithScope).ToList();
     }
@@ -127,7 +139,7 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
     {
         await repository.ExecuteDeleteAsync<ScopedUserRoleProject>(x => x.ScopedUserRoleId == scopedUserRoleId, ct).ConfigureAwait(false);
 
-        var entities = projectIds.Select(id => new ScopedUserRoleProject { ScopedUserRoleId = scopedUserRoleId, ProjectId = id }).ToList();
+        var entities = projectIds.Distinct().Select(id => new ScopedUserRoleProject { ScopedUserRoleId = scopedUserRoleId, ProjectId = id }).ToList();
 
         if (entities.Count > 0)
             await repository.InsertAllAsync(entities, ct).ConfigureAwait(false);
@@ -139,7 +151,7 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
     {
         await repository.ExecuteDeleteAsync<ScopedUserRoleEnvironment>(x => x.ScopedUserRoleId == scopedUserRoleId, ct).ConfigureAwait(false);
 
-        var entities = environmentIds.Select(id => new ScopedUserRoleEnvironment { ScopedUserRoleId = scopedUserRoleId, EnvironmentId = id }).ToList();
+        var entities = environmentIds.Distinct().Select(id => new ScopedUserRoleEnvironment { ScopedUserRoleId = scopedUserRoleId, EnvironmentId = id }).ToList();
 
         if (entities.Count > 0)
             await repository.InsertAllAsync(entities, ct).ConfigureAwait(false);
@@ -151,7 +163,7 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
     {
         await repository.ExecuteDeleteAsync<ScopedUserRoleProjectGroup>(x => x.ScopedUserRoleId == scopedUserRoleId, ct).ConfigureAwait(false);
 
-        var entities = projectGroupIds.Select(id => new ScopedUserRoleProjectGroup { ScopedUserRoleId = scopedUserRoleId, ProjectGroupId = id }).ToList();
+        var entities = projectGroupIds.Distinct().Select(id => new ScopedUserRoleProjectGroup { ScopedUserRoleId = scopedUserRoleId, ProjectGroupId = id }).ToList();
 
         if (entities.Count > 0)
             await repository.InsertAllAsync(entities, ct).ConfigureAwait(false);

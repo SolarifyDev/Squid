@@ -203,6 +203,8 @@ public static class BuiltInRoles
         }
     };
 
+    public static bool IsSpaceOwner(UserRole role) => role.IsBuiltIn && role.Name == SpaceOwner.Name;
+
     public static readonly List<BuiltInRoleDefinition> All = new()
     {
         SystemAdministrator,
