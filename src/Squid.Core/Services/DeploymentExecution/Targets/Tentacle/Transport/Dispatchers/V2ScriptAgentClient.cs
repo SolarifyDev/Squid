@@ -12,20 +12,44 @@ namespace Squid.Core.Services.DeploymentExecution.Tentacle.Dispatchers;
 /// <c>Unspecified</c> default, or a completed outcome without a final status) is a protocol violation, not
 /// something to interpret.
 /// </summary>
-internal sealed class V2ScriptAgentClient : IScriptAgentClient
+internal sealed class V2ScriptAgentClient : IScriptAgentClient, IStopRetryingAware
 {
     private readonly IAsyncScriptServiceV2 _inner;
+    private readonly TimeSpan _statusWait;
+    private readonly CancellationToken _ct;
+    private CancellationToken _agentGone;
 
-    public V2ScriptAgentClient(IAsyncScriptServiceV2 inner)
+    public V2ScriptAgentClient(IAsyncScriptServiceV2 inner, TimeSpan statusWait = default, CancellationToken ct = default)
     {
         _inner = inner;
+        _statusWait = statusWait;
+        _ct = ct;
     }
+
+    public void BindStopRetrying(CancellationToken stopRetrying) => _agentGone = stopRetrying;
 
     public async Task<AgentScriptStatus> StartAsync(StartScriptCommandV2 command)
         => ToNeutral(await _inner.StartScriptAsync(command).ConfigureAwait(false));
 
     public async Task<AgentScriptStatus> GetStatusAsync(ScriptTicket ticket, long lastLogSequence)
-        => ToNeutral(await _inner.GetStatusAsync(new ScriptStatusRequestV2(ticket, lastLogSequence)).ConfigureAwait(false));
+    {
+        if (_statusWait <= TimeSpan.Zero) return ToNeutral(await _inner.GetStatusAsync(new ScriptStatusRequestV2(ticket, lastLogSequence)).ConfigureAwait(false));
+
+        var held = _inner.GetStatusAsync(new ScriptStatusRequestV2(ticket, lastLogSequence) { WaitMilliseconds = (int)_statusWait.TotalMilliseconds });
+
+        return ToNeutral(await LeaveWhenInterruptedAsync(held).ConfigureAwait(false));
+    }
+
+    // Halibut's proxies take no token, so a stop, or an agent found gone, leaves the held call behind instead of sitting it out: a cancel
+    // goes over another of the agent's connections, and makes it answer the held call too.
+    private async Task<ScriptStatusResponseV2> LeaveWhenInterruptedAsync(Task<ScriptStatusResponseV2> held)
+    {
+        _ = held.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+
+        using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(_ct, _agentGone);
+
+        return await held.WaitAsync(interrupted.Token).ConfigureAwait(false);
+    }
 
     public async Task<AgentScriptStatus> CancelAsync(ScriptTicket ticket, long lastLogSequence)
         => ToNeutral(await _inner.CancelScriptAsync(new CancelScriptCommandV2(ticket, lastLogSequence)).ConfigureAwait(false));
@@ -34,7 +58,7 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient
         => ToNeutral(await _inner.CompleteScriptAsync(new CompleteScriptCommandV2(ticket, lastLogSequence)).ConfigureAwait(false));
 
     internal static AgentScriptStatus ToNeutral(ScriptStatusResponseV2 response)
-        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs ?? new List<ProcessOutput>(), response.NextLogSequence);
+        => new(response.Ticket, ToNeutral(response.State), response.ExitCode, response.Logs ?? new List<ProcessOutput>(), response.NextLogSequence) { Waited = response.Waited };
 
     internal static AgentScriptCompletion ToNeutral(CompleteScriptResponseV2 response)
     {

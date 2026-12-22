@@ -17,7 +17,7 @@ using Squid.Tentacle.Security.Admission;
 
 namespace Squid.Tentacle.ScriptExecution;
 
-public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITentacleScriptBackend, IGracefulShutdownAware, IRunningScriptReporter
+public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITentacleScriptBackend, IGracefulShutdownAware, IRunningScriptReporter, IScriptNews
 {
     // In the direction a ticket moves (in flight -> tracked): a script being started is running too, its workspace is being written.
     public bool IsRunningScript(string ticketId)

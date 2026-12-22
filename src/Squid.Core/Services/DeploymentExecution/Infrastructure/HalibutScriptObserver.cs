@@ -172,15 +172,19 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         // Cancellation while waiting between polls: cancel-or-leave the remote script, then propagate.
         async Task DelayBeforeNextPollAsync()
         {
+            var agentWaited = statusResponse.Waited;
+
             try
             {
-                await Task.Delay(pollInterval, ct).ConfigureAwait(false);
+                await Task.Delay(agentWaited ? TimeSpan.FromMilliseconds(_observerSettings.StatusWaitGapMs) : pollInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 await CancelUnlessPausingAsync(scriptClient, ticket, statusResponse.NextLogSequence, shouldCancelRemoteScript, interruptionIsFinal: true).ConfigureAwait(false);
                 throw;
             }
+
+            if (agentWaited) return;
 
             pollInterval = TimeSpan.FromMilliseconds(Math.Min(pollInterval.TotalMilliseconds * backoffFactor, maxPollInterval.TotalMilliseconds));
         }
