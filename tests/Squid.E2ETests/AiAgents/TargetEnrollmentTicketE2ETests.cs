@@ -477,11 +477,7 @@ public class TargetEnrollmentTicketE2ETests : IClassFixture<ApiHostE2EFixture<Ta
 
     private async Task<string> CreateAgentKeyAsync(RoutingCaller owner)
     {
-        var created = await owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"enrollment e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent });
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(owner.Jwt, $"enrollment e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent)).ApiKey;
     }
 
     private Task<string> AgentKeyIdAsync() => ScalarAsync($"SELECT id::text FROM user_account_api_key WHERE key_hash = '{ApiKeyMaterial.Hash(_agent.ApiKey)}'");

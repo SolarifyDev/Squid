@@ -259,10 +259,6 @@ public class StepPropertyValidationE2ETests : IClassFixture<ApiHostE2EFixture<St
 
     private async Task<string> CreateKeyAsync(ApiKeyKind kind)
     {
-        var created = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"step specs e2e {Guid.NewGuid():N}", kind = (int)kind });
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(_owner.Jwt, $"step specs e2e {Guid.NewGuid():N}", kind)).ApiKey;
     }
 }

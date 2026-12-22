@@ -98,8 +98,8 @@ public class AssistantAvailabilityE2ETests : IClassFixture<ApiHostE2EFixture<Ass
     [Fact]
     public async Task AnApiKey_IsAnsweredToo_AndAnAnonymousCallerIsRefused()
     {
-        var key = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"availability e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent });
-        var viaKey = _person with { ApiKey = key.Data!["apiKey"]!.GetValue<string>() };
+        var key = await _fixture.CreateApiKeyAsync(_person.Jwt, $"availability e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent);
+        var viaKey = _person with { ApiKey = key.ApiKey };
 
         (await AvailableAsync(viaKey, Credential.ApiKey)).ShouldNotBeNull();
 

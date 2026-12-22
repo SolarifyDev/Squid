@@ -68,8 +68,7 @@ public class ConnectTargetPlanE2ETests : IClassFixture<ApiHostE2EFixture<Connect
         var direct = await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, legacyPath, body);
         var plan = await _agent.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, Plans, new { operations = new object[] { new { @ref = "script", operationId, body } } });
 
-        direct.Code.ShouldBe(403, direct.Raw);
-        direct.Body!["errorKind"]!.GetValue<string>().ShouldBe("NotAvailableToAiAgents");
+        direct.Status.ShouldBe(HttpStatusCode.MethodNotAllowed, direct.Raw);
         direct.Data.ShouldBeNull(direct.Raw);
         plan.Status.ShouldBe(HttpStatusCode.OK, plan.Raw);
         plan.Data!["token"].ShouldBeNull("a plan naming an install script is blocked, so no token is issued");
@@ -162,11 +161,7 @@ public class ConnectTargetPlanE2ETests : IClassFixture<ApiHostE2EFixture<Connect
 
     private async Task<string> CreateAgentKeyAsync(RoutingCaller owner)
     {
-        var created = await owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"connect target e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent });
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(owner.Jwt, $"connect target e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent)).ApiKey;
     }
 
     private Task<string> ScalarAsync(string sql) => _fixture.Run<SquidDbContext, string>(async db =>

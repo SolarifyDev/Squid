@@ -10,8 +10,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Squid.Api;
+using Squid.Core.Services.Account;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Settings.SelfCert;
+using Squid.E2ETests.Authentication;
+using Squid.Message.Commands.Account;
+using Squid.Message.Enums.Account;
+using Squid.Message.Models.Account;
 
 namespace Squid.E2ETests.Infrastructure;
 
@@ -38,6 +43,17 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
     public ApiCredentials Credentials { get; private set; }
 
     public IServiceProvider Services => _host.Services;
+
+    /// <summary>Seeds an API key through the account service for tests that need a credential while the HTTP key-management routes are disabled.</summary>
+    public async Task<CreateApiKeyResponseData> CreateApiKeyAsync(string jwt, string description, ApiKeyKind kind = ApiKeyKind.User)
+    {
+        var current = await new ApiCall(HttpMethod.Get, "/auth/me") { Jwt = jwt }.SendAsync<UserAccountDto>(Client).ConfigureAwait(false);
+
+        return await Run<IAccountService, CreateApiKeyResponseData>(service => service.CreateApiKeyAsync(
+            current.Data!.Id,
+            new CreateApiKeyCommand { Description = description },
+            kind)).ConfigureAwait(false);
+    }
 
     /// <summary>The host environment the API runs in; production unless a fixture needs the Development-only pipeline.</summary>
     protected virtual string EnvironmentName => Environments.Production;

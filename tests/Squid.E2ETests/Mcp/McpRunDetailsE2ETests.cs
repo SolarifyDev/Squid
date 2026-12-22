@@ -285,16 +285,7 @@ public class McpRunDetailsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpR
 
     private async Task<string> CreateAgentKeyAsync(string jwt)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v2/users/me/api-keys") { Content = new StringContent(JsonSerializer.Serialize(new { purpose = $"mcp run details e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent }), Encoding.UTF8, "application/json") };
-
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
-
-        using var response = await _fixture.Client.SendAsync(request);
-        var raw = await response.Content.ReadAsStringAsync();
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK, raw);
-
-        return JsonNode.Parse(raw)!["data"]!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(jwt, $"mcp run details e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent)).ApiKey;
     }
 
     private Task<string> LogTextAsync(int taskId) => _fixture.Run<SquidDbContext, string>(async db => string.Join("\n", await db.Set<ServerTaskLog>().AsNoTracking().Where(l => l.ServerTaskId == taskId).Select(l => l.MessageText).ToListAsync()));

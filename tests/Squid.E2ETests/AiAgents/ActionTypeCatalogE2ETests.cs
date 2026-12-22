@@ -186,11 +186,7 @@ public class ActionTypeCatalogE2ETests : IClassFixture<ApiHostE2EFixture<ActionT
 
     private async Task<string> CreateAgentKeyAsync(string jwt)
     {
-        var created = await Send(jwt, null, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"action types e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent });
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(jwt, $"action types e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent)).ApiKey;
     }
 
     private Task<RoutingAnswer> SendAsync(string jwt, string apiKey, string path) => Send(jwt, apiKey, HttpMethod.Get, path, null, spaceHeader: true);

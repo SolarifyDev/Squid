@@ -24,7 +24,7 @@ namespace Squid.E2ETests.AiAgents;
 /// <summary>
 /// High fidelity: the AI-agent risk gate over HTTP through the production API host (JWT and API-key authentication, canonical routes, the
 /// whole Mediator pipe, the exception filter) on a TestServer over a real, isolated Postgres database. A Space Owner holds a JWT, a User key and
-/// an AiAgent key created through <c>POST api/v2/users/me/api-keys</c>; a system administrator sets the space's agent policy through
+/// an AiAgent key seeded through the test fixture; a system administrator sets the space's agent policy through
 /// <c>PUT api/v2/spaces/agent-policy</c>. An agent's direct Medium change is 428 PlanRequired and the same change previewed and applied succeeds; a
 /// direct Low change needs an Idempotency-Key; a protected environment raises a plan to confirmation (at preview, or at apply when it became
 /// protected after the preview); a ReadOnly space refuses the agent's writes but not its reads. The User key and the JWT send the same direct
@@ -408,12 +408,11 @@ public class AiAgentRiskGateE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentRi
     }
 
     [Fact]
-    public async Task AnAgentAskingForAnInstallScript_IsRefused403_NeverToldToPlanIt()
+    public async Task AnAgentAskingForAnInstallScript_GetsMethodNotAllowed()
     {
         var script = await SendAsync(Caller.AiAgentKey, HttpMethod.Post, "/api/machines/generate-tentacle-install-script", new { machineName = $"m-{Guid.NewGuid():N}", serverUrl = "https://squid.example" }, key: $"k-{Guid.NewGuid():N}");
 
-        script.Body!["code"]!.GetValue<int>().ShouldBe(403, script.Raw);
-        script.Body["errorKind"]!.GetValue<string>().ShouldBe("NotAvailableToAiAgents");
+        script.Status.ShouldBe(HttpStatusCode.MethodNotAllowed, script.Raw);
         script.Raw.ShouldNotContain("apiKey", Case.Insensitive);
     }
 
@@ -497,20 +496,14 @@ public class AiAgentRiskGateE2ETests : IClassFixture<ApiHostE2EFixture<AiAgentRi
 
     private async Task<string> CreateAgentKeyAsync(string jwt)
     {
-        var created = await Send(jwt, null, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"risk gate e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent }, null, spaceHeader: false);
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(jwt, $"risk gate e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent)).ApiKey;
     }
 
     private async Task<(int Id, string Key)> CreateOwnersAgentKeyAsync()
     {
-        var created = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"risk gate e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent });
+        var created = await _fixture.CreateApiKeyAsync(_owner.Jwt, $"risk gate e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent);
 
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return (created.Data!["id"]!.GetValue<int>(), created.Data["apiKey"]!.GetValue<string>());
+        return (created.Id, created.ApiKey);
     }
 
     // ── Database ────────────────────────────────────────────────────────────

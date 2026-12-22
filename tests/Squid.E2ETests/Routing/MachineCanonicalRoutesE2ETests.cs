@@ -39,8 +39,6 @@ public class MachineCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Ma
         "POST api/machines/register/ssh",
         "POST api/machines/register/tentacle-polling",
         "POST api/machines/register/tentacle-listening",
-        "POST api/machines/generate-tentacle-install-script",
-        "POST api/machines/generate-kubernetes-agent-install-script",
         "POST api/machines/generate-kubernetes-agent-upgrade-script",
         "GET api/machines/latest-agent-version",
         "GET api/machines/tentacle-downloads",

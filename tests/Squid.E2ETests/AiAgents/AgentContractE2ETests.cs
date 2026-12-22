@@ -28,8 +28,8 @@ namespace Squid.E2ETests.AiAgents;
 /// <summary>
 /// High fidelity: the agent contract routes (<c>GET api/v2/agents/context</c>, <c>/operations</c>, <c>/operations/{operationId}</c>) over HTTP
 /// through the production API host (API-key and JWT authentication, canonical routes, the whole Mediator pipe with the AI-agent gate) on a
-/// TestServer over a real, isolated Postgres database, with the real canonical route table and OpenAPI document. An AI-agent key created through
-/// <c>POST api/v2/users/me/api-keys</c> reads its context, searches (filtered by its owner's role) and describes operations, in a ReadOnly and a
+/// TestServer over a real, isolated Postgres database, with the real canonical route table and OpenAPI document. An AI-agent key seeded through
+/// the test fixture reads its context, searches (filtered by its owner's role) and describes operations, in a ReadOnly and a
 /// Disabled space alike; a person's JWT and User key read the same. Every cataloged operation is checked against the published canonical
 /// document field by field, its body schema included, so the two cannot drift.
 /// </summary>
@@ -415,11 +415,7 @@ public class AgentContractE2ETests : IClassFixture<ApiHostE2EFixture<AgentContra
 
     private async Task<string> CreateAgentKeyAsync(string jwt)
     {
-        var created = await Send(jwt, null, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"agent contract e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent }, spaceHeader: false);
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(jwt, $"agent contract e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent)).ApiKey;
     }
 
     private Task<RoutingAnswer> SendAsync(string jwt, string apiKey, string path) => Send(jwt, apiKey, HttpMethod.Get, path, null);

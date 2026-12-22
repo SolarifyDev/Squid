@@ -134,9 +134,7 @@ public class AiAgentEntryE2ETests : IClassFixture<AiAgentEntryE2ETests.MarkedEnt
 
     private async Task<string> UserKeyAsync(string jwt)
     {
-        using var response = await _fixture.Client.SendAsync(new ApiCall(HttpMethod.Post, "/api/v2/users/me/api-keys") { Jwt = jwt, Body = new JsonObject { ["purpose"] = $"entry e2e {Guid.NewGuid():N}" } }.ToRequest());
-
-        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!["data"]!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(jwt, $"entry e2e {Guid.NewGuid():N}")).ApiKey;
     }
 
     private static async Task JoinAdministratorsAsync(ITeamDataProvider teams, int userId)

@@ -22,8 +22,7 @@ namespace Squid.E2ETests.AiAgents;
 /// <summary>
 /// High fidelity: the production API host (JWT and API-key authentication with the real Redis cache, canonical and legacy routes, MVC filters, the
 /// Mediator pipeline with space membership, authorization, validation, the AI-agent gate and idempotency) on a TestServer over a real, isolated
-/// Postgres database. A Space Owner holds a JWT, a User key, a Bootstrap key and an AiAgent key created through
-/// <c>POST api/v2/users/me/api-keys</c>; manual interventions are raised on the task a real deployment queued. Proves an AI agent can neither
+/// Postgres database. A Space Owner holds a JWT, a User key, a Bootstrap key and an AiAgent key seeded through the test fixture; manual interventions are raised on the task a real deployment queued. Proves an AI agent can neither
 /// answer an interruption (no self-approval of a guided failure or manual intervention) nor change an environment's protection, on canonical and
 /// legacy routes, that nothing changes and no idempotency key is held when it is refused, and that the person's other credentials, CI's keys
 /// included, act exactly as before.
@@ -180,11 +179,7 @@ public class HumanOnlyOperationsE2ETests : IClassFixture<ApiHostE2EFixture<Human
 
     private async Task<string> CreateKeyAsync(ApiKeyKind kind)
     {
-        var created = await SendAsync(Caller.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"human-only e2e {Guid.NewGuid():N}", kind = (int)kind });
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(_owner.Jwt, $"human-only e2e {Guid.NewGuid():N}", kind)).ApiKey;
     }
 
     /// <summary>The kind is what makes a key a bootstrap key; a User key of the owner is re-kinded so it keeps the owner's permissions.</summary>

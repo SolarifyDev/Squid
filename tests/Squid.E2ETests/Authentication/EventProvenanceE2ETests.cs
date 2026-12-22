@@ -5,6 +5,7 @@ using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Account;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Teams;
 using Squid.E2ETests.Infrastructure;
@@ -139,9 +140,9 @@ public class EventProvenanceE2ETests : IClassFixture<ApiHostE2EFixture<EventProv
         await _fixture.Run<ITeamDataProvider>(teams => JoinAdministratorsAsync(teams, user.UserAccount.Id));
 
         var jwt = (await _fixture.LoginAsync(userName, Password)).AccessToken;
-        var key = await new ApiCall(HttpMethod.Post, "/auth/api-keys") { Jwt = jwt, Body = new CreateApiKeyCommand { Description = "provenance e2e" } }.SendAsync<CreateApiKeyResponseData>(_fixture.Client);
+        var key = await _fixture.Run<IAccountService, CreateApiKeyResponseData>(service => service.CreateApiKeyAsync(user.UserAccount.Id, new CreateApiKeyCommand { Description = "provenance e2e" }));
 
-        return new Actor(user.UserAccount.Id, jwt, key.Data.ApiKey, key.Data.Id);
+        return new Actor(user.UserAccount.Id, jwt, key.ApiKey, key.Id);
     }
 
     private static async Task JoinAdministratorsAsync(ITeamDataProvider teams, int userId)
@@ -153,11 +154,11 @@ public class EventProvenanceE2ETests : IClassFixture<ApiHostE2EFixture<EventProv
 
     private async Task<string> CreateExpiredKeyAsync(Actor owner)
     {
-        var key = await new ApiCall(HttpMethod.Post, "/auth/api-keys") { Jwt = owner.Jwt, Body = new CreateApiKeyCommand { Description = "expires", ExpiresInDays = 1 } }.SendAsync<CreateApiKeyResponseData>(_fixture.Client);
+        var key = await _fixture.Run<IAccountService, CreateApiKeyResponseData>(service => service.CreateApiKeyAsync(owner.UserId, new CreateApiKeyCommand { Description = "expires", ExpiresInDays = 1 }));
 
-        await _fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<UserAccountApiKey>(k => k.Id == key.Data.Id, s => s.SetProperty(k => k.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        await _fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<UserAccountApiKey>(k => k.Id == key.Id, s => s.SetProperty(k => k.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
 
-        return key.Data.ApiKey;
+        return key.ApiKey;
     }
 
     private Task<int> DefaultSpaceIdAsync() => _fixture.Run<IRepository, int>(async repository => (await repository.FirstOrDefaultAsync<Space>(s => s.IsDefault)).Id);

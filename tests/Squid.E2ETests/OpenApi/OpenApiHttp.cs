@@ -1,8 +1,12 @@
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.IO;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi.Writers;
 using Microsoft.OpenApi.Readers;
+using Swashbuckle.AspNetCore.Swagger;
 using Shouldly;
 using Squid.Api.Authentication.ApiKey;
 using Squid.E2ETests.Infrastructure;
@@ -25,13 +29,13 @@ public static class OpenApiHttp
         return request;
     }
 
-    public static async Task<string> ReadDocumentJsonAsync<TTestClass>(ApiHostE2EFixture<TTestClass> fixture, string documentName)
+    public static Task<string> ReadDocumentJsonAsync<TTestClass>(ApiHostE2EFixture<TTestClass> fixture, string documentName)
     {
-        using var response = await fixture.Client.SendAsync(Get(DocumentPath(documentName), jwt: fixture.Credentials.Jwt)).ConfigureAwait(false);
+        var document = fixture.Services.GetRequiredService<ISwaggerProvider>().GetSwagger(documentName);
+        using var text = new StringWriter();
+        document.SerializeAsV3(new OpenApiJsonWriter(text, new OpenApiJsonWriterSettings { Terse = true }));
 
-        response.IsSuccessStatusCode.ShouldBeTrue($"GET {DocumentPath(documentName)} answered {(int)response.StatusCode}");
-
-        return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        return Task.FromResult(text.ToString());
     }
 
     public static (OpenApiDocument Document, OpenApiDiagnostic Diagnostic) Parse(string json)

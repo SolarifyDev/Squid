@@ -178,8 +178,8 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
 
         anonymous.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
-        var key = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"runners e2e {Guid.NewGuid():N}", kind = 1 });
-        var viaKey = _person with { ApiKey = key.Data!["apiKey"]!.GetValue<string>() };
+        var key = await _fixture.CreateApiKeyAsync(_person.Jwt, $"runners e2e {Guid.NewGuid():N}");
+        var viaKey = _person with { ApiKey = key.ApiKey };
 
         var refused = await viaKey.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, $"{Runners}/pairings", new { });
 
@@ -395,11 +395,10 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
     public async Task ARunnerToken_WorksOnTheRunnerProtocol_AndNowhereElse()
     {
         var runner = await PairedAsync(_person);
-        var key = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"runners e2e {Guid.NewGuid():N}", kind = 1 });
         var elsewhere = new (HttpMethod Method, string Path)[]
         {
             (HttpMethod.Get, $"{Conversations}/availability"), (HttpMethod.Get, Runners), (HttpMethod.Post, $"{Runners}/pairings"), (HttpMethod.Delete, $"{Runners}/{runner.Id}"), (HttpMethod.Get, "/api/v2/agents/context"),
-            (HttpMethod.Get, "/api/v2/spaces"), (HttpMethod.Post, Conversations), (HttpMethod.Get, "/api/v2/users/me/api-keys"), (HttpMethod.Post, "/mcp"), (HttpMethod.Post, "/api/v2/package-uploads/anything")
+            (HttpMethod.Get, "/api/v2/spaces"), (HttpMethod.Post, Conversations), (HttpMethod.Post, "/mcp"), (HttpMethod.Post, "/api/v2/package-uploads/anything")
         };
 
         foreach (var (method, path) in elsewhere)
@@ -417,15 +416,14 @@ public class AssistantRunnersE2ETests : IClassFixture<KestrelApiHostE2EFixture<A
             }
         }
 
-        _ = key;
     }
 
     [Fact]
     public async Task OnTheRunnerProtocol_OnlyTheRunnerTokenCounts_NotAJwt_AnApiKey_OrTheSameTokenInAnotherHeader()
     {
         var runner = await PairedAsync(_person);
-        var key = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"runners e2e {Guid.NewGuid():N}", kind = 1 });
-        var apiKey = key.Data!["apiKey"]!.GetValue<string>();
+        var key = await _fixture.CreateApiKeyAsync(_person.Jwt, $"runners e2e {Guid.NewGuid():N}");
+        var apiKey = key.ApiKey;
 
         foreach (var (header, value) in new[] { ("Authorization", $"Bearer {_person.Jwt}"), ("X-API-KEY", apiKey), ("Authorization", $"Bearer {apiKey}"), ("X-Squid-Run-Token", runner.Token), ("Authorization", $"Bearer {runner.Token}"), ("X-API-KEY", runner.Token) })
         {

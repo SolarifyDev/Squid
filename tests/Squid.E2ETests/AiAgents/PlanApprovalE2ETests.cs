@@ -134,11 +134,7 @@ public class PlanApprovalE2ETests : IClassFixture<ApiHostE2EFixture<PlanApproval
 
     private async Task<string> CreateAgentKeyAsync()
     {
-        var created = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = $"plan approval e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent });
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Data!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(_person.Jwt, $"plan approval e2e {Guid.NewGuid():N}", ApiKeyKind.AiAgent)).ApiKey;
     }
 
     // ── Database ────────────────────────────────────────────────────────────

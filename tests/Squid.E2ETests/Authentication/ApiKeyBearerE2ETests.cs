@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Text.Json.Nodes;
 using Shouldly;
 using Squid.Api.Authentication.ApiKey;
 using Squid.Core.Persistence.Db;
@@ -21,7 +20,7 @@ namespace Squid.E2ETests.Authentication;
 [Trait("Category", "AiAgentE2E")]
 public class ApiKeyBearerE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyBearerE2ETests>>
 {
-    private const string CanonicalPath = "/api/v2/users/me/api-keys";
+    private const string CanonicalPath = "/api/v2/users/me";
 
     private readonly ApiHostE2EFixture<ApiKeyBearerE2ETests> _fixture;
 
@@ -47,8 +46,8 @@ public class ApiKeyBearerE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyBearer
 
         asBearer.Status.ShouldBe(HttpStatusCode.OK, asBearer.Raw);
         asHeader.Status.ShouldBe(HttpStatusCode.OK, asHeader.Raw);
-        KeyIds(asBearer).ShouldBe(KeyIds(asHeader), "the same caller, so the same keys");
-        Listed(asBearer, key.Id)["lastUsedAt"].ShouldNotBeNull("authenticating with the bearer key is a use of it");
+        asBearer.Raw.ShouldBe(asHeader.Raw, "the same caller gets the same response with either key header");
+        (await LastUsedAtAsync(key.Id)).ShouldNotBeNull("authenticating with the bearer key is a use of it");
     }
 
     [Theory]
@@ -87,7 +86,6 @@ public class ApiKeyBearerE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyBearer
         var both = await SendAsync(new ApiCall(HttpMethod.Get, CanonicalPath) { ApiKey = key.Raw, BearerApiKey = ApiKeyMaterial.Generate() });
 
         both.Status.ShouldBe(HttpStatusCode.OK, both.Raw);
-        Listed(both, key.Id).ShouldNotBeNull();
     }
 
     [Fact]
@@ -103,10 +101,7 @@ public class ApiKeyBearerE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyBearer
 
     private sealed record Key(int Id, string Raw);
 
-    private sealed record Sent(HttpStatusCode Status, string Raw, string[] Challenges)
-    {
-        public JsonNode Body => JsonNode.Parse(Raw)!;
-    }
+    private sealed record Sent(HttpStatusCode Status, string Raw, string[] Challenges);
 
     private async Task<Sent> SendAsync(ApiCall call)
     {
@@ -117,11 +112,9 @@ public class ApiKeyBearerE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyBearer
 
     private async Task<Key> CreateKeyAsync()
     {
-        var created = await SendAsync(new ApiCall(HttpMethod.Post, CanonicalPath) { Jwt = _fixture.Credentials.Jwt, Body = new JsonObject { ["purpose"] = $"bearer e2e {Guid.NewGuid():N}" } });
+        var created = await _fixture.CreateApiKeyAsync(_fixture.Credentials.Jwt, $"bearer e2e {Guid.NewGuid():N}");
 
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return new Key(created.Body["data"]!["id"]!.GetValue<int>(), created.Body["data"]!["apiKey"]!.GetValue<string>());
+        return new Key(created.Id, created.ApiKey);
     }
 
     private async Task<string> KeyInStateAsync(RejectedKey rejected)
@@ -139,9 +132,7 @@ public class ApiKeyBearerE2ETests : IClassFixture<ApiHostE2EFixture<ApiKeyBearer
 
     private static Task Disable(IRepository repository, int id) => repository.ExecuteUpdateAsync<UserAccountApiKey>(k => k.Id == id, s => s.SetProperty(k => k.IsDisabled, true));
 
-    private static int[] KeyIds(Sent listed) => listed.Body["data"]!["items"]!.AsArray().Select(k => k!["id"]!.GetValue<int>()).Order().ToArray();
-
-    private static JsonNode Listed(Sent listed, int id) => listed.Body["data"]!["items"]!.AsArray().Single(k => k!["id"]!.GetValue<int>() == id);
+    private Task<DateTimeOffset?> LastUsedAtAsync(int id) => _fixture.Run<IRepository, DateTimeOffset?>(async repository => (await repository.FirstOrDefaultAsync<UserAccountApiKey>(key => key.Id == id)).LastUsedAt);
 
     private static string[] Challenges(HttpHeaderValueCollection<AuthenticationHeaderValue> headers) => headers.Select(h => h.ToString()).ToArray();
 }

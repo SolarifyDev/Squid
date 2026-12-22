@@ -1,13 +1,14 @@
 using System.Net;
 using System.Net.Http;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Shouldly;
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.AiAgents.Contract;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Security;
 using Squid.Core.Services.Teams;
@@ -21,16 +22,13 @@ namespace Squid.E2ETests.AiAgents;
 /// <summary>
 /// High fidelity: the production API host (API-key and JWT authentication, canonical routes, the whole Mediator pipe with the agent gate,
 /// idempotency and the reveal step, MVC's own JSON output with the agents' masking filter) on a TestServer over a real, isolated Postgres
-/// database. The representative answer with a secret is a new API key: a person creating one gets the raw key as before; an AI agent minting one
-/// through a confirmed plan gets it masked plus a link, and only the person, signed in, views it there, once. The plan token (delivered to the
-/// caller) still reaches the agent, or it could not have applied. Every check reads the HTTP answers and the database.
+/// database. API key management routes and their agent operations are unavailable. The remaining checks cover secret masking for other supported
+/// operations and verify that enrollment tickets remain usable while bootstrap install-script routes stay closed.
 /// </summary>
 [Trait("Category", "AiAgentE2E")]
 public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentSecretMaskingE2ETests>>
 {
     private const string Password = "123456";
-
-    private static readonly Regex RevealLink = new(@"/secrets/(?<id>[A-Za-z0-9_\-]+)$");
 
     private readonly ApiHostE2EFixture<AgentSecretMaskingE2ETests> _fixture;
 
@@ -40,56 +38,12 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
     }
 
     [Fact]
-    public async Task APerson_CreatingAKey_GetsTheRawKey_AsBefore_AndNoLink()
+    public void ApiKeyManagement_IsAbsentFromAgentOperations()
     {
-        var person = await CreateAdministratorAsync();
+        var paths = _fixture.Services.GetRequiredService<IOperationCatalog>().Operations.Select(o => o.Operation.Path).ToArray();
 
-        var created = await SendAsync(HttpMethod.Post, "/api/v2/users/me/api-keys", jwt: person.Jwt, body: new JsonObject { ["purpose"] = $"masking e2e {Guid.NewGuid():N}" });
-        var raw = created.Body["data"]!["apiKey"]!.GetValue<string>();
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-        raw.ShouldNotBe(EndpointSecretFields.MaskedValue);
-        created.Body["data"]!.AsObject().ContainsKey("revealUrl").ShouldBeFalse("a person's answer keeps its shape");
-        (await SendAsync(HttpMethod.Get, "/api/v2/users/me/api-keys", apiKey: raw)).Status.ShouldBe(HttpStatusCode.OK, "the key a person got works");
-    }
-
-    [Fact]
-    public async Task AnAgent_MintingAKey_GetsItMasked_WithALink_ThatOnlyThePersonSignedIn_Reveals_Once()
-    {
-        var person = await CreateAdministratorAsync();
-        var agentKey = await RawKeyAsync(person, ApiKeyKind.AiAgent);
-        var userKey = await RawKeyAsync(person, ApiKeyKind.User);
-
-        var applied = await MintThroughAConfirmedPlanAsync(agentKey, person.UserId);
-        var minted = applied["data"]!["operations"]![0]!["data"]!;
-        var link = RevealLink.Match(minted["revealUrl"]!.GetValue<string>());
-
-        minted["apiKey"]!.GetValue<string>().ShouldBe(EndpointSecretFields.MaskedValue, "an AI agent never gets the raw key");
-        link.Success.ShouldBeTrue(minted.ToJsonString());
-
-        var slotId = link.Groups["id"].Value;
-        var byAgent = await SendAsync(HttpMethod.Post, $"/api/v2/secret-slots/{slotId}/reveal", apiKey: agentKey);
-        var byOwnKey = await SendAsync(HttpMethod.Post, $"/api/v2/secret-slots/{slotId}/reveal", apiKey: userKey);
-        var read = await SendAsync(HttpMethod.Get, $"/api/v2/secret-slots/{slotId}", jwt: person.Jwt);
-
-        (byAgent.Status, byAgent.Body["errorKind"]!.GetValue<string>()).ShouldBe((HttpStatusCode.Forbidden, "HumanOnlyOperation"), byAgent.Raw);
-        (byOwnKey.Status, byOwnKey.Body["errorKind"]!.GetValue<string>()).ShouldBe((HttpStatusCode.Forbidden, "InteractiveSessionRequired"), byOwnKey.Raw);
-        (read.Body["data"]!["kind"]!.GetValue<int>(), read.Body["data"]!["state"]!.GetValue<int>(), read.Body["data"]!["label"]!.GetValue<string>()).ShouldBe((2, 2, "API key"), read.Raw);
-        read.Raw.ShouldNotContain("\"value\"");
-
-        var revealed = await SendAsync(HttpMethod.Post, $"/api/v2/secret-slots/{slotId}/reveal", jwt: person.Jwt);
-        var raw = revealed.Body["data"]!["value"]!.GetValue<string>();
-        var again = await SendAsync(HttpMethod.Post, $"/api/v2/secret-slots/{slotId}/reveal", jwt: person.Jwt);
-
-        revealed.Status.ShouldBe(HttpStatusCode.OK, revealed.Raw);
-        revealed.Body["data"]!["slot"]!["state"]!.GetValue<int>().ShouldBe(3);
-        (await SendAsync(HttpMethod.Get, "/api/v2/users/me/api-keys", apiKey: raw)).Status.ShouldBe(HttpStatusCode.OK, "the revealed value is the minted key");
-        (again.Status, again.Body["errorKind"]!.GetValue<string>()).ShouldBe((HttpStatusCode.Conflict, "SecretRevealClosed"), again.Raw);
-        applied.ToJsonString().ShouldNotContain(raw);
-        (await ScalarAsync($"SELECT (encrypted_value IS NULL)::text FROM secret_slot WHERE id = '{slotId}'")).ShouldBe("true", "a shown value is gone");
-        (await ScalarAsync($"SELECT count(*)::text FROM idempotency_record r WHERE position('{raw}' in r::text) > 0")).ShouldBe("0");
-        (await ScalarAsync($"SELECT count(*)::text FROM event e WHERE position('{raw}' in e::text) > 0")).ShouldBe("0");
-        (await ScalarAsync($"SELECT string_agg(category::text, ',' ORDER BY category) FROM event WHERE category IN (31, 32) AND user_id = {person.UserId}")).ShouldBe("31,32", "keeping the value for the person and showing it to them are both audited");
+        paths.ShouldNotContain("/api/v2/users/me/api-keys");
+        paths.ShouldNotContain("/api/v2/users/{userId}/api-keys");
     }
 
     // ── Enrollment commands are delivered, a bootstrap script never is ──────
@@ -115,53 +69,12 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
 
         var script = await SendAsync(HttpMethod.Post, "/api/machines/generate-tentacle-install-script", apiKey: agentKey, body: new JsonObject { ["machineName"] = $"m-{Guid.NewGuid():N}", ["serverUrl"] = "https://squid.example" }, spaceId: spaceId);
 
-        script.Body["code"]!.GetValue<int>().ShouldBe(403, script.Raw);
+        script.Status.ShouldBe(HttpStatusCode.MethodNotAllowed, script.Raw);
         script.Raw.ShouldNotContain("content", Case.Insensitive);
         new Squid.Message.Commands.Machine.TentacleInstallScript { Content = "bootstrap-key-script" }.ShouldSatisfyAllConditions(s => System.Text.Json.JsonSerializer.Serialize(s, AgentOptions).ShouldNotContain("bootstrap-key-script", customMessage: "were one ever answered to an agent, the bootstrap script would be masked"));
     }
 
     private static readonly System.Text.Json.JsonSerializerOptions AgentOptions = Squid.Api.AiAgents.AgentAnswerMaskingFilter.ForAgents(new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-
-    // ── A plan never copies a secret ────────────────────────────────────────
-
-    [Fact]
-    public async Task APlanCopyingTheMintedKeyIntoAnotherOperation_IsRefused_AndNothingIsMade()
-    {
-        var person = await CreateAdministratorAsync();
-        var agentKey = await RawKeyAsync(person, ApiKeyKind.AiAgent);
-        var purpose = $"minted then copied {Guid.NewGuid():N}";
-        var group = $"copied-{Guid.NewGuid():N}";
-        var spaceId = await DefaultSpaceIdAsync();
-        var operations = new JsonArray(
-            new JsonObject { ["ref"] = "mint", ["operationId"] = await CreateUserApiKeyOperationIdAsync(), ["routeValues"] = new JsonObject { ["userId"] = person.UserId }, ["body"] = new JsonObject { ["purpose"] = purpose } },
-            new JsonObject { ["ref"] = "copy", ["operationId"] = "ProjectGroup_CreateProjectGroup", ["body"] = new JsonObject { ["projectGroup"] = new JsonObject { ["name"] = group, ["slug"] = group, ["description"] = new JsonObject { ["$ref"] = "mint", ["path"] = "/apiKey" }, ["spaceId"] = spaceId } } });
-
-        var plan = await SendAsAgentAsync(agentKey, "/api/v2/plans", new JsonObject { ["operations"] = operations });
-
-        plan["data"]!["operations"]![1]!["blockers"]!.AsArray().Select(b => b!["code"]!.GetValue<string>()).ShouldContain("SecretReference", plan.ToJsonString());
-        plan["data"]!["token"].ShouldBeNull("a plan that would copy a secret is never issued a token");
-        (await ScalarAsync($"SELECT count(*)::text FROM user_account_api_key WHERE description = '{purpose}'")).ShouldBe("0");
-        (await ScalarAsync($"SELECT count(*)::text FROM project_group WHERE name = '{group}'")).ShouldBe("0");
-    }
-
-    // ── Nobody could view it ────────────────────────────────────────────────
-
-    [Fact]
-    public async Task AnAgentOfAServiceAccount_CannotMintAKey_ItIsToldWhy_AndNothingIsMade()
-    {
-        var person = await CreateAdministratorAsync();
-        var agentKey = await RawKeyAsync(person, ApiKeyKind.AiAgent);
-        var purpose = $"service mint {Guid.NewGuid():N}";
-
-        await _fixture.Run<IRepository>(r => r.ExecuteUpdateAsync<Squid.Core.Persistence.Entities.Account.UserAccount>(u => u.Id == person.UserId, s => s.SetProperty(u => u.IsService, true)));
-
-        var operations = new JsonArray(new JsonObject { ["ref"] = "mint", ["operationId"] = await CreateUserApiKeyOperationIdAsync(), ["routeValues"] = new JsonObject { ["userId"] = person.UserId }, ["body"] = new JsonObject { ["purpose"] = purpose } });
-        var plan = await SendAsAgentAsync(agentKey, "/api/v2/plans", new JsonObject { ["operations"] = operations });
-
-        plan["data"]!["operations"]![0]!["blockers"]!.AsArray().Select(b => b!["code"]!.GetValue<string>()).ShouldContain("RevealNeedsAPerson", plan.ToJsonString());
-        plan["data"]!["token"].ShouldBeNull();
-        (await ScalarAsync($"SELECT count(*)::text FROM user_account_api_key WHERE description = '{purpose}'")).ShouldBe("0");
-    }
 
     // ── What an agent read, sent back, keeps the stored secret ──────────────
 
@@ -221,52 +134,11 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
         }
     }
 
-    [Fact]
-    public async Task AnAgentsReplayedApply_CarriesTheSameLink_NeverTheKey()
-    {
-        var person = await CreateAdministratorAsync();
-        var agentKey = await RawKeyAsync(person, ApiKeyKind.AiAgent);
-
-        var (first, again) = await MintAndReplayAsync(agentKey, person.UserId);
-
-        again["data"]!["operations"]![0]!["data"]!["revealUrl"]!.GetValue<string>().ShouldBe(first["data"]!["operations"]![0]!["data"]!["revealUrl"]!.GetValue<string>(), again.ToJsonString());
-        (again["data"]!["operations"]![0]!["data"]!["apiKey"]?.GetValue<string>()).ShouldBeNull("the stored answer never held the key");
-        (await ScalarAsync("SELECT count(*)::text FROM secret_slot WHERE kind = 2 AND user_id = " + person.UserId)).ShouldBe("1", "a replay keeps nothing new");
-    }
-
     // ── Calls ───────────────────────────────────────────────────────────────
 
-    private sealed record Person(int UserId, string Jwt);
+    private sealed record Person(string Jwt);
 
     private sealed record Sent(HttpStatusCode Status, JsonNode Body, string Raw);
-
-    private async Task<JsonNode> MintThroughAConfirmedPlanAsync(string agentKey, int userId) => (await MintAndReplayAsync(agentKey, userId, replay: false)).First;
-
-    // Plans the mint (POST api/v2/users/{userId}/api-keys) with the agent key, applies it unconfirmed (409), then confirmed; and, when asked, sends the confirmed apply again.
-    private async Task<(JsonNode First, JsonNode Again)> MintAndReplayAsync(string agentKey, int userId, bool replay = true)
-    {
-        var operations = new JsonArray(new JsonObject { ["ref"] = "mint", ["operationId"] = await CreateUserApiKeyOperationIdAsync(), ["routeValues"] = new JsonObject { ["userId"] = userId }, ["body"] = new JsonObject { ["purpose"] = $"minted by an agent {Guid.NewGuid():N}" } });
-        var plan = await SendAsAgentAsync(agentKey, "/api/v2/plans", new JsonObject { ["operations"] = operations.DeepClone() });
-        var token = plan["data"]!["token"]!.GetValue<string>();
-        var unconfirmed = await SendAsAgentAsync(agentKey, "/api/v2/plans/apply", new JsonObject { ["operations"] = operations.DeepClone(), ["token"] = token });
-
-        token.ShouldNotBe(EndpointSecretFields.MaskedValue, "a plan token is delivered to the agent: it applies the plan with it");
-        unconfirmed["errorKind"]!.GetValue<string>().ShouldBe("ConfirmationRequired", unconfirmed.ToJsonString());
-
-        var confirmed = new JsonObject { ["operations"] = operations.DeepClone(), ["token"] = token, ["confirmedPlanId"] = unconfirmed["data"]!["planId"]!.GetValue<string>(), ["confirmationMethod"] = "harness-prompt" };
-        var applied = await SendAsAgentAsync(agentKey, "/api/v2/plans/apply", (JsonObject)confirmed.DeepClone());
-
-        applied["data"]!["operations"]![0]!["status"]!.GetValue<int>().ShouldBe(1, applied.ToJsonString());
-
-        return (applied, replay ? await SendAsAgentAsync(agentKey, "/api/v2/plans/apply", confirmed) : null);
-    }
-
-    private async Task<string> CreateUserApiKeyOperationIdAsync()
-    {
-        var document = Squid.E2ETests.OpenApi.OpenApiHttp.Parse(await Squid.E2ETests.OpenApi.OpenApiHttp.ReadDocumentJsonAsync(_fixture, Squid.Api.OpenApi.OpenApiDocuments.Canonical)).Document;
-
-        return document.Paths["/api/v2/users/{userId}/api-keys"].Operations[Microsoft.OpenApi.Models.OperationType.Post].OperationId;
-    }
 
     private async Task<JsonNode> SendAsAgentAsync(string agentKey, string path, JsonObject body)
     {
@@ -293,16 +165,12 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
         using var response = await _fixture.Client.SendAsync(new ApiCall(method, path) { Jwt = jwt, ApiKey = apiKey, Body = body, SpaceId = spaceId }.ToRequest());
         var raw = await response.Content.ReadAsStringAsync();
 
-        return new Sent(response.StatusCode, JsonNode.Parse(raw), raw);
+        return new Sent(response.StatusCode, string.IsNullOrEmpty(raw) ? new JsonObject() : JsonNode.Parse(raw), raw);
     }
 
     private async Task<string> RawKeyAsync(Person person, ApiKeyKind kind)
     {
-        var created = await SendAsync(HttpMethod.Post, "/api/v2/users/me/api-keys", jwt: person.Jwt, body: new JsonObject { ["purpose"] = $"masking e2e {Guid.NewGuid():N}", ["kind"] = (int)kind });
-
-        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
-
-        return created.Body["data"]!["apiKey"]!.GetValue<string>();
+        return (await _fixture.CreateApiKeyAsync(person.Jwt, $"masking e2e {Guid.NewGuid():N}", kind)).ApiKey;
     }
 
     /// <summary>A fresh user in the seeded administrators team (Space Owner of the default space), with a JWT.</summary>
@@ -313,7 +181,7 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
 
         await _fixture.Run<ITeamDataProvider>(teams => JoinAdministratorsAsync(teams, user.UserAccount.Id));
 
-        return new Person(user.UserAccount.Id, (await _fixture.LoginAsync(userName, Password)).AccessToken);
+        return new Person((await _fixture.LoginAsync(userName, Password)).AccessToken);
     }
 
     private static async Task JoinAdministratorsAsync(ITeamDataProvider teams, int userId)
