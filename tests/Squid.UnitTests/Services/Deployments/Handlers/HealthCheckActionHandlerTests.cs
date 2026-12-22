@@ -113,7 +113,7 @@ public class HealthCheckActionHandlerTests
     {
         var handler = CreateHandler(out _);
         var throwingChecker = new Mock<IHealthCheckStrategy>();
-        throwingChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+        throwingChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ThrowsAsync(new Exception("network error"));
 
         var ctx = CreateContextWithChecker("node-1", throwingChecker.Object);
@@ -229,7 +229,7 @@ public class HealthCheckActionHandlerTests
         var handler = CreateHandler(out _);
 
         var checker = new Mock<IHealthCheckStrategy>();
-        checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+        checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ReturnsAsync(new HealthCheckResult(true, "ok"));
 
         var transport = new Mock<IDeploymentTransport>();
@@ -255,7 +255,7 @@ public class HealthCheckActionHandlerTests
 
         await handler.ExecuteStepLevelAsync(ctx, CancellationToken.None);
 
-        checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Once);
+        checker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Once);
         ctx.DeploymentContext.AllTargetsContext.Single().IsExcluded.ShouldBeFalse();
     }
 
@@ -299,7 +299,7 @@ public class HealthCheckActionHandlerTests
         foreach (var (name, result) in targets)
         {
             var checker = new Mock<IHealthCheckStrategy>();
-            checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+            checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
                 .ReturnsAsync(result);
 
             var transport = new Mock<IDeploymentTransport>();

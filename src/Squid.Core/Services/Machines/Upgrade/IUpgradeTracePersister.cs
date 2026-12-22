@@ -39,7 +39,7 @@ public sealed class UpgradeTracePersister : IUpgradeTracePersister, IScopedDepen
 
     public async Task PersistIfChangedAsync(int machineId, CancellationToken ct)
     {
-        var snapshot = new UpgradeTraceSnapshot { Status = _store.GetStatus(machineId), Events = _store.Get(machineId), Log = WithoutNulls(_store.GetLog(machineId)) };
+        var snapshot = new UpgradeTraceSnapshot { Status = _store.GetStatus(machineId), Events = _store.Get(machineId), Log = _store.GetLog(machineId) };
 
         if (snapshot.IsEmpty) return;
 
@@ -63,7 +63,4 @@ public sealed class UpgradeTracePersister : IUpgradeTracePersister, IScopedDepen
             Log.Warning(ex, "[UpgradeAudit] Failed to persist the upgrade trace of machine {MachineId} — in-memory cache still holds it; next health-check probe will retry the DB write.", machineId);
         }
     }
-
-    // Postgres refuses this one character in a json value, and one of them would keep the whole trace from being saved.
-    private static string WithoutNulls(string log) => log.Replace("\0", string.Empty);
 }
