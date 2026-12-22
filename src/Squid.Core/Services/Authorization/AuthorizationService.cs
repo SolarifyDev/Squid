@@ -21,13 +21,13 @@ public interface IAuthorizationService : IScopedDependency
     /// <summary>
     /// Authorizes one message: loads the caller's roles and scopes once for all its permissions, evaluates them in the space the message's
     /// resources belong to (all of which must share one space), refuses a permission no role grants there, and only when every granting role
-    /// of some permission is restricted resolves the message's targets and requires each to be covered by one role. Returns the grants so the
+    /// of some permission is restricted (or may not reach a private project) resolves the message's targets and requires each to be covered by one role. Returns the grants so the
     /// rest of the message reuses them.
     /// </summary>
     Task<IReadOnlyList<PermissionGrants>> AuthorizeAsync(MessageAuthorizationRequest request, CancellationToken ct = default);
 }
 
-public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider) : IAuthorizationService
+public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IProjectAccessReader projectAccess) : IAuthorizationService
 {
     public async Task<PermissionCheckResult> CheckPermissionAsync(PermissionCheckRequest request, CancellationToken ct = default)
     {
@@ -35,7 +35,10 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
 
         if (!grants.IsGranted) return PermissionCheckResult.Denied(grants.DenialReason);
 
-        return ResourceScopeRules.Covers(grants.Grants, CollectTargets(request)) ? PermissionCheckResult.Authorized() : PermissionCheckResult.Denied(NotGrantedReason(request.Permission));
+        var targets = CollectTargets(request);
+        var access = await projectAccess.GetLevelsAsync([grants], targets, ct).ConfigureAwait(false);
+
+        return ResourceScopeRules.Covers(grants.Grants, targets, access) ? PermissionCheckResult.Authorized() : PermissionCheckResult.Denied(NotGrantedReason(request.Permission));
     }
 
     public async Task EnsurePermissionAsync(PermissionCheckRequest request, CancellationToken ct = default)
@@ -72,7 +75,9 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
 
         var targets = await request.ResolveTargets(ct).ConfigureAwait(false);
 
-        EnsureCovered(grants, targets);
+        var access = await projectAccess.GetLevelsAsync(grants, targets, ct).ConfigureAwait(false);
+
+        ResourceScopeRules.EnsureCovered(grants, targets, access, NotGrantedReason);
 
         return grants;
     }
@@ -85,14 +90,6 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
             throw new PermissionDeniedException(denied.Permission, denied.DenialReason);
     }
 
-    private static void EnsureCovered(IReadOnlyList<PermissionGrants> grants, IReadOnlyList<ResourceScopeTarget> targets)
-    {
-        var uncovered = grants.FirstOrDefault(g => !ResourceScopeRules.Covers(g.Grants, targets));
-
-        if (uncovered != null)
-            throw new PermissionDeniedException(uncovered.Permission, NotGrantedReason(uncovered.Permission));
-    }
-
     private static List<ResourceScopeTarget> CollectTargets(PermissionCheckRequest request)
     {
         var targets = request.Targets.ToList();
@@ -103,12 +100,12 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
         return targets;
     }
 
-    // Per dimension: open when any granting role leaves it open, otherwise the union of what the roles list.
+    // Per dimension: open when any granting role leaves it open, otherwise the union of what the roles list. Says nothing about private or open projects.
     private static ResourceScope FoldResourceScope(IReadOnlyList<RoleScopeGrant> grants)
     {
-        var isProjectUnrestricted = grants.Any(g => g.ProjectIds.Count == 0);
-        var isEnvironmentUnrestricted = grants.Any(g => g.EnvironmentIds.Count == 0);
-        var isProjectGroupUnrestricted = grants.Any(g => g.ProjectGroupIds.Count == 0);
+        var isProjectUnrestricted = grants.Any(g => IsOpen(g, g.ProjectIds));
+        var isEnvironmentUnrestricted = grants.Any(g => g.EnvironmentIds.Count == 0 && !g.OpenProjectsOnly);
+        var isProjectGroupUnrestricted = grants.Any(g => IsOpen(g, g.ProjectGroupIds));
 
         if (isProjectUnrestricted && isEnvironmentUnrestricted && isProjectGroupUnrestricted) return ResourceScope.Unrestricted();
 
@@ -123,6 +120,8 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
             ProjectGroupIds = isProjectGroupUnrestricted ? new HashSet<int>() : grants.SelectMany(g => g.ProjectGroupIds).ToHashSet(),
         };
     }
+
+    private static bool IsOpen(RoleScopeGrant grant, IReadOnlySet<int> listed) => listed.Count == 0 && !grant.LimitedToProjects && !grant.OpenProjectsOnly;
 
     private static string NotGrantedReason(Permission permission) => $"Permission {permission} not granted to user";
 }

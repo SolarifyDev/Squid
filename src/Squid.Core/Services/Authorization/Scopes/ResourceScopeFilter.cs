@@ -1,18 +1,19 @@
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes;
 
-public sealed class ResourceScopeFilter(IRepository repository) : IResourceScopeContext, IResourceScopeFilter, IResourceScopeGuard
+public sealed class ResourceScopeFilter(IRepository repository, IProjectAccessReader projectAccess) : IResourceScopeContext, IResourceScopeFilter, IResourceScopeGuard
 {
     private sealed class Frame(object message, ResourceScopeFrame scope)
     {
         public object Message { get; } = message;
         public ResourceScopeFrame Scope { get; } = scope;
-        public Task<IReadOnlyList<IReadOnlyList<RoleScopeGrant>>> Visibility { get; set; }
+        public IReadOnlyList<IReadOnlyList<RoleScopeGrant>> Visibility { get; set; }
     }
 
     private readonly Stack<Frame> _frames = new();
@@ -27,21 +28,21 @@ public sealed class ResourceScopeFilter(IRepository repository) : IResourceScope
         while (!ReferenceEquals(_frames.Pop().Message, message)) { }
     }
 
-    public void Ensure(IReadOnlyCollection<ResourceScopeTarget> targets)
+    public async Task EnsureAsync(IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct)
     {
         if (_frames.Count == 0 || targets.Count == 0) return;
 
-        var uncovered = _frames.Peek().Scope.Grants.FirstOrDefault(permission => !ResourceScopeRules.Covers(permission.Grants, targets));
+        var grants = _frames.Peek().Scope.Grants;
+        var access = await projectAccess.GetLevelsAsync(grants, targets, ct).ConfigureAwait(false);
 
-        if (uncovered != null)
-            throw new PermissionDeniedException(uncovered.Permission, $"Permission {uncovered.Permission} not granted to user for the resources this request acts on");
+        ResourceScopeRules.EnsureCovered(grants, targets, access, permission => $"Permission {permission} not granted to user for the resources this request acts on");
     }
 
-    public void Ensure(int spaceId, IReadOnlyCollection<ResourceScopeTarget> targets)
+    public Task EnsureAsync(int spaceId, IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct)
     {
         EnsureInAuthorizedSpace(spaceId);
 
-        Ensure(targets);
+        return EnsureAsync(targets, ct);
     }
 
     // A permission evaluated in one space says nothing about another; grants without a space hold everywhere, and a target of no space
@@ -56,14 +57,15 @@ public sealed class ResourceScopeFilter(IRepository repository) : IResourceScope
             throw new ResourceInUngrantedSpaceException(spaceId, elsewhere.SpaceId);
     }
 
-    public async Task<IQueryable<T>> RestrictAsync<T>(IQueryable<T> query, CancellationToken ct)
+    public Task<IQueryable<T>> RestrictAsync<T>(IQueryable<T> query, CancellationToken ct) => Task.FromResult(Restrict(query));
+
+    private IQueryable<T> Restrict<T>(IQueryable<T> query)
     {
         var columns = ResourceScopeColumnMap.ColumnsOf<T>();
-        var visibility = await CurrentVisibilityAsync(ct).ConfigureAwait(false);
 
-        foreach (var grants in visibility)
+        foreach (var grants in CurrentVisibility())
         {
-            var predicate = ResourceScopePredicates.Build(grants, columns);
+            var predicate = ResourceScopePredicates.Build(grants, columns, AllProjects);
 
             if (predicate != null) query = query.Where(predicate);
         }
@@ -71,85 +73,50 @@ public sealed class ResourceScopeFilter(IRepository repository) : IResourceScope
         return query;
     }
 
-    public async Task<List<T>> FilterAsync<T>(IEnumerable<T> items, CancellationToken ct)
+    public async Task<List<T>> FilterAsync<T>(IEnumerable<T> items, CancellationToken ct) where T : class, IEntity<int>
     {
-        var visibility = await CurrentVisibilityAsync(ct).ConfigureAwait(false);
-        var visible = items;
+        var all = items.ToList();
 
-        foreach (var grants in visibility)
-            visible = visible.Where(IsVisible<T>(grants)).ToList();
+        if (all.Count == 0 || !await RestrictsAsync<T>(ct).ConfigureAwait(false)) return all;
 
-        return visible.ToList();
+        if (ResourceScopeColumnMap.PlacementsOf<T>() is { } placements) return all.Where(item => IsPlacedInScope(placements(item).ToList())).ToList();
+
+        var ids = all.Select(item => item.Id).ToList();
+        var visible = await Restrict(repository.QueryNoTracking<T>(item => ids.Contains(item.Id))).Select(item => item.Id).TagWith(ResourceScopeQueryTags.Visibility).ToListAsync(ct).ConfigureAwait(false);
+        var visibleIds = visible.ToHashSet();
+
+        return all.Where(item => visibleIds.Contains(item.Id)).ToList();
     }
 
-    public async Task<bool> RestrictsAsync<T>(CancellationToken ct)
+    public Task<bool> RestrictsAsync<T>(CancellationToken ct) => Task.FromResult(CurrentVisibility().Any(Restricts<T>));
+
+    private bool Restricts<T>(IReadOnlyList<RoleScopeGrant> grants) => ResourceScopeColumnMap.PlacementsOf<T>() == null ? ResourceScopePredicates.Build(grants, ResourceScopeColumnMap.ColumnsOf<T>(), AllProjects) != null : grants.All(ResourceScopeRules.IsEnvironmentRestricted);
+
+    // An entity placed in several environments is visible when each of them is, to one role or another.
+    private bool IsPlacedInScope(IReadOnlyList<ResourceScopeTarget> placements) => CurrentVisibility().All(grants => placements.All(target => grants.Any(grant => ResourceScopeRules.AllowsEnvironment(grant, target.EnvironmentId))));
+
+    private IQueryable<Project> AllProjects => repository.QueryNoTracking<Project>();
+
+    private IReadOnlyList<IReadOnlyList<RoleScopeGrant>> CurrentVisibility()
     {
-        var visibility = await CurrentVisibilityAsync(ct).ConfigureAwait(false);
-
-        return visibility.Any(grants => PredicateFor<T>(grants) != null);
-    }
-
-    private static Expression<Func<T, bool>> PredicateFor<T>(IReadOnlyList<RoleScopeGrant> grants) => ResourceScopeColumnMap.PlacementsOf<T>() == null ? ResourceScopePredicates.Build(grants, ResourceScopeColumnMap.ColumnsOf<T>()) : PlacementPredicate<T>(grants);
-
-    private static Expression<Func<T, bool>> PlacementPredicate<T>(IReadOnlyList<RoleScopeGrant> grants)
-    {
-        var placements = ResourceScopeColumnMap.PlacementsOf<T>();
-        var targetVisible = ResourceScopePredicates.Build(grants, ResourceScopeColumnMap.ColumnsOf<ResourceScopeTarget>())?.Compile();
-
-        if (targetVisible == null) return null;
-
-        return item => placements(item).All(targetVisible);
-    }
-
-    private static Func<T, bool> IsVisible<T>(IReadOnlyList<RoleScopeGrant> grants) => PredicateFor<T>(grants)?.Compile() ?? (_ => true);
-
-    // The grants authorization loaded for the message; expanding group/project membership is the only extra read, and only when restricted.
-    private Task<IReadOnlyList<IReadOnlyList<RoleScopeGrant>>> CurrentVisibilityAsync(CancellationToken ct)
-    {
-        if (_frames.Count == 0) return Task.FromResult<IReadOnlyList<IReadOnlyList<RoleScopeGrant>>>([]);
+        if (_frames.Count == 0) return [];
 
         var frame = _frames.Peek();
 
-        return frame.Visibility ??= LoadVisibilityAsync(frame.Scope, ct);
+        return frame.Visibility ??= frame.Scope.Grants.Select(permission => MergeByScope(permission.Grants)).ToList();
     }
 
-    private async Task<IReadOnlyList<IReadOnlyList<RoleScopeGrant>>> LoadVisibilityAsync(ResourceScopeFrame scope, CancellationToken ct)
+    // Someone given a role on each of many projects holds as many grants; those that differ only in the projects they list read as one.
+    private static IReadOnlyList<RoleScopeGrant> MergeByScope(IReadOnlyList<RoleScopeGrant> grants)
     {
-        var perPermission = new List<IReadOnlyList<RoleScopeGrant>>();
+        var listing = grants.Where(IsProjectList).ToList();
 
-        foreach (var permission in scope.Grants)
-            perPermission.Add(await ExpandForVisibilityAsync(permission.Grants, ct).ConfigureAwait(false));
+        if (listing.Count < 2) return grants;
 
-        return perPermission;
+        var merged = listing.GroupBy(grant => (grant.CoversPrivateProjects, string.Join(',', grant.EnvironmentIds.Order()))).Select(same => same.First() with { ProjectIds = same.SelectMany(g => g.ProjectIds).ToHashSet(), ProjectGroupIds = same.SelectMany(g => g.ProjectGroupIds).ToHashSet() });
+
+        return grants.Where(grant => !IsProjectList(grant)).Concat(merged).ToList();
     }
 
-    // A role sees the projects of the groups it lists, and the groups of the projects it lists (to navigate to them).
-    private async Task<IReadOnlyList<RoleScopeGrant>> ExpandForVisibilityAsync(IReadOnlyList<RoleScopeGrant> grants, CancellationToken ct)
-    {
-        var restricted = grants.Where(ResourceScopeRules.IsProjectDimensionRestricted).ToList();
-
-        if (restricted.Count == 0) return grants;
-
-        var placements = await LoadProjectPlacementsAsync(restricted, ct).ConfigureAwait(false);
-
-        return grants.Select(grant => ResourceScopeRules.IsProjectDimensionRestricted(grant) ? Expand(grant, placements) : grant).ToList();
-    }
-
-    private async Task<List<(int ProjectId, int ProjectGroupId)>> LoadProjectPlacementsAsync(List<RoleScopeGrant> grants, CancellationToken ct)
-    {
-        var projectIds = grants.SelectMany(g => g.ProjectIds).Distinct().ToList();
-        var groupIds = grants.SelectMany(g => g.ProjectGroupIds).Distinct().ToList();
-
-        var rows = await repository.QueryNoTracking<Project>(p => projectIds.Contains(p.Id) || groupIds.Contains(p.ProjectGroupId)).Select(p => new { p.Id, p.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Visibility).ToListAsync(ct).ConfigureAwait(false);
-
-        return rows.Select(r => (r.Id, r.ProjectGroupId)).ToList();
-    }
-
-    private static RoleScopeGrant Expand(RoleScopeGrant grant, List<(int ProjectId, int ProjectGroupId)> placements)
-    {
-        var projectIds = grant.ProjectIds.Concat(placements.Where(p => grant.ProjectGroupIds.Contains(p.ProjectGroupId)).Select(p => p.ProjectId)).ToHashSet();
-        var groupIds = grant.ProjectGroupIds.Concat(placements.Where(p => grant.ProjectIds.Contains(p.ProjectId)).Select(p => p.ProjectGroupId)).ToHashSet();
-
-        return grant with { ProjectIds = projectIds, ProjectGroupIds = groupIds };
-    }
+    private static bool IsProjectList(RoleScopeGrant grant) => !grant.OpenProjectsOnly && ResourceScopeRules.IsProjectDimensionRestricted(grant);
 }

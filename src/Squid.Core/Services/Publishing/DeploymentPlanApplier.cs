@@ -47,7 +47,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         _ctx = new ApplierContext { Application = application, Plan = application.Plan };
 
         await LoadExistingProjectAsync(ct).ConfigureAwait(false);
-        EnsureExistingProjectInScope();
+        await EnsureExistingProjectInScopeAsync(ct).ConfigureAwait(false);
         await EnsureProjectAsync(ct).ConfigureAwait(false);
         await ResolveChannelAsync(ct).ConfigureAwait(false);
         await LoadOwnedStepsAsync(ct).ConfigureAwait(false);
@@ -63,7 +63,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         _ctx = new ApplierContext { Application = application, Plan = application.Plan };
 
         await LoadExistingProjectAsync(ct).ConfigureAwait(false);
-        EnsureExistingProjectInScope();
+        await EnsureExistingProjectInScopeAsync(ct).ConfigureAwait(false);
 
         if (_ctx.Project == null) return await PreviewNewProjectAsync(ct).ConfigureAwait(false);
 
@@ -126,11 +126,11 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     }
 
     // The package's project is only found here, by its marker: the caller must be allowed on it (in the target environment) before anything is written.
-    private void EnsureExistingProjectInScope()
+    private async Task EnsureExistingProjectInScopeAsync(CancellationToken ct)
     {
         if (_ctx.Project == null) return;
 
-        scopeGuard.Ensure(_ctx.Project.SpaceId, [new ResourceScopeTarget(_ctx.Project.Id, _ctx.Project.ProjectGroupId, _ctx.Application.EnvironmentId)]);
+        await scopeGuard.EnsureAsync(_ctx.Project.SpaceId, [new ResourceScopeTarget(_ctx.Project.Id, _ctx.Project.ProjectGroupId, _ctx.Application.EnvironmentId)], ct).ConfigureAwait(false);
     }
 
     private async Task EnsureProjectAsync(CancellationToken ct)
@@ -162,7 +162,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
 
         var groupId = _ctx.Application.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(spaceId, ct).ConfigureAwait(false) ?? throw new PublishDefaultsMissingException("project group", spaceId);
 
-        scopeGuard.Ensure([new ResourceScopeTarget(ProjectGroupId: groupId, EnvironmentId: _ctx.Application.EnvironmentId)]);
+        await scopeGuard.EnsureAsync([new ResourceScopeTarget(ProjectGroupId: groupId, EnvironmentId: _ctx.Application.EnvironmentId)], ct).ConfigureAwait(false);
         var lifecycleId = _ctx.Application.LifecycleId ?? await publishedProjects.FirstLifecycleIdAsync(spaceId, _ctx.Application.EnvironmentId, ct).ConfigureAwait(false) ?? throw new PublishDefaultsMissingException($"lifecycle that lists environment {_ctx.Application.EnvironmentId}", spaceId);
 
         // The hash is empty until the process is built, so a run that stops half way is rebuilt by the next one.

@@ -6,5 +6,16 @@ namespace Squid.Message.Models.Authorization;
 /// </summary>
 public sealed record RoleScopeGrant(IReadOnlySet<int> ProjectIds, IReadOnlySet<int> ProjectGroupIds, IReadOnlySet<int> EnvironmentIds)
 {
-    public static RoleScopeGrant Unrestricted { get; } = new(new HashSet<int>(), new HashSet<int>(), new HashSet<int>());
+    /// <summary>Given on chosen projects: when none of them is left it covers no project, instead of every project.</summary>
+    public bool LimitedToProjects { get; init; }
+
+    /// <summary>Also covers private projects it does not list. A space owner's role does, and every role while no project is private.</summary>
+    public bool CoversPrivateProjects { get; init; }
+
+    /// <summary>Not a role: what every member of a space gets on its open projects, and on nothing else.</summary>
+    public bool OpenProjectsOnly { get; init; }
+
+    public static RoleScopeGrant Unrestricted { get; } = new(new HashSet<int>(), new HashSet<int>(), new HashSet<int>()) { CoversPrivateProjects = true };
+
+    public static RoleScopeGrant OpenProjects { get; } = new(new HashSet<int>(), new HashSet<int>(), new HashSet<int>()) { OpenProjectsOnly = true };
 }

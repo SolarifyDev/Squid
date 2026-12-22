@@ -1,0 +1,197 @@
+using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Teams;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Interruptions;
+using Squid.Message.Commands.Deployments.Project;
+using Squid.Message.Enums;
+using Squid.Message.Enums.Deployments;
+using Squid.Message.Models.Deployments.Project;
+using Squid.Message.Requests.Deployments.Project;
+
+namespace Squid.IntegrationTests.Services.Authorization;
+
+/// <summary>
+/// Private and open projects and roles given to one person, over the same requests and lists. Project 2 changes its access setting; project 1
+/// follows the space. Real mediator pipeline, real Postgres.
+/// </summary>
+public partial class RoleScopeEnforcementIntegrationTests
+{
+    /// <summary>What the caller holds. The Viewer in a team holds nothing on projects, only the membership.</summary>
+    public enum Holds { WholeSpace, SpaceOwner, GroupB, ProductionOnly, ProjectTwoInPerson, ProjectOneInPerson, NoProjectLeftInPerson, WholeSpaceInPerson, MembershipOnly, CreateOnly }
+
+    private const string Allowed = "allowed";
+    private const string Refused = "refused";
+    private const string Missing = "missing";
+
+    // A caller whose role would cover the project if it were not private is told it does not exist; one it never covered is refused as before.
+    [Theory]
+    [InlineData(Holds.WholeSpace, Missing)]
+    [InlineData(Holds.WholeSpaceInPerson, Missing)]
+    [InlineData(Holds.GroupB, Missing)]
+    [InlineData(Holds.SpaceOwner, Allowed)]
+    [InlineData(Holds.ProjectTwoInPerson, Allowed)]
+    [InlineData(Holds.ProjectOneInPerson, Refused)]
+    [InlineData(Holds.NoProjectLeftInPerson, Refused)]
+    public async Task PrivateProject_AnswersEveryRequestAboutIt_TheSameWay(Holds holds, string expected)
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, ProjectAccess.Private);
+        await GiveAsync(holds, w);
+
+        var answers = new List<string>();
+
+        foreach (var (name, @case) in CasesOnProjectTwo.OrderByDescending(c => IsRead(c.Key)))
+            answers.Add($"{name}: {await AnswerAsync(m => @case.Send(m, w))}");
+
+        answers.ShouldBe(CasesOnProjectTwo.OrderByDescending(c => IsRead(c.Key)).Select(c => $"{c.Key}: {expected}"));
+    }
+
+    [Theory]
+    [InlineData(Holds.WholeSpace, "projects: 1 | projects v1: 1 | groups: A,B | environments: P,S | machines: P,S | channels: 1 | variable sets: 1,L | tasks of P1: 1P,1S | events: -,1S | releases: 1 | dashboard: 1P,1S")]
+    [InlineData(Holds.SpaceOwner, "projects: 1,2 | projects v1: 1,2 | groups: A,B | environments: P,S | machines: P,S | channels: 1,2 | variable sets: 1,2,L | tasks of P1: 1P,1S | events: -,1S,2P | releases: 1 | dashboard: 1P,1S,2P")]
+    [InlineData(Holds.GroupB, "projects:  | projects v1:  | groups: B | environments: P,S | machines: P,S | channels:  | variable sets: L | tasks of P1: refused | events: - | releases: refused | dashboard: ")]
+    [InlineData(Holds.ProjectTwoInPerson, "projects: 2 | projects v1: 2 | groups: B | environments: P,S | machines: P,S | channels: 2 | variable sets: 2,L | tasks of P1: refused | events: -,2P | releases: refused | dashboard: 2P")]
+    [InlineData(Holds.ProductionOnly, "projects: 1 | projects v1: 1 | groups: A,B | environments: P | machines: P | channels: 1 | variable sets: 1,L | tasks of P1: 1P | events: - | releases: 1 | dashboard: 1P")]
+    [InlineData(Holds.NoProjectLeftInPerson, "projects:  | projects v1:  | groups:  | environments: P,S | machines: P,S | channels:  | variable sets: L | tasks of P1: refused | events: - | releases: refused | dashboard: ")]
+    public async Task PrivateProject_IsLeftOutOfEveryList_ForThoseItIsHiddenFrom(Holds holds, string expected)
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, ProjectAccess.Private);
+        await GiveAsync(holds, w);
+
+        (await ListsAsync(w)).ShouldBe(expected);
+    }
+
+    // Project 2 is open. A member of the space sees it, its releases and deployments; a person who was only given another project does not.
+    [Theory]
+    [InlineData(Holds.MembershipOnly, Allowed, "2")]
+    [InlineData(Holds.ProjectOneInPerson, Refused, "1")]
+    [InlineData(Holds.WholeSpace, Allowed, "1,2")]
+    [InlineData(Holds.CreateOnly, Allowed, "2")]
+    public async Task OpenProject_IsSeenByEveryMemberOfTheSpace(Holds holds, string answer, string projects)
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, ProjectAccess.Open);
+        await GiveAsync(holds, w);
+
+        (await AnswerAsync(m => Cases["Project P2"].Send(m, w))).ShouldBe(answer);
+        (await AnswerAsync(m => Cases["Release of P2"].Send(m, w))).ShouldBe(answer);
+        (await AnswerAsync(m => Cases["Deployment P2/P"].Send(m, w))).ShouldBe(answer);
+        (await ListsAsync(w)).ShouldStartWith($"projects: {projects} | projects v1: {projects} |");
+
+        if (holds == Holds.WholeSpace) return;
+
+        (await AnswerAsync(m => Cases["Variable set of P2"].Send(m, w))).ShouldBe(Refused, "seeing an open project does not show its variables");
+        (await AnswerAsync(m => Cases["Deploy R2 to S"].Send(m, w))).ShouldBe(Refused);
+    }
+
+    [Fact]
+    public async Task RightToCreateProjects_ShowsNoProject()
+    {
+        var w = await SeedAsync();
+        await GiveAsync(Holds.CreateOnly, w);
+
+        (await ListsAsync(w)).ShouldStartWith("projects: refused | projects v1: refused | groups: refused |");
+        (await AnswerAsync(m => Cases["Project P1"].Send(m, w))).ShouldBe(Refused);
+    }
+
+    [Theory]
+    [InlineData(Holds.WholeSpace, InterruptionAccess.Denied)]
+    [InlineData(Holds.SpaceOwner, InterruptionAccess.AdministratorOverride)]
+    [InlineData(Holds.ProjectTwoInPerson, InterruptionAccess.AdministratorOverride)]
+    public async Task InterruptionOfAPrivateProject_IsOverriddenOnlyByThoseWhoReachTheProject(Holds holds, InterruptionAccess expected)
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, ProjectAccess.Private);
+        await GiveAsync(holds, w);
+        var interruption = await TeamInterruptionAsync(w.Task2P, w.Deployment2P);
+
+        (await Run<IInterruptionAuthorizationService, InterruptionAccess>(s => s.GetAccessAsync(interruption, BuiltInRoleHolder))).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(Holds.ProjectOneInPerson, true)]
+    [InlineData(Holds.MembershipOnly, true)]
+    public async Task RoleInPerson_LetsTheHolderIntoTheSpace(Holds holds, bool expected)
+    {
+        var w = await SeedAsync();
+        await GiveAsync(holds, w);
+
+        (await Run<ISpaceMembershipResolver, bool>(r => r.IsMemberAsync(BuiltInRoleHolder, 1))).ShouldBe(expected);
+        (await Run<ISpaceMembershipResolver, bool>(r => r.IsMemberAsync(BuiltInRoleHolder, 2))).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task EditingAProject_LeavesItsAccessAsItWas()
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, ProjectAccess.Private);
+        var project = (await AsAsync(Caller.Internal, m => m.RequestAsync<GetProjectRequest, GetProjectResponse>(new GetProjectRequest { SpaceId = 1, Id = w.Project2 }))).Data;
+
+        await AsAsync(Caller.Internal, m => m.SendAsync<UpdateProjectCommand, UpdateProjectResponse>(new UpdateProjectCommand { Id = w.Project2, Project = new CreateOrUpdateProjectModel { Name = "Renamed", Slug = project.Slug, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, SpaceId = 1, Json = "{}" } }));
+
+        var saved = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
+        saved.Name.ShouldBe("Renamed");
+        saved.Access.ShouldBe(ProjectAccess.Private);
+    }
+
+    private static IEnumerable<KeyValuePair<string, (string Expected, Func<IMediator, World, Task> Send)>> CasesOnProjectTwo => Cases.Where(c => (c.Key.Contains("P2", StringComparison.Ordinal) && !c.Key.Contains("P1", StringComparison.Ordinal)) || c.Key.StartsWith("Deploy R2", StringComparison.Ordinal));
+
+    private async Task<string> AnswerAsync(Func<IMediator, Task> send)
+    {
+        try
+        {
+            return await IsDeniedAsync(HolderScope, send) ? Refused : Allowed;
+        }
+        catch (PrivateProjectException)
+        {
+            return Missing;
+        }
+    }
+
+    private Task SetAccessAsync(int projectId, ProjectAccess access) => Run<SquidDbContext>(db => db.Set<Project>().Where(p => p.Id == projectId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Access, access)));
+
+    private async Task GiveAsync(Holds holds, World w)
+    {
+        await Run<ILifetimeScope>(scope => new BuiltInRoleSeeder().SeedAsync(scope));
+
+        await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider, SquidDbContext>(async (teams, roles, scopedRoles, db) =>
+        {
+            var everything = await roles.GetByNameAsync("Everything but system administration");
+            var owner = await roles.GetByNameAsync(BuiltInRoles.SpaceOwner.Name);
+            var other = await RoleWithAsync(roles, holds == Holds.CreateOnly ? Permission.ProjectCreate : Permission.FeedView);
+            var inPerson = holds is Holds.ProjectTwoInPerson or Holds.ProjectOneInPerson or Holds.NoProjectLeftInPerson or Holds.WholeSpaceInPerson;
+            var team = new Team { Name = "holders", SpaceId = 1 };
+
+            await AddAsync(db, new UserAccount { Id = BuiltInRoleHolder, UserName = "holder", NormalizedUserName = "HOLDER", DisplayName = "Holder", PasswordHash = "unused" });
+            await teams.AddAsync(team);
+
+            if (!inPerson) await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = BuiltInRoleHolder });
+
+            var role = holds switch { Holds.SpaceOwner => owner, Holds.MembershipOnly or Holds.CreateOnly => other, _ => everything };
+            var held = new ScopedUserRole { TeamId = inPerson ? null : team.Id, UserId = inPerson ? BuiltInRoleHolder : null, UserRoleId = role.Id, SpaceId = 1, LimitedToProjects = inPerson && holds != Holds.WholeSpaceInPerson };
+            await scopedRoles.AddAsync(held);
+
+            if (holds == Holds.GroupB) await scopedRoles.SetProjectGroupScopeAsync(held.Id, [w.GroupB]);
+            if (holds == Holds.ProductionOnly) await scopedRoles.SetEnvironmentScopeAsync(held.Id, [w.Production]);
+            if (holds == Holds.ProjectOneInPerson) await scopedRoles.SetProjectScopeAsync(held.Id, [w.Project1]);
+            if (holds == Holds.ProjectTwoInPerson) await scopedRoles.SetProjectScopeAsync(held.Id, [w.Project2]);
+        });
+    }
+
+    private static async Task<UserRole> RoleWithAsync(IUserRoleDataProvider roles, Permission permission)
+    {
+        var role = new UserRole { Name = $"Only {permission}", IsBuiltIn = false };
+
+        await roles.AddAsync(role);
+        await roles.SetPermissionsAsync(role.Id, [permission.ToString()]);
+
+        return role;
+    }
+}

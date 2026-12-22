@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Squid.Message.Enums;
 using Squid.Message.Json;
 
 namespace Squid.Core.Persistence.Entities.Deployments;
@@ -52,6 +53,9 @@ public class Project : IEntity<int>, IAuditable
     public int? ClonedFromProjectId { get; set; }
 
     public int SpaceId { get; set; }
+
+    /// <summary>Whether roles held on the space or the group reach this project.</summary>
+    public ProjectAccess Access { get; set; }
 
     public bool AllowIgnoreChannelRules { get; set; }
 

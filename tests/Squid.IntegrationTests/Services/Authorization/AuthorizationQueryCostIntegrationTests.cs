@@ -25,6 +25,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// command is classified: authorization (team / role / permission / scope tables), scope resolution (tagged resource-scope-resolver) and
 /// list visibility (tagged resource-scope-visibility). Before scopes were enforced, a message with one [RequiresPermission] cost exactly
 /// 3 authorization commands (the caller's teams, their roles, the role's permissions) and nothing else; that is the baseline asserted.
+/// Project access (tagged resource-scope-project-access) adds one read of an index that is empty until a project is made private or open.
 /// </summary>
 public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<AuthorizationQueryCostIntegrationTests>
 {
@@ -75,8 +76,8 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
     [InlineData(Caller.ProjectScoped, Request.ScopedCommand, Cache.Warm, 1, 0)]
     [InlineData(Caller.ProjectScoped, Request.PolledRead, Cache.Cold, 1, 0)]
     [InlineData(Caller.ProjectScoped, Request.PolledRead, Cache.Warm, 1, 0)]
-    [InlineData(Caller.ProjectScoped, Request.FilteredList, Cache.Cold, 0, 1)]
-    [InlineData(Caller.ProjectScoped, Request.FilteredList, Cache.Warm, 0, 1)]
+    [InlineData(Caller.ProjectScoped, Request.FilteredList, Cache.Cold, 0, 0)]
+    [InlineData(Caller.ProjectScoped, Request.FilteredList, Cache.Warm, 0, 0)]
     [InlineData(Caller.EnvironmentScoped, Request.ScopedCommand, Cache.Cold, 1, 0)]
     [InlineData(Caller.EnvironmentScoped, Request.ScopedCommand, Cache.Warm, 1, 0)]
     [InlineData(Caller.EnvironmentScoped, Request.PolledRead, Cache.Cold, 1, 0)]
@@ -109,7 +110,8 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
 
         commands.Authorization.ShouldBe(BaselineAuthorizationCommands, customMessage: $"{caller} / {request} / {cache}: teams + roles-with-scopes (one query) + permissions of the one role; anything more is a per-role or per-permission reload");
         commands.Resolver.ShouldBe(expectedResolverCommands, customMessage: $"{caller} / {request} / {cache}: scope resolution must run only for a cold space cache or when every granting role is restricted");
-        commands.Visibility.ShouldBe(expectedVisibilityCommands, customMessage: $"{caller} / {request} / {cache}: list visibility reads project placements only for a restricted project dimension");
+        commands.Visibility.ShouldBe(expectedVisibilityCommands, customMessage: $"{caller} / {request} / {cache}: a list is narrowed inside its own query");
+        commands.ProjectAccess.ShouldBe(caller == Caller.SystemAdministrator ? 0 : 1, customMessage: $"{caller} / {request} / {cache}: one read of which projects are private or open, and no more while none is");
     }
 
     [Theory]
@@ -182,6 +184,7 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
         public int Authorization { get; private set; }
         public int Resolver { get; private set; }
         public int Visibility { get; private set; }
+        public int ProjectAccess { get; private set; }
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
@@ -194,6 +197,7 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
         {
             if (sql.Contains(ResourceScopeQueryTags.Resolver, StringComparison.Ordinal)) Resolver++;
             else if (sql.Contains(ResourceScopeQueryTags.Visibility, StringComparison.Ordinal)) Visibility++;
+            else if (sql.Contains(ResourceScopeQueryTags.ProjectAccess, StringComparison.Ordinal)) ProjectAccess++;
             else if (AuthorizationTables.Any(table => sql.Contains(table, StringComparison.Ordinal))) Authorization++;
         }
     }
