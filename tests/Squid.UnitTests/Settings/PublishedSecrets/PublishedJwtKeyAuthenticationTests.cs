@@ -118,7 +118,7 @@ public sealed class PublishedJwtKeyAuthenticationTests
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
         builder.Services.AddCustomAuthentication(configuration);
         builder.Services.AddSingleton(Mock.Of<IApiKeyAuthenticationService>());
-        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
+        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
 
         await using var app = builder.Build();
 

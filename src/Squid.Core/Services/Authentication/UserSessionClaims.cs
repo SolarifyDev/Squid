@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Message.Constants;
 
 namespace Squid.Core.Services.Authentication;
 
@@ -11,6 +12,7 @@ public static class UserSessionClaims
         new(ClaimTypes.NameIdentifier, userAccount.Id.ToString()),
         new(ClaimTypes.Name, userAccount.UserName),
         new("display_name", userAccount.DisplayName ?? userAccount.UserName),
-        new("is_system", userAccount.IsSystem.ToString().ToLowerInvariant())
+        new("is_system", userAccount.IsSystem.ToString().ToLowerInvariant()),
+        new(SquidClaimTypes.SignInVersion, userAccount.SignInVersion.ToString())
     ];
 }
