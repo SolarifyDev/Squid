@@ -31,7 +31,7 @@ public interface IRoleGivingGuard : IScopedDependency
 
 public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationService authorizationService, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IResourceScopeResolverRegistry resourceScopeResolvers, IProjectAccessReader projectAccess) : IRoleGivingGuard
 {
-    private const string NotHeldReason = "Nobody can give more than they hold themselves: the same permission, in the same space and for at least the same projects and environments";
+    private const string NotHeldReason = "Nobody can give more than they hold themselves: the same permission, in the same space and for at least the same projects and environments.";
 
     /// <summary>What a change hands out: the permissions of a role, where it is held, less what <paramref name="Before"/> already covered.</summary>
     private sealed record Gift(ScopedUserRoleWithScope Role, IReadOnlyCollection<Permission> Permissions, RoleScopeGrant Before = null)
