@@ -226,12 +226,13 @@ recover_interrupted_swap() {
 }
 
 verify_candidate() {
-  local port=""
+  local port="" started=0
 
   remove_container "$CANDIDATE_NAME"
   log "Starting the new version on a temporary port to check it before it replaces anything."
 
   if start_new "$CANDIDATE_NAME" "127.0.0.1::${CONTAINER_PORT}"; then
+    started=1
     port="$(published_port "$CANDIDATE_NAME")"
   fi
 
@@ -240,7 +241,8 @@ verify_candidate() {
     return 0
   fi
 
-  if [ -n "$port" ]; then explain_unhealthy "$CANDIDATE_NAME" "$port"; fi
+  # A container that exited at once has no port any more, but is there to say so.
+  if [ "$started" = "1" ]; then explain_unhealthy "$CANDIDATE_NAME" "$port"; fi
 
   show_logs "$CANDIDATE_NAME"
   remove_container "$CANDIDATE_NAME"

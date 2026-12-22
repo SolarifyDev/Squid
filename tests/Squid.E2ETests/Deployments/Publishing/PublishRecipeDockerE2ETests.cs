@@ -164,7 +164,7 @@ public class PublishRecipeDockerE2ETests
     }
 
     [Theory]
-    [InlineData("[\"sh\",\"-c\",\"exit 3\"]", null, PublishFailureCodes.ExitedAtStart, null)]
+    [InlineData("[\"sh\",\"-c\",\"exit 3\"]", null, PublishFailureCodes.ExitedAtStart, "3")]
     [InlineData("[\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]", null, PublishFailureCodes.PortMismatch, "3000")]
     [InlineData("[\"httpd\",\"-f\",\"-p\",\"127.0.0.1:8080\",\"-h\",\"/www\"]", null, PublishFailureCodes.LocalhostOnly, null)]
     [InlineData("[\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]", "/never-served", PublishFailureCodes.ErrorStatus, "404")]
@@ -641,7 +641,12 @@ public class PublishRecipeDockerE2ETests
 
             foreach (var (entryPath, content) in files)
             {
-                using var writer = new StreamWriter(zip.CreateEntry(entryPath).Open(), new UTF8Encoding(false));
+                var entry = zip.CreateEntry(entryPath);
+
+                // Reproducible archives give every version's files the same time; with texts of one length, nothing but the content tells two versions apart.
+                entry.LastWriteTime = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
 
                 writer.Write(content);
             }
