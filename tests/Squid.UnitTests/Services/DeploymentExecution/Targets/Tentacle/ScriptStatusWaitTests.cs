@@ -72,6 +72,22 @@ public class ScriptStatusWaitTests
         _agent.Asked.Count.ShouldBe(6);
     }
 
+    // An agent that never waits is asked less and less often, as before: 50, 100, 200, 400 and 800 ms, not 50 ms each time.
+    [Fact]
+    public async Task AnAgentThatDoesNotWait_IsAskedLessAndLessOften()
+    {
+        Advertise(false);
+
+        for (var i = 0; i < 5; i++) _agent.Answers.Enqueue(Task.FromResult(Running));
+
+        _agent.Answers.Enqueue(Task.FromResult(Finished));
+
+        var clock = Stopwatch.StartNew();
+        await Strategy(new ObserverSettings { InitialPollIntervalMs = 50, PollBackoffFactor = 2 }).ExecuteScriptAsync(Request(), CancellationToken.None).WaitAsync(Soon);
+
+        clock.Elapsed.ShouldBeGreaterThan(TimeSpan.FromMilliseconds(1500));
+    }
+
     [Theory]
     [InlineData(true, 1)]
     [InlineData(false, 0)]

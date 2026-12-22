@@ -404,6 +404,29 @@ public class LocalScriptServiceV2Tests : IDisposable
         status.NextLogSequence.ShouldBe(lines);
     }
 
+    // The script ends by itself between the cancel's flag and its record: whoever waits for its end must not be told of it yet, or would read an ordinary exit.
+    [Fact]
+    public void ACancelledScript_HasNoNewsOfItsEnd_UntilTheCancelIsRecorded()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = service.StartScript(NewCommand("while [ ! -f go ]; do sleep 0.05; done")).Ticket;
+        bool? newsBeforeTheRecord = null;
+
+        service.AfterCancelFlaggedHookForTests = () =>
+        {
+            File.WriteAllText(Path.Combine(WorkDir(ticket), "go"), string.Empty);
+            WaitForCompleted(service, ticket);
+            newsBeforeTheRecord = service.HasNews(ticket, long.MaxValue);
+        };
+
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+
+        newsBeforeTheRecord.ShouldBe(false);
+        service.HasNews(ticket, long.MaxValue).ShouldBeTrue();
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private LocalScriptService NewService(DateTimeOffset? clockNow = null)

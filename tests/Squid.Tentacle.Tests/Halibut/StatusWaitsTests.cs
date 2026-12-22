@@ -66,6 +66,9 @@ public sealed class StatusWaitsTests
         calls.Count(c => !c.IsCompleted).ShouldBe(held);
         _news.Any = true;
         (await Task.WhenAll(calls).WaitAsync(Soon)).Count(waited => waited).ShouldBe(held);
+
+        _news.Any = false;
+        (await waits.HoldAsync(Ask(60), CancellationToken.None).WaitAsync(Soon)).ShouldBe(held > 0, "a call that found no place must not take one");
     }
 
     [Fact]
