@@ -18,3 +18,6 @@ CREATE INDEX IF NOT EXISTS ix_scoped_user_role_user_id ON scoped_user_role (user
 ALTER TABLE project ADD COLUMN IF NOT EXISTS access integer NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS ix_project_access ON project (space_id, access) WHERE access <> 0;
+
+-- The scripts after this one wait as they did.
+SET LOCAL lock_timeout TO DEFAULT;

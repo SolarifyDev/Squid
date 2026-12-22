@@ -19,6 +19,9 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
     // Everything of the project has "billing" in its name (the package of that name belongs to the space); its own numbers are used by nothing else of the world.
     private static readonly Regex Mention = new("billing(?!-web)|(?<![0-9.])(102|402|422|502|512|522|602|702|803|804|903|904|1003|1004|1103|1104)(?![0-9.])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    // The server's own certificate is new in every run, and its digits can be anything.
+    private static readonly Regex Thumbprint = new("\"[0-9A-F]{40}\"", RegexOptions.Compiled);
+
     public PrivateProjectEverywhereTests() : base("PrivateProjectEverywhere", "squid_it_private_project_everywhere")
     {
     }
@@ -66,7 +69,7 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
             {
                 await using var scope = ScopeOf(caller);
 
-                var answer = await FrozenReads.ReadInFullAsync(scope.Resolve<IMediator>(), read, ct);
+                var answer = Thumbprint.Replace(await FrozenReads.ReadInFullAsync(scope.Resolve<IMediator>(), read, ct), "\"\"");
 
                 if (Mention.Match(answer) is { Success: true } found) mentions.Add($"{read.Name} tells {caller.Name}: ...{answer[Math.Max(0, found.Index - 60)..Math.Min(answer.Length, found.Index + 30)]}");
             }

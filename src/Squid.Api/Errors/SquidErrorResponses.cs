@@ -15,6 +15,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.Project.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
@@ -151,6 +152,7 @@ public static class SquidErrorResponses
         PublishNoRecipeFitsException => HttpStatusCode.BadRequest,
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
+        PrivateProjectNotDeletableException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         AppServerNotUsableException => HttpStatusCode.Conflict,

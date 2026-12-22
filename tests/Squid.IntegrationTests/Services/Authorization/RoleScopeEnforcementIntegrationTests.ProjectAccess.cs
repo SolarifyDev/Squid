@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.Project;
+using Squid.Core.Services.Deployments.Project.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Teams;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -14,6 +15,7 @@ using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Requests.Deployments.Release;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
@@ -24,7 +26,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 public partial class RoleScopeEnforcementIntegrationTests
 {
     /// <summary>What the caller holds. The Viewer in a team holds nothing on projects, only the membership.</summary>
-    public enum Holds { WholeSpace, SpaceOwner, GroupB, ProductionOnly, ProjectTwoInPerson, ProjectOneInPerson, NoProjectLeftInPerson, WholeSpaceInPerson, MembershipOnly, CreateOnly }
+    public enum Holds { WholeSpace, SpaceOwner, GroupB, ProductionOnly, StagingOnly, ProjectTwoInPerson, ProjectOneInPerson, NoProjectLeftInPerson, WholeSpaceInPerson, MembershipOnly, CreateOnly }
 
     private const string Allowed = "allowed";
     private const string Refused = "refused";
@@ -101,7 +103,19 @@ public partial class RoleScopeEnforcementIntegrationTests
         if (holds == Holds.WholeSpace) return;
 
         (await AnswerAsync(m => Cases["Variable set of P2"].Send(m, w))).ShouldBe(Refused, "seeing an open project does not show its variables");
+        (await AnswerAsync(m => m.RequestAsync<GetReleaseVariableSnapshotRequest, GetReleaseVariableSnapshotResponse>(new GetReleaseVariableSnapshotRequest { SpaceId = 1, ReleaseId = w.Release2 }))).ShouldBe(Refused, "nor those of its releases");
         (await AnswerAsync(m => Cases["Deploy R2 to S"].Send(m, w))).ShouldBe(Refused);
+    }
+
+    // Permissions add up: a role limited to Staging still shows only Staging of project 1, and all of the open project 2, which runs in Production.
+    [Fact]
+    public async Task OpenProject_ShowsAllItsDeployments_ToAMemberLimitedToOneEnvironment()
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, ProjectAccess.Open);
+        await GiveAsync(Holds.StagingOnly, w);
+
+        (await ListsAsync(w)).ShouldBe("projects: 1,2 | projects v1: 1,2 | groups: A,B | environments: S | machines: S | channels: 1,2 | variable sets: 1,2,L | tasks of P1: 1S | events: -,1S,2P | releases: 1 | dashboard: 1S,2P");
     }
 
     [Fact]
@@ -152,6 +166,25 @@ public partial class RoleScopeEnforcementIntegrationTests
         var saved = await Run<SquidDbContext, Project>(db => db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == w.Project2));
         saved.Name.ShouldBe("Renamed");
         saved.Access.ShouldBe(ProjectAccess.Private);
+    }
+
+    // What a project leaves behind has no access setting of its own, so deleting may never show it to more people.
+    [Theory]
+    [InlineData(ProjectAccess.Private, true)]
+    [InlineData(ProjectAccess.Open, false)]
+    [InlineData(ProjectAccess.FollowsSpace, false)]
+    public async Task DeletingAProject_NeverShowsWhatItLeavesToMorePeople(ProjectAccess access, bool refused)
+    {
+        var w = await SeedAsync();
+        await SetAccessAsync(w.Project2, access);
+        await GiveAsync(Holds.WholeSpace, w);
+        var releaseSeenBefore = await AnswerAsync(m => Cases["Release of P2"].Send(m, w));
+
+        var answer = await Record.ExceptionAsync(() => AsAsync(Caller.Internal, m => m.SendAsync<DeleteProjectsCommand, DeleteProjectsResponse>(new DeleteProjectsCommand { Ids = [w.Project1, w.Project2] })));
+
+        (answer is PrivateProjectNotDeletableException).ShouldBe(refused, answer?.ToString());
+        (await Run<SquidDbContext, int>(db => db.Set<Project>().CountAsync(p => p.Id == w.Project1 || p.Id == w.Project2))).ShouldBe(refused ? 2 : 0);
+        (await AnswerAsync(m => Cases["Release of P2"].Send(m, w))).ShouldBe(releaseSeenBefore);
     }
 
     // Two people save at once: one edits the project they read a moment ago, the other has made it private since.
@@ -209,6 +242,7 @@ public partial class RoleScopeEnforcementIntegrationTests
 
             if (holds == Holds.GroupB) await scopedRoles.SetProjectGroupScopeAsync(held.Id, [w.GroupB]);
             if (holds == Holds.ProductionOnly) await scopedRoles.SetEnvironmentScopeAsync(held.Id, [w.Production]);
+            if (holds == Holds.StagingOnly) await scopedRoles.SetEnvironmentScopeAsync(held.Id, [w.Staging]);
             if (holds == Holds.ProjectOneInPerson) await scopedRoles.SetProjectScopeAsync(held.Id, [w.Project1]);
             if (holds == Holds.ProjectTwoInPerson) await scopedRoles.SetProjectScopeAsync(held.Id, [w.Project2]);
         });

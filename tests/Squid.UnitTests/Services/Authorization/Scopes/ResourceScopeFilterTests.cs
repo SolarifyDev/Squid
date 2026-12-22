@@ -215,6 +215,16 @@ public class ResourceScopeFilterTests
         (await _sut.RestrictAsync(tasks.AsQueryable(), CancellationToken.None)).Select(t => t.Id).ShouldBe([1, 3, 4]);
     }
 
+    // Projects 1 and 3 are in group 10, project 2 in group 20; 2 and 3 are private.
+    [Fact]
+    public async Task GrantsOnManyGroups_KeepWhetherTheyReachPrivateProjects()
+    {
+        Serve<Project>([new() { Id = 1, ProjectGroupId = 10 }, new() { Id = 2, ProjectGroupId = 20, Access = ProjectAccess.Private }, new() { Id = 3, ProjectGroupId = 10, Access = ProjectAccess.Private }]);
+        _sut.Enter(new object(), Frame((Permission.ProjectView, [Grant("-|20|-"), Grant("-|10|-") with { CoversPrivateProjects = false }])));
+
+        (await VisibleProjectsAsync()).ShouldBe([1, 2]);
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]

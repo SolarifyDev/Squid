@@ -24,7 +24,7 @@ public class AuthorizationServiceProjectAccessTests
     private readonly Mock<IScopedUserRoleDataProvider> _scopedRoles = new();
     private readonly Mock<IUserRoleDataProvider> _roles = new();
 
-    public enum Holder { SpaceOwner, SpaceOwnerOfOneGroup, WideRoleThroughTeam, WideRoleInPerson, RoleOnPrivateInPerson, RoleOnPrivateThroughTeam, RoleOnNoProjectLeft, OtherPermissionThroughTeam, OtherPermissionInEverySpace, SystemAdministrator, Nobody }
+    public enum Holder { SpaceOwner, SpaceOwnerOfOneGroup, WideRoleThroughTeam, WideRoleInPerson, RoleOnPrivateInPerson, RoleOnPrivateThroughTeam, RoleOnNoProjectLeft, OtherPermissionThroughTeam, OtherPermissionInEverySpace, TeamWithoutRole, TeamWithoutRoleElsewhere, SystemAdministrator, Nobody }
 
     [Theory]
     [InlineData(Holder.SpaceOwner, true, true, true)]
@@ -36,6 +36,8 @@ public class AuthorizationServiceProjectAccessTests
     [InlineData(Holder.RoleOnNoProjectLeft, false, false, false)]
     [InlineData(Holder.OtherPermissionThroughTeam, false, true, false)]    // a member without a role that views projects still sees the open one
     [InlineData(Holder.OtherPermissionInEverySpace, false, false, false)]  // such as the account agents register with: in every space, a member of none
+    [InlineData(Holder.TeamWithoutRole, false, true, false)]               // being in a team of the space makes a member, whatever the team may do
+    [InlineData(Holder.TeamWithoutRoleElsewhere, false, false, false)]
     [InlineData(Holder.SystemAdministrator, true, true, true)]
     [InlineData(Holder.Nobody, false, false, false)]
     public async Task ProjectView_ReachesExactlyTheseProjects(Holder holder, bool seesPrivate, bool seesOpen, bool seesOrdinary)
@@ -97,6 +99,22 @@ public class AuthorizationServiceProjectAccessTests
         grants.ShouldHaveSingleItem().Grants.ShouldHaveSingleItem().CoversPrivateProjects.ShouldBeTrue();
     }
 
+    // The scope of all roles in one: neither a role whose last project is gone nor an open project lifts a limit.
+    [Theory]
+    [InlineData(Holder.WideRoleThroughTeam, true, true, true)]
+    [InlineData(Holder.RoleOnPrivateThroughTeam, false, true, true)]    // says nothing about groups; each limit is told on its own
+    [InlineData(Holder.RoleOnNoProjectLeft, false, false, true)]
+    [InlineData(Holder.OtherPermissionThroughTeam, false, false, false)]
+    [InlineData(Holder.TeamWithoutRole, false, false, false)]
+    public async Task ResourceScope_OfAllRolesTogether_IsNoWiderThanTheRoles(Holder holder, bool everyProject, bool everyGroup, bool everyEnvironment)
+    {
+        var scope = await Arrange(holder).GetResourceScopeAsync(new ResourceScopeRequest { UserId = User, Permission = Permission.ProjectView, SpaceId = 1 });
+
+        scope.IsProjectUnrestricted.ShouldBe(everyProject);
+        scope.IsProjectGroupUnrestricted.ShouldBe(everyGroup);
+        scope.IsEnvironmentUnrestricted.ShouldBe(everyEnvironment);
+    }
+
     private static MessageAuthorizationRequest Message(Permission permission, int projectId) => new(User, 1, [permission], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([Target(projectId)]));
 
     private static ResourceScopeTarget Target(int projectId) => new(projectId, 10);
@@ -108,12 +126,14 @@ public class AuthorizationServiceProjectAccessTests
         var held = HeldBy(holder);
         var permissions = holder switch { Holder.SystemAdministrator => nameof(Permission.AdministerSystem), Holder.OtherPermissionThroughTeam or Holder.OtherPermissionInEverySpace => nameof(Permission.FeedView), _ => nameof(Permission.ProjectView) };
 
-        _teams.Setup(t => t.GetTeamIdsByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(held?.Role.TeamId is null ? [] : [Team]);
+        _teams.Setup(t => t.GetTeamIdsByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(held?.Role.TeamId is null && !IsTeamWithoutRole(holder) ? [] : [Team]);
         _scopedRoles.Setup(s => s.GetWithScopesByHolderAsync(User, It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(held == null ? [] : [held]);
         _roles.Setup(r => r.GetPermissionsAsync(SomeRole, It.IsAny<CancellationToken>())).ReturnsAsync([permissions]);
 
-        return new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader((Private, 1, ProjectAccess.Private), (Open, 1, ProjectAccess.Open)));
+        return new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader(holder switch { Holder.TeamWithoutRole => [1], Holder.TeamWithoutRoleElsewhere => [2], _ => [] }, (Private, 1, ProjectAccess.Private), (Open, 1, ProjectAccess.Open)));
     }
+
+    private static bool IsTeamWithoutRole(Holder holder) => holder is Holder.TeamWithoutRole or Holder.TeamWithoutRoleElsewhere;
 
     private AuthorizationService ArrangeWithoutAccessSettings(Holder holder)
     {

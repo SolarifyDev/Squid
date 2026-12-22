@@ -7,6 +7,7 @@ using Squid.Core.Services.Deployments.DeploymentCompletions;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Project.Exceptions;
 using Squid.Core.Services.Deployments.ProjectGroup;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Spaces;
@@ -144,6 +145,8 @@ public partial class ProjectService : IProjectService
     {
         var projects = await _projectDataProvider.GetProjectsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
 
+        EnsureNoneIsPrivate(projects);
+
         await _projectDataProvider.DeleteProjectsAsync(projects, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return new ProjectDeletedEvent
@@ -153,6 +156,14 @@ public partial class ProjectService : IProjectService
                 FailIds = command.Ids.Except(projects.Select(p => p.Id)).ToList()
             }
         };
+    }
+
+    private static void EnsureNoneIsPrivate(List<Persistence.Entities.Deployments.Project> projects)
+    {
+        var privateProject = projects.FirstOrDefault(p => p.Access == ProjectAccess.Private);
+
+        if (privateProject != null)
+            throw new PrivateProjectNotDeletableException(privateProject.Name);
     }
 
     public async Task<GetProjectsResponse> GetProjectsAsync(GetProjectsRequest request, CancellationToken cancellationToken)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Machines.Exceptions;
@@ -28,7 +29,7 @@ public interface IAppPublishService : IScopedDependency
     Task<PublishAppResponseData> PublishAsync(PublishAppCommand command, CancellationToken ct);
 }
 
-public sealed class AppPublishService(IAppPlacementDataProvider data, IPublishedProjectDataProvider publishedProjects, IPublishService publishing, IMediator mediator) : IAppPublishService
+public sealed class AppPublishService(IAppPlacementDataProvider data, IPublishedProjectDataProvider publishedProjects, IPublishService publishing, IResourceScopeFilter scopeFilter, IMediator mediator) : IAppPublishService
 {
     private const string DefaultsName = "Apps";
 
@@ -72,8 +73,11 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
     {
         var existing = await publishedProjects.FindByPackageAsync(_ctx.SpaceId, _ctx.Command.PackageId?.Trim(), ct).ConfigureAwait(false);
 
-        if (existing != null)
-            throw new AppAlreadyExistsException(_ctx.Command.PackageId, existing.Name);
+        if (existing == null) return;
+
+        var visible = await scopeFilter.FilterAsync([existing], ct).ConfigureAwait(false);
+
+        throw new AppAlreadyExistsException(_ctx.Command.PackageId, visible.SingleOrDefault()?.Name);
     }
 
     private async Task LoadLastPlacementAsync(CancellationToken ct)

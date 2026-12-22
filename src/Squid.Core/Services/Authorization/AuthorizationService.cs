@@ -67,6 +67,8 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
     {
         var caller = await LoadCallerRolesAsync(request.UserId, ct).ConfigureAwait(false);
 
+        if (request.ThroughRolesOnly) caller = caller with { SpacesWithOpenProjects = new HashSet<int>() };
+
         var grants = await GrantsInResourceSpaceAsync(caller, request, ct).ConfigureAwait(false);
 
         EnsureGranted(grants);
