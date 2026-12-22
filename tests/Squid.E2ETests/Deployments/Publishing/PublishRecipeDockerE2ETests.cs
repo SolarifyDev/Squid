@@ -494,6 +494,25 @@ public class PublishRecipeDockerE2ETests
         run.Output.ShouldContain("Docker is required on this target", Case.Sensitive, run.Describe("the failure must say docker is missing, before anything else"));
     }
 
+    // A stopped daemon and a user who may not use it look the same to the script: the docker command is there and "docker info" fails.
+    [Fact]
+    public async Task ADockerThatDoesNotAnswer_ReportsThat()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+        var path = app.EmptyPathDirectory;
+        var docker = Path.Combine(path, "docker");
+
+        await File.WriteAllTextAsync(docker, "#!/bin/sh\necho 'permission denied while trying to connect to the Docker daemon socket' >&2\nexit 1\n");
+        File.SetUnixFileMode(docker, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("x"), environmentPath: path);
+
+        run.ExitCode.ShouldNotBe(0);
+        Outcome(run).FailureCode.ShouldBe(PublishFailureCodes.DockerUnreachable, run.Describe("the reason must tell a silent Docker from a missing one"));
+    }
+
     /// <summary>One published app on one free port, with everything it creates on the machine removed afterwards.</summary>
     private sealed class PublishedApp : IDisposable
     {

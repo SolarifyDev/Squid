@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text;
@@ -136,6 +137,94 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         (await Http.GetStringAsync(online.Address)).ShouldBe("version one");
     }
 
+    [Theory]
+    [InlineData("static-site", "flat.zip")]
+    [InlineData("static-site", "wrapped-by-macos.zip")]
+    [InlineData("static-site", "flat.tar.gz")]
+    [InlineData("static-site", "wrapped-by-macos.tgz")]
+    [InlineData("dockerfile", "flat.zip")]
+    [InlineData("dockerfile", "wrapped-by-macos.zip")]
+    [InlineData("dockerfile", "flat.tar.gz")]
+    [InlineData("dockerfile", "wrapped-by-macos.tgz")]
+    public async Task EveryArchiveOfAProject_GoesOnline(string kind, string archive)
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+
+        await SeedAsync();
+        UseRealScripts();
+
+        var zip = archive.EndsWith(".zip", StringComparison.Ordinal);
+        var files = archive.StartsWith("flat", StringComparison.Ordinal) ? ProjectFiles(kind, archive) : PackedByMacOs(ProjectFiles(kind, archive), zip);
+
+        await PushAsync(zip ? Archive(files) : TarGz(files), "1.0.0", archive[archive.IndexOf('.')..]);
+
+        await GoesOnlineAsync(new PublishAppCommand { SpaceId = _spaceId, Name = "My shop", MachineId = _serverId, PackageId = _packageId, Version = "1.0.0" }, kind, archive);
+    }
+
+    [Theory]
+    [InlineData("several stages and ports", "FROM busybox AS build\nRUN mkdir /out && echo built > /out/index.html\nFROM busybox\nCOPY --from=build /out /www\nEXPOSE 8080 9090\nCMD [\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]\n", null)]
+    [InlineData("a build argument with a default", "FROM busybox\nARG WORD=built\nRUN mkdir /www && echo $WORD > /www/index.html\nEXPOSE 8080\nCMD [\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]\n", null)]
+    [InlineData("no port named, the person gives it", "FROM busybox\nRUN mkdir /www && echo built > /www/index.html\nCMD [\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]\n", 3000)]
+    [InlineData("slow to start", "FROM busybox\nRUN mkdir /www && echo built > /www/index.html\nEXPOSE 8080\nCMD [\"sh\",\"-c\",\"sleep 15; exec httpd -f -p 8080 -h /www\"]\n", null)]
+    public async Task EveryShapeOfDockerfile_GoesOnline(string shape, string dockerfile, int? port)
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+
+        await SeedAsync();
+        UseRealScripts();
+        await PushAsync(Archive(("Dockerfile", dockerfile)), "1.0.0");
+
+        await GoesOnlineAsync(new PublishAppCommand { SpaceId = _spaceId, Name = "My shop", MachineId = _serverId, PackageId = _packageId, Version = "1.0.0", ContainerPort = port }, shape, "built\n");
+    }
+
+    [Fact]
+    public async Task TwoVersionsPublishedAtOnce_LeaveOneOfThemOnline_AndThePageSaysWhich()
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+
+        await SeedAsync();
+        UseRealScripts();
+        await PushAsync(Project("dockerfile", "version one"), "1.0.0");
+        await PushAsync(Project("dockerfile", "version two"), "1.0.1");
+        await PushAsync(Project("dockerfile", "version three"), "1.0.2");
+
+        var first = await PublishAsync(new PublishAppCommand { SpaceId = _spaceId, Name = "My shop", MachineId = _serverId, PackageId = _packageId, Version = "1.0.0" });
+
+        await RunAsync(first.TaskId);
+
+        var second = await PublishAsync(NewVersion(first.ProjectId, "1.0.1"));
+        var third = await PublishAsync(NewVersion(first.ProjectId, "1.0.2"));
+
+        await Task.WhenAll(RunAsync(second.TaskId), RunAsync(third.TaskId));
+
+        var app = await AppAsync(first.ProjectId, "after two versions at once");
+        var waiting = app.Versions.Where(v => v.State == TaskState.Pending).ToList();
+
+        waiting.Count.ShouldBeLessThanOrEqualTo(1, "one of the two must have run");
+
+        // The one that found the place taken waits in the queue; the background job that takes it up again is this second run.
+        foreach (var version in waiting) await RunAsync(version.TaskId!.Value);
+
+        app = await AppAsync(first.ProjectId, "after the one that waited");
+
+        app.Status.ShouldBe(AppStatus.Online);
+        app.Versions.ShouldAllBe(v => v.State == TaskState.Success, "neither publish may be lost");
+        (await Http.GetStringAsync(app.Address)).ShouldBe(app.Version == "1.0.1" ? "version two" : "version three");
+        Lines(Run("docker", "ps", "-a", "--format", "{{.Names}}", "--filter", $"name={ContainerAppPlan.ContainerNameBase(_packageId)}")).Length.ShouldBe(1, "no copy of the other version is left running");
+    }
+
+    private async Task GoesOnlineAsync(PublishAppCommand command, string what, string content)
+    {
+        var published = await PublishAsync(command);
+
+        await RunAsync(published.TaskId);
+
+        var app = await AppAsync(published.ProjectId, what);
+
+        app.Status.ShouldBe(AppStatus.Online, what);
+        (await Http.GetStringAsync(app.Address)).ShouldBe(content, what);
+    }
+
     private PublishAppCommand NewVersion(int projectId, string version) => new() { SpaceId = _spaceId, ProjectId = projectId, PackageId = _packageId, Version = version };
 
     private Task<PublishAppResponseData> PublishAsync(PublishAppCommand command) => _fixture.Run<IAppPublishService, PublishAppResponseData>(s => s.PublishAsync(command, CancellationToken.None), builder => builder.RegisterType<HttpContextAccessor>().As<IHttpContextAccessor>().SingleInstance());
@@ -164,9 +253,21 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
     {
         var folder = Path.Combine(_root, $"unpacked-{Guid.NewGuid():N}");
 
-        ZipFile.ExtractToDirectory(request.PackageReferences.Single().LocalPath, folder);
+        var package = request.PackageReferences.Single().LocalPath;
+
+        if (package.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ZipFile.ExtractToDirectory(package, folder);
+        else UntarGz(package, folder);
 
         return new ScriptExecutionResult { Success = true, LogLines = [$"##squid[setVariable name='Squid.Action.Package.InstallationDirectoryPath' value='{folder}']"] };
+    }
+
+    private static void UntarGz(string package, string folder)
+    {
+        Directory.CreateDirectory(folder);
+
+        using var gzip = new GZipStream(File.OpenRead(package), CompressionMode.Decompress);
+
+        TarFile.ExtractToDirectory(gzip, folder, overwriteFiles: false);
     }
 
     private ScriptExecutionResult RunScript(ScriptExecutionRequest request)
@@ -182,9 +283,31 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         return new ScriptExecutionResult { Success = exitCode == 0, ExitCode = exitCode, LogLines = output.Split('\n').ToList() };
     }
 
-    private static byte[] Project(string kind, string content) => kind == "dockerfile"
-        ? Archive(("app/Dockerfile", "FROM busybox\nCOPY www /www\nEXPOSE 8080\nCMD [\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]\n"), ("app/www/index.html", content))
-        : Archive(("site/index.html", content));
+    private static byte[] Project(string kind, string content) => Archive(ProjectFiles(kind, content).Select(f => ($"app/{f.Name}", f.Text)).ToArray());
+
+    private static (string Name, string Text)[] ProjectFiles(string kind, string content) => kind == "dockerfile"
+        ? [("Dockerfile", "FROM busybox\nCOPY www /www\nEXPOSE 8080\nCMD [\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]\n"), ("www/index.html", content)]
+        : [("index.html", content)];
+
+    // One folder around everything, and what Finder's zip or macOS's tar adds beside the real files.
+    private static (string Name, string Text)[] PackedByMacOs((string Name, string Text)[] files, bool zip) =>
+    [
+        ("My project/.DS_Store", "x"),
+        .. zip ? files.Select(f => ($"__MACOSX/My project/._{f.Name}", "x")) : [("._My project", "x"), ("My project/._index.html", "x")],
+        .. files.Select(f => ($"My project/{f.Name}", f.Text))
+    ];
+
+    private static byte[] TarGz((string Name, string Text)[] files)
+    {
+        using var buffer = new MemoryStream();
+
+        using (var tar = new TarWriter(new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true)))
+        {
+            foreach (var (name, text) in files) tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = new MemoryStream(Encoding.UTF8.GetBytes(text)) });
+        }
+
+        return buffer.ToArray();
+    }
 
     // An app that stops as soon as it starts, and a site whose page to check does not exist.
     private static byte[] BrokenProject(string kind) => kind == "dockerfile"
@@ -213,9 +336,9 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         return buffer.ToArray();
     }
 
-    private Task PushAsync(byte[] bytes, string version)
+    private Task PushAsync(byte[] bytes, string version, string extension = ".zip")
     {
-        var push = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = $"{_packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+        var push = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = $"{_packageId}.{version}{extension}", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
 
         return _fixture.Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(s => s.PushAsync(push, CancellationToken.None));
     }
