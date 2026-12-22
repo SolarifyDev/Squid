@@ -89,6 +89,7 @@ public class SquidModule : Module
     {
         builder.Register<IRequestProvenanceAccessor>(c => new HttpRequestProvenanceAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
         builder.Register<ICallerOriginAccessor>(c => new HttpCallerOriginAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
+        builder.Register<IAssistantRunAccessor>(c => new HttpAssistantRunAccessor(c.ResolveOptional<Microsoft.AspNetCore.Http.IHttpContextAccessor>())).InstancePerLifetimeScope();
     }
 
     // The API registers the real catalog (its route table) before this module runs; a host without routes (jobs, test containers) falls back to
@@ -208,6 +209,11 @@ public class SquidModule : Module
 
         // Removes this server's cached copies of Octopus import session files once the session was cleaned up (on whichever server).
         builder.RegisterType<Squid.Core.Services.OctopusImport.SessionFiles.OctopusImportLocalCacheSweeper>()
+            .As<IStartable>()
+            .SingleInstance();
+
+        // Fails fast at boot on invalid WriteFormat, MaxBatchParallelism, rewrap settings, or keyring configuration.
+        builder.RegisterType<Squid.Core.Services.Security.VariableEncryptionStartupCheck>()
             .As<IStartable>()
             .SingleInstance();
     }

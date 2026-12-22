@@ -20,7 +20,7 @@ public class InterruptionServiceAuthorizationTests
 
     public InterruptionServiceAuthorizationTests()
     {
-        _sut = new DeploymentInterruptionService(_repository.Object, _unitOfWork.Object, _serverTaskService.Object, _authService.Object, _currentUser.Object);
+        _sut = new DeploymentInterruptionService(_repository.Object, _unitOfWork.Object, _serverTaskService.Object, _authService.Object, _currentUser.Object, Mock.Of<Squid.Core.Services.Teams.ITeamDataProvider>());
     }
 
     // ========== TakeResponsibility Authorization ==========

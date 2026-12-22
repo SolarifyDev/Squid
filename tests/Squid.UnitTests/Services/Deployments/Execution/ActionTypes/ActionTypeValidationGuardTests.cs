@@ -5,9 +5,6 @@ using Squid.Core.Extensions;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Intents;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
-using Squid.Core.Services.Publishing;
-using Squid.Core.Services.Publishing.Recipes.Dockerfile;
-using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ActionTypes;
@@ -15,15 +12,13 @@ using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Models.Deployments.Variable;
-using Squid.Message.Models.Publishing;
-using Squid.UnitTests.Services.Publishing.Recipes;
 
 namespace Squid.UnitTests.Services.Deployments.Execution.ActionTypes;
 
 /// <summary>
 /// Drift guards between the spec, its validator and the backend: every value the spec offers is one the validator accepts and the handler's
 /// own parser reads as meant (A4.5); every example passes the validator as an AI agent's step and builds an execution intent through the real
-/// handler (A4.6); the type aliases are declared once; and the steps Squid writes itself (publishing recipes) pass as an agent's would.
+/// handler (A4.6); and the type aliases are declared once. The steps Squid writes itself (publishing recipes) are held to the same in RecipeCatalogGuardTests.
 /// </summary>
 public class ActionTypeValidationGuardTests
 {
@@ -154,31 +149,6 @@ public class ActionTypeValidationGuardTests
         ActionTypeCatalog.Registry.FindByAlias(null).ShouldBeNull();
     }
 
-    // ── Steps Squid writes itself ───────────────────────────────────────────
-
-    [Fact]
-    public async Task EveryRecipesPlan_PassesTheValidator_AsAnAiAgentsStep()
-    {
-        var plans = new[]
-        {
-            await new DockerfileRecipe().RenderAsync(RecipeFacts.Context(RecipeFacts.Of(RecipeFacts.Dockerfile(), (PackageFactKeys.DockerfileExposePort, "8080"))), CancellationToken.None),
-            await new StaticSiteRecipe().RenderAsync(RecipeFacts.Context(RecipeFacts.Of(RecipeFacts.Static(), RecipeFacts.StaticDir("."))), CancellationToken.None)
-        };
-
-        foreach (var action in plans.SelectMany(p => p.Steps).SelectMany(s => s.Actions))
-            ActionSpecChecks.For(aiAgent: true).AgentErrors(new object(), [AsApplied(action)], "Step.Actions").ShouldBeEmpty(action.Name);
-    }
-
-    // What DeploymentPlanApplier saves for a plan action: its properties, plus the built-in feed and package id when it deploys the package.
-    private static CreateOrUpdateDeploymentActionModel AsApplied(PlanAction action)
-    {
-        var properties = action.Properties.Select(p => new ActionPropertyModel { PropertyName = p.Key, PropertyValue = p.Value }).ToList();
-
-        if (action.Package != null) properties.AddRange([new ActionPropertyModel { PropertyName = SpecialVariables.Action.PackageFeedId, PropertyValue = "1" }, new ActionPropertyModel { PropertyName = SpecialVariables.Action.PackageId, PropertyValue = action.Package.PackageId }]);
-
-        return new CreateOrUpdateDeploymentActionModel { Name = action.Name, ActionType = action.ActionType, Properties = properties };
-    }
-
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     private static CreateOrUpdateDeploymentActionModel ExampleAction(string actionType) => new()
@@ -189,7 +159,7 @@ public class ActionTypeValidationGuardTests
     };
 
     // What a deployment supplies around the step: the release's version of the package the action names, and the environment and project names.
-    private static ActionExecutionContext DeployContext(DeploymentActionDto action)
+    internal static ActionExecutionContext DeployContext(DeploymentActionDto action)
     {
         var packageId = action.GetProperty(SpecialVariables.Action.PackageId);
         var selected = packageId == null ? new List<SelectedPackageDto>() : [new SelectedPackageDto { ActionName = action.Name, PackageReferenceName = packageId, Version = "1.0.0" }];
@@ -199,7 +169,7 @@ public class ActionTypeValidationGuardTests
     }
 
     // The containers handler needs its YAML generator; every other handler describes its intent with no dependency set.
-    private static IActionHandler RealHandler(string actionType)
+    internal static IActionHandler RealHandler(string actionType)
     {
         if (actionType == SpecialVariables.ActionTypes.KubernetesDeployContainers) return new KubernetesYamlActionHandler([new KubernetesContainersActionYamlGenerator()]);
 

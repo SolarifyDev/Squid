@@ -246,7 +246,7 @@ public class IdempotencyIntegrationTests : IntegrationTestBase<IdempotencyIntegr
         }
     }
 
-    private static DefaultHttpContext Session(int userId) => new() { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Bearer")) };
+    private static DefaultHttpContext Session(int userId) => new() { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType)) };
 
     private static DefaultHttpContext ApiKeyRequest(int userId, int apiKeyId) => new() { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString()), new Claim(SquidClaimTypes.ApiKeyId, apiKeyId.ToString())], AuthenticationSchemeConstants.ApiKeyAuthenticationScheme)) };
 

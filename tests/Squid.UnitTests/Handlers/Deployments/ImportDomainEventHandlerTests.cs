@@ -156,7 +156,7 @@ public class ImportDomainEventHandlerTests
     public async Task CreateExternalFeedCommandHandler_PublishesReturnedEvent()
     {
         var service = new Mock<IExternalFeedService>();
-        var handler = new CreateExternalFeedCommandHandler(service.Object);
+        var handler = new CreateExternalFeedCommandHandler(service.Object, Mock.Of<Squid.Core.Services.ResourceTypes.IResourceTypeService>());
         var command = new CreateExternalFeedCommand
         {
             Name = "Docker",

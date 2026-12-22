@@ -58,6 +58,8 @@ public partial class MachineScriptService
         }
     }
 
+    public List<TentacleInstallScript> BuildTentacleInstallScripts(GenerateTentacleInstallScriptCommand command, string credential) => BuildScripts(new TentacleInstallContext { Command = command, ApiKey = credential, ServerThumbprint = GetServerThumbprint(), IsListening = IsListeningMode(command.CommunicationMode) });
+
     private List<TentacleInstallScript> BuildScripts(TentacleInstallContext context)
     {
         var osFilter = context.Command.OperatingSystem;

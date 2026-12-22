@@ -2,6 +2,10 @@ using System.Net;
 using FluentValidation;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runners.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -115,8 +119,17 @@ public static class SquidErrorResponses
         PackageUploadTicketInvalidException => HttpStatusCode.Forbidden,
         PackageUploadTicketExpiredException => HttpStatusCode.Gone,
         PackageUploadTicketUsedException => HttpStatusCode.Conflict,
+        TargetEnrollmentTicketInvalidException => HttpStatusCode.Forbidden,
+        TargetEnrollmentTicketExpiredException => HttpStatusCode.Gone,
+        TargetEnrollmentTicketUsedException => HttpStatusCode.Conflict,
+        TargetEnrollmentOutsideTicketException => HttpStatusCode.Forbidden,
+        TargetEnrollmentServerUrlMissingException => HttpStatusCode.BadRequest,
+        TargetEnrollmentTicketRevokedException => HttpStatusCode.Forbidden,
+        TargetEnrollmentTicketNotFoundException => HttpStatusCode.NotFound,
         PackageUploadSizeMismatchException => HttpStatusCode.BadRequest,
         PackageUploadDigestMismatchException => HttpStatusCode.BadRequest,
+        PackageUploadDeclarationMissingException => HttpStatusCode.BadRequest,
+        PackageUploadSignInRequiredException => HttpStatusCode.Unauthorized,
         PackageTooLargeException => HttpStatusCode.RequestEntityTooLarge,
         EmptyPackageUploadException => HttpStatusCode.BadRequest,
         UnsupportedPackageFormatException => HttpStatusCode.BadRequest,
@@ -142,6 +155,7 @@ public static class SquidErrorResponses
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
+        PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
@@ -161,6 +175,7 @@ public static class SquidErrorResponses
         AiAgentWritesDisabledException => HttpStatusCode.Forbidden,
         NotAvailableToAiAgentsException => HttpStatusCode.Forbidden,
         AiAgentSpaceUnresolvedException => HttpStatusCode.Forbidden,
+        AssistantWriteRefusedException => HttpStatusCode.Forbidden,
         PlanRequiredException => HttpStatusCode.PreconditionRequired,
         IdempotencyKeyRequiredException => HttpStatusCode.PreconditionRequired,
         PlanTokenInvalidException => HttpStatusCode.BadRequest,
@@ -169,19 +184,49 @@ public static class SquidErrorResponses
         PlanDriftedException => HttpStatusCode.Conflict,
         PlanConfirmationRequiredException => HttpStatusCode.Conflict,
         PlanApplyInProgressException => HttpStatusCode.Conflict,
+        PlanRejectedException => HttpStatusCode.Conflict,
+        PlanApprovalNotFoundException => HttpStatusCode.NotFound,
+        PlanApprovalExpiredException => HttpStatusCode.Gone,
+        PlanApprovalAlreadyDecidedException => HttpStatusCode.Conflict,
         PlanOperationRejectedException => HttpStatusCode.BadRequest,
         McpRequestStateInvalidException => HttpStatusCode.BadRequest,
         OperationChangesStateException => HttpStatusCode.BadRequest,
         SecretSlotNotFoundException => HttpStatusCode.NotFound,
         SecretSlotClosedException => HttpStatusCode.Conflict,
+        SecretRevealClosedException => HttpStatusCode.Conflict,
+        RevealNeedsAPersonException => HttpStatusCode.Forbidden,
         SecretSlotLimitReachedException => HttpStatusCode.Conflict,
         SecretInPlainArgumentException => HttpStatusCode.BadRequest,
+        AssistantModelFormatNotFoundException => HttpStatusCode.BadRequest,
+        AssistantModelSettingsInvalidException => HttpStatusCode.BadRequest,
+        AssistantModelKeyNeedsReentryException => HttpStatusCode.BadRequest,
+        AssistantModelNotTestedException => HttpStatusCode.Conflict,
+        AssistantModelSettingsConcurrentChangeException => HttpStatusCode.Conflict,
+        AssistantConversationNotFoundException => HttpStatusCode.NotFound,
+        AssistantRunNotFoundException => HttpStatusCode.NotFound,
+        AssistantRunActiveException => HttpStatusCode.Conflict,
+        AssistantTooManyRunsException => HttpStatusCode.TooManyRequests,
+        AssistantNotEnabledException => HttpStatusCode.Conflict,
+        AssistantSpaceDisabledException => HttpStatusCode.Forbidden,
+        AssistantSpaceNotAccessibleException => HttpStatusCode.Forbidden,
+        AssistantMessageInvalidException => HttpStatusCode.BadRequest,
+        AssistantSpaceRequiredException => HttpStatusCode.BadRequest,
+        RunnerPairingInvalidException => HttpStatusCode.Unauthorized,
+        RunnerPairingRateLimitedException => HttpStatusCode.TooManyRequests,
+        RunnerRevokedException => HttpStatusCode.Unauthorized,
+        RunnerTokenInvalidException => HttpStatusCode.Unauthorized,
+        AssistantRunTokenInvalidException => HttpStatusCode.Unauthorized,
+        RunnerTextTooLongException => HttpStatusCode.RequestEntityTooLarge,
+        RunnerNotFoundException => HttpStatusCode.NotFound,
+        RunnerLimitReachedException => HttpStatusCode.Conflict,
+        AssistantLocalEnginesDisabledException => HttpStatusCode.Conflict,
+        AssistantEngineInvalidException => HttpStatusCode.BadRequest,
         _ => HttpStatusCode.InternalServerError
     };
 
     private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();
@@ -214,11 +259,19 @@ public static class SquidErrorResponses
         PlanRequestMismatchException => PlanRequestMismatchException.ErrorKind,
         PlanDriftedException => PlanDriftedException.ErrorKind,
         PlanConfirmationRequiredException => PlanConfirmationRequiredException.ErrorKind,
+        AssistantOperationNotAllowedException => AssistantOperationNotAllowedException.ErrorKind,
+        AssistantProtectedEnvironmentException => AssistantProtectedEnvironmentException.ErrorKind,
         PlanApplyInProgressException => PlanApplyInProgressException.ErrorKind,
+        PlanRejectedException => PlanRejectedException.ErrorKind,
+        PlanApprovalNotFoundException => PlanApprovalNotFoundException.ErrorKind,
+        PlanApprovalExpiredException => PlanApprovalExpiredException.ErrorKind,
+        PlanApprovalAlreadyDecidedException => PlanApprovalAlreadyDecidedException.ErrorKind,
         PlanOperationRejectedException rejected => rejected.Issues?.FirstOrDefault()?.Code,
         McpRequestStateInvalidException => McpRequestStateInvalidException.ErrorKind,
         OperationChangesStateException => OperationChangesStateException.ErrorKind,
         SecretSlotClosedException => SecretSlotClosedException.ErrorKind,
+        SecretRevealClosedException => SecretRevealClosedException.ErrorKind,
+        RevealNeedsAPersonException => RevealNeedsAPersonException.ErrorKind,
         SecretSlotLimitReachedException => SecretSlotLimitReachedException.ErrorKind,
         SecretInPlainArgumentException => SecretInPlainArgumentException.ErrorKind,
         _ => null
@@ -231,6 +284,48 @@ public static class SquidErrorResponses
         PackageUploadTicketUsedException => PackageUploadTicketUsedException.ErrorKind,
         PackageUploadSizeMismatchException => PackageUploadSizeMismatchException.ErrorKind,
         PackageUploadDigestMismatchException => PackageUploadDigestMismatchException.ErrorKind,
+        PackageUploadDeclarationMissingException => PackageUploadDeclarationMissingException.ErrorKind,
+        PackageUploadSignInRequiredException => PackageUploadSignInRequiredException.ErrorKind,
+        _ => null
+    };
+
+    private static string EnrollmentTicketErrorKind(Exception exception) => exception switch
+    {
+        TargetEnrollmentTicketInvalidException => TargetEnrollmentTicketInvalidException.ErrorKind,
+        TargetEnrollmentTicketExpiredException => TargetEnrollmentTicketExpiredException.ErrorKind,
+        TargetEnrollmentTicketUsedException => TargetEnrollmentTicketUsedException.ErrorKind,
+        TargetEnrollmentOutsideTicketException => TargetEnrollmentOutsideTicketException.ErrorKind,
+        TargetEnrollmentServerUrlMissingException => TargetEnrollmentServerUrlMissingException.ErrorKind,
+        TargetEnrollmentTicketRevokedException => TargetEnrollmentTicketRevokedException.ErrorKind,
+        _ => null
+    };
+
+    private static string AssistantErrorKind(Exception exception) => exception switch
+    {
+        AssistantSpaceRequiredException => AssistantSpaceRequiredException.ErrorKind,
+        AssistantRunActiveException => AssistantRunActiveException.ErrorKind,
+        AssistantTooManyRunsException => AssistantTooManyRunsException.ErrorKind,
+        AssistantMessageInvalidException => AssistantMessageInvalidException.ErrorKind,
+        AssistantSpaceDisabledException => AssistantSpaceDisabledException.ErrorKind,
+        AssistantSpaceNotAccessibleException => AssistantSpaceNotAccessibleException.ErrorKind,
+        AssistantRunNotFoundException => AssistantRunNotFoundException.ErrorKind,
+        AssistantConversationNotFoundException => AssistantConversationNotFoundException.ErrorKind,
+        AssistantNotEnabledException => AssistantNotEnabledException.ErrorKind,
+        AssistantModelNotTestedException => AssistantModelNotTestedException.ErrorKind,
+        AssistantModelKeyNeedsReentryException => AssistantModelKeyNeedsReentryException.ErrorKind,
+        AssistantModelSettingsInvalidException => AssistantModelSettingsInvalidException.ErrorKind,
+        AssistantModelSettingsConcurrentChangeException => AssistantModelSettingsConcurrentChangeException.ErrorKind,
+        AssistantModelFormatNotFoundException => AssistantModelFormatNotFoundException.ErrorKind,
+        RunnerPairingInvalidException => RunnerPairingInvalidException.ErrorKind,
+        RunnerPairingRateLimitedException => RunnerPairingRateLimitedException.ErrorKind,
+        RunnerRevokedException => RunnerRevokedException.ErrorKind,
+        RunnerTokenInvalidException => RunnerTokenInvalidException.ErrorKind,
+        AssistantRunTokenInvalidException => AssistantRunTokenInvalidException.ErrorKind,
+        RunnerTextTooLongException => RunnerTextTooLongException.ErrorKind,
+        RunnerNotFoundException => RunnerNotFoundException.ErrorKind,
+        RunnerLimitReachedException => RunnerLimitReachedException.ErrorKind,
+        AssistantLocalEnginesDisabledException => AssistantLocalEnginesDisabledException.ErrorKind,
+        AssistantEngineInvalidException => AssistantEngineInvalidException.ErrorKind,
         _ => null
     };
 

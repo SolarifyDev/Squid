@@ -70,11 +70,44 @@ public class IntegrationDeploymentPreviewRoleScoping : IntegrationTestBase<Integ
             customMessage: "with a step that targets all machines, the 'db' target is in scope and its unavailability must be evaluated");
     }
 
+    [Fact]
+    public async Task Preview_EveryEnabledStepRunsOnServer_UnavailableTargets_AreNotEvaluatedByPolicy()
+    {
+        // The only step runs on the server, so the deployment needs NO target machines. The
+        // role-tagged unavailable machines in the environment (web, db) are irrelevant and must
+        // neither be reported as excluded nor block the deployment under 'Fail deployment'.
+        var seed = await SeedAsync(stepTargetRoles: "web", stepRunsOnServer: true).ConfigureAwait(false);
+
+        var result = await PreviewAsync(seed).ConfigureAwait(false);
+
+        result.ExcludedTargets.ShouldBeEmpty(
+            customMessage: "an all-run-on-server deployment needs no targets, so no unavailable machine may be reported as excluded");
+
+        result.BlockingReasons.Any(reason => reason.Contains("unavailable", StringComparison.OrdinalIgnoreCase)).ShouldBeFalse(
+            customMessage: "the Transient Deployment Targets policy must not block a deployment that needs no targets");
+    }
+
+    [Fact]
+    public async Task Preview_RunOnServerStepPlusRoleStep_OnlyTheRoleStepsTargetsAreEvaluated()
+    {
+        // Mixed: the run-on-server step carries role 'db' but must not count toward required
+        // roles; the second step targets 'web'. Behaviour is unchanged: only 'web' is evaluated.
+        var seed = await SeedAsync(stepTargetRoles: "db", stepRunsOnServer: true, secondStepTargetRoles: "web").ConfigureAwait(false);
+
+        var result = await PreviewAsync(seed).ConfigureAwait(false);
+
+        var excludedIds = result.ExcludedTargets.Select(target => target.MachineId).ToList();
+
+        excludedIds.ShouldContain(seed.WebMachineId);
+        excludedIds.ShouldNotContain(seed.DbMachineId,
+            customMessage: "the run-on-server step's role ('db') must not make 'db' targets relevant");
+    }
+
     private Task<DeploymentPreviewResult> PreviewAsync(SeedResult seed) =>
         Run<IDeploymentService, DeploymentPreviewResult>(service =>
             service.PreviewDeploymentAsync(new DeploymentRequestPayload { ReleaseId = seed.ReleaseId, EnvironmentId = seed.EnvironmentId }));
 
-    private async Task<SeedResult> SeedAsync(string stepTargetRoles)
+    private async Task<SeedResult> SeedAsync(string stepTargetRoles, bool stepRunsOnServer = false, string secondStepTargetRoles = null)
     {
         var seed = new SeedResult();
 
@@ -94,6 +127,17 @@ public class IntegrationDeploymentPreviewRoleScoping : IntegrationTestBase<Integ
 
             if (!string.IsNullOrEmpty(stepTargetRoles))
                 await builder.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.TargetRoles, stepTargetRoles)).ConfigureAwait(false);
+
+            if (stepRunsOnServer)
+                await builder.CreateStepPropertiesAsync(step.Id, (SpecialVariables.Step.RunOnServer, "true")).ConfigureAwait(false);
+
+            if (secondStepTargetRoles != null)
+            {
+                var second = await builder.CreateDeploymentStepAsync(process.Id, 2, "Deploy second").ConfigureAwait(false);
+                var secondAction = await builder.CreateDeploymentActionAsync(second.Id, 1, "Run Script 2", SpecialVariables.ActionTypes.Script).ConfigureAwait(false);
+                await builder.CreateActionPropertiesAsync(secondAction.Id, (SpecialVariables.Action.ScriptBody, "echo hi")).ConfigureAwait(false);
+                await builder.CreateStepPropertiesAsync(second.Id, (SpecialVariables.Step.TargetRoles, secondStepTargetRoles)).ConfigureAwait(false);
+            }
 
             var channel = await builder.CreateChannelAsync(project.Id).ConfigureAwait(false);
             var environment = await builder.CreateEnvironmentAsync().ConfigureAwait(false);

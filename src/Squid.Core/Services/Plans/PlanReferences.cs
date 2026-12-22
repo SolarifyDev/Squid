@@ -60,10 +60,11 @@ public static class PlanReferences
     /// JSON pointer finds in the result of the earlier operation it names (<paramref name="results"/>, by ref). A value bound into a text field is
     /// taken as its literal text (an id 42 becomes "42"), as a route value always is. Refuses a reference whose result or path is not there.
     /// </summary>
-    public static PlanOperationDto Resolve(PlanOperationDto operation, Type messageType, IReadOnlyDictionary<string, JsonNode> results)
+    public static PlanOperationDto Resolve(PlanOperationDto operation, Type messageType, IReadOnlyDictionary<string, JsonNode> results, IReadOnlyDictionary<string, IReadOnlyList<string>> withheld = null)
     {
-        var routeValues = operation.RouteValues?.ToDictionary(p => p.Key, p => JsonSerializer.SerializeToElement(Resolved(JsonSerializer.SerializeToNode(p.Value), null, results)));
-        var body = operation.Body is { ValueKind: JsonValueKind.Object } given ? JsonSerializer.SerializeToElement(Resolved(JsonNode.Parse(given.GetRawText()), messageType, results)) : operation.Body;
+        var lookup = new ResultLookup(results, withheld ?? new Dictionary<string, IReadOnlyList<string>>());
+        var routeValues = operation.RouteValues?.ToDictionary(p => p.Key, p => JsonSerializer.SerializeToElement(Resolved(JsonSerializer.SerializeToNode(p.Value), null, lookup)));
+        var body = operation.Body is { ValueKind: JsonValueKind.Object } given ? JsonSerializer.SerializeToElement(Resolved(JsonNode.Parse(given.GetRawText()), messageType, lookup)) : operation.Body;
 
         return new PlanOperationDto { Ref = operation.Ref, OperationId = operation.OperationId, RouteValues = routeValues, Body = body };
     }
@@ -88,23 +89,70 @@ public static class PlanReferences
         return found != null;
     }
 
-    private static JsonNode Resolved(JsonNode node, Type type, IReadOnlyDictionary<string, JsonNode> results)
+    /// <summary>
+    /// The references of <paramref name="operation"/> that point at a secret of an earlier operation's result, by the declared data type of each
+    /// earlier result (<paramref name="resultTypes"/>, by ref): one a plan could never resolve, so it is refused before the plan is applied.
+    /// </summary>
+    public static IReadOnlyList<PlanIssueDto> SecretReferences(PlanOperationDto operation, IReadOnlyDictionary<string, Type> resultTypes)
     {
-        if (TryReference(node, out var reference, out var path)) return AsFieldValue(Lookup(reference, path, results), type);
+        return Find(operation).Where(site => site.Ref != null && resultTypes.TryGetValue(site.Ref, out var type) && Security.SecretJson.IsDeclaredSecretAt(type, site.Path)).Select(site => SecretReferenceIssue(site.Field, site.Ref, site.Path)).ToList();
+    }
+
+    /// <summary>The JSON pointers <paramref name="full"/> holds that <paramref name="kept"/> does not: where a result's secrets were left out.</summary>
+    public static IReadOnlyList<string> WithheldPaths(JsonNode full, JsonNode kept)
+    {
+        var paths = new List<string>();
+
+        CollectWithheld(full, kept, string.Empty, paths);
+
+        return paths;
+    }
+
+    private static void CollectWithheld(JsonNode full, JsonNode kept, string pointer, List<string> paths)
+    {
+        if (full is JsonObject obj)
+        {
+            foreach (var (name, value) in obj)
+            {
+                if (kept is JsonObject keptObj && keptObj.TryGetPropertyValue(name, out var keptValue)) CollectWithheld(value, keptValue, $"{pointer}/{Escape(name)}", paths);
+                else paths.Add($"{pointer}/{Escape(name)}");
+            }
+        }
+
+        if (full is JsonArray array && kept is JsonArray keptArray) for (var i = 0; i < Math.Min(array.Count, keptArray.Count); i++) CollectWithheld(array[i], keptArray[i], $"{pointer}/{i}", paths);
+    }
+
+    private static PlanIssueDto SecretReferenceIssue(string field, string reference, string path) => new() { Code = PlanIssueCodes.SecretReference, Field = field, Message = $"{field} refers to '{path}' of '{reference}', which is a secret; a plan never copies a secret from one operation into another" };
+
+    private sealed record ResultLookup(IReadOnlyDictionary<string, JsonNode> Results, IReadOnlyDictionary<string, IReadOnlyList<string>> Withheld);
+
+    private static JsonNode Resolved(JsonNode node, Type type, ResultLookup lookup)
+    {
+        if (TryReference(node, out var reference, out var path)) return AsFieldValue(Lookup(reference, path, lookup), type);
 
         return node switch
         {
-            JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Resolved(p.Value, PropertyType(type, p.Key), results)))),
-            JsonArray array => new JsonArray(array.Select(item => Resolved(item, ElementType(type), results)).ToArray()),
+            JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Resolved(p.Value, PropertyType(type, p.Key), lookup)))),
+            JsonArray array => new JsonArray(array.Select(item => Resolved(item, ElementType(type), lookup)).ToArray()),
             _ => node?.DeepClone()
         };
     }
 
-    private static JsonNode Lookup(string reference, string path, IReadOnlyDictionary<string, JsonNode> results)
+    private static JsonNode Lookup(string reference, string path, ResultLookup lookup)
     {
-        if (reference != null && path != null && results.TryGetValue(reference, out var result) && TryFind(result, path, out var found)) return found.DeepClone();
+        EnsureNotWithheld(reference, path, lookup);
+
+        if (reference != null && path != null && lookup.Results.TryGetValue(reference, out var result) && TryFind(result, path, out var found)) return found.DeepClone();
 
         throw new Exceptions.PlanOperationRejectedException(PlanIssueCodes.InvalidReference, $"The reference to '{reference}' at '{path}' finds nothing in that operation's result");
+    }
+
+    private static void EnsureNotWithheld(string reference, string path, ResultLookup lookup)
+    {
+        if (reference == null || path == null || !lookup.Withheld.TryGetValue(reference, out var withheld)) return;
+
+        if (withheld.Any(w => path == w || path.StartsWith(w + "/", StringComparison.Ordinal)))
+            throw new Exceptions.PlanOperationRejectedException([SecretReferenceIssue(null, reference, path)]);
     }
 
     private static JsonNode AsFieldValue(JsonNode value, Type type) => IsText(type) && value is JsonValue { } scalar && scalar.GetValueKind() != JsonValueKind.String ? JsonValue.Create(scalar.ToJsonString()) : value;

@@ -34,14 +34,9 @@ public class UserTokenService : IUserTokenService
         var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
         var expiresAtUtc = DateTime.UtcNow.AddHours(_expiryHours <= 0 ? 24 : _expiryHours);
 
-        var claims = new List<Claim>
-        {
-            new(ClaimTypes.NameIdentifier, userAccount.Id.ToString()),
-            new(ClaimTypes.Name, userAccount.UserName),
-            new("display_name", userAccount.DisplayName ?? userAccount.UserName),
-            new("is_system", userAccount.IsSystem.ToString().ToLowerInvariant()),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"))
-        };
+        var claims = UserSessionClaims.Of(userAccount);
+
+        claims.Add(new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")));
 
         var token = new JwtSecurityToken(
             issuer: "squid",

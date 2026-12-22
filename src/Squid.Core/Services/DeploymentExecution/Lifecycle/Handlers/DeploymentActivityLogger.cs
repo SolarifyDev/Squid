@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
@@ -373,7 +374,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     protected override async Task OnActionExecutingAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
         var stepNodeId = LookupStepNode(ctx.StepDisplayOrder);
-        var actionActivityName = BuildActionActivityName(ctx.MachineName);
+        var actionActivityName = ActivityNodeNames.ForAction(ctx.MachineName);
         var node = await CreateActivityNodeAsync(stepNodeId, actionActivityName, DeploymentActivityLogNodeType.Action, DeploymentActivityLogNodeStatus.Running, ctx.ActionSortOrder, ct).ConfigureAwait(false);
         _actionNodes[(ctx.StepDisplayOrder, ctx.MachineName, ctx.ActionSortOrder)] = node?.Id;
     }
@@ -493,14 +494,6 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
             return name;
 
         return $"Step {stepSortOrder}: {name}";
-    }
-
-    private static string BuildActionActivityName(string machineName)
-    {
-        if (!string.IsNullOrWhiteSpace(machineName))
-            return $"Executing on {machineName}";
-
-        return "Executing";
     }
 
     // === Sensitive Value Masking ===

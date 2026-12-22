@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.Machines;
 using Squid.Message.Models.Deployments.Process;
 using Machine = Squid.Core.Persistence.Entities.Deployments.Machine;
@@ -407,6 +409,51 @@ public class DeploymentTargetFinderTests
 
         deployResult.Select(m => m.Id).OrderBy(id => id).ShouldBe(expectedIds);
         previewResult.Select(m => m.Id).OrderBy(id => id).ShouldBe(expectedIds);
+    }
+
+    // Eligibility convergence: the preview (DeploymentService.PreviewInternalAsync) and the real
+    // deployment (phase 4 FindTargetsAsync) both resolve ONE TargetRoleRequirement from the process
+    // steps and feed it to the SAME TransientDeploymentTargetEvaluator.ApplyProjectPolicy primitive.
+    // An all-run-on-server process must come out as "no targets needed" on both, whatever the
+    // environment's machines look like, instead of treating every machine as relevant.
+    private static Machine DownMachine(int id, string roles)
+    {
+        var machine = CreateMachine(id, roles: roles);
+
+        machine.HealthStatus = Squid.Message.Enums.MachineHealthStatus.Unavailable;
+
+        return machine;
+    }
+
+    [Theory]
+    [InlineData(true, false)]  // every step runs on the server -> nothing can fail
+    [InlineData(false, true)]  // a role-targeted step -> the unavailable matching machine fails
+    public void Eligibility_PreviewPrimitive_MatchesDeployPath(bool allRunOnServer, bool expectFailure)
+    {
+        var step = MakeStepWithRolesAndActions("web", MakeAction("Squid.Script"));
+
+        if (allRunOnServer)
+            step.Properties.Add(new DeploymentStepPropertyDto { StepId = 1, PropertyName = SpecialVariables.Step.RunOnServer, PropertyValue = "true" });
+
+        var requirement = DeploymentTargetFinder.ResolveTargetRoleRequirement(new List<DeploymentStepDto> { step }, StepLevelResolver);
+
+        var previewResult = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(
+            new List<Machine> { DownMachine(1, "[\"web\"]"), DownMachine(2, "[\"api\"]") },
+            requirement, null);
+
+        var ctx = new DeploymentTaskContext
+        {
+            Deployment = new Deployment { Id = 1 },
+            AllTargets = new List<Machine> { DownMachine(1, "[\"web\"]"), DownMachine(2, "[\"api\"]") }
+        };
+
+        var deployFailed = false;
+
+        try { PrepareDeploymentPhase.ApplyTransientTargetPolicy(ctx, requirement); }
+        catch (DeploymentTargetException) { deployFailed = true; }
+
+        (previewResult.FailedUnavailable.Count > 0).ShouldBe(expectFailure);
+        deployFailed.ShouldBe(expectFailure);
     }
 
     // ============================

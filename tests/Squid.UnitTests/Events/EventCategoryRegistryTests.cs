@@ -33,6 +33,8 @@ public class EventCategoryRegistryTests
     [InlineData(EventCategory.EnvironmentProtectionChanged, "Environment protection changed")]
     [InlineData(EventCategory.AgentPlanApplied, "Plan applied")]
     [InlineData(EventCategory.SpaceAgentPolicyChanged, "AI agent policy changed")]
+    [InlineData(EventCategory.SecretKeptForPerson, "Secret kept for a person")]
+    [InlineData(EventCategory.SecretRevealedToPerson, "Secret shown to a person")]
     public void Describe_ReturnsExpectedDisplayName(EventCategory category, string expectedDisplayName)
     {
         EventCategoryRegistry.Describe(category).DisplayName.ShouldBe(expectedDisplayName);
@@ -51,5 +53,7 @@ public class EventCategoryRegistryTests
         ((short)EventCategory.EnvironmentProtectionChanged).ShouldBe((short)24);
         ((short)EventCategory.AgentPlanApplied).ShouldBe((short)25);
         ((short)EventCategory.SpaceAgentPolicyChanged).ShouldBe((short)26);
+        ((short)EventCategory.SecretKeptForPerson).ShouldBe((short)31);
+        ((short)EventCategory.SecretRevealedToPerson).ShouldBe((short)32);
     }
 }

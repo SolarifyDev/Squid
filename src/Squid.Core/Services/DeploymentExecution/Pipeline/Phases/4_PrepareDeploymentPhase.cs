@@ -117,20 +117,31 @@ public sealed class PrepareDeploymentPhase(
         return await repository.QueryNoTracking<UserAccount>(u => u.Id == userId).Select(u => new UserAccount { Id = u.Id, UserName = u.UserName, DisplayName = u.DisplayName }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
     }
 
-    private static void ValidatePromptedVariables(DeploymentTaskContext ctx)
+    // A deployment an AI agent created refuses a missing required prompt; any other keeps the run's behaviour from before prompts reached it: a warning.
+    private void ValidatePromptedVariables(DeploymentTaskContext ctx)
     {
-        var formValues = ctx.Deployment?.DeploymentRequestPayload?.FormValues;
-        var errors = PromptedVariableMerger.ValidateRequiredPrompts(ctx.Variables, formValues);
+        var errors = PromptedVariableMerger.ValidateRequiredPrompts(PromptedFormValues.ApplyingTo(ctx.Variables, DeploymentScope(ctx)), PromptedValuesOf(ctx));
 
-        if (errors.Count > 0)
+        if (errors.Count == 0) return;
+
+        if (ctx.Deployment?.DeploymentRequestPayload?.EnforcePrompts == true)
             throw new DeploymentValidationException(string.Join("; ", errors));
+
+        Log.Warning("[Deploy] Deployment {DeploymentId} runs without a value for required prompted variable(s): {MissingPrompts}", ctx.Deployment?.Id, string.Join("; ", errors));
     }
 
-    private static void MergePromptedVariables(DeploymentTaskContext ctx)
+    private void MergePromptedVariables(DeploymentTaskContext ctx)
     {
-        var formValues = ctx.Deployment?.DeploymentRequestPayload?.FormValues;
+        PromptedVariableMerger.MergePromptedValues(ctx.Variables, PromptedValuesOf(ctx));
+        PromptedFormValues.MarkSensitive(ctx.Variables, ctx.Deployment?.DeploymentRequestPayload?.SensitiveFormValues);
+    }
 
-        PromptedVariableMerger.MergePromptedValues(ctx.Variables, formValues);
+    // The sensitive values are stored encrypted; a deployment without any reads exactly its FormValues, as before.
+    private Dictionary<string, string> PromptedValuesOf(DeploymentTaskContext ctx)
+    {
+        var payload = ctx.Deployment?.DeploymentRequestPayload;
+
+        return payload?.SensitiveFormValues is { Count: > 0 } ? PromptedFormValues.Unprotected(payload, secretProtector.Value) : payload?.FormValues;
     }
 
     // D16: a sensitive value the Octopus API withheld and nothing has supplied since fails the deployment before any step runs,
@@ -174,24 +185,24 @@ public sealed class PrepareDeploymentPhase(
         // actually use (matching at least one step role). An unavailable target in
         // the environment that no step targets must NOT fail the deployment — it is
         // not a deployment target for this release. Same role set PreFilterTargetsByRoles uses.
-        var requiredRoles = DeploymentTargetFinder.CollectAllTargetRoles(ctx.Steps, actionHandlerRegistry.ResolveScope);
+        var requirement = DeploymentTargetFinder.ResolveTargetRoleRequirement(ctx.Steps, actionHandlerRegistry.ResolveScope);
 
-        ApplyTransientTargetPolicy(ctx, requiredRoles);
+        ApplyTransientTargetPolicy(ctx, requirement);
 
-        if (ctx.AllTargets.Count == 0) throw new DeploymentTargetException($"No target machines found for deployment {ctx.Deployment.Id}", ctx.Deployment.Id);
+        if (requirement.NeedsTargets && ctx.AllTargets.Count == 0) throw new DeploymentTargetException($"No target machines found for deployment {ctx.Deployment.Id}", ctx.Deployment.Id);
 
         Log.Information("[Deploy] Found {Count} target machines for deployment {DeploymentId}", ctx.AllTargets.Count, ctx.Deployment.Id);
     }
 
     // Honour the project's "Transient Deployment Targets" setting, scoped to the
-    // deployment's role-matched targets (see requiredRoles). For an unconfigured
+    // deployment's role-matched targets (see requirement). For an unconfigured
     // project the defaults are FailDeployment (an unavailable target aborts the
     // deployment up front rather than being silently skipped) + Exclude (unhealthy
     // targets are dropped). Explicit SkipAndContinue is the opt-out that restores the
     // lenient skip behaviour for unavailable targets.
-    internal static void ApplyTransientTargetPolicy(DeploymentTaskContext ctx, HashSet<string> requiredRoles)
+    internal static void ApplyTransientTargetPolicy(DeploymentTaskContext ctx, TargetRoleRequirement requirement)
     {
-        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(ctx.AllTargets, requiredRoles, ctx.Project?.DeploymentSettingsJson);
+        var result = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(ctx.AllTargets, requirement, ctx.Project?.DeploymentSettingsJson);
 
         if (result.FailedUnavailable.Count > 0)
         {

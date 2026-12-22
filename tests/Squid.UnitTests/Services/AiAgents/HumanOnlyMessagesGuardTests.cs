@@ -16,24 +16,40 @@ public class HumanOnlyMessagesGuardTests
     private static readonly string[] HumanOnly =
     [
         "AddTeamMemberCommand",
+        "ApprovePlanCommand",
         "AssignRoleToTeamCommand",
+        "CancelAssistantRunCommand",
         "ChangePasswordCommand",
+        "CreateAssistantConversationCommand",
+        "CreateAssistantRunnerPairingCommand",
         "CreateUserCommand",
+        "DeleteAssistantConversationCommand",
+        "DeleteAssistantRunnerCommand",
         "DeleteTeamRoleAssignmentCommand",
+        "GetAssistantConversationRequest",
+        "GetAssistantRunRequest",
+        "ListAssistantConversationsRequest",
+        "ListAssistantRunnersRequest",
+        "RejectPlanCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
+        "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",
+        "SendAssistantMessageCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
+        "TestAssistantModelConnectionCommand",
+        "UpdateAssistantEngineSettingsCommand",
+        "UpdateAssistantModelSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateRoleScopeCommand",
         "UpdateSpaceAgentPolicyCommand",
         "UpdateUserRoleCommand"
     ];
 
-    // The approval commands will be the first.
-    private static readonly string[] InteractiveSessionOnly = [];
+    // A reveal shows a value an AI agent's call produced to its person, in the browser only; approving or rejecting a plan is the person's decision, never the agent's.
+    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "CreateAssistantConversationCommand", "CreateAssistantRunnerPairingCommand", "DeleteAssistantRunnerCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand", "SendAssistantMessageCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()
@@ -47,12 +63,24 @@ public class HumanOnlyMessagesGuardTests
         Messages().Where(MessageMetadata.IsInteractiveSessionOnly).Select(t => t.Name).Order(StringComparer.Ordinal).ShouldBe(InteractiveSessionOnly);
     }
 
-    [Fact]
-    public void OnlyCommands_AreRestrictedByCaller()
-    {
-        var restrictedReads = Messages().Where(t => !typeof(ICommand).IsAssignableFrom(t)).Where(t => MessageMetadata.IsHumanOnly(t) || MessageMetadata.IsInteractiveSessionOnly(t)).Select(t => t.Name).ToList();
+    // A person's own transcripts: the assistant has no need to read its own, and a space that disables AI agents must not be read around through them.
+    private static readonly string[] RestrictedReads = ["GetAssistantConversationRequest", "GetAssistantRunRequest", "ListAssistantConversationsRequest", "ListAssistantRunnersRequest"];
 
-        restrictedReads.ShouldBeEmpty("a read changes nothing, so who sends it is decided by permissions alone");
+    // A read changes nothing, so who sends it is decided by permissions alone, except a person's own conversations.
+    [Fact]
+    public void OnlyTheAssistantConversationReads_AreRestrictedByCaller()
+    {
+        var restrictedReads = Messages().Where(t => !typeof(ICommand).IsAssignableFrom(t)).Where(t => MessageMetadata.IsHumanOnly(t) || MessageMetadata.IsInteractiveSessionOnly(t)).Select(t => t.Name).Order(StringComparer.Ordinal).ToList();
+
+        restrictedReads.ShouldBe(RestrictedReads);
+    }
+
+    [Fact]
+    public void EveryAssistantConversationMessage_IsHumanOnly_AnAiAgentNeverReadsOrChangesATranscript()
+    {
+        var unrestricted = Messages().Where(t => t.Namespace is "Squid.Message.Commands.Assistant" or "Squid.Message.Requests.Assistant").Where(t => t.Name.Contains("Conversation") || t.Name.Contains("AssistantRun") || t.Name.Contains("AssistantMessage")).Where(t => !MessageMetadata.IsHumanOnly(t)).Select(t => t.Name).ToList();
+
+        unrestricted.ShouldBeEmpty();
     }
 
     private static List<Type> Messages() => typeof(MessageSummaryAttribute).Assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false } && (typeof(ICommand).IsAssignableFrom(t) || typeof(IRequest).IsAssignableFrom(t))).ToList();

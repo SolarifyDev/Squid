@@ -27,6 +27,12 @@ public class McpNextStepsTests
         [new PlanRequiredException("X", ChangeRisk.High), HttpStatusCode.PreconditionRequired, "squid_preview_plan"],
         [new PlanConfirmationRequiredException(new PlanConfirmationDto { PlanId = "p-1" }), HttpStatusCode.Conflict, "confirmedPlanId \"p-1\""],
         [new PlanDriftedException(), HttpStatusCode.Conflict, McpNextSteps.PreviewAgain],
+        [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketUsedException(), HttpStatusCode.Conflict, "squid_plan_enroll_target"],
+        [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketExpiredException(DateTimeOffset.UtcNow), HttpStatusCode.Gone, "squid_plan_enroll_target"],
+        [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketInvalidException(), HttpStatusCode.Forbidden, "squid_plan_enroll_target"],
+        [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketRevokedException(DateTimeOffset.UtcNow), HttpStatusCode.Forbidden, "revoked"],
+        [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentOutsideTicketException("roles"), HttpStatusCode.Forbidden, "exactly as Squid gave it"],
+        [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentServerUrlMissingException("serverUrl", "ServerUrl:ExternalUrl"), HttpStatusCode.BadRequest, "pass serverUrl"],
         [new PlanExpiredException(DateTimeOffset.UtcNow), HttpStatusCode.Conflict, McpNextSteps.PreviewAgain],
         [new PlanRequestMismatchException(), HttpStatusCode.UnprocessableEntity, McpNextSteps.PreviewAgain],
         [new PlanTokenInvalidException(), HttpStatusCode.BadRequest, McpNextSteps.PreviewAgain],
@@ -39,6 +45,17 @@ public class McpNextStepsTests
         [new ValidationException([new ValidationFailure("Take", "too big")]), HttpStatusCode.BadRequest, "Fix /take"],
         [new InvalidOperationException("boom"), HttpStatusCode.InternalServerError, "do not retry blindly"]
     ];
+
+    [Fact]
+    public void TheReleaseIssues_SendTheAgentToTheReleaseList_NeverToAGuess()
+    {
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseNotFound).ShouldContain(McpTools.ListReleases);
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseNotFound).ShouldContain("never guess a releaseId");
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionMismatch).ShouldContain(McpTools.ListReleases);
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionMismatch).ShouldContain("never deploy another version");
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionExists).ShouldContain("deploy that release");
+        McpNextSteps.ForKind(PlanIssueCodes.ReleaseVersionExists).ShouldContain("do not create it again");
+    }
 
     [Theory]
     [MemberData(nameof(Rows))]
@@ -66,5 +83,17 @@ public class McpNextStepsTests
 
         envelope.Code.ShouldBe(HttpStatusCode.BadRequest);
         envelope.ErrorKind.ShouldBe(PlanIssueCodes.InvalidBody);
+    }
+
+    // An applied enrollment ticket: run the command (shell or person), then confirm the target; a stored replay holds no command.
+    [Fact]
+    public void AnAppliedEnrollmentTicket_SaysToRunItsCommand_ThenListTargets()
+    {
+        var ticket = new Squid.Message.Commands.Machine.TargetEnrollmentTicketDto { ExpiresAt = DateTimeOffset.UtcNow, InstallCommands = [new Squid.Message.Commands.Machine.EnrollmentInstallCommand { Content = "helm ..." }] };
+        var applied = new ApplyPlanResultDto { Status = Squid.Message.Enums.Plans.PlanApplyStatus.Applied, Operations = [new PlanOperationResultDto { Data = ticket }] };
+
+        McpNextSteps.ForApplied(applied).ShouldContain(McpTools.ListTargets);
+        McpNextSteps.ForApplied(applied).ShouldContain("give it to the user");
+        McpNextSteps.ForEnrollmentTicket(new Squid.Message.Commands.Machine.TargetEnrollmentTicketDto()).ShouldContain(McpTools.PlanEnrollTarget);
     }
 }

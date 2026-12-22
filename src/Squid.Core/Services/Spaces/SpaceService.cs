@@ -2,6 +2,7 @@ using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
@@ -25,7 +26,7 @@ public interface ISpaceService : IScopedDependency
     Task<SpaceManagersDto> GetManagersAsync(int spaceId, CancellationToken ct = default);
 }
 
-public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, IRepository repository, ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IBuiltInFeedProvisioner builtInFeeds, IDefaultMachinePolicyProvisioner defaultMachinePolicies) : ISpaceService
+public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, IRepository repository, ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IBuiltInFeedProvisioner builtInFeeds, IDefaultMachinePolicyProvisioner defaultMachinePolicies, IAssistantConversationStore assistantConversations) : ISpaceService
 {
     private const string SpaceOwnerRoleName = "Space Owner";
 
@@ -69,7 +70,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
             throw new DefaultSpaceDeletionException();
 
         await CleanupSpaceManagersAsync(space, ct).ConfigureAwait(false);
-        await spaceDataProvider.DeleteAsync(space, ct: ct).ConfigureAwait(false);
+        await spaceDataProvider.DeleteWithAsync(space, (transaction, token) => assistantConversations.DeleteBySpaceAsync(id, transaction, token), ct).ConfigureAwait(false);
     }
 
     public async Task<SpaceDto> GetByIdAsync(int id, CancellationToken ct = default)
