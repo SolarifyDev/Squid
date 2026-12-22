@@ -35,6 +35,8 @@ public class LiveTaskE2EFixture<TTestClass> : KestrelApiHostE2EFixture<TTestClas
     private DeploymentEnvironment _environment;
     private TentacleStub _agent;
 
+    public TentacleStub Agent => _agent;
+
     /// <summary>What stands between the API host and Redis; the server that runs the deployments has its own way there.</summary>
     public CuttableTcpProxy RedisOfTheApi { get; private set; }
 

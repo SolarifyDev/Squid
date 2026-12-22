@@ -24,7 +24,7 @@ public class AuthorizationServiceProjectAccessTests
     private readonly Mock<IScopedUserRoleDataProvider> _scopedRoles = new();
     private readonly Mock<IUserRoleDataProvider> _roles = new();
 
-    public enum Holder { SpaceOwner, SpaceOwnerOfOneGroup, WideRoleThroughTeam, WideRoleInPerson, RoleOnPrivateInPerson, RoleOnPrivateThroughTeam, RoleOnNoProjectLeft, OtherPermissionThroughTeam, OtherPermissionInEverySpace, TeamWithoutRole, TeamWithoutRoleElsewhere, SystemAdministrator, Nobody }
+    public enum Holder { SpaceOwner, SpaceOwnerOfOneGroup, WideRoleThroughTeam, WideRoleInPerson, WideRoleInEverySpace, RoleOnPrivateInPerson, RoleOnPrivateThroughTeam, RoleOnNoProjectLeft, OtherPermissionThroughTeam, OtherPermissionInEverySpace, TeamWithoutRole, TeamWithoutRoleElsewhere, SystemAdministrator, Nobody }
 
     [Theory]
     [InlineData(Holder.SpaceOwner, true, true, true)]
@@ -115,6 +115,31 @@ public class AuthorizationServiceProjectAccessTests
         scope.IsEnvironmentUnrestricted.ShouldBe(everyEnvironment);
     }
 
+    // An import reads and writes the whole space and names no project. It needs a role that no private project of that space is hidden from; without one, nothing changes.
+    [Theory]
+    [InlineData(Holder.SpaceOwner, 1, true)]
+    [InlineData(Holder.SystemAdministrator, 1, true)]
+    [InlineData(Holder.SpaceOwnerOfOneGroup, 1, false)]
+    [InlineData(Holder.WideRoleThroughTeam, 1, false)]
+    [InlineData(Holder.WideRoleInPerson, 1, false)]
+    [InlineData(Holder.WideRoleInEverySpace, 1, false)]
+    [InlineData(Holder.RoleOnPrivateInPerson, 1, false)]      // reaches this one, and nobody says it is the only one
+    [InlineData(Holder.OtherPermissionThroughTeam, 1, false)]
+    [InlineData(Holder.WideRoleThroughTeam, 2, true)]         // the private project is in another space
+    [InlineData(Holder.WideRoleInEverySpace, 2, true)]
+    [InlineData(Holder.SpaceOwnerOfOneGroup, null, true)]     // no private project anywhere: a limited role may, as before
+    [InlineData(Holder.RoleOnPrivateInPerson, null, true)]
+    [InlineData(Holder.OtherPermissionThroughTeam, null, false)]
+    public async Task ActingOnEveryProject_NeedsARoleNoPrivateProjectIsHiddenFrom(Holder holder, int? spaceWithAPrivateProject, bool allowed)
+    {
+        Arrange(holder);
+        var sut = new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, spaceWithAPrivateProject is { } spaceId ? ProjectAccessMocks.Reader([], (Private, spaceId, ProjectAccess.Private)) : ProjectAccessMocks.Reader());
+        var message = new MessageAuthorizationRequest(User, 1, [Permission.ProjectView], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([])) { ActsOnEveryProject = true };
+
+        ((await Record.ExceptionAsync(() => sut.AuthorizeAsync(message))) is null).ShouldBe(allowed, "asked by a message");
+        (await sut.CheckPermissionAsync(new PermissionCheckRequest { UserId = User, Permission = Permission.ProjectView, SpaceId = 1, ActsOnEveryProject = true })).IsAuthorized.ShouldBe(allowed, "asked by a background job");
+    }
+
     // The only private project is in space 2. A role held in space 1 never meets it; one held in every space does.
     [Theory]
     [InlineData(1, true)]
@@ -166,7 +191,7 @@ public class AuthorizationServiceProjectAccessTests
         Holder.RoleOnPrivateInPerson => Held(null, [Private], limited: true),
         Holder.RoleOnPrivateThroughTeam => Held(Team, [Private]),
         Holder.RoleOnNoProjectLeft => Held(null, [], limited: true),
-        Holder.SystemAdministrator or Holder.OtherPermissionInEverySpace => Held(Team, [], spaceId: null),
+        Holder.SystemAdministrator or Holder.OtherPermissionInEverySpace or Holder.WideRoleInEverySpace => Held(Team, [], spaceId: null),
         _ => null
     };
 

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -47,8 +48,23 @@ public class OctopusImportConfirmationRunnerTests
         outcome.IsRejected.ShouldBeFalse();
         outcome.Session.State.ShouldBe(OctopusImportSessionState.Succeeded);
         _sessionDataProvider.Verify(p => p.GetSessionNoTrackingAsync(sessionId, OwnerUserId, SpaceId, It.IsAny<CancellationToken>()), Times.Once);
-        _authorization.Verify(a => a.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.UserId == OwnerUserId && r.SpaceId == SpaceId && r.Permission == Permission.ProjectCreate), It.IsAny<CancellationToken>()), Times.Once);
+        _authorization.Verify(a => a.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.UserId == OwnerUserId && r.SpaceId == SpaceId && r.Permission == Permission.ProjectCreate && !r.ActsOnEveryProject), It.IsAny<CancellationToken>()), Times.Once);
         _orchestrator.Verify(o => o.ConfirmAsync(It.Is<OctopusImportConfirmationRequest>(r => r.SessionId == sessionId && r.DestinationSpaceId == SpaceId), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // A project became private after the import was queued: the destination is not even read for its owner.
+    [Fact]
+    public async Task Runner_OwnerNoLongerReachesEveryProject_Stops_BeforeReadingTheSpace()
+    {
+        var sessionId = Guid.NewGuid();
+
+        _sessionDataProvider.Setup(p => p.GetSessionNoTrackingAsync(sessionId, OwnerUserId, SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync(ValidatedSession(sessionId, CreateTempFile()));
+        _authorization.Setup(a => a.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.UserId == OwnerUserId && r.SpaceId == SpaceId && r.ActsOnEveryProject), It.IsAny<CancellationToken>())).ThrowsAsync(new PermissionDeniedException(Permission.ProjectCreate, "not every project"));
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => CreateRunner().RunAsync(sessionId, SpaceId, OwnerUserId));
+
+        _planningPipeline.Verify(p => p.BuildPreviewAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<OctopusImportChoiceSelections>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _orchestrator.Verify(o => o.ConfirmAsync(It.IsAny<OctopusImportConfirmationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // Confirmation plans again with the session's own project selection (the one the plan was validated with), never a request's.
@@ -189,7 +205,7 @@ public class OctopusImportConfirmationRunnerTests
 
         await CreateRunner().RunAsync(sessionId, SpaceId, OwnerUserId);
 
-        var checkedPermissions = _authorization.Invocations.Select(i => ((PermissionCheckRequest)i.Arguments[0]).Permission).ToList();
+        var checkedPermissions = _authorization.Invocations.Select(i => (PermissionCheckRequest)i.Arguments[0]).Where(r => !r.ActsOnEveryProject).Select(r => r.Permission).ToList();
         checkedPermissions.ShouldContain(expected);
         checkedPermissions.ShouldNotContain(expected == Permission.ChannelEdit ? Permission.ChannelCreate : Permission.ChannelEdit);
     }
@@ -212,7 +228,7 @@ public class OctopusImportConfirmationRunnerTests
 
         await CreateRunner().RunAsync(sessionId, SpaceId, OwnerUserId);
 
-        _authorization.Invocations.Select(i => ((PermissionCheckRequest)i.Arguments[0]).Permission).ShouldBe([expected]);
+        _authorization.Invocations.Select(i => (PermissionCheckRequest)i.Arguments[0]).Where(r => !r.ActsOnEveryProject).Select(r => r.Permission).ShouldBe([expected]);
     }
 
     [Theory]

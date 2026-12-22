@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 
@@ -63,6 +64,7 @@ public sealed class UpgradeTracePersistence : IUpgradeTracePersistence, IScopedD
     /// </summary>
     internal static readonly JsonSerializerOptions SerializerOptions = new()
     {
+        Converters = { new TextWithoutNulls() },
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false
     };
@@ -142,5 +144,13 @@ public sealed class UpgradeTracePersistence : IUpgradeTracePersistence, IScopedD
 
             return null;
         }
+    }
+
+    /// <summary>Postgres refuses this one character in a json value, and one of them in any text of a trace would keep the whole trace from being saved.</summary>
+    private sealed class TextWithoutNulls : JsonConverter<string>
+    {
+        public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetString();
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value.Replace("\0", string.Empty));
     }
 }

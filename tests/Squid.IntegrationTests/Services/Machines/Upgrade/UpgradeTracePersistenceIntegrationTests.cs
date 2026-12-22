@@ -180,17 +180,23 @@ public sealed class UpgradeTracePersistenceIntegrationTests : IntegrationTestBas
         (await LoadAsync(machineId, first.SavedAt)).Snapshot.Status.Status.ShouldBe("SUCCESS");
     }
 
-    // One such character in the log would keep every later change of this upgrade from being saved, and so from being shown.
+    // One such character anywhere in it would keep every later change of this upgrade from being saved, and so from being shown.
     [Fact]
-    public async Task ALogWithACharacterPostgresRefuses_IsSavedWithoutIt()
+    public async Task ATraceWithACharacterPostgresRefuses_IsSavedWithoutIt()
     {
         var machineId = await SeedMachineAsync();
         var heard = new InMemoryUpgradeEventTimelineStore();
+        heard.StoreStatus(machineId, UpgradeStatusPayload.TryParse("""{"status":"FAILED","detail":"no\u0000 space"}"""));
+        heard.Store(machineId, UpgradeStatusPayload.TryParseEvents("""{"kind":"start","msg":"C:\\u0000\u0000 started"}"""));
         heard.StoreLog(machineId, "Down\0loading");
 
         await Run<IUpgradeTracePersistence>(p => new UpgradeTracePersister(heard, p, new UpgradeTracePersistenceGate()).PersistIfChangedAsync(machineId, CancellationToken.None));
 
-        (await LoadAsync(machineId)).Snapshot.Log.ShouldBe("Downloading");
+        var saved = (await LoadAsync(machineId)).Snapshot;
+
+        saved.Log.ShouldBe("Downloading");
+        saved.Status.Detail.ShouldBe("no space");
+        saved.Events.ShouldHaveSingleItem().Message.ShouldBe(@"C:\u0000 started", "text that only looks like that character is kept");
     }
 
     private Task<SavedUpgradeTrace> LoadAsync(int machineId, DateTimeOffset? known = null) => Run<IUpgradeTracePersistence, SavedUpgradeTrace>(p => p.LoadAsync(machineId, known, CancellationToken.None));
