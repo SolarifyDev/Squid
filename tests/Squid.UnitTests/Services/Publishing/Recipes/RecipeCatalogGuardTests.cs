@@ -45,7 +45,8 @@ public class RecipeCatalogGuardTests
     {
         [PlanInputType.TcpPort] = "8080",
         [PlanInputType.ContainerImage] = "registry.example.com/shop:1.2.0",
-        [PlanInputType.KubernetesNamespace] = "apps"
+        [PlanInputType.KubernetesNamespace] = "apps",
+        [PlanInputType.HttpPath] = "/healthz"
     };
 
     internal static IReadOnlyList<IDeployRecipe> Recipes() => typeof(IDeployRecipe).Assembly.GetTypes()

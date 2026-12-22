@@ -35,6 +35,49 @@ public class PlanInputsTests
     }
 
     [Theory]
+    [InlineData(null, "auto")]
+    [InlineData(" ", "auto")]
+    [InlineData("auto", "auto")]
+    [InlineData("8080", "8080")]
+    public void AnAutomaticPort_IsUsedWhenNoneIsGiven_OnlyWhereItIsAllowed(string given, string expected)
+    {
+        var inputs = new Dictionary<string, string> { ["hostPort"] = given };
+
+        PlanInputs.ValidateWithAutomaticPort(PlanWith(PlanInputType.TcpPort), inputs)["hostPort"].ShouldBe(expected);
+
+        if (expected == PlanInputs.AutomaticPort) Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(PlanWith(PlanInputType.TcpPort), inputs));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("AUTO")]
+    public void AnAutomaticPort_DoesNotLetABadPortThrough(string given)
+    {
+        Should.Throw<RecipeInputInvalidException>(() => PlanInputs.ValidateWithAutomaticPort(PlanWith(PlanInputType.TcpPort), new Dictionary<string, string> { ["hostPort"] = given }));
+    }
+
+    [Theory]
+    [InlineData("/healthz", "/healthz")]
+    [InlineData(" healthz?full=1 ", "/healthz?full=1")]
+    [InlineData("/", "/")]
+    public void AnHttpPath_IsTrimmed_AndStartsWithASlash(string given, string expected)
+    {
+        PlanInputs.Validate(PlanWith(PlanInputType.HttpPath, "healthPath"), new Dictionary<string, string> { ["healthPath"] = given })["healthPath"].ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("/a b")]
+    [InlineData("/a\nb")]
+    [InlineData("/a'b")]
+    [InlineData("/#{Squid.Environment.Name}")]
+    [InlineData("/a\\b")]
+    public void ABadHttpPath_IsRefused(string given)
+    {
+        Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(PlanWith(PlanInputType.HttpPath, "healthPath"), new Dictionary<string, string> { ["healthPath"] = given }));
+    }
+
+    [Theory]
     [InlineData("nginx", "nginx")]
     [InlineData(" registry.example.com/shop:1.2.0 ", "registry.example.com/shop:1.2.0")]
     [InlineData("localhost:5000/team/app_web:v2-rc.1", "localhost:5000/team/app_web:v2-rc.1")]
