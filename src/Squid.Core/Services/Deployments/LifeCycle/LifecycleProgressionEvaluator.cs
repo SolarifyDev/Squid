@@ -11,6 +11,9 @@ public interface ILifecycleProgressionEvaluator : IScopedDependency
     Task<PhaseProgressionResult> EvaluateProgressionAsync(int lifecycleId, int projectId, CancellationToken cancellationToken);
 
     Task<PhaseProgressionResult> EvaluateProgressionForReleaseAsync(int lifecycleId, int releaseId, CancellationToken cancellationToken);
+
+    /// <summary>The same for several releases of one lifecycle, by release id, for the queries of one.</summary>
+    Task<Dictionary<int, PhaseProgressionResult>> EvaluateProgressionForReleasesAsync(int lifecycleId, List<int> releaseIds, CancellationToken cancellationToken);
 }
 
 public class PhaseProgressionResult
@@ -200,27 +203,34 @@ public class LifecycleProgressionEvaluator(
     public async Task<PhaseProgressionResult> EvaluateProgressionForReleaseAsync(
         int lifecycleId, int releaseId, CancellationToken cancellationToken)
     {
+        var progressions = await EvaluateProgressionForReleasesAsync(lifecycleId, [releaseId], cancellationToken).ConfigureAwait(false);
+
+        return progressions[releaseId];
+    }
+
+    public async Task<Dictionary<int, PhaseProgressionResult>> EvaluateProgressionForReleasesAsync(int lifecycleId, List<int> releaseIds, CancellationToken cancellationToken)
+    {
         var phases = await lifeCycleDataProvider.GetPhasesByLifecycleIdAsync(lifecycleId, cancellationToken).ConfigureAwait(false);
 
         var phaseIds = phases.Select(p => p.Id).ToList();
         var phaseEnvironments = await lifeCycleDataProvider.GetPhaseEnvironmentsByPhaseIdsAsync(phaseIds, cancellationToken).ConfigureAwait(false);
 
-        var deployedEnvironmentIds = await GetDeployedEnvironmentIdsForReleaseAsync(releaseId, cancellationToken).ConfigureAwait(false);
+        var deployedEnvironmentIds = await GetDeployedEnvironmentIdsByReleaseAsync(releaseIds, cancellationToken).ConfigureAwait(false);
 
-        return EvaluatePhases(phases, phaseEnvironments, deployedEnvironmentIds);
+        return releaseIds.ToDictionary(id => id, id => EvaluatePhases(phases, phaseEnvironments, deployedEnvironmentIds[id].ToHashSet()));
     }
 
-    private async Task<HashSet<int>> GetDeployedEnvironmentIdsForReleaseAsync(int releaseId, CancellationToken cancellationToken)
+    private async Task<ILookup<int, int>> GetDeployedEnvironmentIdsByReleaseAsync(List<int> releaseIds, CancellationToken cancellationToken)
     {
         var query = from completion in repository.QueryNoTracking<DeploymentCompletion>(dc => dc.State == TaskState.Success)
                     join deployment in repository.QueryNoTracking<Deployment>()
                         on completion.DeploymentId equals deployment.Id
-                    where deployment.ReleaseId == releaseId
-                    select deployment.EnvironmentId;
+                    where releaseIds.Contains(deployment.ReleaseId)
+                    select new { deployment.ReleaseId, deployment.EnvironmentId };
 
-        var environmentIds = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
+        var deployed = await query.Distinct().ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        return environmentIds.ToHashSet();
+        return deployed.ToLookup(d => d.ReleaseId, d => d.EnvironmentId);
     }
 
     private async Task<HashSet<int>> GetDeployedEnvironmentIdsAsync(int projectId, CancellationToken cancellationToken)
