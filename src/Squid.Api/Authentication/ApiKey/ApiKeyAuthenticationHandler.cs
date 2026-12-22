@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Squid.Core.Services.Account.ApiKeys;
+using Squid.Core.Services.Machines.Enrollment;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
@@ -30,7 +31,8 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
     {
         var apiKey = PresentedKey();
 
-        if (apiKey == null) return AuthenticateResult.NoResult();
+        // A target enrollment ticket rides where installers send a key: it is the ticket scheme's, which only the registration routes accept.
+        if (apiKey == null || TargetEnrollmentTicketCodec.LooksLikeTicket(apiKey)) return AuthenticateResult.NoResult();
 
         var result = await _apiKeys.AuthenticateKeyAsync(apiKey, Context.RequestAborted).ConfigureAwait(false);
 

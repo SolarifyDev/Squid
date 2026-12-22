@@ -75,14 +75,16 @@ public class IdempotencyGuardTests
     }
 
     [Fact]
-    public async Task PurgeHandler_AnswersWhatTheServicePurged()
+    public async Task PurgeHandler_AnswersWhatTheServicePurged_AndPurgesTheExpiredPlanApprovalsToo()
     {
         var service = new Mock<IIdempotencyService>();
+        var approvals = new Mock<Squid.Core.Services.Plans.Approvals.IPlanApprovals>();
         service.Setup(s => s.PurgeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(4);
 
-        var response = await new PurgeIdempotencyRecordsCommandHandler(service.Object).Handle(new ReceiveContext<PurgeIdempotencyRecordsCommand>(new PurgeIdempotencyRecordsCommand()), CancellationToken.None);
+        var response = await new PurgeIdempotencyRecordsCommandHandler(service.Object, approvals.Object).Handle(new ReceiveContext<PurgeIdempotencyRecordsCommand>(new PurgeIdempotencyRecordsCommand()), CancellationToken.None);
 
         response.Data.Purged.ShouldBe(4);
+        approvals.Verify(a => a.PurgeExpiredAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private static IEnumerable<Type> ResponseTypes() => typeof(SquidResponse).Assembly.GetTypes().Where(t => t.IsClass && typeof(SquidResponse).IsAssignableFrom(t));

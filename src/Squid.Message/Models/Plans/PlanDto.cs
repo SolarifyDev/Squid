@@ -10,8 +10,8 @@ namespace Squid.Message.Models.Plans;
 /// </summary>
 public class PlanDto
 {
-    /// <summary>Lets the caller apply the plan, so it is never stored: a stored copy of a response (an idempotent replay) leaves it out.</summary>
-    [SecretField]
+    /// <summary>Lets the caller apply the plan, so it is never stored: a stored copy of a response (an idempotent replay) leaves it out. An AI agent's answer carries it: the agent applies the plan with it.</summary>
+    [SecretField, DeliveredToCaller]
     public string Token { get; set; }
 
     public DateTimeOffset? ExpiresAt { get; set; }
@@ -29,4 +29,10 @@ public class PlanDto
     /// token.
     /// </summary>
     public List<PlanSecretNeededDto> SecretsNeeded { get; set; } = [];
+
+    /// <summary>
+    /// Why the in-product assistant cannot apply this plan (an operation it may not apply, a protected environment), one issue each; only
+    /// filled for a preview the assistant made. The assistant may still preview and explain any plan: it only cannot apply this one.
+    /// </summary>
+    public List<PlanIssueDto> AssistantRefusals { get; set; } = [];
 }

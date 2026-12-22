@@ -23,6 +23,9 @@ public class WaitServerTaskProgressRequest : IRequest
 
     public const int MaxTake = 500;
 
+    /// <summary>How many lines an <see cref="UntilDone"/> answer carries when <see cref="Take"/> is not given: the end of the log, not the whole of it.</summary>
+    public const int DefaultUntilDoneTake = 30;
+
     [ResourceScope(ResourceKind.ServerTask)]
     public int TaskId { get; set; }
 
@@ -34,6 +37,13 @@ public class WaitServerTaskProgressRequest : IRequest
 
     /// <summary>The most new lines one answer carries (1–500, default 200); the rest come on the next call.</summary>
     public int? Take { get; set; }
+
+    /// <summary>
+    /// Wait until the task has finished or needs a person (an interruption to answer, or paused), not until the next log line: answers with the task's final state, its steps and only the last lines (<see cref="Take"/>, default 30),
+    /// never the whole log. For the in-product assistant, which has no HTTP time limit, the wait lasts as long as the task needs (up to 30 minutes, ended at once when its run is cancelled); for any other caller it is still at most
+    /// <see cref="WaitSeconds"/>, and an answer that is not completed and needs nobody is followed by the same call again. Absent or false: the call as it always was.
+    /// </summary>
+    public bool UntilDone { get; set; }
 }
 
 public class WaitServerTaskProgressResponse : SquidResponse<ServerTaskProgressUpdateDto>;

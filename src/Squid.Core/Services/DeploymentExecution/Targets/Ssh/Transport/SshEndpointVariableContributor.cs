@@ -43,7 +43,7 @@ public class SshEndpointVariableContributor : IEndpointVariableContributor
         // Decrypt the at-rest proxy password before it becomes the SSH connection variable. Read-both:
         // a legacy unprefixed plaintext passes through unchanged; no protector (non-deploy use) = passthrough.
         var proxyPassword = _protector != null
-            ? _protector.Unprotect(endpoint.ProxyPassword, SshEndpointDto.ProxyPasswordKdfScope)
+            ? _protector.Unprotect(endpoint.ProxyPassword, EndpointSecretFields.Context)
             : endpoint.ProxyPassword;
 
         var vars = new List<VariableDto>

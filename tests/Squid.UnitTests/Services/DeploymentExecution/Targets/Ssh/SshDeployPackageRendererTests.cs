@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Intents;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Rendering;
+using Squid.Core.Services.DeploymentExecution.Ssh;
 using Squid.Core.Services.DeploymentExecution.Ssh.Rendering;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Variables;
@@ -64,7 +66,28 @@ public class SshDeployPackageRendererTests
         request.ScriptBody.ShouldNotContain(".nupkg");
     }
 
-    private static IntentRenderContext CreateContext(PackageAcquisitionResult acquired)
+    // The variables come from the real contributor: its default "~/.squid/Packages" inside the script's quotes is a folder named "~", not the home folder the package was uploaded to.
+    [Theory]
+    [InlineData(null, "PACKAGE_BASE_DIR=''")]
+    [InlineData("/opt/deploy", "PACKAGE_BASE_DIR='/opt/deploy/Packages'")]
+    public async Task Render_LooksForThePackageWhereItWasUploaded(string workingDirectory, string expected)
+    {
+        var endpoint = JsonSerializer.Serialize(new { CommunicationStyle = "Ssh", Host = "10.0.0.5", Port = 22, RemoteWorkingDirectory = workingDirectory });
+        var variables = new SshEndpointVariableContributor().ContributeVariables(new EndpointContext { EndpointJson = endpoint });
+        var intent = new DeployPackageIntent
+        {
+            Name = "deploy-package",
+            Package = new IntentPackageReference { PackageId = "Acme.Web", Version = "1.0.0", FeedId = "3" },
+            InstallationDirectoryMode = "Versioned",
+            PathSegments = new PackageInstallationPathSegments("Production", "WebApp", "Acme.Web", "1.0.0")
+        };
+
+        var request = await new SshIntentRenderer().RenderAsync(intent, CreateContext(new PackageAcquisitionResult("/tmp/a.nupkg", "Acme.Web", "1.0.0", 10, "ab"), variables), CancellationToken.None);
+
+        request.ScriptBody.Split('\n').ShouldContain(expected);
+    }
+
+    private static IntentRenderContext CreateContext(PackageAcquisitionResult acquired, List<VariableDto> variables = null)
     {
         return new IntentRenderContext
         {
@@ -75,7 +98,7 @@ public class SshDeployPackageRendererTests
                 EndpointContext = new EndpointContext()
             },
             Step = new DeploymentStepDto { Name = "Install" },
-            EffectiveVariables = new List<VariableDto>(),
+            EffectiveVariables = variables ?? new List<VariableDto>(),
             VariableDictionary = VariableDictionaryFactory.Create(new List<VariableDto>()),
             ServerTaskId = 7,
             ReleaseVersion = "1.0.0",

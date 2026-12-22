@@ -196,6 +196,44 @@ public class PackageAcquisitionInjectorTests
 
     // === Helpers ===
 
+    // === The injected step runs on the server: it must not widen the targets the deployment checks ===
+
+    [Fact]
+    public void InjectedAcquireStep_RunsOnServer()
+    {
+        var result = PackageAcquisitionInjector.InjectAcquisitionSteps([BuildStep("Deploy", "Deploy App", actionType: SpecialVariables.ActionTypes.TentaclePackage)], [new ReleaseSelectedPackage { ActionName = "Deploy App" }]);
+
+        RunOnServerEvaluator.IsRunOnServer(result[0]).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void InjectedAcquireStep_KeepsTheRolesTheStepsTarget()
+    {
+        var deploy = WithRoles(BuildStep("Deploy", "Deploy App", actionType: SpecialVariables.ActionTypes.TentaclePackage), "web");
+
+        var steps = PackageAcquisitionInjector.InjectAcquisitionSteps([deploy], [new ReleaseSelectedPackage { ActionName = "Deploy App" }]);
+
+        DeploymentTargetFinder.CollectAllTargetRoles(steps).ShouldBe(["web"], ignoreOrder: true, customMessage: "the synthetic Acquire Packages step has no roles; counting it as a step that targets every machine makes the deployment check targets no step uses");
+    }
+
+    [Fact]
+    public void InjectedAcquireStep_LeavesAServerOnlyDeploymentServerOnly()
+    {
+        var script = BuildStep("Run", "Run Script");
+        script.Properties = [new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.RunOnServer, PropertyValue = "true" }];
+
+        var steps = PackageAcquisitionInjector.InjectAcquisitionSteps([script], [new ReleaseSelectedPackage { ActionName = "Run Script" }]);
+
+        RunOnServerEvaluator.IsEntireDeploymentServerOnly(steps, null).ShouldBeTrue();
+    }
+
+    private static DeploymentStepDto WithRoles(DeploymentStepDto step, string roles)
+    {
+        step.Properties = [new DeploymentStepPropertyDto { PropertyName = SpecialVariables.Step.TargetRoles, PropertyValue = roles }];
+
+        return step;
+    }
+
     private static DeploymentStepDto BuildStep(string name, string actionName, string actionType = "Squid.Script", string packageRequirement = "", int stepOrder = 1)
     {
         return new DeploymentStepDto

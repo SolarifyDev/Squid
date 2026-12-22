@@ -24,8 +24,7 @@ public partial class MachineRegistrationService
         {
             existing.Endpoint = BuildTentacleListeningEndpointJson(command);
 
-            if (serializedRoles != null) existing.Roles = serializedRoles;
-            existing.EnvironmentIds = ReRegisteredEnvironmentIds(existing, command.Environments, resolvedEnvironmentIds);
+            ReRegisterPlacement(existing, serializedRoles, command.Environments, resolvedEnvironmentIds);
 
             await _dataProvider.UpdateMachineAsync(existing, cancellationToken: cancellationToken).ConfigureAwait(false);
 

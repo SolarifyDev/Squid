@@ -65,10 +65,6 @@ public sealed class SshIntentRenderer : IIntentRenderer
         var archiveFileName = !string.IsNullOrWhiteSpace(acquired.LocalPath)
             ? Path.GetFileName(acquired.LocalPath)
             : string.Empty;
-        var packageBaseDirectory = context.EffectiveVariables
-            .FirstOrDefault(v => string.Equals(v.Name, SpecialVariables.Ssh.PackageBaseDirectory, StringComparison.OrdinalIgnoreCase))
-            ?.Value
-            ?? string.Empty;
 
         static string Var(List<VariableDto> vars, string name)
             => vars.FirstOrDefault(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase))?.Value
@@ -83,6 +79,10 @@ public sealed class SshIntentRenderer : IIntentRenderer
 
         var variablesList = context.EffectiveVariables.ToList();
         EnsureUnsupportedConfigRewriteFlagsAreOff(variablesList, intent);
+
+        // Without a working directory the variable reads "~/.squid/Packages", which a quoted path in the script does not expand; empty has the script use $HOME, where the package was uploaded.
+        var packageBaseDirectory = string.IsNullOrWhiteSpace(Var(variablesList, SpecialVariables.Ssh.RemoteWorkingDirectory)) ? string.Empty : Var(variablesList, SpecialVariables.Ssh.PackageBaseDirectory);
+
         var script = SshPackageDeploymentScriptBuilder.Build(new SshPackageDeployScriptModel
         {
             ExpectedSha256 = acquired.Hash,

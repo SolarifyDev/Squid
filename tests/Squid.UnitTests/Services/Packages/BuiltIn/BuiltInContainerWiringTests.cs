@@ -36,6 +36,7 @@ public class BuiltInContainerWiringTests
         // The database edges are mocked: these tests are about what the container can build, not about reading rows.
         builder.RegisterInstance<IConfiguration>(new ConfigurationBuilder().Build());
         builder.RegisterInstance(new Squid.Core.Settings.Setup.DataDirectorySetting(new ConfigurationBuilder().Build()));
+        builder.RegisterInstance(new Squid.Core.Settings.System.SquidConnectionString(new ConfigurationBuilder().Build()));
         builder.RegisterInstance(new Mock<IRepository>().Object).As<IRepository>();
         builder.RegisterInstance(new Mock<IUnitOfWork>().Object).As<IUnitOfWork>();
         builder.RegisterInstance(new Mock<IAtRestSecretProtector>().Object).As<IAtRestSecretProtector>();
@@ -131,12 +132,14 @@ public class BuiltInContainerWiringTests
         using var container = Build();
         using var scope = container.BeginLifetimeScope();
 
-        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(["static-site", "dockerfile"], ignoreOrder: true);
+        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(["static-site", "dockerfile", "kubernetes-containers"], ignoreOrder: true);
+        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(Squid.UnitTests.Services.Publishing.Recipes.RecipeCatalogGuardTests.Recipes().Select(r => r.Kind), ignoreOrder: true, "every recipe class in Squid.Core is registered");
 
         var registry = scope.Resolve<IDeployRecipeRegistry>();
 
         registry.Find("static-site").ShouldBeOfType<Squid.Core.Services.Publishing.Recipes.StaticSite.StaticSiteRecipe>();
         registry.Find("Dockerfile").ShouldBeOfType<Squid.Core.Services.Publishing.Recipes.Dockerfile.DockerfileRecipe>();
+        registry.Find("kubernetes-containers").ShouldBeOfType<Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe>();
         registry.Find("nope").ShouldBeNull();
     }
 

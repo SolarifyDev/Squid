@@ -62,7 +62,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             var identity = Identity(repository);
             var legacyIdentity = LegacyIdentity(repository);
             var found = observations.Single(o => o.Identity == identity || o.Identity == legacyIdentity);
-            if (found.Branch != repository.Branch || !GitProcess.IsCommit(found.Commit) || found.ChangedPaths == null)
+            if (found.Branch != repository.Branch || !GitNames.IsCommit(found.Commit) || found.ChangedPaths == null)
                 throw new ArgumentException("Invalid Git commit observation.");
             next.Add(identity, found.Commit);
             var old = PreviousCommit(previous, identity, repository);

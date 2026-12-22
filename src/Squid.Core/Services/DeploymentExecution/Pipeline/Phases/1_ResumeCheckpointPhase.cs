@@ -75,7 +75,7 @@ public sealed class ResumeCheckpointPhase(
 
             try
             {
-                v.Value = await variableEncryptionService.DecryptAsync(v.Value, ctx.ServerTaskId).ConfigureAwait(false);
+                v.Value = await variableEncryptionService.DecryptAsync(v.Value, new EncryptionContext(EncryptionPurposes.CheckpointOutput, ctx.ServerTaskId)).ConfigureAwait(false);
                 decryptedCount++;
             }
             catch (OperationCanceledException)

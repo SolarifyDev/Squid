@@ -163,8 +163,8 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
 
         public GitTriggerSourceItem Build()
         {
-            var urlAvailable = GitProcess.IsHttpsRepositoryUrl(Url);
-            var branchAvailable = GitProcess.IsShortReference(Branch);
+            var urlAvailable = GitNames.TryParseUrl(Url, out _);
+            var branchAvailable = GitNames.IsShortReference(Branch);
             var reason = !urlAvailable ? "Only absolute HTTPS repository URLs are supported."
                 : !branchAvailable ? "The branch must be a short branch name."
                 : null;

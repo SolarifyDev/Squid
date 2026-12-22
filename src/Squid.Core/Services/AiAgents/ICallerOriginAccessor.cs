@@ -14,7 +14,7 @@ public interface ICallerOriginAccessor
     bool IsAiAgent { get; }
 
     /// <summary>
-    /// Whether a person signed in interactively is calling: the primary identity is a JWT session, no API key of any kind authenticated the call
+    /// Whether a person signed in interactively is calling: the primary identity is the one an interactive JWT sign-in produces (an allowlist: no other scheme qualifies), no API key of any kind authenticated the call
     /// as well, and it is not an AI-agent call. A service account never qualifies: it cannot sign in, so it never holds a JWT.
     /// </summary>
     bool IsInteractiveSession { get; }
@@ -51,8 +51,8 @@ public sealed class HttpCallerOriginAccessor : ICallerOriginAccessor
 
     public static bool IsInteractive(HttpContext context) => context?.User is { } principal && IsSession(principal.Identity as ClaimsIdentity) && !principal.Identities.Any(IsApiKey) && Resolve(context) == CallerOrigin.None;
 
-    // A one-time upload ticket authenticates its caller for one upload, never as a session.
-    private static bool IsSession(ClaimsIdentity identity) => identity is { IsAuthenticated: true } && !IsApiKey(identity) && identity.AuthenticationType != AuthenticationSchemeConstants.PackageUploadTicketScheme;
+    // An allowlist: only the identity an interactive JWT sign-in produces is a session. Any other scheme (a ticket, a delegation token, a future one) is not, until it is deliberately added here.
+    private static bool IsSession(ClaimsIdentity identity) => identity is { IsAuthenticated: true, AuthenticationType: AuthenticationSchemeConstants.JwtSessionAuthenticationType };
 
     private static bool IsApiKey(ClaimsIdentity identity) => identity.AuthenticationType == AuthenticationSchemeConstants.ApiKeyAuthenticationScheme;
 

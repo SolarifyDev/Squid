@@ -70,6 +70,16 @@ public partial class MachineScriptService
         return (true, result.ApiKey, HttpStatusCode.OK, null);
     }
 
+    public List<TentacleInstallScript> BuildKubernetesAgentInstallScripts(GenerateKubernetesAgentInstallScriptCommand command, string subscriptionId, string credential)
+    {
+        var nfsDriver = BuildNfsCsiDriverScript(command.StorageType ?? "builtin-nfs");
+        var agent = KubernetesInstallScript("kubernetes-agent-helm", "Helm: the agent", BuildAgentInstallScript(command, subscriptionId, credential));
+
+        return nfsDriver == null ? [agent] : [KubernetesInstallScript("kubernetes-nfs-csi-driver", "Helm: the NFS CSI driver the agent's built-in storage needs (run first, once per cluster)", nfsDriver), agent];
+    }
+
+    private static TentacleInstallScript KubernetesInstallScript(string id, string label, string content) => new() { Id = id, Label = label, OperatingSystem = "Kubernetes", InstallationMethod = "Helm", ScriptType = "bash", IsRecommended = true, Content = content };
+
     private static bool IsBuiltinNfs(string storageType)
         => string.IsNullOrWhiteSpace(storageType) || storageType == "builtin-nfs";
 

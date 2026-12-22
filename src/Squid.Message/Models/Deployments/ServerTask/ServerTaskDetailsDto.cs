@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Message.Models.Deployments.ServerTask;
@@ -41,6 +42,10 @@ public class ServerTaskSummaryDto
     /// cancel / resume / interruption controls. Filled on the task-details read only; false elsewhere.
     /// </summary>
     public bool IsImported { get; set; }
+
+    /// <summary>Every step that has started, in process order, with its status, times, targets and error. Filled on the single-task read only, and only once a step started; absent elsewhere.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ServerTaskStepStatusDto> Steps { get; set; }
 }
 
 public class ServerTaskProgressDto

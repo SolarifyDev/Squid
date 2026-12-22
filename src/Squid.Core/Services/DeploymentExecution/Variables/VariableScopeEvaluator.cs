@@ -59,6 +59,15 @@ public static class VariableScopeEvaluator
         return true;
     }
 
+    /// <summary>Scope dimensions a deployment fixes before any target is chosen; machine, role, action and process differ per target or step.</summary>
+    public static IReadOnlySet<VariableScopeType> DeploymentLevelScopes { get; } = new HashSet<VariableScopeType> { VariableScopeType.Environment, VariableScopeType.Channel };
+
+    /// <summary>
+    /// Whether <paramref name="variable"/> can apply to a deployment of <paramref name="deployment"/> (its environment and channel) before any target is
+    /// chosen: its deployment-level scopes must match; a target-level scope is unknown here, so it never excludes it.
+    /// </summary>
+    public static bool AppliesAtDeploymentLevel(VariableDto variable, VariableScopeContext deployment) => IsApplicable(new VariableDto(variable) { Scopes = (variable.Scopes ?? []).Where(s => DeploymentLevelScopes.Contains(s.ScopeType)).ToList() }, deployment);
+
     public static int ComputeRank(VariableDto variable)
     {
         if (variable.Scopes == null || variable.Scopes.Count == 0)

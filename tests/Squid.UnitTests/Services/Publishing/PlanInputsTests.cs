@@ -1,3 +1,4 @@
+using System.Linq;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Models.Publishing;
@@ -31,6 +32,84 @@ public class PlanInputsTests
         var ex = Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(PlanWith(PlanInputType.TcpPort), new Dictionary<string, string> { ["hostPort"] = given }));
 
         ex.Input.ShouldBe("hostPort");
+    }
+
+    [Theory]
+    [InlineData("nginx", "nginx")]
+    [InlineData(" registry.example.com/shop:1.2.0 ", "registry.example.com/shop:1.2.0")]
+    [InlineData("localhost:5000/team/app_web:v2-rc.1", "localhost:5000/team/app_web:v2-rc.1")]
+    [InlineData("ghcr.io/acme/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "ghcr.io/acme/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData("Registry.Example.com:443/a/b:Tag_1@sha256:0123456789abcdef0123456789abcdef", "Registry.Example.com:443/a/b:Tag_1@sha256:0123456789abcdef0123456789abcdef")]
+    public void AContainerImage_IsAcceptedAndTrimmed(string given, string expected)
+    {
+        PlanInputs.Validate(PlanWith(PlanInputType.ContainerImage, "image"), new Dictionary<string, string> { ["image"] = given })["image"].ShouldBe(expected);
+    }
+
+    // Nothing that could break out of the JSON or YAML the step renders the image into: no quote, backslash, space, variable or line break.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Shop")]
+    [InlineData("shop:1.0\"},{\"Name\":\"x")]
+    [InlineData("shop:1.0\\")]
+    [InlineData("shop 1.0")]
+    [InlineData("#{Squid.Publish.Input.image}")]
+    [InlineData("shop:1.0\nimage: evil")]
+    [InlineData("shop:")]
+    [InlineData("shop@sha256:short")]
+    [InlineData("-shop")]
+    public void ABadContainerImage_NamesTheInput(string given)
+    {
+        var ex = Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(PlanWith(PlanInputType.ContainerImage, "image"), new Dictionary<string, string> { ["image"] = given }));
+
+        ex.Input.ShouldBe("image");
+        ex.Message.ShouldContain("registry.example.com/shop:1.2.0");
+    }
+
+    [Fact]
+    public void AContainerImage_LongerThanTheCap_IsRefused()
+    {
+        var image = "shop:" + new string('a', 120);
+        var tooLong = string.Join('/', Enumerable.Repeat("a", PlanInputs.MaxImageReferenceLength / 2)) + "/shop";
+
+        PlanInputs.Validate(PlanWith(PlanInputType.ContainerImage, "image"), new Dictionary<string, string> { ["image"] = image })["image"].ShouldBe(image);
+        Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(PlanWith(PlanInputType.ContainerImage, "image"), new Dictionary<string, string> { ["image"] = tooLong }));
+    }
+
+    [Theory]
+    [InlineData("apps", "apps")]
+    [InlineData(" team-a ", "team-a")]
+    [InlineData("a", "a")]
+    public void AKubernetesNamespace_IsAcceptedAndTrimmed(string given, string expected)
+    {
+        PlanInputs.Validate(PlanWith(PlanInputType.KubernetesNamespace, "namespace"), new Dictionary<string, string> { ["namespace"] = given })["namespace"].ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("Apps")]
+    [InlineData("-apps")]
+    [InlineData("apps-")]
+    [InlineData("a.b")]
+    [InlineData("#{Squid.Environment.Name}")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public void ABadKubernetesNamespace_NamesTheInput(string given)
+    {
+        Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(PlanWith(PlanInputType.KubernetesNamespace, "namespace"), new Dictionary<string, string> { ["namespace"] = given })).Input.ShouldBe("namespace");
+    }
+
+    // Left empty, an optional input is kept empty (clearing a value given before); given, it is checked like any other.
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("", "")]
+    [InlineData("  ", "")]
+    [InlineData("apps", "apps")]
+    public void AnOptionalInput_MayBeLeftEmpty(string given, string expected)
+    {
+        var plan = new DeploymentPlan { Inputs = [new PlanInput { Name = "namespace", Description = "the namespace", Type = PlanInputType.KubernetesNamespace, Optional = true }] };
+        var values = given == null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["namespace"] = given };
+
+        PlanInputs.Validate(plan, values)["namespace"].ShouldBe(expected);
+        Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(plan, new Dictionary<string, string> { ["namespace"] = "Not Valid" }));
     }
 
     [Fact]

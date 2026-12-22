@@ -20,6 +20,9 @@ public interface IAgentRiskGate : IScopedDependency
 {
     /// <summary>Throws the refusal of a submitted message an AI agent may not send; returns for everything else.</summary>
     Task EnsureAllowedAsync(object message, CancellationToken ct);
+
+    /// <summary>The access the strictest policy among the spaces <paramref name="message"/> touches gives AI agents (the spaces and policy the gate itself decides by); throws <see cref="AiAgentSpaceUnresolvedException"/> when it lands in none.</summary>
+    Task<AgentAccess> AccessOfAsync(object message, CancellationToken ct);
 }
 
 /// <summary>
@@ -38,6 +41,14 @@ public sealed class AgentRiskGate(ICallerOriginAccessor origin, IAgentCallContex
         var facts = await GatherFactsAsync(message, spaces, ct).ConfigureAwait(false);
 
         Enforce(AgentRiskPolicy.Decide(facts), message.GetType().Name, spaces, facts.Risk);
+    }
+
+    public async Task<AgentAccess> AccessOfAsync(object message, CancellationToken ct)
+    {
+        var spaces = await SpacesOfAsync(message, ct).ConfigureAwait(false);
+        var policy = await services.Policies.Value.GetStrictestAsync(spaces, ct).ConfigureAwait(false);
+
+        return policy.AgentAccess;
     }
 
     // The space-resolution rule (AgentSpaceRule): a message that acts in a space must land in at least one concrete space, from the space it

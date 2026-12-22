@@ -289,7 +289,7 @@ public class AgentContractIntegrationTests : IntegrationTestBase<AgentContractIn
     }
 
     private static ClaimsIdentity Identity(int userId, Caller caller, int? keyId) => caller == Caller.Session
-        ? new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Bearer")
+        ? new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], AuthenticationSchemeConstants.JwtSessionAuthenticationType)
         : new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString()), new Claim(SquidClaimTypes.ApiKeyId, keyId!.Value.ToString()), new Claim(SquidClaimTypes.ApiKeyKind, nameof(ApiKeyKind.AiAgent))], AuthenticationSchemeConstants.ApiKeyAuthenticationScheme);
 
     private sealed class Person(int id) : ICurrentUser

@@ -1,3 +1,5 @@
+using Squid.Message.Enums.Deployments;
+
 namespace Squid.Message.Models.Publishing;
 
 /// <summary>How well one recipe fits a package, and why. A <c>Score</c> of 0 means it does not apply.</summary>
@@ -21,6 +23,18 @@ public class RecipeCandidate
 
     /// <summary>Why the recipe cannot render a plan for this package (squid.yaml asks for something it cannot do); null when it can.</summary>
     public string Problem { get; set; }
+
+    /// <summary>The catalog action types of the steps the recipe renders (squid_describe_step_type describes each).</summary>
+    public IReadOnlyList<string> ActionTypes { get; set; } = Array.Empty<string>();
+
+    /// <summary>The kinds of target the recipe's steps run on.</summary>
+    public IReadOnlyList<ActionTargetKind> TargetKinds { get; set; } = Array.Empty<ActionTargetKind>();
+
+    /// <summary>Whether the environment asked about has an enabled target of one of <see cref="TargetKinds"/>; null when no environment was given.</summary>
+    public bool? RunsInEnvironment { get; set; }
+
+    /// <summary>When <see cref="RunsInEnvironment"/> is false: which target kinds the recipe needs and which the environment has.</summary>
+    public string EnvironmentMismatch { get; set; }
 }
 
 /// <summary>
@@ -46,4 +60,10 @@ public class RecipeRecommendationsDto
     public PackageFacts Facts { get; set; }
 
     public RecipeSelection Selection { get; set; } = new();
+
+    /// <summary>The environment the recipes were checked against; null when none was given.</summary>
+    public int? EnvironmentId { get; set; }
+
+    /// <summary>The kinds of the environment's enabled targets; empty when no environment was given or it has none.</summary>
+    public List<ActionTargetKind> EnvironmentTargetKinds { get; set; } = new();
 }

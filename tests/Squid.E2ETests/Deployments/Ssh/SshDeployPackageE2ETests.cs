@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -82,16 +83,45 @@ public class SshDeployPackageE2ETests
         }
     }
 
+    [Fact]
+    [Trait("Category", DeployPackageE2ECategories.Smoke)]
+    public async Task DeployPackage_WithoutRemoteWorkingDirectory_InstallsFromTheHomeFolder()
+    {
+        if (!EnsureDocker()) return;
 
+        const string version = "1.0.7";
+        await using var feed = LocalHttpPackageFeed.Start(PackageId, version, CreatePackageArchive((MarkerFileName, MarkerContent)));
 
+        await SetRemoteWorkingDirectoryAsync(null).ConfigureAwait(false);
 
+        try
+        {
+            var installDir = $"{SshDeployPackageE2EFixture.RemoteWorkDir}/apps/home-folder";
+            var serverTaskId = await SeedDeploymentAsync(feed, installDir, packageId: PackageId, packageVersion: version).ConfigureAwait(false);
 
+            await ExecutePipelineAsync(serverTaskId).ConfigureAwait(false);
+            await AssertTaskStateAsync(serverTaskId, TaskState.Success).ConfigureAwait(false);
 
+            using var client = ConnectSsh();
+            RemoteReadFile(client, $"{installDir}/{MarkerFileName}").ShouldBe(MarkerContent);
+        }
+        finally
+        {
+            await SetRemoteWorkingDirectoryAsync(SshDeployPackageE2EFixture.RemoteWorkDir).ConfigureAwait(false);
+        }
+    }
 
+    private Task SetRemoteWorkingDirectoryAsync(string directory) => _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    {
+        var machine = await repository.Query<Machine>(m => m.Id == _fixture.MachineId).SingleAsync().ConfigureAwait(false);
+        var endpoint = JsonNode.Parse(machine.Endpoint)!.AsObject();
 
+        endpoint["RemoteWorkingDirectory"] = directory;
+        machine.Endpoint = endpoint.ToJsonString();
 
-
-
+        await repository.UpdateAsync(machine).ConfigureAwait(false);
+        await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+    });
 
     [Fact]
     [Trait("Category", DeployPackageE2ECategories.Smoke)]

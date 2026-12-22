@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
@@ -20,10 +19,11 @@ public interface IGitRepositoryClient : IScopedDependency
 }
 
 public sealed class GitRepositoryClient(
-    IDeploymentAccountDataProvider accounts, IAuthorizationService authorization, ICurrentUser currentUser) : IGitRepositoryClient
+    IDeploymentAccountDataProvider accounts, IAuthorizationService authorization, ICurrentUser currentUser, IGitRemoteReader reader) : IGitRepositoryClient
 {
     private const string ErrorMessage = "Git repository could not be read.";
     private const int HistoryDepth = 128;
+    private const int MaxChangedPathsBytes = 1024 * 1024;
     private readonly SemaphoreSlim _credentialGate = new(1);
 
     public async Task ValidateAsync(GitRepositoryReadRequest request, CancellationToken ct)
@@ -32,7 +32,7 @@ public sealed class GitRepositoryClient(
         {
             ct.ThrowIfCancellationRequested();
             ValidateRequest(request);
-            await ResolveAuthorizationAsync(request, ct).ConfigureAwait(false);
+            await ResolveCredentialsAsync(request, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -51,41 +51,26 @@ public sealed class GitRepositoryClient(
         {
             ct.ThrowIfCancellationRequested();
             ValidateRequest(request);
-            if (!string.IsNullOrEmpty(previousCommit) && !GitProcess.IsCommit(previousCommit))
+            if (!string.IsNullOrEmpty(previousCommit) && !GitNames.IsCommit(previousCommit))
                 throw new InvalidOperationException(ErrorMessage);
 
-            var url = GitRepositoryTriggerConfiguration.NormalizeUrl(request.Url);
-            var header = await ResolveAuthorizationAsync(request, ct).ConfigureAwait(false);
-            var directory = Directory.CreateTempSubdirectory("squid-git-").FullName;
-            try
-            {
-                var reference = "refs/heads/" + request.Branch;
-                var remote = await GitProcess.RunAsync(directory, ["ls-remote", "--exit-code", "--heads", "--", url, reference], header, ct).ConfigureAwait(false);
-                var matches = remote.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(line => line.TrimEnd('\r').Split('\t'))
-                    .Where(parts => parts.Length == 2 && parts[1] == reference).ToArray();
-                if (matches.Length != 1 || !GitProcess.IsCommit(matches[0][0])) throw new InvalidOperationException(ErrorMessage);
-                var remoteHead = matches[0][0];
-                if (string.IsNullOrEmpty(previousCommit) || remoteHead.Equals(previousCommit, StringComparison.OrdinalIgnoreCase))
-                    return new GitRepositorySnapshot(remoteHead, []);
+            var credential = await ResolveCredentialsAsync(request, ct).ConfigureAwait(false);
+            var source = new GitSource(GitRepositoryTriggerConfiguration.NormalizeUrl(request.Url), "refs/heads/" + request.Branch, credential);
+            var remoteHead = (await reader.ResolveAsync(source, ct).ConfigureAwait(false)).Commit;
 
-                await GitProcess.RunAsync(directory, ["init", "--bare", "--template="], header, ct).ConfigureAwait(false);
-                // Standard servers need not serve raw unadvertised commit IDs. Fetch a bounded history of the branch.
-                await GitProcess.RunAsync(directory, ["fetch", $"--depth={HistoryDepth}", "--no-tags", "--", url, reference], header, ct).ConfigureAwait(false);
-                var head = (await GitProcess.RunAsync(directory, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], header, ct).ConfigureAwait(false)).Output.Trim();
-                if (!GitProcess.IsCommit(head)) throw new InvalidOperationException(ErrorMessage);
+            if (string.IsNullOrEmpty(previousCommit) || string.Equals(remoteHead, previousCommit, StringComparison.OrdinalIgnoreCase))
+                return new GitRepositorySnapshot(remoteHead, []);
 
-                var exists = await GitProcess.RunAsync(directory, ["cat-file", "-e", previousCommit + "^{commit}"], header, ct, allowFailure: true).ConfigureAwait(false);
-                if (exists.ExitCode != 0)
-                    return new GitRepositorySnapshot(head, [], BaselineReset: true);
+            using var repository = await reader.FetchAsync(source, HistoryDepth, ct).ConfigureAwait(false);
+            var head = repository.Revision.Commit;
+            if (!GitNames.IsCommit(head)) throw new InvalidOperationException(ErrorMessage);
 
-                var diff = await GitProcess.RunAsync(directory, ["diff", "--name-only", "-z", "--no-renames", previousCommit, head, "--"], header, ct).ConfigureAwait(false);
-                return new GitRepositorySnapshot(head, diff.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries));
-            }
-            finally
-            {
-                GitProcess.DeleteTemporaryRepository(directory);
-            }
+            var exists = await repository.TryRunAsync(["cat-file", "-e", previousCommit + "^{commit}"], MaxChangedPathsBytes, ct).ConfigureAwait(false);
+            if (exists.ExitCode != 0)
+                return new GitRepositorySnapshot(head, [], BaselineReset: true);
+
+            var paths = await repository.RunAsync(["diff", "--name-only", "-z", "--no-renames", previousCommit, head, "--"], MaxChangedPathsBytes, ct).ConfigureAwait(false);
+            return new GitRepositorySnapshot(head, paths.Split('\0', StringSplitOptions.RemoveEmptyEntries));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -102,12 +87,12 @@ public sealed class GitRepositoryClient(
     private static void ValidateRequest(GitRepositoryReadRequest request)
     {
         if (request == null || request.SpaceId <= 0 || request.AccountId is <= 0
-            || !GitProcess.IsHttpsRepositoryUrl(request.Url)
-            || !GitProcess.IsShortReference(request.Branch))
+            || !GitNames.TryParseUrl(request.Url, out _)
+            || !GitNames.IsShortReference(request.Branch))
             throw new ArgumentException(ErrorMessage);
     }
 
-    private async Task<string> ResolveAuthorizationAsync(GitRepositoryReadRequest request, CancellationToken ct)
+    private async Task<GitCredential> ResolveCredentialsAsync(GitRepositoryReadRequest request, CancellationToken ct)
     {
         if (!request.AccountId.HasValue) return null;
 
@@ -117,7 +102,7 @@ public sealed class GitRepositoryClient(
         finally { _credentialGate.Release(); }
     }
 
-    private async Task<string> ReadCredentialsAsync(GitRepositoryReadRequest request, CancellationToken ct)
+    private async Task<GitCredential> ReadCredentialsAsync(GitRepositoryReadRequest request, CancellationToken ct)
     {
         if (!currentUser.IsInternal)
         {
@@ -143,7 +128,7 @@ public sealed class GitRepositoryClient(
         if (credentials == null || string.IsNullOrEmpty(credentials.Username) || credentials.Username.Contains(':')
             || credentials.Username.Any(char.IsControl) || string.IsNullOrEmpty(credentials.Password))
             throw new InvalidOperationException(ErrorMessage);
-        return "Authorization: Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(credentials.Username + ":" + credentials.Password));
+        return new GitCredential(credentials.Username, credentials.Password);
     }
 
 }

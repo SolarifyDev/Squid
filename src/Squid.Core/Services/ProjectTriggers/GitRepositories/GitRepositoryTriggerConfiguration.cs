@@ -27,7 +27,7 @@ public sealed class GitRepositoryTriggerConfiguration
             var identities = new HashSet<string>(StringComparer.Ordinal);
             foreach (var repository in configuration.Repositories)
             {
-                if (repository == null || !GitProcess.IsHttpsRepositoryUrl(repository.Url) || !GitProcess.IsShortReference(repository.Branch)
+                if (repository == null || !GitNames.TryParseUrl(repository.Url, out _) || !GitNames.IsShortReference(repository.Branch)
                     || repository.AccountId is <= 0 || repository.IncludePaths == null || repository.ExcludePaths == null
                     || !identities.Add(NormalizeUrl(repository.Url) + "\n" + repository.Branch))
                     throw new ArgumentException("Git repositories require a unique HTTPS URL, branch and optional positive account ID.");

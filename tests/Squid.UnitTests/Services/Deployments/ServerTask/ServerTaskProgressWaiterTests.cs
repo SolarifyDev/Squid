@@ -32,6 +32,7 @@ public class ServerTaskProgressWaiterTests
         _tasks.Setup(t => t.GetServerTaskByIdNoTrackingAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastTask = _taskReads.Count > 0 ? _taskReads.Dequeue() : _lastTask);
         _logs.Setup(l => l.GetLogsByTaskIdAfterSequenceAsync(TaskId, It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastLines = _lineReads.Count > 0 ? _lineReads.Dequeue() : _lastLines);
         _activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        _logs.Setup(l => l.GetLastLogPerNodeAsync(TaskId, It.IsAny<IReadOnlyCollection<long>>(), ServerTaskLogCategory.Error, It.IsAny<CancellationToken>())).ReturnsAsync([]);
     }
 
     [Fact]
@@ -242,7 +243,7 @@ public class ServerTaskProgressWaiterTests
         _taskReads.Enqueue(TaskIn("Failed"));
 
         var clock = Stopwatch.StartNew();
-        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 50, OutcomeSettleMilliseconds = 300 }, new McpSetting()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
+        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 50, OutcomeSettleMilliseconds = 300 }, new McpSetting()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
 
         update.IsCompleted.ShouldBeTrue();
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2));
@@ -279,7 +280,7 @@ public class ServerTaskProgressWaiterTests
         new ServerTaskProgressWaitSetting().OutcomeSettleMilliseconds.ShouldBe(3000);
     }
 
-    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting { MaxResultChars = maxResultChars });
+    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting { MaxResultChars = maxResultChars });
 
     private async Task<(Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto Update, TimeSpan Elapsed)> TimedWaitAsync(WaitServerTaskProgressRequest request)
     {

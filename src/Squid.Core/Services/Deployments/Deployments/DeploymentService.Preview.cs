@@ -4,6 +4,7 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Planning;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.Validation;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Message.Enums;
@@ -15,9 +16,21 @@ namespace Squid.Core.Services.Deployments.Deployments;
 
 public partial class DeploymentService
 {
+    // The preview a person's client asks for (the canonical one binds the query string): it never takes sensitive values or the server's own flag,
+    // so no secret is ever put in a URL for it; a sensitive prompt reads as not provided there.
     public async Task<DeploymentPreviewResult> PreviewDeploymentAsync(DeploymentRequestPayload deploymentRequestPayload, CancellationToken cancellationToken = default)
     {
-        return await PreviewInternalAsync(deploymentRequestPayload, DeploymentValidationStage.Precheck, cancellationToken).ConfigureAwait(false);
+        return await PreviewInternalAsync(WithoutServerOnlyValues(deploymentRequestPayload), DeploymentValidationStage.Precheck, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static DeploymentRequestPayload WithoutServerOnlyValues(DeploymentRequestPayload payload)
+    {
+        if (payload == null) return null;
+
+        payload.SensitiveFormValues = null;
+        payload.EnforcePrompts = false;
+
+        return payload;
     }
 
     private async Task<DeploymentPreviewResult> PreviewInternalAsync(
@@ -51,6 +64,9 @@ public partial class DeploymentService
             return FinalizePreview(result, blockingReasons);
         }
 
+        result.ReleaseVersion = release.Version;
+        result.EnvironmentName = environment.Name;
+
         var machines = await _machineDataProvider
             .GetMachinesByFilterAsync([context.EnvironmentId], [], cancellationToken).ConfigureAwait(false);
 
@@ -69,11 +85,18 @@ public partial class DeploymentService
                 && !machine.IsDisabled
                 && machine.HealthStatus is MachineHealthStatus.Healthy or MachineHealthStatus.HasWarnings).ToList();
 
+        result.SpecificMachines = MachinesNamed(context.SpecificMachineIds, machines);
+        result.ExcludedMachines = MachinesNamed(context.ExcludedMachineIds, machines);
+
         // Apply the SAME transient-target eligibility the deployment pipeline applies
         // (phase 4 -> TransientDeploymentTargetEvaluator), so preview's available targets are
         // exactly the targets a real deployment would keep. Unavailable/unhealthy machines are
         // excluded here, never counted as "available".
         var project = await _projectDataProvider.GetProjectByIdAsync(release.ProjectId, cancellationToken).ConfigureAwait(false);
+
+        result.ProjectId = release.ProjectId;
+        result.ProjectName = project?.Name;
+        result.CurrentReleaseVersion = await ReadCurrentReleaseVersionAsync(release.ProjectId, context.EnvironmentId, cancellationToken).ConfigureAwait(false);
 
         // Scope the transient-target policy to the targets the deployment's steps would
         // actually use (matching at least one step role), exactly as the pipeline does.
@@ -96,10 +119,10 @@ public partial class DeploymentService
             throw new TriggerActionRejectedException("The baseline deployment does not have a replayable process snapshot.");
         }
 
-        var requiredRoles = steps == null
-            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            : DeploymentTargetFinder.CollectAllTargetRoles(steps, _actionHandlerRegistry.ResolveScope);
-        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requiredRoles, project?.DeploymentSettingsJson);
+        var requirement = steps == null
+            ? TargetRoleRequirement.AllMachines
+            : DeploymentTargetFinder.ResolveTargetRoleRequirement(steps, _actionHandlerRegistry.ResolveScope);
+        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requirement, project?.DeploymentSettingsJson);
 
         result.ExcludedTargets = eligibility.Skipped.Concat(eligibility.FailedUnavailable).Select(MapMachineTarget).ToList();
 
@@ -118,7 +141,58 @@ public partial class DeploymentService
         blockingReasons.AddRange(ruleReport.Issues.Where(issue => issue.IsBlocking).Select(issue => issue.Message));
         blockingReasons.AddRange(planBlockingReasons);
 
+        var variableSetSnapshotId = baseline?.VariableSetSnapshotId ?? release.ProjectVariableSetSnapshotId;
+        result.PromptedVariables = await DescribePromptedVariablesAsync(release, environment, normalizedPayload, variableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+
         return FinalizePreview(result, blockingReasons);
+    }
+
+    // What a person confirming sees as already there: the release last deployed successfully to the environment (the rollback journal, newest first). Not reading it is not a reason to refuse.
+    private async Task<string> ReadCurrentReleaseVersionAsync(int projectId, int environmentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var history = await _deploymentCompletionDataProvider.GetSuccessfulReleaseHistoryAsync(projectId, environmentId, cancellationToken).ConfigureAwait(false);
+
+            return history.FirstOrDefault()?.ReleaseVersion;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not read the release currently deployed to environment {EnvironmentId} of project {ProjectId} for a deployment preview", environmentId, projectId);
+
+            return null;
+        }
+    }
+
+    // Use the variable snapshot the deployment will run with, including the baseline snapshot for a target catch-up.
+    private async Task<List<DeploymentPromptedVariableResult>> DescribePromptedVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, DeploymentRequestPayload payload, int variableSetSnapshotId, CancellationToken cancellationToken)
+    {
+        if (variableSetSnapshotId <= 0) return null;
+
+        try
+        {
+            var applicable = await ApplicablePromptVariablesAsync(release, environment, variableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+
+            return PromptedFormValues.Describe(applicable, PromptedFormValues.Effective(payload.FormValues, payload.SensitiveFormValues));
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not read the prompted variables of release {ReleaseId} for its deployment preview", release.Id);
+
+            return null;
+        }
+    }
+
+    // The snapshot declares the prompts; the deployment's environment and channel select the ones that apply.
+    private async Task<List<VariableDto>> ApplicablePromptVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, int variableSetSnapshotId, CancellationToken cancellationToken)
+    {
+        if (variableSetSnapshotId <= 0) return [];
+
+        var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(variableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+        var channel = await _prompts.Channels.GetChannelByIdAsync(release.ChannelId, cancellationToken).ConfigureAwait(false);
+        var scope = new VariableScopeContext { EnvironmentId = environment.Id, EnvironmentName = environment.Name, ChannelId = release.ChannelId, ChannelName = channel?.Name };
+
+        return PromptedFormValues.ApplyingTo(snapshot?.Data?.Variables, scope);
     }
 
     // ---------- planner adapter ------------------------------------------
@@ -183,6 +257,9 @@ public partial class DeploymentService
         Roles = target.Roles.ToList(),
         HealthStatus = healthByMachineId.TryGetValue(target.MachineId, out var health) ? health : string.Empty
     };
+
+    // The machines a request chose or left out, by id: named when the environment holds them (an id it does not hold has no name, and no effect).
+    private static List<DeploymentPreviewTargetResult> MachinesNamed(IReadOnlyCollection<int> ids, IReadOnlyCollection<Persistence.Entities.Deployments.Machine> machines) => ids.Count == 0 ? null : ids.Order().Select(id => machines.FirstOrDefault(m => m.Id == id) is { } machine ? MapMachineTarget(machine) : new DeploymentPreviewTargetResult { MachineId = id }).ToList();
 
     private static DeploymentPreviewTargetResult MapMachineTarget(Persistence.Entities.Deployments.Machine machine) => new()
     {
@@ -250,7 +327,9 @@ public partial class DeploymentService
             StepName = step.StepName,
             IsDisabled = step.Status == PlannedStepStatus.Disabled,
             RequiredRoles = step.RequiredRoles.ToList(),
-            RunnableActionIds = step.Actions.Select(a => a.ActionId).ToList()
+            RunnableActionIds = step.Actions.Select(a => a.ActionId).ToList(),
+            IsSkippedByRequest = step.IsSkippedByRequest,
+            SkippedActions = step.SkippedActions.Count == 0 ? null : step.SkippedActions.Select(a => new DeploymentPreviewSkippedActionResult { ActionId = a.ActionId, ActionName = a.ActionName }).ToList()
         };
 
         ApplyStatusToPreviewStep(step, result);
@@ -356,6 +435,7 @@ public partial class DeploymentService
             QueueTime = queueTime,
             QueueTimeExpiry = queueTimeExpiry,
             FormValues = payload.FormValues ?? new Dictionary<string, string>(),
+            SensitiveFormValues = payload.SensitiveFormValues,
             SpecificMachineIds = NormalizePositiveIds(payload.SpecificMachineIds).OrderBy(id => id).ToList(),
             ExcludedMachineIds = NormalizePositiveIds(payload.ExcludedMachineIds).OrderBy(id => id).ToList(),
             SkipActionIds = NormalizePositiveIds(payload.SkipActionIds).OrderBy(id => id).ToList()
