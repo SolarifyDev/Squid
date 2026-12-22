@@ -32,7 +32,7 @@ public sealed class AssistantRunToolCalls(IAssistantLocalRunStore localRuns, IAs
     public async Task<CallToolResult> CallAsync(AssistantRunIdentity run, string toolName, IDictionary<string, JsonElement> arguments, CancellationToken ct)
     {
         var call = new ModelToolCall($"call_{Guid.NewGuid():N}", toolName ?? string.Empty, arguments == null ? "{}" : JsonSerializer.Serialize(arguments, Json));
-        var begun = await localRuns.BeginToolCallAsync(run.RunId, run.Attempt, call.Id, call.Name, call.ArgumentsJson, new RunEvent(AssistantEventKinds.ToolStarted, JsonSerializer.Serialize(new { id = call.Id, name = call.Name })), ct).ConfigureAwait(false);
+        var begun = await localRuns.BeginToolCallAsync(run.RunId, run.Attempt, call.Id, call.Name, call.ArgumentsJson, new RunEvent(AssistantEventKinds.ToolStarted, AssistantToolEvents.Started(call).ToJsonString()), ct).ConfigureAwait(false);
 
         if (!begun.Held) return ToCallToolResult(new AssistantToolResult(RunNoLongerHeldText, true, null));
 

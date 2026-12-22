@@ -2,11 +2,15 @@ using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.UnitTests.Services.LiveEvents;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.UnitTests.Services.Deployments.ServerTask;
@@ -116,7 +120,7 @@ public class ServerTaskStepStatusesTests
         logs.Setup(l => l.GetLastLogPerNodeAsync(TaskId, It.IsAny<IReadOnlyCollection<long>>(), ServerTaskLogCategory.Error, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([Node(2, DeploymentActivityLogNodeType.Step, "Step 1: Ship", 1, DeploymentActivityLogNodeStatus.Running), Node(3, DeploymentActivityLogNodeType.Action, ActivityNodeNames.ForAction("web-1"), 1, DeploymentActivityLogNodeStatus.Running, 2)]);
 
-        var update = await new ServerTaskProgressWaiter(tasks.Object, logs.Object, activities.Object, new ServerTaskStepReader(logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 1 });
+        var update = await new ServerTaskProgressWaiter(tasks.Object, logs.Object, activities.Object, new ServerTaskStepReader(logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting(), TaskPulseFakes.PulsesOver(tasks.Object, logs.Object, activities.Object), new LiveSignal(new FakeLiveRelay()), new LiveEventSetting { FallbackReadMilliseconds = 50, MinReadGapMilliseconds = 1 }, new CallProgress()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 1 });
 
         update.Steps.ShouldHaveSingleItem().Targets.ShouldBe(["web-1"]);
         update.EarlierStepsOmitted.ShouldBe(0);

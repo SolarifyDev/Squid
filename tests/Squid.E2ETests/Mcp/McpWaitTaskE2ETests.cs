@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Npgsql;
@@ -114,6 +115,43 @@ public class McpWaitTaskE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpWai
         Structured(missing)["code"]!.GetValue<int>().ShouldBe(403);
     }
 
+    // A client that sends a progress token hears the deployment on the very answer of its one call, before the call is over. The endpoint keeps no session for it, and a client of an earlier protocol gets the same.
+    [Theory]
+    [InlineData(CurrentProtocol)]
+    [InlineData("2025-06-18")]
+    public async Task AWaitForTheEnd_TellsAClientThatAsked_HowTheDeploymentGoes(string protocol)
+    {
+        await AddRunOnServerStepAsync();
+
+        await using var client = await ConnectAsync(_agentKey, protocol);
+        var taskId = await DeployAsync(client);
+        var told = new Told();
+
+        var run = _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
+        var finished = await client.CallToolAsync(McpTools.WaitTask, new Dictionary<string, object> { ["taskId"] = taskId, ["untilDone"] = true, ["waitSeconds"] = 25 }, told);
+
+        await run;
+
+        Data(finished)["state"]!.GetValue<string>().ShouldBe("Success", Text(finished));
+        told.All.ShouldContain(n => n.Message!.StartsWith($"Step 1: {StepName} — "), $"told: {string.Join(" | ", told.All.Select(n => n.Message))}");
+        told.All.Select(n => n.Progress).ShouldBe(told.All.Select(n => n.Progress).Order().Distinct(), "the number only grows");
+    }
+
+    private sealed class Told : IProgress<ProgressNotificationValue>
+    {
+        private readonly List<ProgressNotificationValue> _all = [];
+
+        public List<ProgressNotificationValue> All
+        {
+            get { lock (_all) return _all.ToList(); }
+        }
+
+        public void Report(ProgressNotificationValue value)
+        {
+            lock (_all) _all.Add(value);
+        }
+    }
+
     // The canonical REST route of the same read: an out-of-range wait is refused before any waiting.
     [Fact]
     public async Task TheRestRoute_Waits_AndRefusesAnOutOfRangeWait()
@@ -171,11 +209,11 @@ public class McpWaitTaskE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpWai
 
     // ── Calls ───────────────────────────────────────────────────────────────
 
-    private async Task<McpClient> ConnectAsync(string apiKey)
+    private async Task<McpClient> ConnectAsync(string apiKey, string protocol = CurrentProtocol)
     {
         var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = new Uri(_fixture.BaseAddress, McpEndpoint.Path), TransportMode = HttpTransportMode.StreamableHttp, AdditionalHeaders = new Dictionary<string, string> { ["X-API-KEY"] = apiKey, ["X-Space-Id"] = "1" } });
 
-        return await McpClient.CreateAsync(transport, new McpClientOptions { ProtocolVersion = CurrentProtocol });
+        return await McpClient.CreateAsync(transport, new McpClientOptions { ProtocolVersion = protocol });
     }
 
     private static async Task<CallToolResult> CallAsync(McpClient client, string tool, object arguments, bool expectError = false)
