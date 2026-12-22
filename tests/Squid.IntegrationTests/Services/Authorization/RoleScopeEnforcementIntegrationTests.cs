@@ -44,7 +44,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// Callers hold every permission except AdministerSystem, through one role whose scope differs:
 /// Unrestricted (none), Project (P1), Environment (S), Group (GA), Combined (P1 × S), plus the internal (job) caller.
 /// </summary>
-public class RoleScopeEnforcementIntegrationTests : IntegrationTestBase<RoleScopeEnforcementIntegrationTests>
+public partial class RoleScopeEnforcementIntegrationTests : IntegrationTestBase<RoleScopeEnforcementIntegrationTests>
 {
     public enum Caller { Unrestricted, Project, Environment, Group, Combined, Internal, SpaceOneOnly }
 
@@ -359,11 +359,13 @@ public class RoleScopeEnforcementIntegrationTests : IntegrationTestBase<RoleScop
 
     // ── Drivers ──────────────────────────────────────────────────────────────────────────────────
 
-    private async Task<bool> IsDeniedAsync(Caller caller, Func<IMediator, Task> send)
+    private Task<bool> IsDeniedAsync(Caller caller, Func<IMediator, Task> send) => IsDeniedAsync(AsCaller(caller), send);
+
+    private async Task<bool> IsDeniedAsync(Action<ContainerBuilder> asCaller, Func<IMediator, Task> send)
     {
         try
         {
-            await Run<IMediator>(send, AsCaller(caller));
+            await Run<IMediator>(send, asCaller);
             return false;
         }
         catch (PermissionDeniedException)
