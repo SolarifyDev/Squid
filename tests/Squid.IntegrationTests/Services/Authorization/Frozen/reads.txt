@@ -903,6 +903,15 @@ GetSpaceRequest | in no space | b : PermissionDeniedException
 GetSpacesRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 GetSpacesRequest | in Main | a : Data[2,1]
 GetSpacesRequest | in Main | b : PermissionDeniedException
+GetTargetTagsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetTargetTagsRequest | in Main | a : Data(TargetTags[1701])
+GetTargetTagsRequest | in Main | b : PermissionDeniedException
+GetTargetTagsRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetTargetTagsRequest | in Other | a : Data(TargetTags[1702])
+GetTargetTagsRequest | in Other | b : PermissionDeniedException
+GetTargetTagsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetTargetTagsRequest | in no space | a : PermissionDeniedException
+GetTargetTagsRequest | in no space | b : Data(TargetTags[1702,1701])
 GetTeamMembersRequest | naming nothing : abbbbbbbabbbbbbbbbbabbab
 GetTeamMembersRequest | naming nothing | a : Data[]
 GetTeamMembersRequest | naming nothing | b : PermissionDeniedException

@@ -15,9 +15,6 @@ public static class FrozenReads
     /// <summary>The caller was let through, and the handler needs what only a running server has (Redis, its routes); read over HTTP instead.</summary>
     private const string NeedsTheRunningServer = "let through";
 
-    /// <summary>Not frozen yet: what it answers is being looked at on its own.</summary>
-    private static readonly HashSet<string> NotYet = ["GetTargetTagsRequest"];
-
     private static readonly JsonSerializerOptions Json = new() { ReferenceHandler = ReferenceHandler.IgnoreCycles };
 
     private static readonly Dictionary<Type, Type> ResponseOf = typeof(PermissionDeniedException).Assembly.GetTypes()
@@ -28,7 +25,7 @@ public static class FrozenReads
 
     private static readonly MethodInfo Request = typeof(FrozenReads).GetMethod(nameof(RequestAsync), BindingFlags.NonPublic | BindingFlags.Static);
 
-    public static IEnumerable<FrozenMessage> All() => FrozenMessages.All().Where(message => typeof(IRequest).IsAssignableFrom(message.Type) && !NotYet.Contains(message.Type.Name));
+    public static IEnumerable<FrozenMessage> All() => FrozenMessages.All().Where(message => typeof(IRequest).IsAssignableFrom(message.Type));
 
     public static async Task<string> ReadAsync(IMediator mediator, FrozenMessage read, CancellationToken ct)
     {

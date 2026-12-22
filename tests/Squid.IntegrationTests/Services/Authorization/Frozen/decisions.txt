@@ -839,6 +839,12 @@ PreviewDeploymentRequest | ids that do not exist                                
 ProbeOctopusServerCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ProbeOctopusServerCommand | in Other                                             : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ProbeOctopusServerCommand | in no space                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+PublishAppCommand | naming nothing                                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+PublishAppCommand | Shop in Test                                                 : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+PublishAppCommand | Shop in Production                                           : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
+PublishAppCommand | Billing in Production                                        : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
+PublishAppCommand | the other space                                              : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+PublishAppCommand | ids that do not exist                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 PublishPackageCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 PublishPackageCommand | Shop in Test                                             : -------Y Y-YY---Y -------- -------- -------- -------- -------- Y-YY---Y -------- -----Y-- --Y-Y-
 PublishPackageCommand | Shop in Production                                       : -------Y Y-Y----Y -------- -------- -------- -------- -------- Y-Y----Y -------- -----Y-Y --Y-Y-
