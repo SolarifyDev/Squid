@@ -13,6 +13,7 @@ read_squid_var INSTALL_DIR "the folder the package was extracted into" {{Install
 read_squid_var PROJECT_ID "the project id" {{ProjectIdB64}}
 read_squid_var ENVIRONMENT_ID "the environment id" {{EnvironmentIdB64}}
 read_squid_var HOST_PORT "the host port" {{HostPortB64}}
+read_optional_squid_var HEALTH_PATH "the health check path" {{HealthPathInputB64}}
 
 prepare_image() {
   SITE_DIR="${INSTALL_DIR%/}"

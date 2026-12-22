@@ -108,6 +108,10 @@ public class ScriptVariableSafetyTests : IDisposable
         foreach (var (recipe, facts) in new (IDeployRecipe, PackageFacts)[] { (new StaticSiteRecipe(), StaticFacts()), (new DockerfileRecipe(), DockerFacts()) })
         {
             var script = ScriptOf(await recipe.RenderAsync(Context(facts), CancellationToken.None));
+
+            // An optional input wraps its one encoded expression in a condition on the same variable, which writes nothing of its own.
+            script = System.Text.RegularExpressions.Regex.Replace(script, @"'#\{if ([\w.]+)\}(#\{\1 \| ToBase64\})#\{/if\}'", "'$2'");
+
             var expressions = System.Text.RegularExpressions.Regex.Matches(script, "#\\{");
 
             expressions.Count.ShouldBeGreaterThan(0);
@@ -163,6 +167,52 @@ public class ScriptVariableSafetyTests : IDisposable
         run.ExitCode.ShouldNotBe(0);
         File.Exists(Marker).ShouldBeFalse();
         run.Output.ShouldMatch("not a number|did not give this script");
+    }
+
+    [Theory]
+    [MemberData(nameof(HostileValues))]
+    public async Task AHostileOptionalInput_NeverExecutes(string hostile)
+    {
+        if (!HasBash) return;
+
+        var variables = Variables();
+
+        variables[PlanInputVariables.Name(PlanInputNames.HealthPath)] = hostile;
+
+        var script = await ScriptAsync(new DockerfileRecipe(), DockerFacts(), variables);
+        var run = RunWithoutDocker(script);
+
+        File.Exists(Marker).ShouldBeFalse();
+        script.ShouldNotContain("touch PWNED", Case.Sensitive);
+        run.Output.ShouldContain("Docker is required on this target", Case.Sensitive, run.Output);
+    }
+
+    [Theory]
+    [InlineData(null, "8080")]     // not given: what the package declares
+    [InlineData("", "8080")]       // given and cleared again
+    [InlineData("3000", "3000")]
+    public async Task TheContainerPort_IsTheEnvironmentsOwn_WhenItHasOne(string given, string expected)
+    {
+        if (!HasBash) return;
+
+        var variables = Variables();
+
+        if (given != null) variables[PlanInputVariables.Name(PlanInputNames.ContainerPort)] = given;
+
+        var script = await ScriptAsync(new DockerfileRecipe(), DockerFacts(), variables);
+        var run = RunWithoutDocker(script.Replace("require_docker() {", "require_docker() {\n  log \"port=$CONTAINER_PORT\"\n"));
+
+        run.Output.ShouldContain($"port={expected}");
+    }
+
+    [Fact]
+    public async Task AnAutomaticHostPort_IsLeftToTheScript()
+    {
+        if (!HasBash) return;
+
+        var run = RunWithoutDocker(await ScriptAsync(new StaticSiteRecipe(), StaticFacts(), Variables(port: PlanInputs.AutomaticPort)));
+
+        run.Output.ShouldContain("Docker is required on this target", Case.Sensitive, "the port check must let it through");
     }
 
     [Theory]

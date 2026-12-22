@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Identity;
@@ -68,6 +69,8 @@ public class CrossSpaceAuthorizationIntegrationTests : IntegrationTestBase<Cross
     {
         ["read project"] = (m, s, named) => m.RequestAsync<GetProjectRequest, GetProjectResponse>(new GetProjectRequest { SpaceId = named, Id = s.Project }),
         ["write project"] = (m, s, named) => m.SendAsync<DeleteProjectsCommand, DeleteProjectsResponse>(new DeleteProjectsCommand { SpaceId = named, Ids = [s.Project] }),
+        ["read project releases"] = (m, s, named) => m.RequestAsync<GetReleasesRequest, GetReleasesResponse>(new GetReleasesRequest { SpaceId = named, ProjectId = s.Project }),
+        ["read project progression"] = (m, s, named) => m.RequestAsync<GetProjectProgressionRequest, GetProjectProgressionResponse>(new GetProjectProgressionRequest { SpaceId = named, ProjectId = s.Project }),
         ["write project group"] = (m, s, named) => m.SendAsync<DeleteProjectGroupsCommand, DeleteProjectGroupsResponse>(new DeleteProjectGroupsCommand { SpaceId = named, Ids = [s.Group] }),
         ["write environment"] = (m, s, named) => m.SendAsync<DeleteEnvironmentsCommand, DeleteEnvironmentsResponse>(new DeleteEnvironmentsCommand { SpaceId = named, Ids = [s.Environment] }),
         ["read release"] = (m, s, named) => m.RequestAsync<GetReleaseDetailRequest, GetReleaseDetailResponse>(new GetReleaseDetailRequest { SpaceId = named, ReleaseId = s.Release }),
@@ -161,6 +164,55 @@ public class CrossSpaceAuthorizationIntegrationTests : IntegrationTestBase<Cross
         var outcome = await OutcomeAsync(Caller.SpaceOne, m => ById[caseName](m, missing, 1));
 
         outcome.ShouldBe(NamesNoSpace(caseName) ? Outcome.Denied : Outcome.Authorized, customMessage: caseName);
+    }
+
+    /// <summary>
+    /// Deleting a project keeps its releases, channels, deployments, process and variables. They stay in the space it was in: a caller of
+    /// another space is answered as if they did not exist, whether the message names one of them or the deleted project itself.
+    /// </summary>
+    [Fact]
+    public async Task SpaceOneCaller_ReachingWhatADeletedProjectOfSpaceTwoLeft_IsRefused()
+    {
+        var w = await SeedAsync();
+        await DeleteProjectAsync(w.Two);
+
+        var outcomes = await OutcomesAsync(Caller.SpaceOne, w.Two, 1);
+
+        outcomes.Where(o => o.Value != Outcome.NotFound).Select(o => $"{o.Key}: {o.Value}").ShouldBeEmpty("deleting a space-2 project opened what it left to a caller of space 1");
+    }
+
+    /// <summary>The non-breaking side: people of the space it was in reach what a deleted project left as before, whichever space the message names.</summary>
+    [Theory]
+    [InlineData(Caller.SpaceOne, 1, 1)]
+    [InlineData(Caller.BothSpaces, 2, 1)]
+    [InlineData(Caller.BothSpaces, 2, 2)]
+    public async Task CallerOfItsSpace_StillReachesWhatADeletedProjectLeft(Caller caller, int spaceId, int named)
+    {
+        var w = await SeedAsync();
+        var space = spaceId == 1 ? w.One : w.Two;
+        await DeleteProjectAsync(space);
+
+        var outcomes = await OutcomesAsync(caller, space, named);
+
+        outcomes.Where(o => o.Value != Outcome.Authorized).Select(o => $"{o.Key}: {o.Value}").ShouldBeEmpty("deleting a project closed what it left to the people of its own space");
+    }
+
+    // Reads first: a write may remove what a later message names. The global task routes name no space, so they are not part of it.
+    private async Task<Dictionary<string, Outcome>> OutcomesAsync(Caller caller, Space space, int named)
+    {
+        var outcomes = new Dictionary<string, Outcome>();
+
+        foreach (var name in ById.Keys.Where(name => !NamesNoSpace(name)).OrderByDescending(name => name.StartsWith("read", StringComparison.Ordinal)))
+            outcomes[name] = await OutcomeAsync(caller, m => ById[name](m, space, named));
+
+        return outcomes;
+    }
+
+    // Deleted as an operator does, then asked for by a server that never saw the project: another process, or this one after a restart.
+    private async Task DeleteProjectAsync(Space space)
+    {
+        await Run<IMediator>(m => m.SendAsync<DeleteProjectsCommand, DeleteProjectsResponse>(new DeleteProjectsCommand { SpaceId = space.Id, Ids = [space.Project] }), AsCaller(Caller.Internal));
+        await Run<IResourceSpaceCache>(spaces => { spaces.Clear(); return Task.CompletedTask; });
     }
 
     // A create or update in space 1 that references a resource of space 2: one message, two spaces.

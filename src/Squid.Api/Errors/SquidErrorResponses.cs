@@ -2,6 +2,7 @@ using System.Net;
 using FluentValidation;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
@@ -156,6 +157,9 @@ public static class SquidErrorResponses
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
+        AppServerNotUsableException => HttpStatusCode.Conflict,
+        AppServerChangeException => HttpStatusCode.Conflict,
+        AppAlreadyExistsException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
