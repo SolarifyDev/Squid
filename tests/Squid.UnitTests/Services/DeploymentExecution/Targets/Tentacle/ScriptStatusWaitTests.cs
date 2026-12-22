@@ -133,7 +133,7 @@ public class ScriptStatusWaitTests
         agent.Answers.Enqueue(held.Task);
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 
-        await Should.ThrowAsync<OperationCanceledException>(() => new V2ScriptAgentClient(agent, TimeSpan.FromSeconds(15), stop.Token).GetStatusAsync(new ScriptTicket("t"), 0));
+        await Should.ThrowAsync<OperationCanceledException>(() => new V2ScriptAgentClient(agent, TimeSpan.FromSeconds(15), stop.Token).GetStatusAsync(new ScriptTicket("t"), 0).WaitAsync(Soon));
 
         held.SetException(failure);
     }

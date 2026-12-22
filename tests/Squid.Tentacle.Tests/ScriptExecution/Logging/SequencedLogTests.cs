@@ -45,6 +45,27 @@ public sealed class SequencedLogTests : IDisposable
     }
 
     [Fact]
+    public void ReadFrom_AMarkedPlace_GivesWhatReadingTheWholeFileGives()
+    {
+        const int before = SequencedLogWriter.LinesPerMark + 7;
+        const int lines = SequencedLogWriter.LinesPerMark * 2 + 30;
+
+        using (var earlier = new SequencedLogWriter(_logPath))
+            for (var i = 0; i < before; i++) earlier.Append(ProcessOutputSource.StdOut, $"行 {i}");
+
+        using var writer = new SequencedLogWriter(_logPath);
+        for (var i = before; i < lines; i++) writer.Append(ProcessOutputSource.StdOut, $"行 {i}");
+
+        var reader = new SequencedLogReader(_logPath);
+
+        for (var after = -1; after < lines + 1; after += 7)
+            reader.ReadFrom(after, writer.PositionBefore(after + 1)).Select(e => e.Text).ShouldBe(Enumerable.Range(after + 1, Math.Max(0, lines - after - 1)).Select(i => $"行 {i}"), customMessage: $"after {after}");
+
+        writer.PositionBefore(before).ShouldBe(0, customMessage: "a line written before this writer opened the file has no mark");
+        writer.PositionBefore(lines).ShouldBeGreaterThan(new FileInfo(_logPath).Length * 9 / 10, customMessage: "the end of a long log is read from near its end");
+    }
+
+    [Fact]
     public void Append_ConcurrentProducers_NoSequenceGapsOrDuplicates()
     {
         using var writer = new SequencedLogWriter(_logPath);
