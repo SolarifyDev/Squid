@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Machines.Upgrade;
 using Squid.Message.Models.Machines;
@@ -21,6 +22,7 @@ public sealed class UpgradeProgressPollerTests
     private readonly InMemoryUpgradeEventTimelineStore _store = new();
     private readonly Mock<IMachineHealthCheckService> _healthCheck = new();
     private readonly Mock<ISquidBackgroundJobClient> _jobs = new();
+    private readonly Mock<ILiveSignal> _live = new();
     private readonly List<(UpgradeProgressPoll Poll, TimeSpan Delay)> _scheduled = new();
     private readonly Queue<UpgradeStatusPayload> _agentStatuses = new();
 
@@ -42,6 +44,20 @@ public sealed class UpgradeProgressPollerTests
         polls.ShouldBe(61, "every status up to and including the terminal one is observed, then the chain ends");
         _store.GetStatus(MachineId).Status.ShouldBe("ROLLED_BACK");
         _scheduled.ShouldAllBe(s => s.Delay == UpgradeProgressPoller.Interval);
+    }
+
+    [Fact]
+    public async Task EveryPoll_TellsWhoeverFollowsTheUpgrade_OnceWhatTheAgentReportedCanBeRead()
+    {
+        var seen = new List<string>();
+
+        _live.Setup(l => l.Changed(LiveTopic.MachineUpgrade(MachineId))).Callback(() => seen.Add(_store.GetStatus(MachineId).Status));
+        _agentStatuses.Enqueue(Status("IN_PROGRESS", ThisRun));
+        _agentStatuses.Enqueue(Status("SUCCESS", ThisRun));
+
+        await RunChainAsync(Poll(firstSignDeadline: Future, deadline: Future, baseline: PreviousRun));
+
+        seen.ShouldBe(["IN_PROGRESS", "SUCCESS"]);
     }
 
     [Fact]
@@ -191,7 +207,7 @@ public sealed class UpgradeProgressPollerTests
     private static readonly DateTimeOffset Past = DateTimeOffset.UtcNow.AddMinutes(-1);
     private static readonly DateTimeOffset Future = DateTimeOffset.UtcNow.AddHours(6);
 
-    private UpgradeProgressPoller NewPoller() => new(_healthCheck.Object, _store, _jobs.Object);
+    private UpgradeProgressPoller NewPoller() => new(_healthCheck.Object, _store, _jobs.Object, _live.Object);
 
     /// <summary>Runs <paramref name="first"/> and then every poll the chain schedules; returns how many polls ran.</summary>
     private async Task<int> RunChainAsync(UpgradeProgressPoll first)
