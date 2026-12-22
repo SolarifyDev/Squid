@@ -67,8 +67,11 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
             throw new GitSourceException(GitSourceErrorKind.InvalidUrl);
 
         var reference = source.Reference;
-        if (!string.IsNullOrEmpty(reference) && !GitNames.IsCommit(reference) && !GitNames.IsShortReference(reference)
-            && !(reference.StartsWith(BranchRefPrefix, StringComparison.Ordinal) && GitNames.IsShortReference(reference[BranchRefPrefix.Length..])))
+        var validReference = source.RequireBranch
+            ? GitNames.IsShortReference(reference)
+            : string.IsNullOrEmpty(reference) || GitNames.IsCommit(reference) || GitNames.IsShortReference(reference);
+
+        if (!validReference)
             throw new GitSourceException(GitSourceErrorKind.InvalidReference);
 
         var options = await GitConnectionPolicy.PrepareAsync(url, setting, ct).ConfigureAwait(false);
@@ -89,12 +92,13 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
 
     private static async Task<Found> FindAsync(Remote remote, GitSource source, CancellationToken ct)
     {
-        if (source.Reference?.StartsWith(BranchRefPrefix, StringComparison.Ordinal) == true)
+        if (source.RequireBranch)
         {
-            var (branchUrl, branchOutput) = await ListAsync(remote, [source.Reference], ct).ConfigureAwait(false);
+            var branchRef = BranchRefPrefix + source.Reference;
+            var (branchUrl, branchOutput) = await ListAsync(remote, [branchRef], ct).ConfigureAwait(false);
 
-            if (ReadLines(branchOutput).TryGetValue(source.Reference, out var commit))
-                return new Found(branchUrl, source.Reference, source.Reference[BranchRefPrefix.Length..], commit);
+            if (ReadLines(branchOutput).TryGetValue(branchRef, out var commit))
+                return new Found(branchUrl, branchRef, source.Reference, commit);
 
             throw new GitSourceException(GitSourceErrorKind.ReferenceNotFound);
         }

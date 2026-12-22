@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -98,7 +99,12 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
             Log.Warning("Project trigger {TriggerId} source check failed ({ErrorType})", snapshot.Trigger.Id, ex.GetType().Name);
 
             var failed = input ?? new TriggerObservation(key, "{}", now);
-            var reason = ex is PermissionDeniedException ? "Source check authorization was denied." : "Source check failed.";
+            var reason = ex switch
+            {
+                PermissionDeniedException => "Source check authorization was denied.",
+                GitSourceException git => git.Message,
+                _ => "Source check failed."
+            };
             var outcome = new TriggerEvaluation(cursor, [], reason,
                 pollingType == null ? snapshot.State?.NextDueAt : now.AddMinutes(1));
 

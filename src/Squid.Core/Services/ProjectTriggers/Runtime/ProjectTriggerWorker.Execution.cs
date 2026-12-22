@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Planning.Exceptions;
+using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
@@ -177,6 +178,7 @@ public sealed partial class ProjectTriggerWorker
             PermissionDeniedException => new("Execution authorization was denied.", false),
             ProjectTriggerNotFoundException => new("The trigger project is no longer available.", false),
             TriggerActionRejectedException rejected => new(rejected.Message, false),
+            GitSourceException git => new(git.Message, false),
             DeploymentPlanValidationException or DeploymentValidationException =>
                 new("Deployment preflight or lifecycle rules blocked the action.", false),
             JsonException => new("The saved action plan is invalid.", false),

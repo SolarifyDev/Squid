@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Git;
+using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
 using Squid.Core.Settings.Git;
 using Squid.Message.Enums;
@@ -17,34 +18,34 @@ namespace Squid.UnitTests.Services.ProjectTriggers;
 public class GitRepositoryClientTests(GitHttpsServer server)
 {
     private readonly Mock<IGitRemoteReader> _reader = new(MockBehavior.Strict);
+    private readonly Mock<IGitCredentialResolver> _credentials = new(MockBehavior.Strict);
 
     [Theory]
-    [InlineData("file:///tmp/repository", "main")]
-    [InlineData("http://example.com/repository", "main")]
-    [InlineData("https://user:secret@example.com/repository", "main")]
-    [InlineData("https://example.com/repository?secret=value", "main")]
-    [InlineData("https://example.com/repository#fragment", "main")]
-    [InlineData("https://example.com/repository", "--upload-pack=bad")]
-    [InlineData("https://example.com/repository", "main:other")]
-    public async Task ValidationRejectsUnsafeInputs(string url, string branch)
+    [InlineData("file:///tmp/repository", "main", GitSourceErrorKind.InvalidUrl)]
+    [InlineData("http://example.com/repository", "main", GitSourceErrorKind.InvalidUrl)]
+    [InlineData("https://user:secret@example.com/repository", "main", GitSourceErrorKind.InvalidUrl)]
+    [InlineData("https://example.com/repository?secret=value", "main", GitSourceErrorKind.InvalidUrl)]
+    [InlineData("https://example.com/repository#fragment", "main", GitSourceErrorKind.InvalidUrl)]
+    [InlineData("https://example.com/repository", "--upload-pack=bad", GitSourceErrorKind.InvalidReference)]
+    [InlineData("https://example.com/repository", "main:other", GitSourceErrorKind.InvalidReference)]
+    public async Task ValidationRejectsUnsafeInputs(string url, string branch, GitSourceErrorKind kind)
     {
-        var accounts = new Mock<IDeploymentAccountDataProvider>(MockBehavior.Strict);
-        var client = new GitRepositoryClient(accounts.Object, Mock.Of<IAuthorizationService>(), new InternalUser(), _reader.Object);
-        var exception = await Assert.ThrowsAsync<ArgumentException>(() => client.ValidateAsync(new(url, branch, null, 1), default));
-        Assert.Equal("Git repository could not be read.", exception.Message);
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object);
+        var exception = await Assert.ThrowsAsync<GitSourceException>(() => client.ValidateAsync(new(url, branch, null, 1), default));
+        Assert.Equal(kind, exception.Kind);
         Assert.Null(exception.InnerException);
     }
 
     [Fact]
     public async Task AnonymousValidationDoesNotAccessAccountsOrNetwork()
     {
-        var client = new GitRepositoryClient(new Mock<IDeploymentAccountDataProvider>(MockBehavior.Strict).Object, Mock.Of<IAuthorizationService>(), new InternalUser(), _reader.Object);
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object);
         await client.ValidateAsync(new("https://does-not-exist.invalid/repository", "main", null, 1), default);
     }
 
     [Theory]
     [InlineData(2, AccountType.UsernamePassword, null)]
-    [InlineData(1, AccountType.Token, null)]
+    [InlineData(1, AccountType.SshKeyPair, null)]
     [InlineData(1, AccountType.UsernamePassword, "[1]")]
     [InlineData(1, AccountType.UsernamePassword, "malformed")]
     public async Task ValidationRejectsInappropriateAccounts(int space, AccountType type, string environments)
@@ -55,9 +56,10 @@ public class GitRepositoryClientTests(GitHttpsServer server)
             SpaceId = space, AccountType = type, EnvironmentIds = environments,
             Credentials = "{\"username\":\"user\",\"password\":\"secret\"}"
         });
-        var client = new GitRepositoryClient(accounts.Object, Mock.Of<IAuthorizationService>(), new InternalUser(), _reader.Object);
-        var exception = await Assert.ThrowsAsync<ArgumentException>(() => client.ValidateAsync(new("https://example.com/repository", "main", 7, 1), default));
-        Assert.Equal("Git repository could not be read.", exception.Message);
+        var resolver = new GitCredentialResolver(accounts.Object, Mock.Of<IAuthorizationService>(), new InternalUser());
+        var client = new GitRepositoryClient(_reader.Object, resolver);
+        var exception = await Assert.ThrowsAsync<GitSourceException>(() => client.ValidateAsync(new("https://example.com/repository", "main", 7, 1), default));
+        Assert.Equal(GitSourceErrorKind.AccountUnusable, exception.Kind);
     }
 
     [Fact]
@@ -69,7 +71,7 @@ public class GitRepositoryClientTests(GitHttpsServer server)
         var authorization = new Mock<IAuthorizationService>();
         authorization.Setup(a => a.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.UserId == 12 && r.SpaceId == 1 && r.Permission == Permission.AccountView), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new PermissionDeniedException(Permission.AccountView, "denied"));
-        var client = new GitRepositoryClient(accounts.Object, authorization.Object, user.Object, _reader.Object);
+        var client = new GitRepositoryClient(_reader.Object, new GitCredentialResolver(accounts.Object, authorization.Object, user.Object));
         var exception = await Assert.ThrowsAsync<PermissionDeniedException>(() => client.ValidateAsync(new("https://example.com/repository", "main", 7, 1), default));
         Assert.Equal(Permission.AccountView, exception.Permission);
         await Assert.ThrowsAsync<PermissionDeniedException>(() => client.ReadAsync(new("https://example.com/repository", "main", 7, 1), null, default));
@@ -108,9 +110,40 @@ public class GitRepositoryClientTests(GitHttpsServer server)
         repository.Git("tag", "target");
         var request = new GitRepositoryReadRequest($"{server.Url}/{name}.git", "target", null, 1);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateHttpsClient().ReadAsync(request, null, default));
+        var error = await Assert.ThrowsAsync<GitSourceException>(() => CreateHttpsClient().ReadAsync(request, null, default));
 
-        Assert.Equal("Git repository could not be read.", error.Message);
+        Assert.Equal(GitSourceErrorKind.ReferenceNotFound, error.Kind);
+    }
+
+    [Fact]
+    public async Task Read_WithTokenAccount_FetchesBranchAndRefusesTheTagAfterBranchDeletion()
+    {
+        var name = $"private/token-{Guid.NewGuid():N}";
+        var repository = server.Create(name, ("file.txt", "first"));
+        repository.Git("branch", "deploy");
+        repository.Git("tag", "deploy");
+        var request = new GitRepositoryReadRequest($"{server.Url}/{name}.git", "deploy", 7, 1);
+        var accounts = new Mock<IDeploymentAccountDataProvider>(MockBehavior.Strict);
+        accounts.Setup(a => a.GetAccountByIdAsync(7, default)).ReturnsAsync(new DeploymentAccount
+        {
+            SpaceId = 1, AccountType = AccountType.Token, Credentials = $"{{\"token\":\"{GitHttpsServer.Token}\"}}"
+        });
+        var resolver = new GitCredentialResolver(accounts.Object, Mock.Of<IAuthorizationService>(), new InternalUser());
+        var client = CreateHttpsClient(resolver);
+
+        await client.ValidateAsync(request, default);
+        var baseline = await client.ReadAsync(request, null, default);
+        var next = repository.Commit("second", ("file.txt", "second"));
+        repository.Git("branch", "-f", "deploy", next);
+
+        var change = await client.ReadAsync(request, baseline.Commit, default);
+        Assert.Equal(next, change.Commit);
+        Assert.Equal(new[] { "file.txt" }, change.ChangedPaths);
+        Assert.False(change.BaselineReset);
+
+        repository.Git("branch", "-D", "deploy");
+        var error = await Assert.ThrowsAsync<GitSourceException>(() => client.ReadAsync(request, next, default));
+        Assert.Equal(GitSourceErrorKind.ReferenceNotFound, error.Kind);
     }
 
     [Fact]
@@ -133,11 +166,11 @@ public class GitRepositoryClientTests(GitHttpsServer server)
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        var client = new GitRepositoryClient(Mock.Of<IDeploymentAccountDataProvider>(), Mock.Of<IAuthorizationService>(), new InternalUser(), _reader.Object);
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object);
         var exception = await Assert.ThrowsAsync<OperationCanceledException>(() => client.ReadAsync(new("https://example.com/repository", "main", null, 1), null, cancellation.Token));
         Assert.Equal(cancellation.Token, exception.CancellationToken);
     }
 
-    private static GitRepositoryClient CreateHttpsClient() => new(Mock.Of<IDeploymentAccountDataProvider>(), Mock.Of<IAuthorizationService>(), new InternalUser(),
-        new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }));
+    private GitRepositoryClient CreateHttpsClient(IGitCredentialResolver resolver = null) => new(
+        new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }), resolver ?? _credentials.Object);
 }

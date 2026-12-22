@@ -6,6 +6,7 @@ using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Deployments.Release;
+using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -14,6 +15,7 @@ using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Constants;
+using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Runtime;
@@ -160,6 +162,63 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
         VerifyReads(0, (string)null);
     }
 
+    [Fact]
+    public async Task GitReadFailure_SavesTheSafeReasonAndLeavesTheCursorIntact()
+    {
+        await SeedAsync();
+        SetupRead(null, BaselineCommit, []);
+        (await PollAsync()).ShouldBe(1);
+
+        var error = new GitSourceException(GitSourceErrorKind.ReferenceNotFound);
+        _client.Setup(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), BaselineCommit, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(error);
+
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+        await InScopeAsync(async scope =>
+        {
+            var db = scope.Resolve<SquidDbContext>();
+            var state = await db.Set<ProjectTriggerState>().AsNoTracking().SingleAsync();
+
+            state.LastOutcome.ShouldBe(error.Message);
+            AssertCursor(state, BaselineCommit);
+            (await db.Set<ProjectTriggerRun>().AnyAsync()).ShouldBeFalse();
+            (await db.Set<Release>().AnyAsync()).ShouldBeFalse();
+        });
+        VerifyReads(0, null, BaselineCommit);
+    }
+
+    [Fact]
+    public async Task GitCredentialFailure_DuringExecutionRecordsTheReasonWithoutCreatingRelease()
+    {
+        const int accountId = 7;
+        await SeedAsync(accountId);
+        SetupRead(null, BaselineCommit, [], accountId);
+        (await PollAsync()).ShouldBe(1);
+
+        SetupRead(BaselineCommit, ChangedCommit, ["src/web/app.cs"], accountId);
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+
+        var error = new GitSourceException(GitSourceErrorKind.AccountUnusable);
+        var request = new GitRepositoryReadRequest(Url, Branch, accountId, 1);
+        _client.Setup(c => c.ValidateAsync(request, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(error);
+
+        (await ExecuteAsync()).ShouldBe(1);
+        await InScopeAsync(async scope =>
+        {
+            var db = scope.Resolve<SquidDbContext>();
+            var run = await db.Set<ProjectTriggerRun>().AsNoTracking().SingleAsync();
+
+            run.Status.ShouldBe(ProjectTriggerRunStatuses.Failed);
+            run.Reason.ShouldBe(error.Message);
+            run.ReleaseId.ShouldBeNull();
+            (await db.Set<Release>().AnyAsync()).ShouldBeFalse();
+        });
+        _client.Verify(c => c.ValidateAsync(request, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private ILifetimeScope OpenScope() => CurrentScope.BeginLifetimeScope(builder =>
     {
         builder.RegisterInstance(_client.Object).As<IGitRepositoryClient>();
@@ -185,8 +244,8 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
         return await scope.Resolve<IProjectTriggerWorker>().ExecutePendingAsync(10);
     }
 
-    private void SetupRead(string previous, string commit, string[] paths) => _client
-        .Setup(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), previous, It.IsAny<CancellationToken>()))
+    private void SetupRead(string previous, string commit, string[] paths, int? accountId = null) => _client
+        .Setup(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, accountId, 1), previous, It.IsAny<CancellationToken>()))
         .ReturnsAsync(new GitRepositorySnapshot(commit, paths));
 
     private void VerifyReads(int accountChecks, params string[] previousCommits)
@@ -215,9 +274,9 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
         JsonSerializer.Deserialize<Dictionary<string, string>>(state.Cursor).ShouldBe(new Dictionary<string, string> { [RepositoryKey] = commit });
     }
 
-    private async Task<Seed> SeedAsync()
+    private async Task<Seed> SeedAsync(int? accountId = null)
     {
-        _client.Setup(c => c.ValidateAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _client.Setup(c => c.ValidateAsync(new GitRepositoryReadRequest(Url, Branch, accountId, 1), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         await using var scope = OpenScope();
         var handlers = scope.Resolve<IEnumerable<IProjectTriggerHandler>>().Where(h => h.TriggerType == ProjectTriggerTypes.GitRepository).ToList();
         handlers.Count.ShouldBe(1);
@@ -245,7 +304,7 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
             ConfigurationJson = JsonSerializer.Serialize(new GitRepositoryTriggerConfiguration
             {
                 ChannelId = channel.Id,
-                Repositories = [new() { Url = Url, Branch = Branch, IncludePaths = ["src/**"], ExcludePaths = ["src/generated/**"] }]
+                Repositories = [new() { Url = Url, Branch = Branch, AccountId = accountId, IncludePaths = ["src/**"], ExcludePaths = ["src/generated/**"] }]
             }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
         };
         db.Add(trigger);
