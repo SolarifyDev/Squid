@@ -7,6 +7,7 @@ using Squid.Api.Authentication.ApiKey;
 using Squid.Api.Authentication.AssistantRunner;
 using Squid.Api.Authentication.EnrollmentTicket;
 using Squid.Api.Authentication.UploadTicket;
+using Squid.Api.Authentication.UserSession;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Constants;
 
@@ -34,7 +35,7 @@ public static class AuthenticationExtension
                     IssuerSigningKey = new SymmetricSecurityKey(
                         Encoding.UTF8.GetBytes(jwtKey.PadRight(256 / 8, '\0')))
                 };
-                options.Events = new JwtBearerEvents { OnMessageReceived = BearerApiKey.LeaveApiKeysToTheApiKeyScheme };
+                options.Events = new JwtBearerEvents { OnMessageReceived = BearerApiKey.LeaveApiKeysToTheApiKeyScheme, OnTokenValidated = UserSessionEvents.RejectInactiveAccountAsync };
             })
             .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(
                 AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, _ => { })

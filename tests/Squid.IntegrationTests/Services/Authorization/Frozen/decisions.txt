@@ -438,6 +438,8 @@ GetDeploymentPreviewRequest | Billing in Production                             
 GetDeploymentPreviewRequest | Shop in Test with a Release of Billing             : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- Y--Y--YY Y--Y--YY ---Y-Y-- Y-Y-Y-
 GetDeploymentPreviewRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
 GetDeploymentPreviewRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetDeploymentPreviewRequest | SpecificMachineIds from everywhere                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetDeploymentPreviewRequest | ExcludedMachineIds from everywhere                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
 GetDeploymentProcessRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetDeploymentProcessRequest | Shop in Test                                       : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
 GetDeploymentProcessRequest | Billing in Production                              : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
@@ -579,6 +581,9 @@ GetProjectRequest | ids that do not exist                                       
 GetProjectSummariesRequest | in Main                                             : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectSummariesRequest | in Other                                            : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 GetProjectSummariesRequest | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetProjectSummariesRequest | ProjectGroupIds from everywhere                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectSummariesRequest | ProjectIds from everywhere                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectSummariesRequest | EnvironmentIds from everywhere                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectsRequest | in Main                                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectsRequest | in Other                                                    : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 GetProjectsRequest | in no space                                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-

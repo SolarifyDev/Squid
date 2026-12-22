@@ -60,7 +60,7 @@ public static class FrozenReads
     private static string DescribeProperty(string name, JsonNode value)
     {
         if (value is JsonArray items) return items.Count == 0 || items.All(item => item is JsonObject || IsNumber(item)) ? $"{name}{Describe(items)}" : string.Empty;
-        if (value is JsonObject) return Describe(value) is { Length: > 0 } inner ? $"{name}({inner})" : string.Empty;
+        if (value is JsonObject row) return string.Join(" ", new[] { IdOf(row), Describe(row) }.Where(text => text.Length > 0)) is { Length: > 0 } inner ? $"{name}({inner})" : string.Empty;
 
         return IsNumber(value) && (name.Contains("Count", StringComparison.Ordinal) || name.Contains("Total", StringComparison.Ordinal)) ? $"{name}={value}" : string.Empty;
     }
@@ -69,11 +69,13 @@ public static class FrozenReads
     {
         if (item is not JsonObject row) return item?.ToString() ?? "null";
 
-        var id = row.FirstOrDefault(property => property.Key.Equals("Id", StringComparison.Ordinal) || property.Key.EndsWith("Id", StringComparison.Ordinal)).Value?.ToString() ?? string.Empty;
+        var id = IdOf(row);
         var inside = string.Join(" ", row.Where(property => property.Value is not JsonArray { Count: 0 }).Select(property => DescribeProperty(property.Key, property.Value)).Where(text => text.Length > 0));
 
         return inside.Length == 0 ? id : $"{id}{{{inside}}}";
     }
+
+    private static string IdOf(JsonObject row) => row.FirstOrDefault(property => property.Key.EndsWith("Id", StringComparison.Ordinal)).Value?.ToString() ?? string.Empty;
 
     private static bool IsNumber(JsonNode value) => value is JsonValue && value.GetValueKind() == JsonValueKind.Number;
 

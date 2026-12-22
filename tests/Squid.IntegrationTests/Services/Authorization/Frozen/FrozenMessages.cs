@@ -45,7 +45,27 @@ public static class FrozenMessages
             hasList |= IsCollection(property.PropertyType);
         });
 
-        return kinds.Count == 0 ? WithoutResources(type) : WithResources(type, kinds, hasList);
+        return (kinds.Count == 0 ? WithoutResources(type) : WithResources(type, kinds, hasList)).Concat(AskingForEverything(type));
+    }
+
+    // Ids a request only narrows its list by. No check looks at them, so the answer itself has to leave out what the caller may not see.
+    private static IEnumerable<FrozenMessage> AskingForEverything(Type type)
+    {
+        if (!typeof(IRequest).IsAssignableFrom(type)) yield break;
+
+        foreach (var property in PropertiesOf(type).Where(property => property.GetCustomAttribute<ResourceScopeExemptAttribute>() != null && KindOf(property) == null && IsCollection(property.PropertyType)))
+        {
+            var kind = Enum.GetValues<ResourceKind>().Where(kind => property.Name.EndsWith($"{kind}Ids", StringComparison.Ordinal)).MaxBy(kind => kind.ToString().Length);
+
+            yield return new FrozenMessage(type, $"{property.Name} from everywhere", () =>
+            {
+                var request = Fill(type, FrozenWorld.Main, kind => [FrozenWorld.ShopInTest.IdOf(kind)]);
+
+                property.SetValue(request, IdValue(property.PropertyType, new[] { FrozenWorld.ShopInTest, FrozenWorld.ShopInProduction, FrozenWorld.BillingInProduction, FrozenWorld.OtherSpace }.Select(place => place.IdOf(kind)).Distinct().ToArray()));
+
+                return request;
+            });
+        }
     }
 
     /// <summary>Whether messages of the type name a project or something inside one.</summary>

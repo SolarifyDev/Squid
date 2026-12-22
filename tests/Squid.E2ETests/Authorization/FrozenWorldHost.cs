@@ -35,6 +35,9 @@ public sealed class FrozenWorldHost : ApiHostE2EFixture<FrozenWorldHost>
 
     public string KeyOfDisabledOwner { get; private set; }
 
+    /// <summary>A sign-in made while the account was still enabled.</summary>
+    public string SignInOfDisabledOwner { get; private set; }
+
     protected override async Task OnInitializedAsync()
     {
         await SqlAsync(EmptyEveryTable).ConfigureAwait(false);
@@ -45,7 +48,7 @@ public sealed class FrozenWorldHost : ApiHostE2EFixture<FrozenWorldHost>
 
         await LetCallersSignInAsync().ConfigureAwait(false);
 
-        KeyOfDisabledOwner = await AddKeyOfDisabledOwnerAsync().ConfigureAwait(false);
+        await AddDisabledOwnerAsync().ConfigureAwait(false);
     }
 
     protected override void RegisterHostOverrides(ContainerBuilder builder) => builder.Register(_ => new HaltingDryRunScope(Halt)).As<IDryRunScope>().InstancePerLifetimeScope();
@@ -111,15 +114,15 @@ public sealed class FrozenWorldHost : ApiHostE2EFixture<FrozenWorldHost>
         foreach (var caller in FrozenCallers.All.Where(caller => caller.IsService)) await SqlAsync($"UPDATE user_account SET is_service = true WHERE id = {FrozenWorld.UserIdOf(caller)}").ConfigureAwait(false);
     }
 
-    private async Task<string> AddKeyOfDisabledOwnerAsync()
+    private async Task AddDisabledOwnerAsync()
     {
         var owner = await CreateUserAsync($"disabled-{Guid.NewGuid():N}", Password).ConfigureAwait(false);
-        var key = $"key-of-disabled-owner-{Guid.NewGuid():N}";
 
-        await AddApiKeyAsync(owner.UserAccount.Id, key).ConfigureAwait(false);
+        KeyOfDisabledOwner = $"key-of-disabled-owner-{Guid.NewGuid():N}";
+        SignInOfDisabledOwner = (await LoginAsync(owner.UserAccount.UserName, Password).ConfigureAwait(false)).AccessToken;
+
+        await AddApiKeyAsync(owner.UserAccount.Id, KeyOfDisabledOwner).ConfigureAwait(false);
         await SqlAsync($"UPDATE user_account SET is_disabled = true WHERE id = {owner.UserAccount.Id}").ConfigureAwait(false);
-
-        return key;
     }
 
     private Task SqlAsync(string sql) => Run<SquidDbContext>(db => db.Database.ExecuteSqlRawAsync(sql));
