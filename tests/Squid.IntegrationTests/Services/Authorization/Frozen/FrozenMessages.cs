@@ -84,6 +84,9 @@ public static class FrozenMessages
         if (hasList) yield return Both(type, FrozenWorld.ShopInTest, FrozenWorld.BillingInProduction);
 
         yield return At(type, FrozenWorld.OtherSpace);
+
+        foreach (var message in NamingAnotherKind(type, FrozenWorld.OtherSpace)) yield return message;
+
         if (hasList) yield return Both(type, FrozenWorld.ShopInTest, FrozenWorld.OtherSpace);
 
         yield return new FrozenMessage(type, "ids that do not exist", () => Fill(type, FrozenWorld.Main, _ => [Missing]));
@@ -92,6 +95,16 @@ public static class FrozenMessages
     }
 
     private static FrozenMessage At(Type type, FrozenWorld.Place place) => new(type, place.Name, () => Fill(type, FrozenWorld.Main, kind => [place.IdOf(kind)]));
+
+    // Where one property holds the id of one kind or of another, naming the first kind is the usual case and each other kind is one of its own.
+    private static IEnumerable<FrozenMessage> NamingAnotherKind(Type type, FrozenWorld.Place place)
+    {
+        var alternatives = new List<List<ResourceKind>>();
+
+        VisitModels(type, 0, model => alternatives.Add(WorkedOutIdsOf(model).Select(id => id.Kind).ToList()));
+
+        return alternatives.SelectMany(kinds => kinds.Skip(1).Select(named => new FrozenMessage(type, $"{place.Name}, naming a {named}", () => Fill(type, FrozenWorld.Main, kind => kind != named && kinds.Contains(kind) ? [] : [place.IdOf(kind)])))).DistinctBy(message => message.Name);
+    }
 
     private static FrozenMessage Both(Type type, FrozenWorld.Place one, FrozenWorld.Place two) => new(type, $"{one.Name} and {two.Name}", () => Fill(type, FrozenWorld.Main, kind => [one.IdOf(kind), two.IdOf(kind)]));
 
@@ -139,6 +152,8 @@ public static class FrozenMessages
 
             if (value != null) property.SetValue(instance, value);
         }
+
+        FrozenWorkedOutIds.Fill(instance, WorkedOutIdsOf(type), ids);
 
         return instance;
     }
@@ -205,7 +220,19 @@ public static class FrozenMessages
         }
     }
 
+    private static void VisitModels(Type type, int depth, Action<Type> onModel)
+    {
+        onModel(type);
+
+        if (depth == MaxDepth) return;
+
+        foreach (var model in PropertiesOf(type).Where(property => KindOf(property) == null).Select(property => ModelOf(property.PropertyType)).OfType<Type>()) VisitModels(model, depth + 1, onModel);
+    }
+
     private static IEnumerable<PropertyInfo> PropertiesOf(Type type) => type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(property => property.GetIndexParameters().Length == 0);
+
+    // Declared ids a message works out from its other properties, which is what a client fills in.
+    private static List<(PropertyInfo Property, ResourceKind Kind)> WorkedOutIdsOf(Type type) => PropertiesOf(type).Where(property => property.SetMethod == null && KindOf(property) != null).Select(property => (property, KindOf(property)!.Value)).ToList();
 
     private static ResourceKind? KindOf(PropertyInfo property) => property.GetCustomAttribute<ResourceScopeAttribute>()?.Kind ?? property.GetCustomAttribute<LocatesSpaceAttribute>()?.Kind;
 

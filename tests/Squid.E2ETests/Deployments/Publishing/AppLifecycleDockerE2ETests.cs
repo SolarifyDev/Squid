@@ -1,0 +1,301 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Text;
+using Autofac;
+using Microsoft.AspNetCore.Http;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Apps;
+using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Filtering;
+using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.Deployments.Rollback;
+using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Services.Packages.Storage;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Outcomes;
+using Squid.Core.Services.Publishing.Recipes;
+using Squid.Message.Commands.Apps;
+using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Commands.Deployments.Deployment;
+using Squid.Message.Commands.PackageStorage;
+using Squid.Message.Enums.Deployments;
+using Squid.Message.Models.Apps;
+using Squid.Message.Models.Publishing;
+using Shouldly;
+using Xunit;
+using Xunit.Abstractions;
+using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
+
+namespace Squid.E2ETests.Deployments.Publishing;
+
+/// <summary>
+/// Fidelity tier: HIGH. What a person does on the Apps page, from the first upload to going back: the archive is pushed to the real package store, published to one server by the
+/// real app service, run by the real <c>DeploymentTaskExecutor</c>, and every script the executor hands the server runs under real bash against the real Docker daemon, from the
+/// package file the executor delivered. What it prints goes back through the pipeline, so the address and the failure reasons read here are the ones the page shows. Only the
+/// Tentacle in between is replaced. Skipped when there is no Docker, no bash, or on Windows.
+/// </summary>
+[Trait("Category", "PublishRecipeDockerE2E")]
+[Collection(PublishCollections.Pipeline)]
+public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixture<AppLifecycleDockerE2ETests>>, IDisposable
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    private readonly DeploymentPipelineFixture<AppLifecycleDockerE2ETests> _fixture;
+    private readonly ITestOutputHelper _output;
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-e2e-app-{Guid.NewGuid():N}");
+    private readonly string _packageId = $"e2e-{Guid.NewGuid():N}"[..16];
+
+    private int _spaceId;
+    private int _serverId;
+
+    public AppLifecycleDockerE2ETests(DeploymentPipelineFixture<AppLifecycleDockerE2ETests> fixture, ITestOutputHelper output)
+    {
+        _fixture = fixture;
+        _output = output;
+        Directory.CreateDirectory(_root);
+    }
+
+    public void Dispose()
+    {
+        _fixture.ExecutionCapture.Clear();
+
+        if (_spaceId > 0) RemoveContainers();
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+
+    private void RemoveContainers()
+    {
+        var name = ContainerAppPlan.ContainerNameBase(_packageId);
+
+        foreach (var container in Lines(Run("docker", "ps", "-a", "--format", "{{.Names}}", "--filter", $"name={name}"))) Run("docker", "rm", "-f", container);
+        foreach (var image in Lines(Run("docker", "images", "--format", "{{.Repository}}:{{.Tag}}", "--filter", $"reference={name}*"))) Run("docker", "rmi", "-f", image);
+    }
+
+    [Theory]
+    [InlineData("static-site")]
+    [InlineData("dockerfile")]
+    public async Task AnApp_GoesOnline_IsReplaced_SurvivesABrokenVersion_AndGoesBack(string kind)
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+
+        await SeedAsync();
+        UseRealScripts();
+
+        await PushAsync(Project(kind, "version one"), "1.0.0");
+        await PushAsync(Project(kind, "version two"), "1.0.1");
+        await PushAsync(BrokenProject(kind), "1.0.2");
+
+        var first = await PublishAsync(new PublishAppCommand { SpaceId = _spaceId, Name = "My shop", MachineId = _serverId, PackageId = _packageId, Version = "1.0.0" });
+
+        await RunAsync(first.TaskId);
+
+        var online = await AppAsync(first.ProjectId, "after version 1");
+
+        online.Status.ShouldBe(AppStatus.Online);
+        online.Kind.ShouldBe(kind);
+        online.Address.ShouldNotBeNull();
+        (await Http.GetStringAsync(online.Address)).ShouldBe("version one", online.Address);
+
+        var second = await PublishAsync(NewVersion(first.ProjectId, "1.0.1"));
+
+        await RunAsync(second.TaskId);
+
+        var replaced = await AppAsync(first.ProjectId, "after version 2");
+
+        replaced.Address.ShouldBe(online.Address, "a new version keeps the address");
+        (await Http.GetStringAsync(online.Address)).ShouldBe("version two");
+
+        var third = await PublishAsync(NewVersion(first.ProjectId, "1.0.2"));
+
+        await Should.ThrowAsync<DeploymentScriptException>(() => RunAsync(third.TaskId));
+
+        var attention = await AppAsync(first.ProjectId, "after a broken version 3");
+
+        attention.Status.ShouldBe(AppStatus.NeedsAttention);
+        attention.Version.ShouldBe("1.0.1");
+        attention.Problem.ShouldSatisfyAllConditions(p => p.Version.ShouldBe("1.0.2"), p => p.Code.ShouldBe(kind == "dockerfile" ? PublishFailureCodes.ExitedAtStart : PublishFailureCodes.ErrorStatus));
+        (await Http.GetStringAsync(online.Address)).ShouldBe("version two", "the version that was online still answers");
+
+        var earlier = attention.Versions.Single(v => v.CanGoBackTo);
+
+        earlier.Version.ShouldBe("1.0.0");
+
+        var rollback = await _fixture.Run<IRollbackService, int>(async s => (await s.RollbackDeploymentAsync(new RollbackDeploymentCommand { SpaceId = _spaceId, ProjectId = first.ProjectId, EnvironmentId = attention.EnvironmentId!.Value, ReleaseId = earlier.ReleaseId, SpecificMachineIds = attention.Servers.Select(m => m.Id.ToString()).ToList() })).TaskId);
+
+        await RunAsync(rollback);
+
+        var back = await AppAsync(first.ProjectId, "after going back to version 1");
+
+        back.Status.ShouldBe(AppStatus.Online);
+        back.Version.ShouldBe("1.0.0");
+        back.Address.ShouldBe(online.Address);
+        (await Http.GetStringAsync(online.Address)).ShouldBe("version one");
+    }
+
+    private PublishAppCommand NewVersion(int projectId, string version) => new() { SpaceId = _spaceId, ProjectId = projectId, PackageId = _packageId, Version = version };
+
+    private Task<PublishAppResponseData> PublishAsync(PublishAppCommand command) => _fixture.Run<IAppPublishService, PublishAppResponseData>(s => s.PublishAsync(command, CancellationToken.None), builder => builder.RegisterType<HttpContextAccessor>().As<IHttpContextAccessor>().SingleInstance());
+
+    // macOS has neither `ip` nor `hostname -I`, so the script cannot tell the machine's address there; on Linux, where servers run, the address it reports is what is under test.
+    private static string KnownHost() => OperatingSystem.IsMacOS() ? ",\"Host\":\"127.0.0.1\"" : string.Empty;
+
+    private Task RunAsync(int taskId) => _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
+
+    private async Task<AppDetailDto> AppAsync(int projectId, string moment)
+    {
+        var app = await _fixture.Run<IAppQueryService, AppDetailDto>(s => s.GetAppAsync(_spaceId, projectId, CancellationToken.None));
+
+        _output.WriteLine($"{moment}: {app.Status}, version {app.Version} at {app.Address}, problem {app.Problem?.Code ?? "none"} {app.Problem?.Detail}; GET / -> \"{(app.Address == null ? "" : await Http.GetStringAsync(app.Address))}\"");
+
+        return app;
+    }
+
+    // The deploy-package step unpacks the file the executor delivered, as the Tentacle's Calamari does; every other script runs as it is.
+    private void UseRealScripts()
+    {
+        _fixture.ExecutionCapture.ResultFactory = request => request.CalamariCommand == "deploy-package" ? Unpack(request) : RunScript(request);
+    }
+
+    private ScriptExecutionResult Unpack(ScriptExecutionRequest request)
+    {
+        var folder = Path.Combine(_root, $"unpacked-{Guid.NewGuid():N}");
+
+        ZipFile.ExtractToDirectory(request.PackageReferences.Single().LocalPath, folder);
+
+        return new ScriptExecutionResult { Success = true, LogLines = [$"##squid[setVariable name='Squid.Action.Package.InstallationDirectoryPath' value='{folder}']"] };
+    }
+
+    private ScriptExecutionResult RunScript(ScriptExecutionRequest request)
+    {
+        var path = Path.Combine(_root, $"script-{Guid.NewGuid():N}.sh");
+
+        File.WriteAllText(path, request.ScriptBody);
+
+        var (exitCode, output) = Run("/bin/bash", path);
+
+        if (exitCode != 0) _output.WriteLine(output);
+
+        return new ScriptExecutionResult { Success = exitCode == 0, ExitCode = exitCode, LogLines = output.Split('\n').ToList() };
+    }
+
+    private static byte[] Project(string kind, string content) => kind == "dockerfile"
+        ? Archive(("app/Dockerfile", "FROM busybox\nCOPY www /www\nEXPOSE 8080\nCMD [\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]\n"), ("app/www/index.html", content))
+        : Archive(("site/index.html", content));
+
+    // An app that stops as soon as it starts, and a site whose page to check does not exist.
+    private static byte[] BrokenProject(string kind) => kind == "dockerfile"
+        ? Archive(("app/Dockerfile", "FROM busybox\nEXPOSE 8080\nCMD [\"sh\",\"-c\",\"exit 3\"]\n"))
+        : Archive(("site/index.html", "version three"), ("site/squid.yaml", "health:\n  path: /missing\n"));
+
+    // One fixed time for every entry, as uploads packed in the browser have.
+    private static byte[] Archive(params (string Name, string Text)[] files)
+    {
+        using var buffer = new MemoryStream();
+
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, text) in files)
+            {
+                var entry = zip.CreateEntry(name);
+
+                entry.LastWriteTime = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+
+                writer.Write(text);
+            }
+        }
+
+        return buffer.ToArray();
+    }
+
+    private Task PushAsync(byte[] bytes, string version)
+    {
+        var push = new PushBuiltInPackageCommand { SpaceId = _spaceId, FileName = $"{_packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+
+        return _fixture.Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(s => s.PushAsync(push, CancellationToken.None));
+    }
+
+    private async Task SeedAsync()
+    {
+        await _fixture.Run<IPackageStoreService>(async s =>
+        {
+            var created = await s.CreateAsync(new CreatePackageStoreCommand { Name = $"E2E {Guid.NewGuid():N}"[..20], Kind = "FileSystem", Properties = new Dictionary<string, string> { ["Root"] = Path.Combine(_root, "store") } }, CancellationToken.None);
+
+            await s.SetDefaultAsync(created.Id, CancellationToken.None);
+        });
+
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var slug = $"e2e{Guid.NewGuid():N}"[..12];
+            var space = new Squid.Core.Persistence.Entities.Deployments.Space { Name = slug, Slug = slug, Json = "{}" };
+
+            await repository.InsertAsync(space);
+            await unitOfWork.SaveChangesAsync();
+
+            _spaceId = space.Id;
+
+            var environment = new Environment { Name = "Production", Slug = $"production-{slug}", SpaceId = _spaceId };
+            var lifecycle = new Lifecycle { Name = "Default", Slug = $"default-{slug}", SpaceId = _spaceId };
+
+            await repository.InsertAsync(new ProjectGroup { Name = "Apps", Slug = $"apps-{slug}", Description = "Apps", SpaceId = _spaceId });
+            await repository.InsertAsync(environment);
+            await repository.InsertAsync(lifecycle);
+            await unitOfWork.SaveChangesAsync();
+
+            var phase = new LifecyclePhase { LifecycleId = lifecycle.Id, Name = "All", SortOrder = 0 };
+            var server = new Machine { Name = $"web-{slug}", Slug = $"web-{slug}", Roles = DeploymentTargetFinder.SerializeRoles(["web"]), EnvironmentIds = DeploymentTargetFinder.SerializeIds([environment.Id]), SpaceId = _spaceId, Endpoint = $$"""{"CommunicationStyle":"TentaclePolling","SubscriptionId":"sub-{{slug}}","Thumbprint":"E2E-APP-{{slug}}"{{KnownHost()}}}""" };
+
+            await repository.InsertAsync(phase);
+            await repository.InsertAsync(server);
+            await unitOfWork.SaveChangesAsync();
+
+            _serverId = server.Id;
+
+            await repository.InsertAsync(new LifecyclePhaseEnvironment { PhaseId = phase.Id, EnvironmentId = environment.Id, TargetType = LifecyclePhaseEnvironmentTargetType.Optional });
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        await _fixture.Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(_spaceId, CancellationToken.None));
+    }
+
+    // Its own short wait: a Docker that hangs is no Docker.
+    private static bool DockerAnswers()
+    {
+        using var probe = Process.Start(new ProcessStartInfo("/bin/bash", ["-c", "docker info >/dev/null 2>&1"]))!;
+
+        if (probe.WaitForExit(30_000)) return probe.ExitCode == 0;
+
+        probe.Kill(entireProcessTree: true);
+
+        return false;
+    }
+
+    private static string[] Lines((int ExitCode, string Output) run) => run.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static (int ExitCode, string Output) Run(string file, params string[] arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true })!;
+        var output = new StringBuilder();
+
+        process.OutputDataReceived += (_, e) => { lock (output) output.AppendLine(e.Data); };
+        process.ErrorDataReceived += (_, e) => { lock (output) output.AppendLine(e.Data); };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        process.StandardInput.Close();
+
+        if (!process.WaitForExit(300_000))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException($"'{file} {string.Join(' ', arguments)}' did not finish. Output so far:\n{output}");
+        }
+
+        process.WaitForExit();
+
+        lock (output) return (process.ExitCode, output.ToString());
+    }
+}

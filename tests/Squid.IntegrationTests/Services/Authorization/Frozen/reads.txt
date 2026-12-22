@@ -65,6 +65,40 @@ GetAgentContextRequest | in Main | a : Data(Spaces[1,2])
 GetAgentContextRequest | in Main | b : Data(Spaces[1])
 GetAgentContextRequest | in Main | c : Data(Spaces[])
 GetAgentContextRequest | in Main | d : Data(Spaces[2])
+GetAppRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetAppRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppRequest | naming nothing | b : PermissionDeniedException
+GetAppRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetAppRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetAppRequest | Shop in Test | b : PermissionDeniedException
+GetAppRequest | Billing in Production : aabbabaaaabbbababaababab
+GetAppRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetAppRequest | Billing in Production | b : PermissionDeniedException
+GetAppRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetAppRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppRequest | the other space | c : PermissionDeniedException
+GetAppRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetAppRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppRequest | ids that do not exist | b : PermissionDeniedException
+GetAppServersRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetAppServersRequest | in Main | a : Data(Items[] TotalCount=0)
+GetAppServersRequest | in Main | b : PermissionDeniedException
+GetAppServersRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetAppServersRequest | in Other | a : Data(Items[] TotalCount=0)
+GetAppServersRequest | in Other | b : PermissionDeniedException
+GetAppServersRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetAppServersRequest | in no space | a : PermissionDeniedException
+GetAppServersRequest | in no space | b : Data(Items[] TotalCount=0)
+GetAppsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetAppsRequest | in Main | a : Data(Items[] TotalCount=0)
+GetAppsRequest | in Main | b : PermissionDeniedException
+GetAppsRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetAppsRequest | in Other | a : Data(Items[] TotalCount=0)
+GetAppsRequest | in Other | b : PermissionDeniedException
+GetAppsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetAppsRequest | in no space | a : PermissionDeniedException
+GetAppsRequest | in no space | b : Data(Items[] TotalCount=0)
 GetAssistantAvailabilityRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 GetAssistantAvailabilityRequest | in Main | a : answered
 GetAssistantConversationRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
@@ -1094,38 +1128,19 @@ GetVariableSetsRequest | naming nothing | d : Data(Count=2 VariableSets[402,405]
 GetVariableSetsRequest | naming nothing | e : Data(Count=3 VariableSets[401,402,405])
 GetVariableSetsRequest | naming nothing | f : PermissionDeniedException
 GetVariableSetsRequest | naming nothing | g : Data(Count=1 VariableSets[405])
-GetVariableSetsRequest | Shop in Test : aabcabdeaaffbafabaabagaf
-GetVariableSetsRequest | Shop in Test | a : Data(Count=4 VariableSets[401,402,403,405])
-GetVariableSetsRequest | Shop in Test | b : Data(Count=2 VariableSets[401,405])
-GetVariableSetsRequest | Shop in Test | c : Data(Count=3 VariableSets[401,403,405])
-GetVariableSetsRequest | Shop in Test | d : Data(Count=2 VariableSets[402,405])
-GetVariableSetsRequest | Shop in Test | e : Data(Count=3 VariableSets[401,402,405])
-GetVariableSetsRequest | Shop in Test | f : PermissionDeniedException
-GetVariableSetsRequest | Shop in Test | g : Data(Count=1 VariableSets[405])
-GetVariableSetsRequest | Billing in Production : aabcabdeaaffbafabaabagaf
-GetVariableSetsRequest | Billing in Production | a : Data(Count=4 VariableSets[401,402,403,405])
-GetVariableSetsRequest | Billing in Production | b : Data(Count=2 VariableSets[401,405])
-GetVariableSetsRequest | Billing in Production | c : Data(Count=3 VariableSets[401,403,405])
-GetVariableSetsRequest | Billing in Production | d : Data(Count=2 VariableSets[402,405])
-GetVariableSetsRequest | Billing in Production | e : Data(Count=3 VariableSets[401,402,405])
-GetVariableSetsRequest | Billing in Production | f : PermissionDeniedException
-GetVariableSetsRequest | Billing in Production | g : Data(Count=1 VariableSets[405])
-GetVariableSetsRequest | the other space : aabcabdeaaffbafabaabagaf
-GetVariableSetsRequest | the other space | a : Data(Count=4 VariableSets[401,402,403,405])
-GetVariableSetsRequest | the other space | b : Data(Count=2 VariableSets[401,405])
-GetVariableSetsRequest | the other space | c : Data(Count=3 VariableSets[401,403,405])
-GetVariableSetsRequest | the other space | d : Data(Count=2 VariableSets[402,405])
-GetVariableSetsRequest | the other space | e : Data(Count=3 VariableSets[401,402,405])
-GetVariableSetsRequest | the other space | f : PermissionDeniedException
-GetVariableSetsRequest | the other space | g : Data(Count=1 VariableSets[405])
-GetVariableSetsRequest | ids that do not exist : aabcabdeaaffbafabaabagaf
-GetVariableSetsRequest | ids that do not exist | a : Data(Count=4 VariableSets[401,402,403,405])
-GetVariableSetsRequest | ids that do not exist | b : Data(Count=2 VariableSets[401,405])
-GetVariableSetsRequest | ids that do not exist | c : Data(Count=3 VariableSets[401,403,405])
-GetVariableSetsRequest | ids that do not exist | d : Data(Count=2 VariableSets[402,405])
-GetVariableSetsRequest | ids that do not exist | e : Data(Count=3 VariableSets[401,402,405])
-GetVariableSetsRequest | ids that do not exist | f : PermissionDeniedException
-GetVariableSetsRequest | ids that do not exist | g : Data(Count=1 VariableSets[405])
+GetVariableSetsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetVariableSetsRequest | Shop in Test | a : Data(Count=1 VariableSets[401])
+GetVariableSetsRequest | Shop in Test | b : PermissionDeniedException
+GetVariableSetsRequest | Billing in Production : aabbabaaaabbbababaababab
+GetVariableSetsRequest | Billing in Production | a : Data(Count=1 VariableSets[402])
+GetVariableSetsRequest | Billing in Production | b : PermissionDeniedException
+GetVariableSetsRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetVariableSetsRequest | the other space | a : Data(Count=0 VariableSets[])
+GetVariableSetsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetVariableSetsRequest | the other space | c : PermissionDeniedException
+GetVariableSetsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetVariableSetsRequest | ids that do not exist | a : Data(Count=0 VariableSets[])
+GetVariableSetsRequest | ids that do not exist | b : PermissionDeniedException
 ListActionTypesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 ListActionTypesRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,] TotalCount=21)
 ListApiKeysRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
@@ -1506,38 +1521,19 @@ ListVariableSetsRequest | naming nothing | d : Data(Items[402,405] TotalCount=2)
 ListVariableSetsRequest | naming nothing | e : Data(Items[401,402,405] TotalCount=3)
 ListVariableSetsRequest | naming nothing | f : PermissionDeniedException
 ListVariableSetsRequest | naming nothing | g : Data(Items[405] TotalCount=1)
-ListVariableSetsRequest | Shop in Test : aabcabdeaaffbafabaabagaf
-ListVariableSetsRequest | Shop in Test | a : Data(Items[401,402,403,405] TotalCount=4)
-ListVariableSetsRequest | Shop in Test | b : Data(Items[401,405] TotalCount=2)
-ListVariableSetsRequest | Shop in Test | c : Data(Items[401,403,405] TotalCount=3)
-ListVariableSetsRequest | Shop in Test | d : Data(Items[402,405] TotalCount=2)
-ListVariableSetsRequest | Shop in Test | e : Data(Items[401,402,405] TotalCount=3)
-ListVariableSetsRequest | Shop in Test | f : PermissionDeniedException
-ListVariableSetsRequest | Shop in Test | g : Data(Items[405] TotalCount=1)
-ListVariableSetsRequest | Billing in Production : aabcabdeaaffbafabaabagaf
-ListVariableSetsRequest | Billing in Production | a : Data(Items[401,402,403,405] TotalCount=4)
-ListVariableSetsRequest | Billing in Production | b : Data(Items[401,405] TotalCount=2)
-ListVariableSetsRequest | Billing in Production | c : Data(Items[401,403,405] TotalCount=3)
-ListVariableSetsRequest | Billing in Production | d : Data(Items[402,405] TotalCount=2)
-ListVariableSetsRequest | Billing in Production | e : Data(Items[401,402,405] TotalCount=3)
-ListVariableSetsRequest | Billing in Production | f : PermissionDeniedException
-ListVariableSetsRequest | Billing in Production | g : Data(Items[405] TotalCount=1)
-ListVariableSetsRequest | the other space : aabcabdeaaffbafabaabagaf
-ListVariableSetsRequest | the other space | a : Data(Items[401,402,403,405] TotalCount=4)
-ListVariableSetsRequest | the other space | b : Data(Items[401,405] TotalCount=2)
-ListVariableSetsRequest | the other space | c : Data(Items[401,403,405] TotalCount=3)
-ListVariableSetsRequest | the other space | d : Data(Items[402,405] TotalCount=2)
-ListVariableSetsRequest | the other space | e : Data(Items[401,402,405] TotalCount=3)
-ListVariableSetsRequest | the other space | f : PermissionDeniedException
-ListVariableSetsRequest | the other space | g : Data(Items[405] TotalCount=1)
-ListVariableSetsRequest | ids that do not exist : aabcabdeaaffbafabaabagaf
-ListVariableSetsRequest | ids that do not exist | a : Data(Items[401,402,403,405] TotalCount=4)
-ListVariableSetsRequest | ids that do not exist | b : Data(Items[401,405] TotalCount=2)
-ListVariableSetsRequest | ids that do not exist | c : Data(Items[401,403,405] TotalCount=3)
-ListVariableSetsRequest | ids that do not exist | d : Data(Items[402,405] TotalCount=2)
-ListVariableSetsRequest | ids that do not exist | e : Data(Items[401,402,405] TotalCount=3)
-ListVariableSetsRequest | ids that do not exist | f : PermissionDeniedException
-ListVariableSetsRequest | ids that do not exist | g : Data(Items[405] TotalCount=1)
+ListVariableSetsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+ListVariableSetsRequest | Shop in Test | a : Data(Items[401] TotalCount=1)
+ListVariableSetsRequest | Shop in Test | b : PermissionDeniedException
+ListVariableSetsRequest | Billing in Production : aabbabaaaabbbababaababab
+ListVariableSetsRequest | Billing in Production | a : Data(Items[402] TotalCount=1)
+ListVariableSetsRequest | Billing in Production | b : PermissionDeniedException
+ListVariableSetsRequest | the other space : abbbbbbbabccbbcaabbcbbac
+ListVariableSetsRequest | the other space | a : Data(Items[] TotalCount=0)
+ListVariableSetsRequest | the other space | b : ResourceInUngrantedSpaceException
+ListVariableSetsRequest | the other space | c : PermissionDeniedException
+ListVariableSetsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+ListVariableSetsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListVariableSetsRequest | ids that do not exist | b : PermissionDeniedException
 LoginRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 LoginRequest | in Main | a : UnauthorizedAccessException
 PackageStoreListRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab

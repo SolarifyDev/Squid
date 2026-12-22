@@ -212,9 +212,9 @@ CreateUserRoleCommand | in Main                                                 
 CreateUserRoleCommand | in Other                                                 : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 CreateUserRoleCommand | in no space                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 CreateVariableSetCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
-CreateVariableSetCommand | Shop in Test                                          : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
-CreateVariableSetCommand | Billing in Production                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
-CreateVariableSetCommand | the other space                                       : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+CreateVariableSetCommand | Shop in Test                                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+CreateVariableSetCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+CreateVariableSetCommand | the other space                                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 CreateVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteApiKeyCommand | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 DeleteAssistantConversationCommand | in Main                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -378,6 +378,17 @@ GenerateTentacleInstallScriptCommand | in Other                                 
 GenerateTentacleInstallScriptCommand | in no space                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- -Y--Y-
 GetActionTypeRequest | in Main                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetAgentContextRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetAppRequest | naming nothing                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppRequest | Shop in Test                                                     : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetAppRequest | Billing in Production                                            : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetAppRequest | the other space                                                  : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetAppRequest | ids that do not exist                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppServersRequest | in Main                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppServersRequest | in Other                                                  : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
+GetAppServersRequest | in no space                                               : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppsRequest | in Main                                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppsRequest | in Other                                                        : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
+GetAppsRequest | in no space                                                     : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetAssistantAvailabilityRequest | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetAssistantConversationRequest | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetAssistantEngineSettingsRequest | in Main                                      : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -698,9 +709,9 @@ GetVariableSetRequest | Billing in Production                                   
 GetVariableSetRequest | the other space                                          : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
 GetVariableSetRequest | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetVariableSetsRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
-GetVariableSetsRequest | Shop in Test                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
-GetVariableSetsRequest | Billing in Production                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
-GetVariableSetsRequest | the other space                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetVariableSetsRequest | Shop in Test                                            : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
+GetVariableSetsRequest | Billing in Production                                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
+GetVariableSetsRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
 GetVariableSetsRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 ListActionTypesRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListApiKeysRequest | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -815,9 +826,9 @@ ListUserApiKeysRequest | in Main                                                
 ListUserRolesRequest | in Main                                                   : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 ListUsersRequest | in Main                                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 ListVariableSetsRequest | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
-ListVariableSetsRequest | Shop in Test                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
-ListVariableSetsRequest | Billing in Production                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
-ListVariableSetsRequest | the other space                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+ListVariableSetsRequest | Shop in Test                                           : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
+ListVariableSetsRequest | Billing in Production                                  : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
+ListVariableSetsRequest | the other space                                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
 ListVariableSetsRequest | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 LoginRequest | in Main                                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PackageStoreListRequest | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -867,6 +878,7 @@ RegisterKubernetesApiCommand | Shop in Production                               
 RegisterKubernetesApiCommand | Billing in Production                             : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- -----Y-Y -YYYY-
 RegisterKubernetesApiCommand | Shop in Test and Billing in Production            : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- -----Y-Y -YYYY-
 RegisterKubernetesApiCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
+RegisterKubernetesApiCommand | the other space, naming a Certificate             : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
 RegisterKubernetesApiCommand | Shop in Test and the other space                  : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- -----m-m -mmmY-
 RegisterKubernetesApiCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
 RegisterOpenClawCommand | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
@@ -875,6 +887,7 @@ RegisterOpenClawCommand | Shop in Production                                    
 RegisterOpenClawCommand | Billing in Production                                  : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- -----Y-Y -YYYY-
 RegisterOpenClawCommand | Shop in Test and Billing in Production                 : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- -----Y-Y -YYYY-
 RegisterOpenClawCommand | the other space                                        : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
+RegisterOpenClawCommand | the other space, naming a Certificate                  : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
 RegisterOpenClawCommand | Shop in Test and the other space                       : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- -----m-m -mmmY-
 RegisterOpenClawCommand | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
 RegisterSshCommand | naming nothing                                              : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
@@ -883,6 +896,7 @@ RegisterSshCommand | Shop in Production                                         
 RegisterSshCommand | Billing in Production                                       : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- -----Y-Y -YYYY-
 RegisterSshCommand | Shop in Test and Billing in Production                      : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- -----Y-Y -YYYY-
 RegisterSshCommand | the other space                                             : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
+RegisterSshCommand | the other space, naming a Certificate                       : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
 RegisterSshCommand | Shop in Test and the other space                            : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- -----m-m -mmmY-
 RegisterSshCommand | ids that do not exist                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
 RegisterTentacleListeningCommand | in Main                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
@@ -1001,6 +1015,7 @@ TestKubernetesApiConnectionCommand | Shop in Production                         
 TestKubernetesApiConnectionCommand | Billing in Production                       : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- -------- -----Y-Y -YYYY-
 TestKubernetesApiConnectionCommand | Shop in Test and Billing in Production      : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- -------- -----Y-Y -YYYY-
 TestKubernetesApiConnectionCommand | the other space                             : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
+TestKubernetesApiConnectionCommand | the other space, naming a Certificate       : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- -------- -----Y-x -YxxY-
 TestKubernetesApiConnectionCommand | Shop in Test and the other space            : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- -------- -----m-m -mmmY-
 TestKubernetesApiConnectionCommand | ids that do not exist                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
 TestMachineConnectionCommand | naming nothing                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
@@ -1015,6 +1030,7 @@ TestMachineConnectionDraftCommand | Shop in Production                          
 TestMachineConnectionDraftCommand | Billing in Production                        : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
 TestMachineConnectionDraftCommand | Shop in Test and Billing in Production       : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- YYY---YY -----Y-Y -YYYY-
 TestMachineConnectionDraftCommand | the other space                              : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
+TestMachineConnectionDraftCommand | the other space, naming a Certificate        : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
 TestMachineConnectionDraftCommand | Shop in Test and the other space             : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- mmmmmmmm -----m-m -mmmY-
 TestMachineConnectionDraftCommand | ids that do not exist                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 TestPackageStoreCommand | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1082,6 +1098,7 @@ UpdateMachineCommand | Shop in Production                                       
 UpdateMachineCommand | Billing in Production                                     : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
 UpdateMachineCommand | Shop in Test and Billing in Production                    : -------Y YYY---YY -------- -------- -------- YYY---YY YYY---YY -------- YYY---YY -----Y-Y -YYYY-
 UpdateMachineCommand | the other space                                           : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
+UpdateMachineCommand | the other space, naming a Certificate                     : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
 UpdateMachineCommand | Shop in Test and the other space                          : -------Y mmmmmmmm -------- -------- -------- mmmmmmmm mmmmmmmm -------- mmmmmmmm -----m-m -mmmY-
 UpdateMachineCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 UpdateMachinePolicyCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
@@ -1134,8 +1151,9 @@ UpdateUserStatusCommand | in Main                                               
 UpdateVariableSetCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateVariableSetCommand | Shop in Test                                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 UpdateVariableSetCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
-UpdateVariableSetCommand | Shop in Test with a VariableSet of Billing            : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateVariableSetCommand | Shop in Test with a VariableSet of Billing            : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
 UpdateVariableSetCommand | the other space                                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateVariableSetCommand | the other space, naming a LibraryVariableSet          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 UpdateVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpgradeMachineCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 UpgradeMachineCommand | Shop in Test                                             : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY -----Y-Y -YYYY-
