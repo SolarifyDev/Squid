@@ -74,10 +74,12 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
         ticket["installCommands"]!.AsArray().ShouldAllBe(c => c!["content"]!.GetValue<string>() != EndpointSecretFields.MaskedValue);
         ticket["installCommands"]!.AsArray().ShouldContain(c => c!["content"]!.GetValue<string>().Contains(raw), "the agent runs the command, or hands it to the person, as it is");
 
-        var script = await SendAsync(HttpMethod.Post, "/api/machines/generate-tentacle-install-script", apiKey: agentKey, body: new JsonObject { ["machineName"] = $"m-{Guid.NewGuid():N}", ["serverUrl"] = "https://squid.example" }, spaceId: spaceId);
+        var request = new ApiCall(HttpMethod.Post, "/api/machines/generate-tentacle-install-script") { ApiKey = agentKey, SpaceId = spaceId, Body = new { machineName = $"m-{Guid.NewGuid():N}", serverUrl = "https://squid.example" } };
+        using var script = await _fixture.Client.SendAsync(request.ToRequest());
+        var scriptBody = await script.Content.ReadAsStringAsync();
 
-        script.Status.ShouldBe(HttpStatusCode.MethodNotAllowed, script.Raw);
-        script.Raw.ShouldNotContain("content", Case.Insensitive);
+        script.StatusCode.ShouldBe(HttpStatusCode.MethodNotAllowed, scriptBody);
+        scriptBody.ShouldNotContain("content", Case.Insensitive);
         new Squid.Message.Commands.Machine.TentacleInstallScript { Content = "bootstrap-key-script" }.ShouldSatisfyAllConditions(s => System.Text.Json.JsonSerializer.Serialize(s, AgentOptions).ShouldNotContain("bootstrap-key-script", customMessage: "were one ever answered to an agent, the bootstrap script would be masked"));
     }
 
@@ -172,7 +174,7 @@ public class AgentSecretMaskingE2ETests : IClassFixture<ApiHostE2EFixture<AgentS
         using var response = await _fixture.Client.SendAsync(new ApiCall(method, path) { Jwt = jwt, ApiKey = apiKey, Body = body, SpaceId = spaceId }.ToRequest());
         var raw = await response.Content.ReadAsStringAsync();
 
-        return new Sent(response.StatusCode, string.IsNullOrEmpty(raw) ? new JsonObject() : JsonNode.Parse(raw), raw);
+        return new Sent(response.StatusCode, JsonNode.Parse(raw), raw);
     }
 
     private async Task<string> RawKeyAsync(Person person, ApiKeyKind kind)
