@@ -12,17 +12,24 @@
 # One container per project and environment on a host: the process is shared by every environment, so the ids are read at deploy time.
 require_number "The project id" "$PROJECT_ID"
 require_number "The environment id" "$ENVIRONMENT_ID"
-require_port "The host port" "$HOST_PORT"
+require_port "The port the app listens on" "$CONTAINER_PORT"
+
+# "auto" leaves the choice of the host port to this script; see choose_host_port.
+HOST_PORT_IS_FREE_CHOICE=0
+if [ "$HOST_PORT" != "auto" ]; then require_port "The host port" "$HOST_PORT"; fi
 
 CONTAINER_NAME="${CONTAINER_NAME_BASE}-p${PROJECT_ID}-e${ENVIRONMENT_ID}"
 CANDIDATE_NAME="${CONTAINER_NAME}-candidate"
 PREVIOUS_NAME="${CONTAINER_NAME}-previous"
 PREVIOUS_IMAGE_TAG=""
 SWAP_ACTIVE=0
+START_ERROR=""
+FAILURE_CODE=unknown
+FAILURE_DETAIL=""
 
 require_docker() {
-  command -v docker >/dev/null 2>&1 || fail "Docker is required on this target but 'docker' was not found on the PATH. Install Docker on the target, then deploy again."
-  docker info >/dev/null 2>&1 || fail "Docker is installed on this target but the Docker daemon cannot be reached by this user. Start it, or give this user access to it, then deploy again."
+  command -v docker >/dev/null 2>&1 || fail_because no_docker "" "Docker is required on this target but 'docker' was not found on the PATH. Install Docker on the target, then deploy again."
+  docker info >/dev/null 2>&1 || fail_because docker_unreachable "" "Docker is installed on this target but the Docker daemon cannot be reached by this user. Start it, or give this user access to it, then deploy again."
 }
 
 require_http_client() {
@@ -63,6 +70,142 @@ wait_healthy() {
 
 # The host port a container is published on, whatever it was started with.
 published_port() { docker port "$1" "${CONTAINER_PORT}/tcp" 2>/dev/null | head -n 1 | sed 's/.*://' || true; }
+
+# The status the app answers the health path with, or 000 when nothing answers.
+http_status() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -g -s -o /dev/null -w '%{http_code}' --max-time 3 "$1" 2>/dev/null || true
+  else
+    wget -S -O /dev/null -T 3 "$1" 2>&1 | sed -n 's/.*HTTP\/[0-9.]* \([0-9][0-9]*\).*/\1/p' | tail -n 1 || true
+  fi
+}
+
+# The TCP sockets listening inside a container, one "HEX-ADDRESS PORT" a line: read in the container, or from its process on the host when its image has no cat.
+listening_sockets() {
+  local tables pid address state
+
+  tables="$(docker exec "$1" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null || true)"
+
+  if [ -z "$tables" ]; then
+    pid="$(docker inspect --format '{{.State.Pid}}' "$1" 2>/dev/null || true)"
+    tables="$(cat "/proc/$pid/net/tcp" "/proc/$pid/net/tcp6" 2>/dev/null || true)"
+  fi
+
+  printf '%s\n' "$tables" | while read -r _ address _ state _; do
+    if [ "$state" = "0A" ]; then printf '%s %d\n' "${address%:*}" "0x${address##*:}"; fi
+  done
+}
+
+# Sets FAILURE_CODE and FAILURE_DETAIL to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
+explain_unhealthy() {
+  local state running restarting restarts exit_code status address port loopback=0 other=""
+
+  state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}}' "$1" 2>/dev/null || true)"
+  read -r running restarting restarts exit_code <<< "$state" || true
+
+  if [ "$running" != "true" ] || [ "$restarting" = "true" ] || [ "${restarts:-0}" != "0" ]; then
+    FAILURE_CODE=exited_at_start
+    FAILURE_DETAIL="$exit_code"
+    return 0
+  fi
+
+  status="$(http_status "http://127.0.0.1:${2}${HEALTH_PATH}")"
+
+  if [ -n "$status" ] && [ "$status" != "000" ]; then
+    FAILURE_CODE=error_status
+    FAILURE_DETAIL="$status"
+    return 0
+  fi
+
+  FAILURE_CODE=no_answer
+
+  while read -r address port; do
+    if [ -z "$port" ]; then continue; fi
+
+    case "$address" in
+      *7F|00000000000000000000000001000000) if [ "$port" = "$CONTAINER_PORT" ]; then loopback=1; fi ;;
+      *)
+        if [ "$port" = "$CONTAINER_PORT" ]; then return 0; fi
+        if [ -z "$other" ] || [ "$port" -lt "$other" ]; then other="$port"; fi
+        ;;
+    esac
+  done <<< "$(listening_sockets "$1")"
+
+  if [ "$loopback" = "1" ]; then
+    FAILURE_CODE=localhost_only
+  elif [ -n "$other" ]; then
+    FAILURE_CODE=port_mismatch
+    FAILURE_DETAIL="$other"
+  fi
+}
+
+# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained.
+start_new() {
+  local status=0 errors
+  errors="$(mktemp)"
+  start_container "$1" "$2" 2>"$errors" >/dev/null || status=$?
+  START_ERROR="$(cat "$errors")"
+  rm -f "$errors"
+
+  if [ -n "$START_ERROR" ]; then log "$START_ERROR"; fi
+
+  return "$status"
+}
+
+port_was_taken() {
+  case "$START_ERROR" in
+    *"port is already allocated"*|*"address already in use"*|*"ports are not available"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The address other machines on this one's network reach it at, as far as it can tell; empty when it cannot. Nothing is sent: the route is only looked up.
+machine_address() {
+  local address=""
+
+  if command -v ip >/dev/null 2>&1; then address="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1 || true)"; fi
+  if [ -z "$address" ] && command -v hostname >/dev/null 2>&1; then address="$(hostname -I 2>/dev/null | cut -d' ' -f1 || true)"; fi
+
+  printf '%s' "$address"
+}
+
+port_answers() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
+
+next_free_port() {
+  HOST_PORT="$1"
+
+  while port_answers "$HOST_PORT"; do HOST_PORT=$((HOST_PORT + 1)); done
+}
+
+# The app keeps the port it already has, so its address does not change with a new version. Its first port is looked for from a place that depends only on the
+# project and environment, so it gets the same one again if its container was removed.
+choose_host_port() {
+  if [ "$HOST_PORT" != "auto" ]; then return 0; fi
+
+  HOST_PORT="$(docker inspect --format '{{range .HostConfig.PortBindings}}{{range .}}{{.HostPort}} {{ end }}{{ end }}' "$CONTAINER_NAME" 2>/dev/null | cut -d' ' -f1 || true)"
+
+  if [ -z "$HOST_PORT" ]; then
+    HOST_PORT_IS_FREE_CHOICE=1
+    next_free_port $((20000 + (PROJECT_ID * 31 + ENVIRONMENT_ID) % 9000))
+  fi
+
+  log "The app is published on port $HOST_PORT."
+}
+
+# Starts the new version on its real port. A port nobody answered on can still be held (by a service on another address), so a first port that turns out taken is
+# given up for the next one.
+start_on_host_port() {
+  local tries=0
+
+  while ! start_new "$CONTAINER_NAME" "${HOST_PORT}:${CONTAINER_PORT}"; do
+    if [ "$HOST_PORT_IS_FREE_CHOICE" != "1" ] || ! port_was_taken || [ "$tries" -ge 20 ]; then return 1; fi
+
+    tries=$((tries + 1))
+    remove_container "$CONTAINER_NAME"
+    next_free_port $((HOST_PORT + 1))
+    log "That port is taken; trying port $HOST_PORT."
+  done
+}
 
 live_is_healthy() {
   local port
@@ -125,12 +268,13 @@ recover_interrupted_swap() {
 }
 
 verify_candidate() {
-  local port=""
+  local port="" started=0
 
   remove_container "$CANDIDATE_NAME"
   log "Starting the new version on a temporary port to check it before it replaces anything."
 
-  if start_container "$CANDIDATE_NAME" "127.0.0.1::${CONTAINER_PORT}" >/dev/null; then
+  if start_new "$CANDIDATE_NAME" "127.0.0.1::${CONTAINER_PORT}"; then
+    started=1
     port="$(published_port "$CANDIDATE_NAME")"
   fi
 
@@ -139,9 +283,12 @@ verify_candidate() {
     return 0
   fi
 
+  # A container that exited at once has no port any more, but is there to say so.
+  if [ "$started" = "1" ]; then explain_unhealthy "$CANDIDATE_NAME" "$port"; fi
+
   show_logs "$CANDIDATE_NAME"
   remove_container "$CANDIDATE_NAME"
-  fail "The new version did not start, or did not answer 'GET ${HEALTH_PATH}' with a success status within ${HEALTH_TIMEOUT_SECONDS} seconds. The version that was running (if any) was left untouched."
+  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version did not start, or did not answer 'GET ${HEALTH_PATH}' with a success status within ${HEALTH_TIMEOUT_SECONDS} seconds. The version that was running (if any) was left untouched."
 }
 
 record_previous_image_tag() {
@@ -173,22 +320,35 @@ swap_in() {
     docker rename "$CONTAINER_NAME" "$PREVIOUS_NAME"
   fi
 
-  if start_container "$CONTAINER_NAME" "${HOST_PORT}:${CONTAINER_PORT}" >/dev/null && wait_healthy "$CONTAINER_NAME" "$HOST_PORT"; then
+  local started=0
+
+  if start_on_host_port; then started=1; fi
+
+  if [ "$started" = "1" ] && wait_healthy "$CONTAINER_NAME" "$HOST_PORT"; then
     SWAP_ACTIVE=0
     remove_container "$PREVIOUS_NAME"
     cleanup_images
+    report publishResult port "$HOST_PORT" host "$(machine_address)"
     log "Deployed ${APP_NAME}: container '$CONTAINER_NAME' answers on port ${HOST_PORT}."
     return 0
   fi
 
+  if [ "$started" = "1" ]; then
+    explain_unhealthy "$CONTAINER_NAME" "$HOST_PORT"
+  elif port_was_taken; then
+    FAILURE_CODE=port_taken
+    FAILURE_DETAIL="$HOST_PORT"
+  fi
+
   show_logs "$CONTAINER_NAME"
   remove_container "$CONTAINER_NAME"
-  fail "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
+  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
 }
 
 require_docker
 require_http_client
 recover_interrupted_swap
+choose_host_port
 prepare_image
 verify_candidate
 swap_in

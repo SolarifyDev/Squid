@@ -1,0 +1,207 @@
+using System.Collections;
+using System.Reflection;
+using Mediator.Net.Contracts;
+using Squid.Message.Attributes;
+using Squid.Message.Contracts;
+using Squid.Message.Enums;
+using Squid.Message.Requests;
+
+namespace Squid.IntegrationTests.Services.Authorization.Frozen;
+
+/// <summary>One message as one caller could send it: what it acts on is <see cref="Case"/>.</summary>
+public sealed record FrozenMessage(Type Type, string Case, Func<object> Create)
+{
+    public string Name => $"{Type.Name} | {Case}";
+}
+
+/// <summary>
+/// Every message Squid handles, found by reflection and filled in by looking only at its properties: each id declared with [ResourceScope]
+/// gets the id of that kind of resource at the chosen place. A new message is therefore covered, and missing from the frozen files, the
+/// moment it is written.
+/// </summary>
+public static class FrozenMessages
+{
+    private const int MaxDepth = 6;
+    private const int Missing = 987654;
+
+    private static readonly ResourceKind[] KindsOfAnEnvironment = [ResourceKind.Environment, ResourceKind.Deployment, ResourceKind.ServerTask, ResourceKind.Machine, ResourceKind.Interruption];
+    private static readonly ResourceKind[] KindsInsideAProject = [ResourceKind.Release, ResourceKind.Deployment, ResourceKind.DeploymentProcess, ResourceKind.DeploymentStep, ResourceKind.DeploymentAction, ResourceKind.Channel, ResourceKind.ServerTask, ResourceKind.VariableSet, ResourceKind.Interruption];
+    private static readonly ResourceKind[] KindsOfASpaceOnly = [ResourceKind.Lifecycle, ResourceKind.DeploymentAccount, ResourceKind.Certificate, ResourceKind.ExternalFeed, ResourceKind.MachinePolicy, ResourceKind.TargetTag, ResourceKind.Team, ResourceKind.ScopedUserRole, ResourceKind.LibraryVariableSet];
+
+    public static readonly IReadOnlyList<Type> Types = typeof(RequiresPermissionAttribute).Assembly.GetTypes()
+        .Where(type => type is { IsClass: true, IsAbstract: false } && (typeof(ICommand).IsAssignableFrom(type) || typeof(IRequest).IsAssignableFrom(type)))
+        .OrderBy(type => type.Name, StringComparer.Ordinal).ToList();
+
+    public static IEnumerable<FrozenMessage> All() => Types.SelectMany(CasesOf);
+
+    public static IEnumerable<FrozenMessage> CasesOf(Type type)
+    {
+        var kinds = new HashSet<ResourceKind>();
+        var hasList = false;
+
+        Visit(type, 0, (property, kind) =>
+        {
+            kinds.Add(kind);
+            hasList |= IsCollection(property.PropertyType);
+        });
+
+        return kinds.Count == 0 ? WithoutResources(type) : WithResources(type, kinds, hasList);
+    }
+
+    private static IEnumerable<FrozenMessage> WithoutResources(Type type)
+    {
+        yield return new FrozenMessage(type, "in Main", () => Fill(type, FrozenWorld.Main, _ => []));
+
+        if (!typeof(ISpaceScoped).IsAssignableFrom(type) && !PropertiesOf(type).Any(NamesASpace)) yield break;
+
+        yield return new FrozenMessage(type, "in Other", () => Fill(type, FrozenWorld.Other, _ => []));
+        yield return new FrozenMessage(type, "in no space", () => Fill(type, null, _ => []));
+    }
+
+    private static IEnumerable<FrozenMessage> WithResources(Type type, HashSet<ResourceKind> kinds, bool hasList)
+    {
+        yield return new FrozenMessage(type, "naming nothing", () => Fill(type, FrozenWorld.Main, _ => []));
+        yield return At(type, FrozenWorld.ShopInTest);
+
+        if (kinds.Overlaps(KindsOfAnEnvironment)) yield return At(type, FrozenWorld.ShopInProduction);
+        if (kinds.Any(kind => !KindsOfASpaceOnly.Contains(kind))) yield return At(type, FrozenWorld.BillingInProduction);
+        if (kinds.Any(kind => KindsInsideAProject.Contains(kind)) && kinds.Count(kind => !KindsOfASpaceOnly.Contains(kind)) > 1) yield return SomethingOfBilling(type, kinds);
+        if (hasList) yield return Both(type, FrozenWorld.ShopInTest, FrozenWorld.BillingInProduction);
+
+        yield return At(type, FrozenWorld.OtherSpace);
+        if (hasList) yield return Both(type, FrozenWorld.ShopInTest, FrozenWorld.OtherSpace);
+
+        yield return new FrozenMessage(type, "ids that do not exist", () => Fill(type, FrozenWorld.Main, _ => [Missing]));
+
+        if (kinds.Contains(ResourceKind.Team)) yield return new FrozenMessage(type, "a system team", () => Fill(type, FrozenWorld.Main, kind => [kind == ResourceKind.Team ? FrozenWorld.SystemTeam : FrozenWorld.ShopInTest.IdOf(kind)]));
+    }
+
+    private static FrozenMessage At(Type type, FrozenWorld.Place place) => new(type, place.Name, () => Fill(type, FrozenWorld.Main, kind => [place.IdOf(kind)]));
+
+    private static FrozenMessage Both(Type type, FrozenWorld.Place one, FrozenWorld.Place two) => new(type, $"{one.Name} and {two.Name}", () => Fill(type, FrozenWorld.Main, kind => [one.IdOf(kind), two.IdOf(kind)]));
+
+    // Names a project the caller may use and something that belongs to another: a step of Billing under the process of Shop.
+    private static FrozenMessage SomethingOfBilling(Type type, HashSet<ResourceKind> kinds)
+    {
+        var borrowed = kinds.Where(kind => KindsInsideAProject.Contains(kind)).Max();
+
+        return new FrozenMessage(type, $"Shop in Test with a {borrowed} of Billing", () => Fill(type, FrozenWorld.Main, kind => [(kind == borrowed ? FrozenWorld.BillingInProduction : FrozenWorld.ShopInTest).IdOf(kind)]));
+    }
+
+    // ── Filling in ──────────────────────────────────────────────────────────────────────────────
+
+    private static object Fill(Type type, int? spaceId, Func<ResourceKind, int[]> ids)
+    {
+        var message = Create(type, 0, ids);
+
+        foreach (var property in PropertiesOf(type).Where(NamesASpace)) property.SetValue(message, spaceId ?? 0);
+
+        if (message is ISpaceAssignable assignable) assignable.AssignSpace(spaceId ?? 0);
+        else if (message is ISpaceScoped) SetSpace(message, spaceId);
+        if (message is IUserScoped scoped) scoped.UserId = FrozenWorld.Colleague;
+        if (message is PagedRequest paged) paged.Take = PagedRequest.MaxTake;
+
+        return message;
+    }
+
+    // SpaceId is an int on most messages and an int? on some; no space is then zero.
+    private static void SetSpace(object message, int? spaceId)
+    {
+        var property = message.GetType().GetProperty(nameof(ISpaceScoped.SpaceId));
+
+        if (property?.SetMethod == null) return;
+
+        property.SetValue(message, property.PropertyType == typeof(int) ? spaceId ?? 0 : spaceId);
+    }
+
+    private static object Create(Type type, int depth, Func<ResourceKind, int[]> ids)
+    {
+        var instance = Activator.CreateInstance(type, nonPublic: true);
+
+        foreach (var property in PropertiesOf(type).Where(property => property.SetMethod != null))
+        {
+            var value = ValueOf(property, depth, ids);
+
+            if (value != null) property.SetValue(instance, value);
+        }
+
+        return instance;
+    }
+
+    private static object ValueOf(PropertyInfo property, int depth, Func<ResourceKind, int[]> ids)
+    {
+        if (KindOf(property) is { } kind) return IdValue(property.PropertyType, ids(kind));
+
+        var model = ModelOf(property.PropertyType);
+
+        if (model == null || !(HoldsIds(model, depth + 1) || HoldsTheSpace(model, depth + 1))) return null;
+
+        return IsCollection(property.PropertyType) ? ListOf(property.PropertyType, model, [Create(model, depth + 1, ids)]) : Create(model, depth + 1, ids);
+    }
+
+    private static object IdValue(Type type, int[] ids)
+    {
+        if (ids.Length == 0) return null;
+
+        return IsCollection(type) ? ListOf(type, ElementOf(type), ids.Cast<object>().ToArray()) : ids[0];
+    }
+
+    private static object ListOf(Type type, Type element, object[] items)
+    {
+        var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(element));
+
+        foreach (var item in items) list!.Add(item);
+
+        if (type.IsAssignableFrom(list!.GetType())) return list;
+
+        if (type.IsArray)
+        {
+            var array = Array.CreateInstance(element, items.Length);
+            list.CopyTo(array, 0);
+
+            return array;
+        }
+
+        return Activator.CreateInstance(type.IsInterface ? typeof(HashSet<>).MakeGenericType(element) : type, list);
+    }
+
+    // ── Looking at ──────────────────────────────────────────────────────────────────────────────
+
+    private static bool HoldsIds(Type model, int depth)
+    {
+        var found = false;
+
+        Visit(model, depth, (_, _) => found = true);
+
+        return found;
+    }
+
+    // The space of some messages is a property of a model inside them.
+    private static bool HoldsTheSpace(Type model, int depth) => PropertiesOf(model).Any(property => property.Name == nameof(ISpaceScoped.SpaceId) || (depth < MaxDepth && ModelOf(property.PropertyType) is { } inner && HoldsTheSpace(inner, depth + 1)));
+
+    private static bool NamesASpace(PropertyInfo property) => property.GetCustomAttribute<LocatesSpaceAttribute>() is { Kind: null };
+
+    private static void Visit(Type type, int depth, Action<PropertyInfo, ResourceKind> onId)
+    {
+        foreach (var property in PropertiesOf(type))
+        {
+            if (KindOf(property) is { } kind) onId(property, kind);
+            else if (depth < MaxDepth && ModelOf(property.PropertyType) is { } model) Visit(model, depth + 1, onId);
+        }
+    }
+
+    private static IEnumerable<PropertyInfo> PropertiesOf(Type type) => type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(property => property.GetIndexParameters().Length == 0);
+
+    private static ResourceKind? KindOf(PropertyInfo property) => property.GetCustomAttribute<ResourceScopeAttribute>()?.Kind ?? property.GetCustomAttribute<LocatesSpaceAttribute>()?.Kind;
+
+    private static Type ModelOf(Type type)
+    {
+        var model = IsCollection(type) ? ElementOf(type) : type;
+
+        return model is { IsClass: true, IsAbstract: false } && model != typeof(string) && model.Assembly == typeof(ResourceScopeAttribute).Assembly ? model : null;
+    }
+
+    private static bool IsCollection(Type type) => type != typeof(string) && ElementOf(type) != null;
+
+    private static Type ElementOf(Type type) => type.IsArray ? type.GetElementType() : type.GetInterfaces().Append(type).FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GetGenericArguments()[0];
+}

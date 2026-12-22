@@ -69,7 +69,7 @@ public partial class PublishServiceTests
         preview.Steps.ShouldAllBe(s => s.TargetRoles.SequenceEqual(new[] { "web" }));
         preview.Steps[1].Properties["Squid.Action.Script.ScriptBody"].ShouldMatch(@"^\(script, \d+ lines\)$", "a script is shown by its size, not its text");
         preview.Steps[1].Properties["Squid.Action.Script.Syntax"].ShouldBe("Bash");
-        preview.Inputs.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8088" });
+        preview.Inputs.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8088", ["healthPath"] = "" });
         (preview.Release.Id, preview.Release.Version, preview.Release.IsNew).ShouldBe((null, "1.2.3", true));
         (preview.Deployment.EnvironmentId, preview.Deployment.EnvironmentName).ShouldBe((5, "Production"));
         preview.Deployment.TargetRoles.ShouldBe(["web"]);

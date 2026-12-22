@@ -5,9 +5,11 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using Squid.Core.Services.DeploymentExecution.Variables;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors;
+using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
@@ -148,6 +150,85 @@ public class PublishRecipeDockerE2ETests
         (await occupier.GetAsync("/")).ShouldBe("occupier");
         app.ContainersOf().ShouldBe([app.ContainerName]);
     }
+
+    [Fact]
+    public async Task ASuccessfulDeploy_ReportsThePortItAnswersOn()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"));
+
+        Outcome(run).Port.ShouldBe(app.HostPort, run.Describe("the script must report where the app answers"));
+    }
+
+    [Fact]
+    public async Task AnAutomaticPort_IsAFreeOne_AndTheAppKeepsItWithEveryVersion()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var neighbour = new PublishedApp { AutomaticPort = true };
+        using var app = new PublishedApp { AutomaticPort = true };
+
+        // The same ids in another package look for a port from the same place.
+        app.ProjectId = neighbour.ProjectId;
+
+        neighbour.HostPort = Outcome(await neighbour.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("neighbour"))).Port!.Value;
+        app.HostPort = Outcome(await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).Port!.Value;
+
+        app.HostPort.ShouldNotBe(neighbour.HostPort);
+        (await app.GetAsync("/")).ShouldBe("version-one");
+
+        var second = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), version: "2.0.0");
+
+        Outcome(second).Port.ShouldBe(app.HostPort, second.Describe("a new version must not move the app to another address"));
+        (await app.GetAsync("/")).ShouldBe("version-two");
+        (await neighbour.GetAsync("/")).ShouldBe("neighbour");
+    }
+
+    [Theory]
+    [InlineData("[\"sh\",\"-c\",\"exit 3\"]", null, PublishFailureCodes.ExitedAtStart, "3")]
+    [InlineData("[\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]", null, PublishFailureCodes.PortMismatch, "3000")]
+    [InlineData("[\"httpd\",\"-f\",\"-p\",\"127.0.0.1:8080\",\"-h\",\"/www\"]", null, PublishFailureCodes.LocalhostOnly, null)]
+    [InlineData("[\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]", "/never-served", PublishFailureCodes.ErrorStatus, "404")]
+    [InlineData("[\"sleep\",\"600\"]", null, PublishFailureCodes.NoAnswer, null)]
+    public async Task AVersionThatDoesNotBecomeHealthy_ReportsWhy(string command, string healthPath, string code, string detail)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("x", command, healthPath), healthTimeoutSeconds: 4);
+
+        run.ExitCode.ShouldNotBe(0);
+        Outcome(run).FailureCode.ShouldBe(code, run.Describe("the reported reason"));
+        if (detail != null) Outcome(run).FailureDetail.ShouldBe(detail, run.Describe("the fact behind the reason"));
+    }
+
+    [Fact]
+    public async Task ABuildThatFails_AndAPortThatIsTaken_ReportThat()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var occupier = new PublishedApp();
+        using var app = new PublishedApp();
+
+        (await occupier.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("occupier"))).ExitCode.ShouldBe(0);
+
+        var broken = await app.DeployAsync(new DockerfileRecipe(), [("Dockerfile", $"FROM {BuiltImage}\nEXPOSE 8080\nRUN exit 1\n")]);
+
+        Outcome(broken).FailureCode.ShouldBe(PublishFailureCodes.BuildFailed, broken.Describe("a failed docker build"));
+
+        app.HostPort = occupier.HostPort;
+
+        var taken = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("x"));
+
+        Outcome(taken).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.PortTaken), o => o.FailureDetail.ShouldBe(occupier.HostPort.ToString()));
+    }
+
+    // What the server would record for this output, read by its own reader.
+    private static PublishOutcome Outcome(ScriptRun run) => PublishOutcomeMessages.Read(new ServiceMessageParser(), run.Output.Split('\n').Select(l => l.TrimEnd('\r'))) ?? throw new Xunit.Sdk.XunitException(run.Describe("the script reported no outcome"));
 
     public static TheoryData<string> HostileNames => new()
     {
@@ -433,6 +514,8 @@ public class PublishRecipeDockerE2ETests
 
         public int HostPort { get; set; }
 
+        public bool AutomaticPort { get; set; }
+
         public int ProjectId { get; set; } = 7000 + Random.Shared.Next(1000);
 
         public int EnvironmentId { get; set; } = 1;
@@ -456,7 +539,7 @@ public class PublishRecipeDockerE2ETests
 
                 Directory.CreateDirectory(directory);
 
-                foreach (var tool in new[] { "base64", "tr", "cut", "sed", "head", "wc" })
+                foreach (var tool in new[] { "base64", "tr", "cut", "sed", "head", "wc", "mktemp", "cat", "rm" })
                 {
                     var source = new[] { "/usr/bin", "/bin" }.Select(d => Path.Combine(d, tool)).First(File.Exists);
 
@@ -540,7 +623,7 @@ public class PublishRecipeDockerE2ETests
 
             variables.Set(Squid.Message.Constants.SpecialVariables.Output.Variable(ContainerAppPlan.DeployPackageStepName, Squid.Message.Constants.SpecialVariables.Action.InstallationDirectoryPath), installDir);
             variables.Set(Squid.Message.Constants.SpecialVariables.Release.Number, version);
-            variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), HostPort.ToString());
+            variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
 
             if (!keepIdTokens)
             {
@@ -584,7 +667,12 @@ public class PublishRecipeDockerE2ETests
 
             foreach (var (entryPath, content) in files)
             {
-                using var writer = new StreamWriter(zip.CreateEntry(entryPath).Open(), new UTF8Encoding(false));
+                var entry = zip.CreateEntry(entryPath);
+
+                // Reproducible archives give every version's files the same time; with texts of one length, nothing but the content tells two versions apart.
+                entry.LastWriteTime = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
 
                 writer.Write(content);
             }
