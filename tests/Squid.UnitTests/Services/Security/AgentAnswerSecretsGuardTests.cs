@@ -30,6 +30,7 @@ public class AgentAnswerSecretsGuardTests
         ["CreateUserApiKeyResponseData.ApiKey"] = Revealed,
         ["CreateApiKeyResponseData.ApiKey"] = Masked,
         ["LoginResponseData.AccessToken"] = Masked,
+        ["ChangePasswordResponseData.AccessToken"] = Masked,
         ["TentacleInstallScript.Content"] = Masked,
         ["TargetEnrollmentTicketDto.Ticket"] = Delivered,
         ["EnrollmentInstallCommand.Content"] = Delivered,
