@@ -40,9 +40,12 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
 {
     public async Task<PermissionCheckResult> CheckPermissionAsync(PermissionCheckRequest request, CancellationToken ct = default)
     {
-        var grants = await LoadPermissionGrantsAsync(request.UserId, request.SpaceId, request.Permission, ct).ConfigureAwait(false);
+        var caller = await LoadCallerRolesAsync(request.UserId, ct).ConfigureAwait(false);
+        var grants = GrantsIn(caller, [request.Permission], request.SpaceId)[0];
 
         if (!grants.IsGranted) return PermissionCheckResult.Denied(grants.DenialReason);
+
+        if (request.ActsOnEveryProject && MissesAPrivateProject(caller, grants, request.SpaceId)) return PermissionCheckResult.Denied(NotEveryProjectReason);
 
         var targets = CollectTargets(request);
         var access = await projectAccess.GetLevelsAsync([grants], targets, ct).ConfigureAwait(false);
@@ -88,6 +91,7 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
         var grants = await GrantsInResourceSpaceAsync(caller, request, ct).ConfigureAwait(false);
 
         EnsureGranted(grants);
+        EnsureEveryProjectReached(caller, request, grants);
 
         await EnsureTargetsCoveredAsync(caller, request, grants, ct).ConfigureAwait(false);
         await EnsureNothingMissingAsync(caller, request, ct).ConfigureAwait(false);
@@ -133,6 +137,14 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
             throw new PermissionDeniedException(denied.Permission, denied.DenialReason);
     }
 
+    private static void EnsureEveryProjectReached(CallerRoles caller, MessageAuthorizationRequest request, IReadOnlyList<PermissionGrants> grants)
+    {
+        var limited = request.ActsOnEveryProject ? grants.FirstOrDefault(g => MissesAPrivateProject(caller, g, request.SpaceId)) : null;
+
+        if (limited != null)
+            throw new PermissionDeniedException(limited.Permission, NotEveryProjectReason);
+    }
+
     private static List<ResourceScopeTarget> CollectTargets(PermissionCheckRequest request)
     {
         var targets = request.Targets.ToList();
@@ -165,6 +177,8 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
     }
 
     private static bool IsOpen(RoleScopeGrant grant, IReadOnlySet<int> listed) => listed.Count == 0 && !grant.LimitedToProjects && !grant.OpenProjectsOnly;
+
+    public const string NotEveryProjectReason = "This acts on every project of the space, which needs a role that reaches all of them, such as Space Owner";
 
     private static string NotGrantedReason(Permission permission) => $"Permission {permission} not granted to user";
 }

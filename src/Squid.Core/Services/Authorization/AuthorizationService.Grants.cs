@@ -87,6 +87,9 @@ public partial class AuthorizationService
     // Only in the space the role is held in: a private project elsewhere neither limits nor slows it. A role held everywhere meets those of every space.
     private static bool MeetsPrivateProjects(CallerRoles caller, ScopedUserRole role) => role.SpaceId is { } spaceId ? caller.SpacesWithPrivateProjects.Contains(spaceId) : caller.SpacesWithPrivateProjects.Count > 0;
 
+    // What acts on the space as a whole and names no project. A role limited to chosen projects or groups may do so, as before, until the space holds a private project.
+    private static bool MissesAPrivateProject(CallerRoles caller, PermissionGrants permission, int? spaceId) => spaceId is { } id && caller.SpacesWithPrivateProjects.Contains(id) && !permission.Grants.Any(grant => grant.CoversPrivateProjects);
+
     private static bool SeesOpenProjects(CallerRoles caller, Permission permission, int? spaceId) => spaceId is { } id && caller.SpacesWithOpenProjects.Contains(id) && OpenProjectPermissions.Contains(permission);
 
     // Whether any role, in any space, grants the permission: a caller holding it nowhere is refused without looking at the resources.
