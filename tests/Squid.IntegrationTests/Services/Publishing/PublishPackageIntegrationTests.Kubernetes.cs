@@ -75,7 +75,7 @@ public partial class PublishPackageIntegrationTests
         properties["Squid.Action.KubernetesContainers.Containers"].ShouldBe("""[{"Name":"squid-acme-web","Image":"#{Squid.Publish.Input.image | JsonEscape}","Ports":[{"key":"http","value":"8080","option":"TCP"}]}]""");
         properties["Squid.Action.KubernetesContainers.DeploymentName"].ShouldBe("squid-acme-web-p#{Squid.Project.Id}-e#{Squid.Environment.Id}");
         properties["Squid.Action.KubernetesContainers.ServicePorts"].ShouldBe("""[{"name":"http","port":"8080","targetPort":"8080","protocol":"TCP"}]""");
-        (await InputVariablesAsync(project.Id)).ShouldBe([("Squid.Publish.Input.image", Image, space.EnvironmentId.ToString()), ("Squid.Publish.Input.namespace", "", space.EnvironmentId.ToString())], ignoreOrder: true);
+        (await InputVariablesAsync(project.Id)).ShouldBe([("Squid.Publish.Input.image", Image, space.EnvironmentId.ToString())], "the namespace nobody gave is no variable");
         (await QueryAsync(r => r.QueryNoTracking<ReleaseSelectedPackage>(p => p.ReleaseId == result.ReleaseId).CountAsync())).ShouldBe(0, "the image is not a package the release selects");
         (await QueryAsync(r => r.QueryNoTracking<Deployment>(d => d.Id == result.DeploymentId).SingleAsync())).EnvironmentId.ShouldBe(space.EnvironmentId);
     }

@@ -56,6 +56,9 @@ public partial class DeploymentService
             return FinalizePreview(result, blockingReasons);
         }
 
+        result.ReleaseVersion = release.Version;
+        result.EnvironmentName = environment.Name;
+
         var machines = await _machineDataProvider
             .GetMachinesByFilterAsync([context.EnvironmentId], [], cancellationToken).ConfigureAwait(false);
 
@@ -69,19 +72,26 @@ public partial class DeploymentService
 
         var selectedMachines = DeploymentTargetFinder.ApplyMachineSelection(machines, selection);
 
+        result.SpecificMachines = MachinesNamed(context.SpecificMachineIds, machines);
+        result.ExcludedMachines = MachinesNamed(context.ExcludedMachineIds, machines);
+
         // Apply the SAME transient-target eligibility the deployment pipeline applies
         // (phase 4 -> TransientDeploymentTargetEvaluator), so preview's available targets are
         // exactly the targets a real deployment would keep. Unavailable/unhealthy machines are
         // excluded here, never counted as "available".
         var project = await _projectDataProvider.GetProjectByIdAsync(release.ProjectId, cancellationToken).ConfigureAwait(false);
 
+        result.ProjectId = release.ProjectId;
+        result.ProjectName = project?.Name;
+        result.CurrentReleaseVersion = await ReadCurrentReleaseVersionAsync(release.ProjectId, context.EnvironmentId, cancellationToken).ConfigureAwait(false);
+
         // Scope the transient-target policy to the targets the deployment's steps would
         // actually use (matching at least one step role), exactly as the pipeline does.
         // An unavailable target in the environment that no step targets must NOT block the
         // deployment — it is not a deployment target for this release. (The plan built
         // below role-matches per step; this applies the same gate up front.)
-        var requiredRoles = await GetRequiredRolesAsync(release, cancellationToken).ConfigureAwait(false);
-        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requiredRoles, project?.DeploymentSettingsJson);
+        var requirement = await GetTargetRoleRequirementAsync(release, cancellationToken).ConfigureAwait(false);
+        var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requirement, project?.DeploymentSettingsJson);
 
         result.ExcludedTargets = eligibility.Skipped.Concat(eligibility.FailedUnavailable).Select(MapMachineTarget).ToList();
 
@@ -101,6 +111,23 @@ public partial class DeploymentService
         return FinalizePreview(result, blockingReasons);
     }
 
+    // What a person confirming sees as already there: the release last deployed successfully to the environment (the rollback journal, newest first). Not reading it is not a reason to refuse.
+    private async Task<string> ReadCurrentReleaseVersionAsync(int projectId, int environmentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var history = await _deploymentCompletionDataProvider.GetSuccessfulReleaseHistoryAsync(projectId, environmentId, cancellationToken).ConfigureAwait(false);
+
+            return history.FirstOrDefault()?.ReleaseVersion;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not read the release currently deployed to environment {EnvironmentId} of project {ProjectId} for a deployment preview", environmentId, projectId);
+
+            return null;
+        }
+    }
+
     // The release's variables are the ones the run resolves (its snapshot), scoped to the deployment and checked by the same rule the run uses.
     private async Task<List<DeploymentPromptedVariableResult>> DescribePromptedVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, DeploymentRequestPayload payload, CancellationToken cancellationToken)
     {
@@ -108,11 +135,9 @@ public partial class DeploymentService
 
         try
         {
-            var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
-            var channel = await _prompts.Channels.GetChannelByIdAsync(release.ChannelId, cancellationToken).ConfigureAwait(false);
-            var scope = new VariableScopeContext { EnvironmentId = environment.Id, EnvironmentName = environment.Name, ChannelId = release.ChannelId, ChannelName = channel?.Name };
+            var applicable = await ApplicablePromptVariablesAsync(release, environment, cancellationToken).ConfigureAwait(false);
 
-            return PromptedFormValues.Describe(PromptedFormValues.ApplyingTo(snapshot?.Data?.Variables, scope), PromptedFormValues.Effective(payload.FormValues, payload.SensitiveFormValues));
+            return PromptedFormValues.Describe(applicable, PromptedFormValues.Effective(payload.FormValues, payload.SensitiveFormValues));
         }
         catch (Exception ex)
         {
@@ -120,6 +145,18 @@ public partial class DeploymentService
 
             return null;
         }
+    }
+
+    // The variables of the release's snapshot that can apply to a deployment of it to the environment (its channel too): what its prompts are declared by.
+    private async Task<List<VariableDto>> ApplicablePromptVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, CancellationToken cancellationToken)
+    {
+        if (release.ProjectVariableSetSnapshotId <= 0) return [];
+
+        var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+        var channel = await _prompts.Channels.GetChannelByIdAsync(release.ChannelId, cancellationToken).ConfigureAwait(false);
+        var scope = new VariableScopeContext { EnvironmentId = environment.Id, EnvironmentName = environment.Name, ChannelId = release.ChannelId, ChannelName = channel?.Name };
+
+        return PromptedFormValues.ApplyingTo(snapshot?.Data?.Variables, scope);
     }
 
     // ---------- planner adapter ------------------------------------------
@@ -176,6 +213,9 @@ public partial class DeploymentService
         HealthStatus = healthByMachineId.TryGetValue(target.MachineId, out var health) ? health : string.Empty
     };
 
+    // The machines a request chose or left out, by id: named when the environment holds them (an id it does not hold has no name, and no effect).
+    private static List<DeploymentPreviewTargetResult> MachinesNamed(IReadOnlyCollection<int> ids, IReadOnlyCollection<Persistence.Entities.Deployments.Machine> machines) => ids.Count == 0 ? null : ids.Order().Select(id => machines.FirstOrDefault(m => m.Id == id) is { } machine ? MapMachineTarget(machine) : new DeploymentPreviewTargetResult { MachineId = id }).ToList();
+
     private static DeploymentPreviewTargetResult MapMachineTarget(Persistence.Entities.Deployments.Machine machine) => new()
     {
         MachineId = machine.Id,
@@ -184,21 +224,21 @@ public partial class DeploymentService
         HealthStatus = machine.HealthStatus.ToString()
     };
 
-    // The union of all step target-roles for the release's process — the same set the
-    // pipeline's PreFilterTargetsByRoles uses. Empty means an enabled step targets all
-    // machines (no role narrowing). Used to scope the transient-target policy to the
-    // deployment's real targets so unrelated unavailable machines can't block it.
-    private async Task<HashSet<string>> GetRequiredRolesAsync(Persistence.Entities.Deployments.Release release, CancellationToken cancellationToken)
+    // Which targets the release's process needs (none / every machine / these roles) — the same
+    // requirement the pipeline's phase 4 resolves. Used to scope the transient-target policy to the
+    // deployment's real targets so unrelated unavailable machines can't block it, and so a process whose
+    // every step runs on the server (no targets needed) is not blocked by any machine.
+    private async Task<TargetRoleRequirement> GetTargetRoleRequirementAsync(Persistence.Entities.Deployments.Release release, CancellationToken cancellationToken)
     {
         if (release.ProjectDeploymentProcessSnapshotId <= 0)
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return TargetRoleRequirement.AllMachines;
 
         var processSnapshot = await _deploymentSnapshotService
             .LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, cancellationToken).ConfigureAwait(false);
 
         var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
 
-        return DeploymentTargetFinder.CollectAllTargetRoles(steps, _actionHandlerRegistry.ResolveScope);
+        return DeploymentTargetFinder.ResolveTargetRoleRequirement(steps, _actionHandlerRegistry.ResolveScope);
     }
 
     private async Task<DeploymentPlan> BuildPlanAsync(
@@ -261,7 +301,9 @@ public partial class DeploymentService
             StepName = step.StepName,
             IsDisabled = step.Status == PlannedStepStatus.Disabled,
             RequiredRoles = step.RequiredRoles.ToList(),
-            RunnableActionIds = step.Actions.Select(a => a.ActionId).ToList()
+            RunnableActionIds = step.Actions.Select(a => a.ActionId).ToList(),
+            IsSkippedByRequest = step.IsSkippedByRequest,
+            SkippedActions = step.SkippedActions.Count == 0 ? null : step.SkippedActions.Select(a => new DeploymentPreviewSkippedActionResult { ActionId = a.ActionId, ActionName = a.ActionName }).ToList()
         };
 
         ApplyStatusToPreviewStep(step, result);

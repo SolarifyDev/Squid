@@ -19,6 +19,9 @@ public interface IReleaseDataProvider : IScopedDependency
 
     Task<PagedResult<Persistence.Entities.Deployments.Release>> GetReleasePageAsync(ListReleasesRequest request, CancellationToken cancellationToken = default);
 
+    /// <summary>The releases of one project whose version is <paramref name="version"/> (trimmed, ordinal ignoring case), one per channel, narrowed to the caller's scope.</summary>
+    Task<List<Persistence.Entities.Deployments.Release>> GetReleasesOfVersionAsync(int projectId, string version, CancellationToken cancellationToken = default);
+
     Task<List<int>> GetReleaseIdsByDeploymentIdsAsync(List<int> deploymentIds, CancellationToken cancellationToken = default);
 
     Task<Persistence.Entities.Deployments.Release> GetReleaseByVersionAsync(int projectId, int channelId, string version, CancellationToken cancellationToken = default);
@@ -102,6 +105,16 @@ public class ReleaseDataProvider : IReleaseDataProvider
     {
         return await _repository.FirstOrDefaultAsync<Persistence.Entities.Deployments.Release>(
             x => x.ProjectId == projectId && x.ChannelId == channelId && x.Version == version, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<List<Persistence.Entities.Deployments.Release>> GetReleasesOfVersionAsync(int projectId, string version, CancellationToken cancellationToken = default)
+    {
+        var wanted = version.Trim();
+        var query = await BuildListQueryAsync(projectId, null, cancellationToken).ConfigureAwait(false);
+
+        var candidates = await query.Where(x => x.Version.ToLower() == wanted.ToLower()).OrderBy(x => x.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return candidates.Where(x => string.Equals(x.Version?.Trim(), wanted, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     public async Task<List<int>> GetReleaseIdsByDeploymentIdsAsync(List<int> deploymentIds, CancellationToken cancellationToken = default)

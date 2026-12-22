@@ -65,8 +65,8 @@ public class PromptedFormValuesTests
     public void SensitiveValues_AreStoredEncrypted_AndReadBackDecrypted()
     {
         var protector = new Mock<IAtRestSecretProtector>();
-        protector.Setup(p => p.Protect("s3cret", PromptedFormValues.KdfScope)).Returns("v2:cipher");
-        protector.Setup(p => p.Unprotect("v2:cipher", PromptedFormValues.KdfScope)).Returns("s3cret");
+        protector.Setup(p => p.Protect("s3cret", PromptedFormValues.Context)).Returns("v2:cipher");
+        protector.Setup(p => p.Unprotect("v2:cipher", PromptedFormValues.Context)).Returns("s3cret");
 
         var stored = PromptedFormValues.Protected(new Dictionary<string, string> { ["Db.Password"] = "s3cret" }, protector.Object);
         var read = PromptedFormValues.Unprotected(new DeploymentRequestPayload { FormValues = new Dictionary<string, string> { ["Region"] = "eu" }, SensitiveFormValues = stored }, protector.Object);
@@ -104,6 +104,70 @@ public class PromptedFormValuesTests
         PromptedFormValues.MarkSensitive([plain, other], new Dictionary<string, string> { ["Token"] = "abc" });
 
         (plain.IsSensitive, other.IsSensitive).ShouldBe((true, false));
+    }
+
+    // ── A sensitive value given as a plain one ──────────────────────────────
+
+    private static Dictionary<string, string> Map(params (string Name, string Value)[] entries) => entries.ToDictionary(e => e.Name, e => e.Value);
+
+    [Fact]
+    public void APlainValue_OfAPromptDeclaredSensitive_MovesToTheSensitiveValues_TheOthersStay()
+    {
+        var (form, sensitive) = PromptedFormValues.SeparateSensitive(Map(("Db.Password", "hunter2"), ("Region", "eu")), null, [Prompt("Db.Password", sensitive: true), Prompt("Region")]);
+
+        form.ShouldBe(Map(("Region", "eu")));
+        sensitive.ShouldBe(Map(("Db.Password", "hunter2")));
+    }
+
+    [Fact]
+    public void ANameGivenInBoth_KeepsTheSensitiveValue_ThePlainOneIsDropped_AsTheRunPicksTheSensitiveOne()
+    {
+        var (form, sensitive) = PromptedFormValues.SeparateSensitive(Map(("Db.Password", "plain")), Map(("Db.Password", "secret")), [Prompt("Db.Password", sensitive: true)]);
+
+        form.ShouldBeEmpty();
+        sensitive.ShouldBe(Map(("Db.Password", "secret")));
+    }
+
+    [Fact]
+    public void ADeclaration_IsFoundAmongScopedValuesOfTheName_AnyOneBeingSensitiveIsEnough()
+    {
+        var (form, sensitive) = PromptedFormValues.SeparateSensitive(Map(("Db.Password", "x")), null, [Prompt("Db.Password", value: "dev-default"), Prompt("Db.Password", sensitive: true)]);
+
+        (form.Count, sensitive.Count).ShouldBe((0, 1));
+    }
+
+    [Fact]
+    public void WhatIsNotASensitivePrompt_IsLeftWhereItWas()
+    {
+        var plainSensitive = new VariableDto { Name = "Api.Key", Value = "v", IsSensitive = true };
+        var form = Map(("Api.Key", "a"), ("Unknown", "b"), ("Empty", ""));
+
+        var (kept, sensitive) = PromptedFormValues.SeparateSensitive(form, null, [plainSensitive, Prompt("Empty", sensitive: true)]);
+
+        kept.ShouldBe(form, "a variable that is not a prompt takes no value from the form; an empty value hides nothing");
+        sensitive.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void WhatTheRunReads_IsTheSameBeforeAndAfter()
+    {
+        var variables = new[] { Prompt("Db.Password", sensitive: true), Prompt("Token", sensitive: true), Prompt("Region") };
+        var form = Map(("Db.Password", "plain"), ("Token", "t"), ("Region", "eu"), ("Extra", "x"));
+        var given = Map(("Db.Password", "secret"));
+
+        var (movedForm, movedSensitive) = PromptedFormValues.SeparateSensitive(form, given, variables);
+
+        PromptedFormValues.Effective(movedForm, movedSensitive).OrderBy(p => p.Key).ToList().ShouldBe(PromptedFormValues.Effective(form, given).OrderBy(p => p.Key).ToList());
+    }
+
+    [Fact]
+    public void TheCallersValues_AreNeverChangedInPlace()
+    {
+        var form = Map(("Db.Password", "x"));
+
+        PromptedFormValues.SeparateSensitive(form, null, [Prompt("Db.Password", sensitive: true)]);
+
+        form.ShouldBe(Map(("Db.Password", "x")));
     }
 
     // ── The plan's blockers ─────────────────────────────────────────────────
@@ -150,7 +214,7 @@ public class PromptedFormValuesTests
         var origin = new Mock<ICallerOriginAccessor>();
         var preview = new PlanOperationPreviewDto();
 
-        await new CreateDeploymentPreviewer(deployments.Object, origin.Object).PreviewAsync(new CreateDeploymentCommand(), preview, CancellationToken.None);
+        await new CreateDeploymentPreviewer(deployments.Object, origin.Object, new Mock<IEnvironmentReach>().Object).PreviewAsync(new CreateDeploymentCommand(), preview, CancellationToken.None);
 
         preview.Blockers.ShouldHaveSingleItem().Code.ShouldBe(PlanIssueCodes.PromptedVariableMissing);
     }

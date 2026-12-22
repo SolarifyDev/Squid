@@ -2,6 +2,10 @@ using System.Net;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Runners.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
+using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -34,6 +38,9 @@ public static class McpNextSteps
     public const string PreviewFirst = "This operation changes state: preview it with squid_preview_plan (or a squid_plan_* tool), then apply the plan with squid_apply_plan.";
 
     public const string PreviewAgain = "Preview the same operations again (squid_preview_plan, or the squid_plan_* tool you used), then apply the new plan with squid_apply_plan.";
+
+    /// <summary>For the in-product assistant, whose plan waits for a person's approval: its own <c>confirmedPlanId</c> counts for nothing, so all it can do is wait.</summary>
+    public const string AwaitPersonsApproval = "Nothing changed. The person was asked to approve this plan in Squid and has not yet: tell them it waits for their approval, and do not apply it again or try to confirm it yourself.";
 
     /// <summary>
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
@@ -234,8 +241,14 @@ public static class McpNextSteps
         [OperationChangesStateException.ErrorKind] = PreviewFirst,
         [PlanDriftedException.ErrorKind] = PreviewAgain,
         [PlanExpiredException.ErrorKind] = PreviewAgain,
+        [AssistantOperationNotAllowedException.ErrorKind] = TellTheUser,
+        [AssistantProtectedEnvironmentException.ErrorKind] = TellTheUser,
+        [PlanRejectedException.ErrorKind] = "The person rejected this plan, so it cannot be applied. Tell the user; only if they still want it, preview the plan again.",
         [PlanRequestMismatchException.ErrorKind] = PreviewAgain,
         [PlanTokenInvalidException.ErrorKind] = PreviewAgain,
+        [PlanApprovalNotFoundException.ErrorKind] = TellTheUser,
+        [PlanApprovalExpiredException.ErrorKind] = TellTheUser,
+        [PlanApprovalAlreadyDecidedException.ErrorKind] = TellTheUser,
         [McpRequestStateInvalidException.ErrorKind] = "The confirmation could not be verified (it expired, or was for another plan or caller) and nothing ran; call squid_apply_plan again with the same arguments to ask again.",
         [IdempotencyKeyReusedException.ErrorKind] = "This idempotencyKey was already used for a different apply; send a new idempotencyKey for a new apply.",
         [IdempotencyKeyInvalidException.ErrorKind] = "The idempotencyKey is malformed (the message says why): send a valid one, or none, and call again.",
@@ -256,7 +269,8 @@ public static class McpNextSteps
         [PlanIssueCodes.MissingRouteValue] = "Fix the arguments (squid_describe_operation shows them), then call again.",
         [PlanIssueCodes.InvalidReference] = "A {\"$ref\": \"<ref>\", \"path\": \"<JSON pointer>\"} must name an EARLIER operation's ref and a path into its result (squid_describe_operation's dataSchema), such as \"/id\"; fix it and preview again.",
         [PlanIssueCodes.UnresolvedReference] = "Nothing to fix: this field waits for an earlier operation's result and is checked when the plan is applied.",
-        [PlanIssueCodes.ReleaseNotFound] = "Check the releaseId (read the project's releases with squid_call_read), or plan a new release first.",
+        [PlanIssueCodes.ReleaseNotFound] = "Find the release with squid_list_releases (the project's releases, filtered by version); never guess a releaseId. Or plan a new release first.",
+        [PlanIssueCodes.ReleaseVersionMismatch] = "The releaseId is a release of another version than the one the user named: use the release the message names for that version (squid_list_releases finds it by version), then preview again. If the project has no release of that version, tell the user, and plan it first only if they want it; never deploy another version in its place.",
         [PlanIssueCodes.EnvironmentNotFound] = "Check the environment id with squid_list_environments, then preview again.",
         [PlanIssueCodes.EnvironmentNotAllowedByLifecycle] = "The lifecycle does not let this release reach that environment yet: ask the user for another environment; do not change the lifecycle unasked.",
         [PlanIssueCodes.DeploymentBlocked] = "Squid would refuse this deployment (the message says why); explain it to the user.",
@@ -286,10 +300,38 @@ public static class McpNextSteps
 
         // Releases
         [PlanIssueCodes.ReleaseVersionRequired] = "The channel has no release to count on from: ask the user for the version (for a first release, suggest 1.0.0), then preview again with version.",
-        [PlanIssueCodes.ReleaseVersionExists] = "The channel already has a release of this version: use that release (read the project's releases with squid_call_read, filtered by version), or ask the user for a new version.",
+        [PlanIssueCodes.ReleaseVersionExists] = "The channel already has a release of this version (the message says which one): if the user wants to deploy that version, deploy that release (squid_plan_deploy with its id and releaseVersion); do not create it again. Otherwise ask the user for a new version.",
         [PlanIssueCodes.PackageVersionNotFound] = "Squid read the step's feed but found no version it may choose (none, only tags that are not versions, or none the channel's rules allow; the message says which): ask the user which version to use and pass it in selectedPackages, or, for the built-in feed, upload one with squid_prepare_package_upload; do not change the channel's rules unasked.",
         [PlanIssueCodes.FeedUnreachable] = "Squid could not read the step's feed (the message names the HTTP error or why): its address or credentials are wrong, or it is down. Tell the user, and do not retry until they fixed it; if they name a version, pass it in selectedPackages.",
         [PlanIssueCodes.ChannelRuleViolation] = "A package version breaks the channel's version rules: pick an allowed version in selectedPackages, or ask the user; do not change the rules unasked.",
+
+        // The in-product assistant's conversations and settings (a person's own web client; an agent meets them only through a mistaken call)
+        [AssistantNotEnabledException.ErrorKind] = TellTheUser,
+        [AssistantRunActiveException.ErrorKind] = "The assistant is still answering in this conversation: wait for its run to finish or cancel it, then send again.",
+        [AssistantTooManyRunsException.ErrorKind] = "The user already has the most assistant answers in progress that are allowed at once: tell the user to wait for one to finish or cancel one; do not retry.",
+        [AssistantSpaceDisabledException.ErrorKind] = "AI agents are disabled in this space, so the assistant is too; tell the user, and do not retry.",
+        [AssistantSpaceNotAccessibleException.ErrorKind] = "The user is not a member of this space: tell the user, and do not retry.",
+        [AssistantSpaceRequiredException.ErrorKind] = "Pass spaceId (or the X-Space-Id header), then call again.",
+        [AssistantConversationNotFoundException.ErrorKind] = "There is no such conversation of this user: list the conversations for the space and use one of those ids.",
+        [AssistantRunNotFoundException.ErrorKind] = "There is no such run in this conversation: read the conversation for its runs and use one of those ids.",
+        [AssistantMessageInvalidException.ErrorKind] = "The message is empty or too long (the message says which): send a valid one.",
+        [AssistantModelFormatNotFoundException.ErrorKind] = "The assistant has no such model format: list the formats and use one of them.",
+        [AssistantModelSettingsInvalidException.ErrorKind] = "The model settings are not valid (the message says why): correct them, then save again.",
+        [AssistantModelKeyNeedsReentryException.ErrorKind] = "The endpoint moved to another host, so its API key must be typed again: ask the user for it, do not reuse the old one.",
+        [AssistantModelNotTestedException.ErrorKind] = "Run the connection test for exactly these settings, then save again.",
+        [AssistantModelSettingsConcurrentChangeException.ErrorKind] = "The settings changed at the same moment: read them again, then retry.",
+
+        // "My computer": a person's own paired computers and the runner protocol (a person's web client and the runner; an agent meets them only through a mistaken call)
+        [RunnerPairingInvalidException.ErrorKind] = TellTheUser,
+        [RunnerPairingRateLimitedException.ErrorKind] = TellTheUser,
+        [RunnerRevokedException.ErrorKind] = TellTheUser,
+        [RunnerTokenInvalidException.ErrorKind] = TellTheUser,
+        [AssistantRunTokenInvalidException.ErrorKind] = TellTheUser,
+        [RunnerTextTooLongException.ErrorKind] = TellTheUser,
+        [RunnerLimitReachedException.ErrorKind] = TellTheUser,
+        [RunnerNotFoundException.ErrorKind] = "There is no such computer of this user: list the user's computers and use one of those ids.",
+        [AssistantLocalEnginesDisabledException.ErrorKind] = TellTheUser,
+        [AssistantEngineInvalidException.ErrorKind] = "The engine cannot be used (the message says why): list the user's computers and pick a ready harness, or start the conversation without an engine.",
 
         // Package uploads
         [PackageUploadTicketExpiredException.ErrorKind] = ResendUpload,

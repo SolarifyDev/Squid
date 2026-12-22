@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -82,16 +83,45 @@ public class SshDeployPackageE2ETests
         }
     }
 
+    [Fact]
+    [Trait("Category", DeployPackageE2ECategories.Smoke)]
+    public async Task DeployPackage_WithoutRemoteWorkingDirectory_InstallsFromTheHomeFolder()
+    {
+        if (!EnsureDocker()) return;
 
+        const string version = "1.0.7";
+        await using var feed = LocalHttpPackageFeed.Start(PackageId, version, CreatePackageArchive((MarkerFileName, MarkerContent)));
 
+        await SetRemoteWorkingDirectoryAsync(null).ConfigureAwait(false);
 
+        try
+        {
+            var installDir = $"{SshDeployPackageE2EFixture.RemoteWorkDir}/apps/home-folder";
+            var serverTaskId = await SeedDeploymentAsync(feed, installDir, packageId: PackageId, packageVersion: version).ConfigureAwait(false);
 
+            await ExecutePipelineAsync(serverTaskId).ConfigureAwait(false);
+            await AssertTaskStateAsync(serverTaskId, TaskState.Success).ConfigureAwait(false);
 
+            using var client = ConnectSsh();
+            RemoteReadFile(client, $"{installDir}/{MarkerFileName}").ShouldBe(MarkerContent);
+        }
+        finally
+        {
+            await SetRemoteWorkingDirectoryAsync(SshDeployPackageE2EFixture.RemoteWorkDir).ConfigureAwait(false);
+        }
+    }
 
+    private Task SetRemoteWorkingDirectoryAsync(string directory) => _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    {
+        var machine = await repository.Query<Machine>(m => m.Id == _fixture.MachineId).SingleAsync().ConfigureAwait(false);
+        var endpoint = JsonNode.Parse(machine.Endpoint)!.AsObject();
 
+        endpoint["RemoteWorkingDirectory"] = directory;
+        machine.Endpoint = endpoint.ToJsonString();
 
-
-
+        await repository.UpdateAsync(machine).ConfigureAwait(false);
+        await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+    });
 
     [Fact]
     [Trait("Category", DeployPackageE2ECategories.Smoke)]
@@ -423,7 +453,7 @@ public class SshDeployPackageE2ETests
 
     [Fact]
     [Trait("Category", DeployPackageE2ECategories.Full)]
-    public async Task DeployPackage_WithMismatchedSshRole_SkipsNonMatchingMachine()
+    public async Task DeployPackage_WithMismatchedSshRole_SkipsNonMatchingMachine_AndFailsWhenNoMachineMatches()
     {
         if (!EnsureDocker())
             return;
@@ -458,9 +488,7 @@ public class SshDeployPackageE2ETests
             if (client.IsConnected) client.Disconnect();
         }
 
-        // Secondary-only role still installs content. Acquire Packages has no roles, so
-        // prepare-time target count can include both machines; execution must still be
-        // filtered to the secondary role only.
+        // Secondary-only role still installs content, on the secondary machine only.
         var secondaryName = await GetMachineNameAsync(_fixture.SecondaryMachineId).ConfigureAwait(false);
         var primaryName = await GetMachineNameAsync(_fixture.MachineId).ConfigureAwait(false);
         var matchedLogs = await GetTaskLogMessagesAsync(serverTaskId).ConfigureAwait(false);
@@ -494,8 +522,8 @@ public class SshDeployPackageE2ETests
                 packageVersion: "8.1.1",
                 targetRoles: "ssh-role-that-matches-nothing")
                 .ConfigureAwait(false);
-            await ExecutePipelineAsync(noMatchTask).ConfigureAwait(false);
-            await AssertTaskStateAsync(noMatchTask, TaskState.Success).ConfigureAwait(false);
+            await Should.ThrowAsync<DeploymentTargetException>(() => ExecutePipelineAsync(noMatchTask)).ConfigureAwait(false);
+            await AssertTaskStateAsync(noMatchTask, TaskState.Failed).ConfigureAwait(false);
 
             var noMatchLogs = await GetTaskLogMessagesAsync(noMatchTask).ConfigureAwait(false);
             var noMatchActivities = await GetTaskActivityNodeNamesAsync(noMatchTask).ConfigureAwait(false);
@@ -505,9 +533,8 @@ public class SshDeployPackageE2ETests
                 "Role mismatch should not execute Deploy Package install on any SSH target. " + noMatchDump);
             noMatchActivities.Count(n => n.StartsWith("Executing on ", StringComparison.OrdinalIgnoreCase))
                 .ShouldBe(0, "Zero-match role must not create target action nodes. " + noMatchDump);
-            (CountTaskLogOccurrences(noMatchLogs, "no machines were found in the role") >= 1 ||
-             CountTaskLogOccurrences(noMatchLogs, "Skipping this step") >= 1)
-                .ShouldBeTrue("Zero-match role should log step skip semantics. " + noMatchDump);
+            CountTaskLogOccurrences(noMatchLogs, "No target machines found").ShouldBeGreaterThanOrEqualTo(1,
+                "The task log must say why the deployment failed. " + noMatchDump);
         }
 
         using (var client2 = ConnectSsh())

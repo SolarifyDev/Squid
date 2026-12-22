@@ -87,12 +87,16 @@ public sealed class ReleaseDuplicateVersionException : CreateReleaseAssertionExc
 
     public string Version { get; }
 
-    public ReleaseDuplicateVersionException(int projectId, int channelId, string version)
+    /// <summary>The release that holds the version, when the check found it (not when only the unique index refused a racing insert).</summary>
+    public int? ExistingReleaseId { get; }
+
+    public ReleaseDuplicateVersionException(int projectId, int channelId, string version, int? existingReleaseId = null)
         : base($"Release version '{version}' already exists for project {projectId} in channel {channelId}")
     {
         ProjectId = projectId;
         ChannelId = channelId;
         Version = version;
+        ExistingReleaseId = existingReleaseId;
     }
 }
 

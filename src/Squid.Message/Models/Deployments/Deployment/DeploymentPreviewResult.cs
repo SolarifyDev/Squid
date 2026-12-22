@@ -6,6 +6,23 @@ public class DeploymentPreviewResult
 {
     public bool CanDeploy { get; set; }
 
+    /// <summary>The names a person confirming the deployment reads, as the server holds them. Each is absent while its record is (a missing release or environment is a blocking reason).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string ReleaseVersion { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ProjectId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string ProjectName { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string EnvironmentName { get; set; }
+
+    /// <summary>The version of the release last deployed successfully to the environment; absent when none was or it could not be read.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string CurrentReleaseVersion { get; set; }
+
     public List<string> BlockingReasons { get; set; } = [];
 
     public int AvailableMachineCount { get; set; }
@@ -25,6 +42,14 @@ public class DeploymentPreviewResult
     public List<DeploymentPreviewTargetResult> ExcludedTargets { get; set; } = [];
 
     public List<DeploymentPreviewStepResult> Steps { get; set; } = [];
+
+    /// <summary>The machines the request asks to deploy to alone (<c>specificMachineIds</c>), one per id, by name when the environment holds it (the name is absent for an id it does not). Absent when the request names none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DeploymentPreviewTargetResult> SpecificMachines { get; set; }
+
+    /// <summary>The machines the request leaves out (<c>excludedMachineIds</c>), one per id, by name when the environment holds it (the name is absent for an id it does not). Absent when the request names none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DeploymentPreviewTargetResult> ExcludedMachines { get; set; }
 
     /// <summary>
     /// The release's prompted variables, one per name, each with whether this request gives it a value and whether the deployment would fail
@@ -90,9 +115,24 @@ public class DeploymentPreviewStepResult
 
     public string Reason { get; set; }
 
+    /// <summary>The step does not run because the request asked to skip (<c>skipActionIds</c>) every action it would otherwise run; false for a step that does not apply for any other reason.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSkippedByRequest { get; set; }
+
+    /// <summary>The actions of this step the request asks to skip. Absent when it asks for none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DeploymentPreviewSkippedActionResult> SkippedActions { get; set; }
+
     public List<int> RunnableActionIds { get; set; } = [];
 
     public List<string> RequiredRoles { get; set; } = [];
 
     public List<DeploymentPreviewTargetResult> MatchedTargets { get; set; } = [];
+}
+
+public class DeploymentPreviewSkippedActionResult
+{
+    public int ActionId { get; set; }
+
+    public string ActionName { get; set; }
 }

@@ -17,16 +17,21 @@ public class AgentSpaceRuleGuardTests
     // Users, roles, permissions, API keys, package stores, server settings, the spaces themselves as a list, the server's own jobs, and the
     // contract an AI agent reads before it picks a space (its context, the operation catalog and the step-type catalog), and secret slots (bound
     // to their owner and to the space they were asked for in when they were asked; read or filled by their owner only), and package upload
-    // tickets' status (bound to the space when issued; read only by the person they were issued to).
+    // tickets' status (bound to the space when issued; read only by the person they were issued to), and approving or rejecting a plan (bound to the person it was previewed under).
     private static readonly string[] ServerLevel =
     [
+        "ApprovePlanCommand",
+        "CancelAssistantRunCommand",
         "ChangePasswordCommand",
         "CreateApiKeyCommand",
+        "CreateAssistantRunnerPairingCommand",
         "CreatePackageStoreCommand",
         "CreateSpaceCommand",
         "CreateUserApiKeyCommand",
         "CreateUserCommand",
         "DeleteApiKeyCommand",
+        "DeleteAssistantConversationCommand",
+        "DeleteAssistantRunnerCommand",
         "DeletePackageStoreCommand",
         "DeleteUserApiKeyCommand",
         "DescribeOperationRequest",
@@ -35,6 +40,11 @@ public class AgentSpaceRuleGuardTests
         "EnforceOctopusImportTemporaryUploadCleanupCommand",
         "GetActionTypeRequest",
         "GetAgentContextRequest",
+        "GetAssistantAvailabilityRequest",
+        "GetAssistantConversationRequest",
+        "GetAssistantEngineSettingsRequest",
+        "GetAssistantModelSettingsRequest",
+        "GetAssistantRunRequest",
         "GetCurrentUserRequest",
         "GetMyApiKeysRequest",
         "GetMyPermissionsRequest",
@@ -52,6 +62,8 @@ public class AgentSpaceRuleGuardTests
         "GetUsersRequest",
         "ListActionTypesRequest",
         "ListApiKeysRequest",
+        "ListAssistantModelFormatsRequest",
+        "ListAssistantRunnersRequest",
         "ListPackageStoreProvidersRequest",
         "ListPackageStoresRequest",
         "ListPermissionsRequest",
@@ -66,14 +78,19 @@ public class AgentSpaceRuleGuardTests
         "PurgeSecretSlotsCommand",
         "ReapStaleServerTasksCommand",
         "RecoverInterruptedOctopusImportConfirmationsCommand",
+        "RejectPlanCommand",
         "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",
         "SearchOperationsRequest",
+        "SendAssistantMessageCommand",
         "SetDefaultPackageStoreCommand",
         "SweepOrphanedDataStreamsCommand",
+        "TestAssistantModelConnectionCommand",
         "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand",
+        "UpdateAssistantEngineSettingsCommand",
+        "UpdateAssistantModelSettingsCommand",
         "UpdatePackageStoreCommand",
         "UpdateUserStatusCommand",
         "WaitPackageUploadRequest"

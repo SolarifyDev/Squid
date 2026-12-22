@@ -12,10 +12,16 @@ public sealed class DockerfileRecipe : IDeployRecipe
 
     private const string RunStepName = "Build and run";
     private const string Template = "Dockerfile";
+    private const int UnknownPort = 0;
     
     public string Kind => RecipeKind;
 
-    public RecipeDeclaration Declaration => ContainerAppPlan.Declaration;
+    public RecipeDeclaration Declaration { get; } = new()
+    {
+        ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
+        TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
+        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerPortInput()]
+    };
 
     public RecipeMatch Match(PackageFacts facts)
     {
@@ -26,16 +32,24 @@ public sealed class DockerfileRecipe : IDeployRecipe
 
     public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct)
     {
-        var values = ContainerAppPlan.CommonValues(context, ContainerAppPlan.HealthPath(context.Facts), ResolveContainerPort(context.Facts));
+        var values = ContainerAppPlan.CommonValues(context, ContainerAppPlan.HealthPath(context.Facts), ResolveContainerPort(context));
 
+        values["ContainerPortInputB64"] = ContainerAppPlan.OptionalInputB64(PlanInputNames.ContainerPort);
         values["BuildSubPath"] = ShellQuote.Literal("archive.root", ContainerAppPlan.SubPath(context.Facts, null));
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
 
-        return Task.FromResult(ContainerAppPlan.Build(context, RunStepName, RecipeScript.Render(Template, values)));
+        return Task.FromResult(ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values)));
     }
 
-    private static int ResolveContainerPort(PackageFacts facts)
+    // The port the package declares. When it declares none the request has to give one, which the script reads at deploy time; the process then holds no port at all.
+    private static int ResolveContainerPort(RecipeRenderContext context)
     {
-        return ContainerAppPlan.DeclaredPort(facts) ?? throw new RecipeInputInvalidException("containerPort", "the Dockerfile has no EXPOSE and squid.yaml has no run.port, so the port the app listens on is unknown. Add 'run: { port: ... }' to squid.yaml or an EXPOSE to the Dockerfile");
+        if (ContainerAppPlan.DeclaredPort(context.Facts) is { } declared) return declared;
+
+        if (context.GivenInputs.Any(i => string.Equals(i.Key, PlanInputNames.ContainerPort, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(i.Value))) return UnknownPort;
+
+        throw new RecipeInputInvalidException(PlanInputNames.ContainerPort, "the Dockerfile has no EXPOSE and squid.yaml has no run.port, so the port the app listens on is unknown. Give it as this input, or add 'run: { port: ... }' to squid.yaml or an EXPOSE to the Dockerfile");
     }
+
+    private static PlanInput ContainerPortInput() => new() { Name = PlanInputNames.ContainerPort, Description = "Optional: the port the app listens on inside its container; empty uses run.port in squid.yaml, else the Dockerfile's EXPOSE. Needed when neither says.", Type = PlanInputType.TcpPort, Optional = true };
 }

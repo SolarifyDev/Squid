@@ -16,7 +16,8 @@ namespace Squid.E2ETests.Routing;
 /// <summary>
 /// High fidelity: the pilot's canonical routes over HTTP through the real API host (authentication, MVC conventions and filters, the
 /// Mediator pipeline with space membership, authorization and validation) on a TestServer over a real, isolated Postgres database with two
-/// real spaces and users holding real built-in roles in them. Proves a canonical route never reads, deletes or writes another space's tags.
+/// real spaces and users holding real built-in roles in them. Proves a canonical route never reads, deletes or writes another space's tags,
+/// and that the legacy list never reads them.
 /// </summary>
 [Trait("Category", "E2E")]
 public class TargetTagSpaceIsolationE2ETests : IClassFixture<ApiHostE2EFixture<TargetTagSpaceIsolationE2ETests>>
@@ -53,6 +54,31 @@ public class TargetTagSpaceIsolationE2ETests : IClassFixture<ApiHostE2EFixture<T
 
         canonical.Body["data"]!["items"]!.AsArray().Select(n => n!["id"]!.GetValue<int>()).ShouldNotContain(spaceless);
         legacy.Body["data"]!["targetTags"]!.AsArray().Select(n => n!["id"]!.GetValue<int>()).ShouldContain(spaceless, "the legacy list keeps its behaviour");
+    }
+
+    [Fact]
+    public async Task LegacyList_LeavesOutTheTagsOfAnotherSpace()
+    {
+        var spaceB = await SpaceIsolation.CreateSpaceAsync(_fixture);
+        var jwt = await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.SpaceOwner, SpaceA);
+        var own = await CreateTagInSpaceAsync(SpaceA);
+        var foreign = await CreateTagInSpaceAsync(spaceB);
+
+        var response = await SendAsync(jwt, SpaceA, HttpMethod.Get, "/api/target-tags/list");
+        var ids = response.Body["data"]!["targetTags"]!.AsArray().Select(n => n!["id"]!.GetValue<int>()).ToList();
+
+        ids.ShouldContain(own);
+        ids.ShouldNotContain(foreign, "a caller in space A must not see the tags of space B");
+    }
+
+    [Fact]
+    public async Task LegacyList_WithoutASpace_IsRefused_ToAnOwnerOfOneSpace()
+    {
+        var jwt = await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.SpaceOwner, SpaceA);
+
+        var response = await SendAsync(jwt, null, HttpMethod.Get, "/api/target-tags/list");
+
+        response.Body["code"]!.GetValue<int>().ShouldBe(403, "leaving the space out must not list the tags of every space");
     }
 
     [Theory]

@@ -236,9 +236,20 @@ public class PublishedSecretReplacerIntegrationTests : IntegrationTestBase<Publi
             return inner.Protect(value, kdfScope);
         }
 
+        public string Protect(string value, Squid.Core.Services.Security.EncryptionContext context)
+        {
+            if (++_calls == 2) otherReplicaSeals();
+
+            return inner.Protect(value, context);
+        }
+
         public Task<string> UnprotectAsync(string value, int kdfScope) => inner.UnprotectAsync(value, kdfScope);
 
+        public Task<string> UnprotectAsync(string value, Squid.Core.Services.Security.EncryptionContext context) => inner.UnprotectAsync(value, context);
+
         public string Unprotect(string value, int kdfScope) => inner.Unprotect(value, kdfScope);
+
+        public string Unprotect(string value, Squid.Core.Services.Security.EncryptionContext context) => inner.Unprotect(value, context);
     }
 
     [Fact]

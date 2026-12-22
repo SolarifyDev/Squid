@@ -196,6 +196,33 @@ public class McpReleasePlanE2ETests : IClassFixture<KestrelApiHostE2EFixture<Mcp
         found.Data!["totalCount"]!.GetValue<int>().ShouldBe(1);
     }
 
+    // The release an agent guessed is not the version the user named: the plan is blocked over /mcp, the message names the release of that version, and
+    // the release list (squid_list_releases) finds the same id by version; a plan that names the matching version (padded) is not refused for its version.
+    [Fact]
+    public async Task APlanThatNamesAVersion_IsBlockedForAReleaseOfAnotherVersion_NamingTheRightOne_AndReadyForTheRightOne()
+    {
+        var app = await CreateAppAsync();
+        await AddPackagesAsync(app.Package, "1.0.0");
+        var first = await CreateReleaseIdAsync(app.World, "1.0.0");
+        var second = await CreateReleaseIdAsync(app.World, "1.1.0");
+        await using var client = await ConnectAsync();
+
+        var found = Data(await CallAsync(client, McpTools.ListReleases, new { projectId = app.World.ProjectId, version = "1.1.0" }));
+        var blocked = await CallAsync(client, McpTools.PlanDeploy, new { releaseId = first, environmentId = app.World.EnvironmentId, releaseVersion = "1.1.0" });
+        var ready = await CallAsync(client, McpTools.PlanDeploy, new { releaseId = second, environmentId = app.World.EnvironmentId, releaseVersion = " 1.1.0 " });
+
+        found["items"]!.AsArray().ShouldHaveSingleItem()!["id"]!.GetValue<int>().ShouldBe(second);
+        var blocker = Data(blocked)["operations"]![0]!["blockers"]!.AsArray().ShouldHaveSingleItem()!;
+        blocker["code"]!.GetValue<string>().ShouldBe(PlanIssueCodes.ReleaseVersionMismatch, Text(blocked));
+        blocker["path"]!.GetValue<string>().ShouldBe("/releaseId");
+        blocker["message"]!.GetValue<string>().ShouldEndWith($"is version 1.0.0, not 1.1.0; version 1.1.0 is release {second}.");
+        Structured(blocked)["applyWith"].ShouldBeNull();
+        Structured(blocked)["nextStep"]!.GetValue<string>().ShouldContain(McpTools.ListReleases);
+        var matching = Data(ready)["operations"]![0]!;
+        matching["blockers"]!.AsArray().Select(b => b!["code"]!.GetValue<string>()).ShouldNotContain(PlanIssueCodes.ReleaseVersionMismatch, "the release is the version named (the app has no target here, so another blocker may stand)");
+        matching["details"]!.AsArray().Select(d => d!.GetValue<string>()).First().ShouldStartWith("Deploy release 1.1.0 of project");
+    }
+
     // ── World ───────────────────────────────────────────────────────────────
 
     private sealed record App(DeliveryWorld World, string Package);
@@ -251,11 +278,15 @@ public class McpReleasePlanE2ETests : IClassFixture<KestrelApiHostE2EFixture<Mcp
 
     private string FeedName() => _fixture.Run<IRepository, string>(async repository => (await repository.Query<ExternalFeed>(f => f.Id == _feedId).SingleAsync()).Name).GetAwaiter().GetResult();
 
-    private async Task CreateReleaseOverRestAsync(DeliveryWorld world, string version)
+    private async Task CreateReleaseOverRestAsync(DeliveryWorld world, string version) => await CreateReleaseIdAsync(world, version);
+
+    private async Task<int> CreateReleaseIdAsync(DeliveryWorld world, string version)
     {
         var release = await _api.PostAsync(_administrator, "/api/v2/releases", new { version, projectId = world.ProjectId, channelId = world.ChannelId, selectedPackages = Array.Empty<object>() });
 
         release.Data.ShouldNotBeNull(release.Raw);
+
+        return release.Data["id"]!.GetValue<int>();
     }
 
     // ── Calls ───────────────────────────────────────────────────────────────

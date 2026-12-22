@@ -25,6 +25,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assistant\Runs\SystemPrompt.txt" LogicalName="Squid.Api.Assistant.SystemPrompt.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Folder Include="Authentication\" />
   </ItemGroup>
 

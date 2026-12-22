@@ -3,9 +3,11 @@ using System.Text;
 using System.Text.Json;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Messaging;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Message.Commands.Plans;
 using Squid.Message.Enums;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.AiAgents;
@@ -52,6 +54,7 @@ public partial class PlanService
         await FindEarlierApplyAsync(ct).ConfigureAwait(false);
         await EnsureStateUnchangedAsync(ct).ConfigureAwait(false);
         await RecomputeRiskAsync(ct).ConfigureAwait(false);
+        await EnsureAssistantMayApplyAsync(ct).ConfigureAwait(false);
         await EnsureConfirmedAsync(command, ct).ConfigureAwait(false);
         await EnsureSecretsUsableAsync(ct).ConfigureAwait(false);
         await TakeTokenAsync(ct).ConfigureAwait(false);
@@ -175,11 +178,33 @@ public partial class PlanService
     // A plan whose risk rose to High since the preview needs a person's confirmation like one previewed High: it is never applied at the lower risk.
     private bool ConfirmationRequired => _ctx.Token.RequiresConfirmation || RequiresConfirmation(_ctx.Risk);
 
+    // Confirmed by the caller's own fields (unchanged), or by a person's approval of this plan; never by the fields when the in-product assistant
+    // calls, since it could set them itself. The refusal is recorded as a pending approval before it is thrown, so the person has something to decide.
     private async Task EnsureConfirmedAsync(ApplyPlanCommand command, CancellationToken ct)
     {
-        if (!ConfirmationRequired || IsConfirmed(command)) return;
+        if (!ConfirmationRequired) return;
 
-        throw new PlanConfirmationRequiredException(await BuildConfirmationAsync(ct).ConfigureAwait(false));
+        var approval = await approvals.FindAsync(_ctx.Token.Id, _ctx.Token.UserId, ct).ConfigureAwait(false);
+
+        _ctx.ConfirmedBy = PlanConfirmationDecision.Decide(origin.Current, IsConfirmed(command), approval, _ctx.Resuming);
+
+        if (_ctx.ConfirmedBy != PlanConfirmedBy.Nobody) return;
+
+        if (approval == PlanApprovalStatus.Rejected)
+            throw new PlanRejectedException(_ctx.Token.Id);
+
+        await RefuseUnconfirmedAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task RefuseUnconfirmedAsync(CancellationToken ct)
+    {
+        var confirmation = await BuildConfirmationAsync(ct).ConfigureAwait(false);
+
+        var requester = await requesters.CurrentAsync(_ctx.Token.ApiKeyId, ct).ConfigureAwait(false);
+
+        await approvals.RecordPendingAsync(_ctx.Token, confirmation, requester, assistantRun.Current, ct).ConfigureAwait(false);
+
+        throw new PlanConfirmationRequiredException(confirmation);
     }
 
     // Bound to this plan: a confirmation names the plan's id, so a client cannot confirm every plan it applies by one fixed flag.
@@ -187,10 +212,28 @@ public partial class PlanService
 
     private async Task TakeTokenAsync(CancellationToken ct)
     {
-        _ctx.HeldLock = _ctx.Resuming ? await appliedPlans.TryResumeAsync(_ctx.Token, ct).ConfigureAwait(false) : await appliedPlans.TryTakeAsync(_ctx.Token, _ctx.Stamped, ct).ConfigureAwait(false);
+        _ctx.HeldLock = await TakeOrResumeAsync(ct).ConfigureAwait(false);
 
         if (_ctx.HeldLock == null)
             throw new PlanApplyInProgressException(_ctx.Token.Id);
+    }
+
+    private Task<DateTime?> TakeOrResumeAsync(CancellationToken ct)
+    {
+        if (_ctx.Resuming) return appliedPlans.TryResumeAsync(_ctx.Token, ct);
+
+        return _ctx.ConfirmedBy == PlanConfirmedBy.ApprovalToConsume ? TakeApprovedAsync(ct) : appliedPlans.TryTakeAsync(_ctx.Token, _ctx.Stamped, ct);
+    }
+
+    // The approval is spent together with the take; one that is no longer there (another apply spent it first) means the plan is unconfirmed again.
+    private async Task<DateTime?> TakeApprovedAsync(CancellationToken ct)
+    {
+        var taken = await appliedPlans.TryTakeApprovedAsync(_ctx.Token, _ctx.Stamped, ct).ConfigureAwait(false);
+
+        if (taken.Outcome == ApprovedTake.ApprovalGone)
+            throw new PlanConfirmationRequiredException(await BuildConfirmationAsync(ct).ConfigureAwait(false));
+
+        return taken.Lock;
     }
 
     // ── Confirmation ────────────────────────────────────────────────────────
@@ -287,11 +330,15 @@ public partial class PlanService
     // in a plan a person confirmed as High; otherwise it stops here with ConfirmationRequired, and the plan with it.
     private async Task EnsureResolvedRiskConfirmedAsync(int index, BoundOperation bound, CancellationToken ct)
     {
-        if (!origin.IsAiAgent || _ctx.Risk == ChangeRisk.High || _ctx.Previewed[index].References.Count == 0) return;
+        if (!origin.IsAiAgent || _ctx.Previewed[index].References.Count == 0) return;
+
+        if (_ctx.Risk == ChangeRisk.High && origin.Current != CallerOrigin.Assistant) return;
 
         var reasons = await protectedEnvironments.OfMessageAsync([_ctx.SpaceId], bound.Message, ct).ConfigureAwait(false);
 
-        if (reasons.Count > 0)
+        if (origin.Current == CallerOrigin.Assistant) assistantWrites.EnsureMayApply(_ctx.Operations[index].OperationId, reasons);
+
+        if (reasons.Count > 0 && _ctx.Risk != ChangeRisk.High)
             throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {reasons[0].EnvironmentName}; preview the plan again and have a person confirm it");
     }
 
@@ -437,13 +484,21 @@ public partial class PlanService
         }
     }
 
+    // How a person confirmed it, as recorded: the caller's own word, or that a person approved the plan on Squid itself.
+    private string ConfirmationMethodOf(ApplyPlanCommand command)
+    {
+        if (_ctx.ConfirmedBy is PlanConfirmedBy.ApprovalToConsume or PlanConfirmedBy.ApprovalAlreadyTaken) return PlanConfirmationDecision.ApprovalMethod;
+
+        return string.IsNullOrWhiteSpace(command.ConfirmationMethod) ? null : command.ConfirmationMethod;
+    }
+
     private PlanAppliedEventReferences AppliedReferences(ApplyPlanCommand command, ApplyPlanResultDto result) => new()
     {
         PlanId = _ctx.Token.Id,
         Status = result.Status.ToString(),
         Risk = _ctx.Risk.ToString(),
         ConfirmationRequired = ConfirmationRequired,
-        ConfirmationMethod = string.IsNullOrWhiteSpace(command.ConfirmationMethod) ? null : command.ConfirmationMethod,
+        ConfirmationMethod = ConfirmationMethodOf(command),
         Origin = origin.Current.ToString(),
         Resumed = _ctx.Resuming,
         Superseded = _ctx.Superseded,

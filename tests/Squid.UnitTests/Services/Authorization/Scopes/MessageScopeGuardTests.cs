@@ -55,6 +55,10 @@ public class MessageScopeGuardTests
         "FetchOctopusImportHistoryCommand",
         "GenerateKubernetesAgentInstallScriptCommand",
         "GenerateTentacleInstallScriptCommand",
+        "GetAppServersRequest",
+        "GetAppsRequest",
+        "GetAssistantEngineSettingsRequest",
+        "GetAssistantModelSettingsRequest",
         "GetBuiltInPackageVersionRequest",
         "GetBuiltInRepositoryRetentionRequest",
         "GetBuiltInRepositorySummaryRequest",
@@ -90,6 +94,7 @@ public class MessageScopeGuardTests
         "GetUserRolesRequest",
         "GetUsersRequest",
         "ListApiKeysRequest",
+        "ListAssistantModelFormatsRequest",
         "ListBuiltInPackageVersionsRequest",
         "ListBuiltInPackagesRequest",
         "ListCertificatesRequest",
@@ -124,9 +129,12 @@ public class MessageScopeGuardTests
         "SendOpenClawChatCommand",
         "SetBuiltInRepositoryRetentionCommand",
         "SetDefaultPackageStoreCommand",
+        "TestAssistantModelConnectionCommand",
         "TestDeploymentAccountCommand",
         "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand",
+        "UpdateAssistantEngineSettingsCommand",
+        "UpdateAssistantModelSettingsCommand",
         "UpdatePackageStoreCommand",
         "UpdateSpaceAgentPolicyCommand",
         "UpdateSpaceCommand",
@@ -134,7 +142,7 @@ public class MessageScopeGuardTests
         "UpdateUserStatusCommand",
         "UploadOctopusImportCommand",
         "UploadPackageWithTicketCommand",
-        "ValidateOctopusImportCommand",
+        "ValidateOctopusImportCommand"
     ];
 
     public static TheoryData<string> PermissionedMessageNames => new(PermissionedMessages().Select(t => t.Name));

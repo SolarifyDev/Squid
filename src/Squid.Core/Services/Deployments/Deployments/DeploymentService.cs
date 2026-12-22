@@ -5,6 +5,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Planning;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Channels;
+using Squid.Core.Services.Deployments.DeploymentCompletions;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Project;
@@ -20,6 +21,7 @@ using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Events.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Deployment;
+using Squid.Message.Models.Deployments.Variable;
 
 namespace Squid.Core.Services.Deployments.Deployments;
 
@@ -38,6 +40,7 @@ public partial class DeploymentService : IDeploymentService
     private readonly IServerTaskDataProvider _serverTaskDataProvider;
     private readonly IServerTaskService _serverTaskService;
     private readonly IProjectDataProvider _projectDataProvider;
+    private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IActionHandlerRegistry _actionHandlerRegistry;
     private readonly IDeploymentPlanner _deploymentPlanner;
     private readonly ITransportRegistry _transportRegistry;
@@ -58,6 +61,7 @@ public partial class DeploymentService : IDeploymentService
         IServerTaskDataProvider serverTaskDataProvider,
         IServerTaskService serverTaskService,
         IProjectDataProvider projectDataProvider,
+        IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IActionHandlerRegistry actionHandlerRegistry,
         IDeploymentPlanner deploymentPlanner,
         ITransportRegistry transportRegistry,
@@ -77,6 +81,7 @@ public partial class DeploymentService : IDeploymentService
         _serverTaskDataProvider = serverTaskDataProvider;
         _serverTaskService = serverTaskService;
         _projectDataProvider = projectDataProvider;
+        _deploymentCompletionDataProvider = deploymentCompletionDataProvider;
         _actionHandlerRegistry = actionHandlerRegistry;
         _deploymentPlanner = deploymentPlanner;
         _transportRegistry = transportRegistry;
@@ -87,6 +92,8 @@ public partial class DeploymentService : IDeploymentService
     public async Task<DeploymentCreatedEvent> CreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default)
     {
         Log.Information("Creating deployment for release {ReleaseId} to environment {EnvironmentId}", command.ReleaseId, command.EnvironmentId);
+
+        await EnsureReleaseVersionAsync(command, cancellationToken).ConfigureAwait(false);
 
         var deploymentRequestPayload = BuildDeploymentRequestPayload(command);
         var queueTime = deploymentRequestPayload.QueueTime;
@@ -149,7 +156,7 @@ public partial class DeploymentService : IDeploymentService
             CreatedDate = DateTimeOffset.UtcNow,
             ProcessSnapshotId = release.ProjectDeploymentProcessSnapshotId,
             VariableSetSnapshotId = release.ProjectVariableSetSnapshotId,
-            Json = JsonSerializer.Serialize(AsStored(deploymentRequestPayload, command))
+            Json = JsonSerializer.Serialize(await AsStoredAsync(deploymentRequestPayload, command, release, environment, cancellationToken).ConfigureAwait(false))
         };
 
         await _deploymentDataProvider.AddDeploymentAsync(deployment, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -174,19 +181,37 @@ public partial class DeploymentService : IDeploymentService
         };
     }
 
-    // What is stored: the sensitive prompted values encrypted, so the deployment's JSON (which every deployment read answers) never shows them; and,
-    // for a deployment an AI agent itself submitted, that its run refuses a missing required prompt. A deployment another operation creates in turn
-    // (a rollback, a publish) and every other caller's keep the run's old behaviour: a warning.
-    private DeploymentRequestPayload AsStored(DeploymentRequestPayload payload, CreateDeploymentCommand command)
+    // What is stored: the sensitive prompted values encrypted, so the deployment's JSON (which every deployment read answers) never shows them, however they were
+    // sent (a plain value for a prompt declared sensitive is moved to the sensitive ones first, and the run reads the same value); and, for a deployment an AI agent
+    // itself submitted, that its run refuses a missing required prompt. A deployment another operation creates in turn (a rollback, a publish) and every other
+    // caller's keep the run's old behaviour: a warning.
+    private async Task<DeploymentRequestPayload> AsStoredAsync(DeploymentRequestPayload payload, CreateDeploymentCommand command, Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, CancellationToken cancellationToken)
     {
-        payload.SensitiveFormValues = PromptedFormValues.Protected(payload.SensitiveFormValues, _prompts.SecretProtector);
+        var applicable = await DeclaredPromptsOfPlainValuesAsync(payload, release, environment, cancellationToken).ConfigureAwait(false);
+        var (formValues, sensitiveFormValues) = PromptedFormValues.SeparateSensitive(payload.FormValues, payload.SensitiveFormValues, applicable);
+
+        payload.FormValues = formValues;
+        payload.SensitiveFormValues = PromptedFormValues.Protected(sensitiveFormValues, _prompts.SecretProtector);
         payload.EnforcePrompts = _prompts.Origin.IsAiAgent && _prompts.CallContext.IsSubmitted(command);
 
         return payload;
     }
 
+    // Only a deployment that gives a plain value needs the release's declarations looked up (the common one gives none, and reads nothing more).
+    private async Task<List<VariableDto>> DeclaredPromptsOfPlainValuesAsync(DeploymentRequestPayload payload, Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, CancellationToken cancellationToken)
+    {
+        if (payload.FormValues is not { Count: > 0 } || payload.FormValues.Values.All(string.IsNullOrEmpty)) return [];
+
+        return await ApplicablePromptVariablesAsync(release, environment, cancellationToken).ConfigureAwait(false);
+    }
+
     // The checks CreateDeploymentAsync makes before it writes anything, on the very payload it would store; nothing is created.
-    public Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default) => PreviewInternalAsync(BuildDeploymentRequestPayload(command), DeploymentValidationStage.Create, cancellationToken);
+    public async Task<DeploymentPreviewResult> PreviewCreateDeploymentAsync(CreateDeploymentCommand command, CancellationToken cancellationToken = default)
+    {
+        await EnsureReleaseVersionAsync(command, cancellationToken).ConfigureAwait(false);
+
+        return await PreviewInternalAsync(BuildDeploymentRequestPayload(command), DeploymentValidationStage.Create, cancellationToken).ConfigureAwait(false);
+    }
 
     private static DeploymentRequestPayload BuildDeploymentRequestPayload(CreateDeploymentCommand command) => BuildDeploymentRequestPayload(command, NormalizeUtc(command.QueueTime), NormalizeUtc(command.QueueTimeExpiry), NormalizeMachineIds(command.SpecificMachineIds), NormalizeMachineIds(command.ExcludedMachineIds), NormalizePositiveIds(command.SkipActionIds));
 

@@ -1,0 +1,61 @@
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
+using Squid.Message.Response;
+
+namespace Squid.Message.Commands.Apps;
+
+/// <summary>
+/// Publishes a built-in package as an app on one server the person chose, without naming an environment, a role or a port: they are worked out from the server and, for a new
+/// version of an app, from where it runs now. It asks for the permissions publishing a package asks for, and for seeing the server.
+/// </summary>
+[RequiresPermission(Permission.FeedView)]
+[RequiresPermission(Permission.MachineView)]
+[RequiresPermission(Permission.ProjectCreate)]
+[RequiresPermission(Permission.ProcessEdit)]
+[RequiresPermission(Permission.ReleaseCreate)]
+[RequiresPermission(Permission.ReleaseEdit)]
+[RequiresPermission(Permission.DeploymentCreate)]
+[MessageSummary("Publish a package as an app on one server: the environment, role and port are worked out.")]
+[ChangeRisk(ChangeRisk.High)]
+public class PublishAppCommand : ICommand, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    /// <summary>The app (its project) this is a new version of; left out for a new app.</summary>
+    [ResourceScope(ResourceKind.Project)]
+    public int? ProjectId { get; set; }
+
+    /// <summary>The name of a new app; the package id when left out. Ignored for a new version.</summary>
+    public string Name { get; set; }
+
+    /// <summary>The server a new app runs on. A new version stays on the app's own server, so it may be left out there.</summary>
+    [ResourceScope(ResourceKind.Machine)]
+    public int? MachineId { get; set; }
+
+    public string PackageId { get; set; }
+
+    public string Version { get; set; }
+
+    /// <summary>Optional: the port the app listens on, when it is not the one its package declares.</summary>
+    public int? ContainerPort { get; set; }
+
+    /// <summary>Optional: the page checked before a new version replaces the running one, when it is not the one its package declares.</summary>
+    public string HealthPath { get; set; }
+}
+
+public class PublishAppResponse : SquidResponse<PublishAppResponseData>
+{
+}
+
+public class PublishAppResponseData
+{
+    public int ProjectId { get; set; }
+
+    public int EnvironmentId { get; set; }
+
+    public int ReleaseId { get; set; }
+
+    public int DeploymentId { get; set; }
+
+    public int TaskId { get; set; }
+}

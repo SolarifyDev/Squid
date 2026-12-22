@@ -11,9 +11,12 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Errors;
 using Squid.Api.Filters;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Assistant.Conversations.Exceptions;
+using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
@@ -79,6 +82,19 @@ public class SquidErrorResponsesTests
         { typeof(OctopusImportHistoryStagingLostException), HttpStatusCode.Conflict },
         { typeof(OctopusImportStorageException), HttpStatusCode.InsufficientStorage },
         { typeof(PackageStoreNotFoundException), HttpStatusCode.NotFound },
+        { typeof(AssistantModelFormatNotFoundException), HttpStatusCode.BadRequest },
+        { typeof(AssistantModelSettingsInvalidException), HttpStatusCode.BadRequest },
+        { typeof(AssistantModelKeyNeedsReentryException), HttpStatusCode.BadRequest },
+        { typeof(AssistantModelNotTestedException), HttpStatusCode.Conflict },
+        { typeof(AssistantModelSettingsConcurrentChangeException), HttpStatusCode.Conflict },
+        { typeof(AssistantConversationNotFoundException), HttpStatusCode.NotFound },
+        { typeof(AssistantRunNotFoundException), HttpStatusCode.NotFound },
+        { typeof(AssistantRunActiveException), HttpStatusCode.Conflict },
+        { typeof(AssistantNotEnabledException), HttpStatusCode.Conflict },
+        { typeof(AssistantSpaceDisabledException), HttpStatusCode.Forbidden },
+        { typeof(AssistantSpaceNotAccessibleException), HttpStatusCode.Forbidden },
+        { typeof(AssistantMessageInvalidException), HttpStatusCode.BadRequest },
+        { typeof(AssistantSpaceRequiredException), HttpStatusCode.BadRequest },
         { typeof(NoDefaultPackageStoreException), HttpStatusCode.NotFound },
         { typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict },
         { typeof(DefaultPackageStoreDeletionException), HttpStatusCode.Conflict },
@@ -114,6 +130,9 @@ public class SquidErrorResponsesTests
         { typeof(PublishProjectNameConflictException), HttpStatusCode.Conflict },
         { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
+        { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
+        { typeof(AppServerChangeException), HttpStatusCode.Conflict },
+        { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
         { typeof(PackageBlobNotFoundException), HttpStatusCode.NotFound },
@@ -141,6 +160,10 @@ public class SquidErrorResponsesTests
         { typeof(PlanDriftedException), HttpStatusCode.Conflict },
         { typeof(PlanConfirmationRequiredException), HttpStatusCode.Conflict },
         { typeof(PlanApplyInProgressException), HttpStatusCode.Conflict },
+        { typeof(PlanRejectedException), HttpStatusCode.Conflict },
+        { typeof(PlanApprovalNotFoundException), HttpStatusCode.NotFound },
+        { typeof(PlanApprovalExpiredException), HttpStatusCode.Gone },
+        { typeof(PlanApprovalAlreadyDecidedException), HttpStatusCode.Conflict },
         { typeof(PlanOperationRejectedException), HttpStatusCode.BadRequest },
         { typeof(Squid.Api.Mcp.Exceptions.OperationChangesStateException), HttpStatusCode.BadRequest },
         { typeof(McpRequestStateInvalidException), HttpStatusCode.BadRequest },
@@ -165,6 +188,19 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Secrets.Exceptions.RevealNeedsAPersonException), HttpStatusCode.Forbidden },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Api.Mcp.Exceptions.SecretInPlainArgumentException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Assistant.Conversations.Exceptions.AssistantTooManyRunsException), HttpStatusCode.TooManyRequests },
+        { typeof(Squid.Core.Services.Assistant.Writes.Exceptions.AssistantOperationNotAllowedException), HttpStatusCode.Forbidden },
+        { typeof(Squid.Core.Services.Assistant.Writes.Exceptions.AssistantProtectedEnvironmentException), HttpStatusCode.Forbidden },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerPairingInvalidException), HttpStatusCode.Unauthorized },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerPairingRateLimitedException), HttpStatusCode.TooManyRequests },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerRevokedException), HttpStatusCode.Unauthorized },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerTokenInvalidException), HttpStatusCode.Unauthorized },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantRunTokenInvalidException), HttpStatusCode.Unauthorized },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerTextTooLongException), HttpStatusCode.RequestEntityTooLarge },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerNotFoundException), HttpStatusCode.NotFound },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantLocalEnginesDisabledException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
     };
 
     [Theory]

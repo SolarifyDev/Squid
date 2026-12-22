@@ -40,7 +40,7 @@ public sealed class StaticSiteRecipe : IDeployRecipe
         values["SiteSubPath"] = ShellQuote.Literal("archive.root", ContainerAppPlan.SubPath(context.Facts, IndexFolder(context.Facts)));
         values["ServerImage"] = ShellQuote.Literal("serverImage", ServerImage);
 
-        return Task.FromResult(ContainerAppPlan.Build(context, RunStepName, RecipeScript.Render(Template, values)));
+        return Task.FromResult(ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values)));
     }
 
     private static string IndexFolder(PackageFacts facts) => facts.Get(PackageFactKeys.MarkerIndexHtmlDir) ?? FileMarkerInspector.RootFolder;

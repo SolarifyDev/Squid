@@ -73,6 +73,9 @@ public class ApiHostE2EFixture<TTestClass> : AuthenticationE2EFixture<TTestClass
         if (_contentRoot != null && Directory.Exists(_contentRoot)) Directory.Delete(_contentRoot, true);
     }
 
+    /// <summary>Stops the host the way a deploy does (ApplicationStopping, open responses, background services); the fixture's own disposal stops it again, which is harmless.</summary>
+    public Task StopHostAsync() => _host.StopAsync();
+
     public IReadOnlyList<RouteEndpoint> ControllerEndpoints() => Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Where(IsControllerAction).ToList();
 
     public async Task<AuthorizationPolicy> ResolveEffectivePolicyAsync(Endpoint endpoint)

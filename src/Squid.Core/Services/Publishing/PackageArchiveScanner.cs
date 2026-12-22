@@ -36,8 +36,11 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 {
     public const int MaxRetainedNames = 5000;
 
-    // macOS's zip puts a resource-fork copy of every file under this folder, next to the real one; it is not content and must not count or hide a wrapper folder.
+    // What macOS adds to an archive: a resource-fork copy of every file (its zip puts them under this folder, its tar next to the real one as "._name") and Finder's
+    // .DS_Store. None of it is content, so it must not count or hide a wrapper folder.
     private const string MacResourceForkFolder = "__MACOSX/";
+    private const string MacResourceForkPrefix = "._";
+    private const string MacFolderSettings = ".DS_Store";
 
     private readonly PackageArchiveScan _scan = new() { Reads = reads };
     private bool _hasTopLevelFile;
@@ -47,7 +50,7 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     /// <summary>Takes note of one file. True when its text is wanted: the caller then passes it to <see cref="Captured"/>.</summary>
     public bool Observe(string path)
     {
-        if (path.StartsWith(MacResourceForkFolder, StringComparison.Ordinal)) return false;
+        if (IsMacExtra(path)) return false;
 
         _scan.Count++;
 
@@ -72,6 +75,13 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
         _scan.Root = _firstFolder != null && !_hasTopLevelFile && !_hasSecondFolder ? _firstFolder : string.Empty;
 
         return _scan;
+    }
+
+    private static bool IsMacExtra(string path)
+    {
+        var name = path[(path.LastIndexOf('/') + 1)..];
+
+        return path.StartsWith(MacResourceForkFolder, StringComparison.Ordinal) || name.StartsWith(MacResourceForkPrefix, StringComparison.Ordinal) || name == MacFolderSettings;
     }
 
     // Tracks, as files go by, whether they all sit under one folder: a file at the top, or a second folder, means they do not.
