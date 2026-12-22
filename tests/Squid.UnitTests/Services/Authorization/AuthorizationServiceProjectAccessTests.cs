@@ -70,11 +70,27 @@ public class AuthorizationServiceProjectAccessTests
         await Should.NotThrowAsync(() => sut.AuthorizeAsync(Message(Permission.ProjectView, Ordinary)));
     }
 
+    [Theory]
+    [InlineData(Holder.WideRoleThroughTeam, true, true)]
+    [InlineData(Holder.RoleOnPrivateInPerson, true, true)]
+    [InlineData(Holder.SpaceOwner, true, false)]              // sees everything, so the handler may say what is missing
+    [InlineData(Holder.SystemAdministrator, true, false)]
+    [InlineData(Holder.WideRoleThroughTeam, false, false)]    // without a private project nothing changes
+    public async Task WhatDoesNotExist_IsAnsweredLikeAPrivateProject(Holder holder, bool privateExists, bool answeredHere)
+    {
+        var sut = privateExists ? Arrange(holder) : ArrangeWithoutAccessSettings(holder);
+        var request = new MessageAuthorizationRequest(User, 1, [Permission.ProjectView], _ => Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([])) { NamesMissing = _ => Task.FromResult(true) };
+
+        var answer = await Record.ExceptionAsync(() => sut.AuthorizeAsync(request));
+
+        (answer is PrivateProjectException).ShouldBe(answeredHere);
+        if (!answeredHere) answer.ShouldBeNull();
+    }
+
     [Fact]
     public async Task WithoutPrivateOrOpenProjects_AWideRole_IsAllowedWithoutLookingAtTheResources()
     {
-        Arrange(Holder.WideRoleThroughTeam);
-        var sut = new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader());
+        var sut = ArrangeWithoutAccessSettings(Holder.WideRoleThroughTeam);
 
         var grants = await sut.AuthorizeAsync(new MessageAuthorizationRequest(User, 1, [Permission.ProjectView], _ => throw new InvalidOperationException("the resources were looked at")));
 
@@ -97,6 +113,13 @@ public class AuthorizationServiceProjectAccessTests
         _roles.Setup(r => r.GetPermissionsAsync(SomeRole, It.IsAny<CancellationToken>())).ReturnsAsync([permissions]);
 
         return new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader((Private, 1, ProjectAccess.Private), (Open, 1, ProjectAccess.Open)));
+    }
+
+    private AuthorizationService ArrangeWithoutAccessSettings(Holder holder)
+    {
+        Arrange(holder);
+
+        return new AuthorizationService(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader());
     }
 
     private static ScopedUserRoleWithScope HeldBy(Holder holder) => holder switch

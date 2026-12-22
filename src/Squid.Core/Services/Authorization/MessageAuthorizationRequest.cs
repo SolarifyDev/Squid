@@ -20,4 +20,7 @@ public sealed record MessageAuthorizationRequest(int UserId, int? SpaceId, IRead
     /// needs the permissions at system level, reading it does not.
     /// </summary>
     public bool ChangesResources { get; init; }
+
+    /// <summary>Whether the message names something of a project that does not exist. Null only for a request that acts on no resource of its own.</summary>
+    public Func<CancellationToken, Task<bool>> NamesMissing { get; init; }
 }

@@ -13,4 +13,7 @@ public interface IMessageScopeTargetResolver : IScopedDependency
     /// query <see cref="ResolveAsync"/> would run, whose result is then reused for this message.
     /// </summary>
     Task<ResourceSpaces> ResolveSpacesAsync(object message, CancellationToken ct);
+
+    /// <summary>Whether the message names a project, or something inside one, that does not exist.</summary>
+    Task<bool> NamesMissingAsync(object message, CancellationToken ct);
 }

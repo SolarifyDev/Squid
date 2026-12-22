@@ -79,7 +79,18 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
 
         ResourceScopeRules.EnsureCovered(grants, targets, access, NotGrantedReason);
 
+        await EnsureNothingMissingAsync(caller, request, ct).ConfigureAwait(false);
+
         return grants;
+    }
+
+    // A private project is answered as one that does not exist. So that the two cannot be told apart, what does not exist is answered here
+    // too, instead of by each handler in its own words; without a private project the handlers answer as before.
+    private static async Task EnsureNothingMissingAsync(CallerRoles caller, MessageAuthorizationRequest request, CancellationToken ct)
+    {
+        if (!caller.PrivateProjectsExist || request.NamesMissing == null) return;
+
+        if (await request.NamesMissing(ct).ConfigureAwait(false)) throw new PrivateProjectException();
     }
 
     private static void EnsureGranted(IReadOnlyList<PermissionGrants> grants)

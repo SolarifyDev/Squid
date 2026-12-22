@@ -1,4 +1,4 @@
 namespace Squid.Core.Services.Authorization.Exceptions;
 
-/// <summary>The caller's role would cover the project if it were not private, so it is answered as a project that does not exist.</summary>
+/// <summary>What the message names is in a private project the caller's role would cover otherwise, or does not exist. The answer does not say which.</summary>
 public sealed class PrivateProjectException : ResourceNotFoundException;

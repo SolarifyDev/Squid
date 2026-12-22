@@ -1,9 +1,12 @@
+using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
 
 namespace Squid.Core.Services.Authorization.Scopes;
 
 public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry registry, IResourceSpaceCache spaceCache) : IMessageScopeTargetResolver
 {
+    private static readonly HashSet<ResourceKind> InsideAProject = [ResourceKind.Project, ResourceKind.Release, ResourceKind.Deployment, ResourceKind.DeploymentProcess, ResourceKind.DeploymentStep, ResourceKind.DeploymentAction, ResourceKind.Channel, ResourceKind.ServerTask, ResourceKind.VariableSet, ResourceKind.Interruption];
+
     // What each declaration of a message located, kept for the rest of the request so placements found while finding spaces are not read twice.
     private readonly Dictionary<object, Dictionary<ResourceScopeDeclaration, IReadOnlyList<LocatedResource>>> _located = new(ReferenceEqualityComparer.Instance);
 
@@ -32,6 +35,18 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
         }
 
         return new ResourceSpaces(spaces, includesSystem);
+    }
+
+    public async Task<bool> NamesMissingAsync(object message, CancellationToken ct)
+    {
+        foreach (var declaration in MessageScopeDeclarations.For(message.GetType()).Where(d => InsideAProject.Contains(d.Kind)))
+        {
+            var located = await LocateAsync(declaration, message, ct).ConfigureAwait(false);
+
+            if (MessageScopeDeclarations.ReadIds(declaration, message).Except(located.Select(resource => resource.Id)).Any()) return true;
+        }
+
+        return false;
     }
 
     private async Task<IReadOnlyList<IReadOnlyList<ResourceScopeTarget>>> ResolveEachAsync(IReadOnlyList<ResourceScopeDeclaration> declarations, object message, CancellationToken ct)
