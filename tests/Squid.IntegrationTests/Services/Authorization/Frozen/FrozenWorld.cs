@@ -193,7 +193,7 @@ public static class FrozenWorld
         INSERT INTO machine_policy (id, space_id, name, is_default) VALUES (1601, 1, 'Policy', true), (1602, 2, 'Other policy', true);
         INSERT INTO machine (id, name, is_disabled, roles, environment_ids, slug, machine_policy_id, space_id, endpoint) VALUES
           (301, 'Server in Test', false, '["web"]', '[201]', 'server-test', 1601, 1, '{"CommunicationStyle":"None"}'), (302, 'Server in Production', false, '["web"]', '[202]', 'server-production', 1601, 1, '{"CommunicationStyle":"None"}'),
-          (303, 'Server in both', false, '["web"]', '[201,202]', 'server-both', 1601, 1, '{"CommunicationStyle":"None"}'), (304, 'Other server', false, '["web"]', '[203]', 'other-server', 1602, 2, '{"CommunicationStyle":"None"}');
+          (303, 'Server in Two', false, '["web"]', '[201,202]', 'server-both', 1601, 1, '{"CommunicationStyle":"None"}'), (304, 'Other server', false, '["web"]', '[203]', 'other-server', 1602, 2, '{"CommunicationStyle":"None"}');
         INSERT INTO target_tag (id, name, space_id) VALUES (1701, 'web', 1), (1702, 'other-web', 2);
         INSERT INTO team (id, name, space_id, is_built_in) VALUES (1801, 'Ordinary team', 1, false), (1802, 'Other team', 2, false), (1803, 'System team', 0, false), (1805, 'Everyone', 0, true);
         INSERT INTO team_member (team_id, user_id) VALUES (1801, 2999), (1802, 2999), (1803, 2999);
