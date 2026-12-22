@@ -35,7 +35,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
     public async Task Assign_SpaceTeam_InAnotherSpace_IsRefused_AndWritesNothing()
     {
         var team = await AddTeamAsync(1);
-        var role = await AddRoleAsync(Permission.ProjectView);
+        var role = await AddHeldRoleAsync(Permission.ProjectView);
 
         var thrown = await Should.ThrowAsync<RoleAssignmentInAnotherSpaceException>(() => AssignAsync(CallerId, team, role, 2));
 
@@ -47,7 +47,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
     public async Task Assign_SpaceTeam_AtSystemLevel_IsRefused_AndWritesNothing()
     {
         var team = await AddTeamAsync(1);
-        var role = await AddRoleAsync(Permission.TeamView, Permission.TeamEdit);
+        var role = await AddHeldRoleAsync(Permission.TeamView, Permission.TeamEdit);
 
         var thrown = await Should.ThrowAsync<SystemRoleAssignmentToSpaceTeamException>(() => AssignAsync(CallerId, team, role, null));
 
@@ -59,7 +59,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
     public async Task Assign_SpaceTeam_InItsOwnSpace_IsWritten()
     {
         var team = await AddTeamAsync(1);
-        var role = await AddRoleAsync(Permission.ProjectView);
+        var role = await AddHeldRoleAsync(Permission.ProjectView);
 
         var assigned = await AssignAsync(CallerId, team, role, 1);
 
@@ -73,7 +73,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
     public async Task Assign_SystemTeam_InAnySpaceOrAtSystemLevel_IsWritten(int? spaceId)
     {
         var team = await AddTeamAsync(0);
-        var role = await AddRoleAsync(Permission.TeamView, Permission.TeamEdit);
+        var role = await AddHeldRoleAsync(Permission.TeamView, Permission.TeamEdit);
 
         var assigned = await AssignAsync(CallerId, team, role, spaceId);
 
@@ -87,7 +87,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
     {
         await GrantAdministratorAsync();
         var team = await AddTeamAsync(1);
-        var role = await AddRoleAsync(Permission.TeamView, Permission.TeamEdit);
+        var role = await AddHeldRoleAsync(Permission.TeamView, Permission.TeamEdit);
 
         var assigned = await AssignAsync(AdministratorId, team, role, spaceId);
 
@@ -102,7 +102,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
     {
         var (own, foreign) = (await SeedResourcesAsync(1), await SeedResourcesAsync(2));
         var team = await AddTeamAsync(1);
-        var assignment = (await AssignAsync(CallerId, team, await AddRoleAsync(Permission.ProjectView), 1)).Id;
+        var assignment = (await AssignAsync(CallerId, team, await AddHeldRoleAsync(Permission.ProjectView), 1)).Id;
         var command = ScopeCommand(team, assignment, kind, own, foreign);
 
         var thrown = await Should.ThrowAsync<RoleScopeInAnotherSpaceException>(() => ScopeAsync(CallerId, command));
@@ -116,7 +116,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
     {
         var own = await SeedResourcesAsync(1);
         var team = await AddTeamAsync(1);
-        var assignment = (await AssignAsync(CallerId, team, await AddRoleAsync(Permission.ProjectView), 1)).Id;
+        var assignment = (await AssignAsync(CallerId, team, await AddHeldRoleAsync(Permission.ProjectView), 1)).Id;
         var command = new UpdateRoleScopeCommand { TeamId = team, ScopedUserRoleId = assignment, ProjectIds = [own.Project, 987654], EnvironmentIds = [own.Environment], ProjectGroupIds = [own.ProjectGroup] };
 
         await ScopeAsync(CallerId, command);
@@ -130,7 +130,7 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
         await GrantAdministratorAsync();
         var foreign = await SeedResourcesAsync(2);
         var team = await AddTeamAsync(1);
-        var assignment = (await AssignAsync(CallerId, team, await AddRoleAsync(Permission.ProjectView), 1)).Id;
+        var assignment = (await AssignAsync(CallerId, team, await AddHeldRoleAsync(Permission.ProjectView), 1)).Id;
 
         await ScopeAsync(AdministratorId, new UpdateRoleScopeCommand { TeamId = team, ScopedUserRoleId = assignment, ProjectIds = [foreign.Project] });
 
@@ -193,15 +193,26 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
         return role.Id;
     }
 
-    private async Task GrantAdministratorAsync()
+    // Nobody gives more than they hold, so the caller holds what these tests give, everywhere.
+    private async Task<int> AddHeldRoleAsync(params Permission[] permissions)
     {
-        var team = new Team { Name = $"administrators-{Guid.NewGuid():N}", SpaceId = 1 };
-        var roleId = await AddRoleAsync(Permission.AdministerSystem);
+        var roleId = await AddRoleAsync(permissions);
+
+        await HoldEverywhereAsync(CallerId, roleId);
+
+        return roleId;
+    }
+
+    private async Task GrantAdministratorAsync() => await HoldEverywhereAsync(AdministratorId, await AddRoleAsync(Permission.AdministerSystem));
+
+    private async Task HoldEverywhereAsync(int userId, int roleId)
+    {
+        var team = new Team { Name = $"holders-{Guid.NewGuid():N}", SpaceId = 1 };
 
         await Run<ITeamDataProvider, IScopedUserRoleDataProvider>(async (teams, scopedRoles) =>
         {
             await teams.AddAsync(team);
-            await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = AdministratorId });
+            await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = userId });
             await scopedRoles.AddAsync(new ScopedUserRole { TeamId = team.Id, UserRoleId = roleId, SpaceId = null });
         });
     }

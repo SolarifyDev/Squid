@@ -22,6 +22,7 @@ public class UserRoleServiceTests
     private readonly Mock<IResourceScopeResolverRegistry> _resourceScopeResolvers = new();
     private readonly Dictionary<(ResourceKind Kind, int Id), int?> _resourceSpaces = new();
     private readonly Mock<IAuthorizationService> _authorizationService = new();
+    private readonly Mock<IRoleGivingGuard> _roleGiving = new();
     private readonly Mock<ICurrentUser> _currentUser = new();
     private readonly UserRoleService _sut;
 
@@ -42,6 +43,8 @@ public class UserRoleServiceTests
             _teamDataProvider.Object,
             _resourceScopeResolvers.Object,
             _authorizationService.Object,
+            _roleGiving.Object,
+            new ImmediateRoleGiving(),
             _currentUser.Object);
     }
 

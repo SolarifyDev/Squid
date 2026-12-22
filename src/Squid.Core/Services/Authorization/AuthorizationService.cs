@@ -19,6 +19,12 @@ public interface IAuthorizationService : IScopedDependency
     Task<IReadOnlyList<RoleScopeGrant>> GetScopeGrantsAsync(ResourceScopeRequest request, CancellationToken ct = default);
 
     /// <summary>
+    /// What the person holds through roles, loaded once and then asked for any space and permissions. What every member of a space sees of its
+    /// open projects comes from no role and is left out.
+    /// </summary>
+    Task<RoleGrantsLookup> LoadRoleGrantsAsync(int userId, CancellationToken ct = default);
+
+    /// <summary>
     /// Authorizes one message: loads the caller's roles and scopes once for all its permissions, evaluates them in the space the message's
     /// resources belong to (all of which must share one space), refuses a permission no role grants there, and only when every granting role
     /// of some permission is restricted (or may not reach a private project) resolves the message's targets and requires each to be covered by
@@ -26,6 +32,9 @@ public interface IAuthorizationService : IScopedDependency
     /// </summary>
     Task<IReadOnlyList<PermissionGrants>> AuthorizeAsync(MessageAuthorizationRequest request, CancellationToken ct = default);
 }
+
+/// <summary>The scope of every role that grants each of the permissions in the space (null: at system level), in their order.</summary>
+public delegate IReadOnlyList<PermissionGrants> RoleGrantsLookup(int? spaceId, IReadOnlyList<Permission> permissions);
 
 public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IProjectAccessReader projectAccess) : IAuthorizationService
 {
@@ -56,6 +65,13 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
         return grants.Grants;
     }
 
+    public async Task<RoleGrantsLookup> LoadRoleGrantsAsync(int userId, CancellationToken ct = default)
+    {
+        var caller = WithoutOpenProjects(await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false));
+
+        return (spaceId, permissions) => GrantsIn(caller, permissions, spaceId);
+    }
+
     public async Task<ResourceScope> GetResourceScopeAsync(ResourceScopeRequest request, CancellationToken ct = default)
     {
         var grants = await GetScopeGrantsAsync(request, ct).ConfigureAwait(false);
@@ -67,7 +83,7 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
     {
         var caller = await LoadCallerRolesAsync(request.UserId, ct).ConfigureAwait(false);
 
-        if (request.ThroughRolesOnly) caller = caller with { SpacesWithOpenProjects = new HashSet<int>() };
+        if (request.ThroughRolesOnly) caller = WithoutOpenProjects(caller);
 
         var grants = await GrantsInResourceSpaceAsync(caller, request, ct).ConfigureAwait(false);
 
