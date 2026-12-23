@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Message.Models.BuiltInPackages;
@@ -41,6 +42,7 @@ public class BuiltInPackageVersionDto
     /// <summary>At most 5 of those releases, newest first. Only filled in version lists.</summary>
     public List<BuiltInPackageReleaseUsageDto> UsedBy { get; set; } = new();
 
-    /// <summary>True when a release of a project the caller may not see selects this version too, so it cannot be deleted. Only filled in version lists.</summary>
+    /// <summary>True when a release of a project the caller may not see selects this version too, so it cannot be deleted. Only filled in version lists, and left out of the answer when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsUsedOutOfSight { get; set; }
 }
