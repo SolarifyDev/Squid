@@ -15,10 +15,13 @@ using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.OctopusImport.History;
 using Squid.Core.Services.OctopusImport.Mapping;
+using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Core.Services.OctopusImport.SourceMap;
+using Squid.Core.Services.Packages.BuiltIn;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Events;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
@@ -468,6 +471,26 @@ public partial class OctopusImportFromServerIntegrationTests : IntegrationTestBa
     [Fact]
     public async Task StepUsingTheBuiltInRepository_ReusesSpaceBuiltInFeed()
     {
+        var builtInFeed = await Run<SquidDbContext, ExternalFeed>(async db =>
+        {
+            var existing = await db.Set<ExternalFeed>().FirstOrDefaultAsync(f => f.SpaceId == SpaceId && f.FeedType == BuiltInFeed.FeedType);
+            if (existing != null) return existing;
+
+            var created = new ExternalFeed
+            {
+                SpaceId = SpaceId,
+                FeedType = BuiltInFeed.FeedType,
+                FeedUri = string.Empty,
+                Name = BuiltInFeedService.FeedName,
+                Slug = BuiltInFeedService.FeedSlug,
+                Properties = "{}",
+                PackageAcquisitionLocationOptions = string.Empty
+            };
+            db.Set<ExternalFeed>().Add(created);
+            await db.SaveChangesAsync();
+            return created;
+        });
+
         await using var octopus = StubOctopusServer.Start(ApiKey).WithUnusedResourcesSquidCannotImport();
         octopus.Resources["projects/Projects-1/deploymentprocesses"] = ProcessUsingFeed("feeds-builtin");
 
@@ -476,8 +499,10 @@ public partial class OctopusImportFromServerIntegrationTests : IntegrationTestBa
         ShouldHaveSucceeded(imported);
         var feed = imported.PreviewPlan.Resources.Single(r => r.SourceId == "feeds-builtin");
         feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        feed.DestinationId.ShouldBe(builtInFeed.Id);
         feed.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated && d.Severity == OctopusImportCompatibilitySeverity.Warning);
-        (await Run<SquidDbContext, int>(db => db.Set<ExternalFeed>().CountAsync(f => f.FeedType != "BuiltIn"))).ShouldBe(0);
+        (await Run<SquidDbContext, List<int>>(db => db.Set<ExternalFeed>().Where(f => f.FeedType == BuiltInFeed.FeedType).Select(f => f.Id).ToListAsync())).ShouldBe([builtInFeed.Id]);
+        (await Run<SquidDbContext, bool>(db => db.Set<ExternalFeed>().AnyAsync(f => f.Name == OctopusBuiltInFeeds.BuiltInFeedName))).ShouldBeFalse();
     }
 
     // ── Full flow ──────────────────────────────────────────────────────────
