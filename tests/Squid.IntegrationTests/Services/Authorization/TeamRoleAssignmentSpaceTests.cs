@@ -111,6 +111,50 @@ public class TeamRoleAssignmentSpaceTests : IntegrationTestBase<TeamRoleAssignme
         (await ScopeOfAsync(assignment)).ShouldBe("projects [] environments [] project groups []");
     }
 
+    [Theory]
+    [InlineData(ResourceKind.Project)]
+    [InlineData(ResourceKind.Environment)]
+    [InlineData(ResourceKind.ProjectGroup)]
+    public async Task Assign_LimitedToAResourceOfAnotherSpace_IsRefused_AndWritesNothing(ResourceKind kind)
+    {
+        var (own, foreign) = (await SeedResourcesAsync(1), await SeedResourcesAsync(2));
+        var team = await AddTeamAsync(1);
+        var scope = ScopeCommand(team, 0, kind, own, foreign);
+
+        await Should.ThrowAsync<RoleScopeInAnotherSpaceException>(() => AssignAsync(CallerId, scope, 1));
+
+        (await AssignmentsOfAsync(team)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Assign_WithItsLimits_WritesAndAnswersThem()
+    {
+        var own = await SeedResourcesAsync(1);
+        var team = await AddTeamAsync(1);
+
+        var assigned = await AssignAsync(CallerId, new UpdateRoleScopeCommand { TeamId = team, ProjectIds = [own.Project], EnvironmentIds = [own.Environment], ProjectGroupIds = [own.ProjectGroup] }, 1);
+
+        (assigned.ProjectIds.Single(), assigned.EnvironmentIds.Single(), assigned.ProjectGroupIds.Single()).ShouldBe((own.Project, own.Environment, own.ProjectGroup));
+        (await ScopeOfAsync(assigned.Id)).ShouldBe($"projects [{own.Project}] environments [{own.Environment}] project groups [{own.ProjectGroup}]");
+    }
+
+    [Fact]
+    public async Task Assign_WithoutLists_LimitsNothing()
+    {
+        var team = await AddTeamAsync(1);
+
+        var assigned = await AssignAsync(CallerId, new UpdateRoleScopeCommand { TeamId = team, ProjectIds = null, EnvironmentIds = null, ProjectGroupIds = null }, 1);
+
+        (await ScopeOfAsync(assigned.Id)).ShouldBe("projects [] environments [] project groups []");
+    }
+
+    private async Task<Squid.Message.Models.Authorization.ScopedUserRoleDto> AssignAsync(int callerId, UpdateRoleScopeCommand limits, int spaceId)
+    {
+        var role = await AddHeldRoleAsync(Permission.ProjectView);
+
+        return await RunAs(callerId, s => s.AssignRoleToTeamAsync(new AssignRoleToTeamCommand { TeamId = limits.TeamId, UserRoleId = role, SpaceId = spaceId, ProjectIds = limits.ProjectIds, EnvironmentIds = limits.EnvironmentIds, ProjectGroupIds = limits.ProjectGroupIds }));
+    }
+
     [Fact]
     public async Task ScopeChange_NamingOwnSpaceAndUnknownResources_IsWritten()
     {

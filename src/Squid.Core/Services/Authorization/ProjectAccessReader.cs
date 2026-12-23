@@ -42,12 +42,32 @@ public sealed class ProjectAccessReader(IRepository repository) : IProjectAccess
 
     public async Task<ProjectAccessLevels> GetLevelsAsync(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct)
     {
+        if (!grants.Any(ResourceScopeRules.DependsOnProjectAccess)) return ProjectAccessLevels.AllFollowSpace;
+
+        return new ProjectAccessLevels(await LevelsOfAsync(targets, ct).ConfigureAwait(false)) { GroupsWithAnOpenProject = await GroupsWithAnOpenProjectAsync(grants, targets, ct).ConfigureAwait(false) };
+    }
+
+    private async Task<IReadOnlyDictionary<int, ProjectAccess>> LevelsOfAsync(IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct)
+    {
         var projectIds = targets.Where(t => ResourceScopeRules.IsBound(t.ProjectId)).Select(t => t.ProjectId.Value).Distinct().ToList();
 
-        if (projectIds.Count == 0 || !grants.Any(ResourceScopeRules.DependsOnProjectAccess)) return ProjectAccessLevels.AllFollowSpace;
+        if (projectIds.Count == 0) return new Dictionary<int, ProjectAccess>();
 
         var levels = await repository.QueryNoTracking<ProjectAccessSetting>(a => projectIds.Contains(a.ProjectId)).TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
 
-        return new ProjectAccessLevels(levels.ToDictionary(a => a.ProjectId, a => a.Access));
+        return levels.ToDictionary(a => a.ProjectId, a => a.Access);
+    }
+
+    // Asked only for somebody who sees open projects as a member and names a group; the same lookup as the group list uses.
+    private async Task<IReadOnlySet<int>> GroupsWithAnOpenProjectAsync(IReadOnlyList<PermissionGrants> grants, IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct)
+    {
+        var groupIds = targets.Where(ResourceScopeRules.IsGroupOnly).Select(t => t.ProjectGroupId.Value).Distinct().ToList();
+
+        if (groupIds.Count == 0 || !grants.Any(permission => permission.Grants.Any(grant => grant.OpenProjectsOnly))) return new HashSet<int>();
+
+        var open = repository.QueryNoTracking<ProjectAccessSetting>(a => a.Access == ProjectAccess.Open);
+        var groups = await repository.QueryNoTracking<Project>(p => groupIds.Contains(p.ProjectGroupId) && open.Any(a => a.ProjectId == p.Id)).Select(p => p.ProjectGroupId).Distinct().TagWith(ResourceScopeQueryTags.ProjectAccess).ToListAsync(ct).ConfigureAwait(false);
+
+        return groups.ToHashSet();
     }
 }

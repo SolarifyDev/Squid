@@ -42,11 +42,15 @@ public partial class RoleGivingIntegrationTests
 
     private static Task AssignAsync(IMediator m, World w, string team, string role) => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { SpaceId = w.Main, TeamId = w.Teams[team], UserRoleId = w.Roles[role] });
 
+    private static Task AssignLimitedAsync(IMediator m, World w, string role, List<int> projects = null, List<int> environments = null, List<int> groups = null) => m.SendAsync<AssignRoleToTeamCommand, AssignRoleToTeamResponse>(new AssignRoleToTeamCommand { SpaceId = w.Main, TeamId = w.Teams["plain"], UserRoleId = w.Roles[role], ProjectIds = projects ?? [], EnvironmentIds = environments ?? [], ProjectGroupIds = groups ?? [] });
+
     private static Task JoinAsync(IMediator m, World w, string team) => JoinAsync(m, w, team, w.Main);
 
     private static Task JoinAsync(IMediator m, World w, string team, int? spaceId) => m.SendAsync<AddTeamMemberCommand, AddTeamMemberResponse>(new AddTeamMemberCommand { SpaceId = spaceId, TeamId = w.Teams[team], UserId = Newcomer });
 
-    private static Task ScopeAsync(IMediator m, World w, string team, List<int> projects = null, List<int> environments = null, List<int> groups = null) => m.SendAsync<UpdateRoleScopeCommand, UpdateRoleScopeResponse>(new UpdateRoleScopeCommand { SpaceId = w.Main, TeamId = w.Teams[team], ScopedUserRoleId = w.Assignments[team], ProjectIds = projects ?? [], EnvironmentIds = environments ?? [], ProjectGroupIds = groups ?? [] });
+    private static Task ScopeAsync(IMediator m, World w, string team, List<int> projects = null, List<int> environments = null, List<int> groups = null) => ScopeAsync(m, w, team, w.Main, projects, environments, groups);
+
+    private static Task ScopeAsync(IMediator m, World w, string team, int? spaceId, List<int> projects = null, List<int> environments = null, List<int> groups = null) => m.SendAsync<UpdateRoleScopeCommand, UpdateRoleScopeResponse>(new UpdateRoleScopeCommand { SpaceId = spaceId, TeamId = w.Teams[team], ScopedUserRoleId = w.Assignments[team], ProjectIds = projects ?? [], EnvironmentIds = environments ?? [], ProjectGroupIds = groups ?? [] });
 
     private static UpdateSpaceCommand SpaceUpdate(int id, string name, List<int> teams = null, List<int> users = null) => new() { Id = id, Name = name, Slug = name, Description = "", OwnerTeamIds = teams ?? [], OwnerUserIds = users ?? [] };
 
@@ -164,6 +168,8 @@ public partial class RoleGivingIntegrationTests
 
         await Add("plain");
         await Add("system", space: 0);
+        await Add("system viewers", space: 0);
+        w.Assignments["system viewers"] = await context.GiveAsync(new ScopedUserRole { TeamId = w.Teams["system viewers"], UserRoleId = w.Roles["views"], SpaceId = null }, null, null, null);
         await Add("owners", "Space Owner");
         await Add("viewers", "views");
         await Add("viewers of project 1", "views", projects: [w.Project1]);

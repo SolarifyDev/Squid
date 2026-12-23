@@ -82,10 +82,10 @@ public partial class AuthorizationService
         return new PermissionGrants(permission, scopes) { SpaceId = seesOpenProjects || granting.Any(r => r.Role.SpaceId != null) ? spaceId : null };
     }
 
-    private static RoleScopeGrant ScopeOf(CallerRoles caller, ScopedUserRoleWithScope role) => MeetsPrivateProjects(caller, role.Role) ? role.EffectiveScope : role.EffectiveScope with { CoversPrivateProjects = true };
+    private static RoleScopeGrant ScopeOf(CallerRoles caller, ScopedUserRoleWithScope role) => HasPrivateProject(caller, role.Role.SpaceId) ? role.EffectiveScope : role.EffectiveScope with { CoversPrivateProjects = true };
 
     // Only in the space the role is held in: a private project elsewhere neither limits nor slows it. A role held everywhere meets those of every space.
-    private static bool MeetsPrivateProjects(CallerRoles caller, ScopedUserRole role) => role.SpaceId is { } spaceId ? caller.SpacesWithPrivateProjects.Contains(spaceId) : caller.SpacesWithPrivateProjects.Count > 0;
+    private static bool HasPrivateProject(CallerRoles caller, int? roleSpaceId) => roleSpaceId is { } spaceId ? caller.SpacesWithPrivateProjects.Contains(spaceId) : caller.SpacesWithPrivateProjects.Count > 0;
 
     // What acts on the space as a whole and names no project. A role limited to chosen projects or groups may do so, as before, until the space holds a private project.
     private static bool MissesAPrivateProject(CallerRoles caller, PermissionGrants permission, int? spaceId) => spaceId is { } id && caller.SpacesWithPrivateProjects.Contains(id) && !permission.Grants.Any(grant => grant.CoversPrivateProjects);

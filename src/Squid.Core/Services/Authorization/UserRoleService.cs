@@ -135,21 +135,23 @@ public partial class UserRoleService(
         await ValidateRoleScopeAsync(command.UserRoleId, command.SpaceId, ct).ConfigureAwait(false);
         await EnsureCallerCanAssignRoleAsync(command.UserRoleId, ct).ConfigureAwait(false);
         await EnsureAssignmentInTeamSpaceAsync(command.TeamId, command.SpaceId, ct).ConfigureAwait(false);
-        await EnsureMayGiveAsync(command.UserRoleId, command.SpaceId, ct).ConfigureAwait(false);
+        await EnsureScopeInAssignmentSpaceAsync(command.SpaceId, command, ct).ConfigureAwait(false);
+        await EnsureMayGiveAsync(command, ct).ConfigureAwait(false);
 
         var scopedRole = new ScopedUserRole { TeamId = command.TeamId, UserRoleId = command.UserRoleId, SpaceId = command.SpaceId };
 
         await scopedUserRoleDataProvider.AddAsync(scopedRole, ct: ct).ConfigureAwait(false);
+        await WriteScopeAsync(scopedRole.Id, command, ct).ConfigureAwait(false);
 
         return await BuildScopedUserRoleDtoAsync(scopedRole, ct).ConfigureAwait(false);
     }
 
     // A role that does not exist gives nothing and is answered where it is written, as before.
-    private async Task EnsureMayGiveAsync(int userRoleId, int? spaceId, CancellationToken ct)
+    private async Task EnsureMayGiveAsync(AssignRoleToTeamCommand command, CancellationToken ct)
     {
-        var role = await userRoleDataProvider.GetByIdAsync(userRoleId, ct).ConfigureAwait(false);
+        var role = await userRoleDataProvider.GetByIdAsync(command.UserRoleId, ct).ConfigureAwait(false);
 
-        if (role != null) await roleGiving.EnsureMayGiveAsync(role, spaceId, ct).ConfigureAwait(false);
+        if (role != null) await roleGiving.EnsureMayGiveAsync(role, command.SpaceId, command, ct).ConfigureAwait(false);
     }
 
     // Compared by name, which is what grants: a number is accepted as a name but grants nothing until it is replaced.
@@ -291,14 +293,19 @@ public partial class UserRoleService(
     {
         var scopedRole = await LoadTeamAssignmentAsync(command.TeamId, command.ScopedUserRoleId, ct).ConfigureAwait(false);
 
-        await EnsureScopeInAssignmentSpaceAsync(scopedRole, command, ct).ConfigureAwait(false);
+        await EnsureScopeInAssignmentSpaceAsync(scopedRole.SpaceId, command, ct).ConfigureAwait(false);
         await roleGiving.EnsureMayChangeScopeAsync(command, ct).ConfigureAwait(false);
 
-        await scopedUserRoleDataProvider.SetProjectScopeAsync(command.ScopedUserRoleId, command.ProjectIds, ct).ConfigureAwait(false);
-        await scopedUserRoleDataProvider.SetEnvironmentScopeAsync(command.ScopedUserRoleId, command.EnvironmentIds, ct).ConfigureAwait(false);
-        await scopedUserRoleDataProvider.SetProjectGroupScopeAsync(command.ScopedUserRoleId, command.ProjectGroupIds, ct).ConfigureAwait(false);
+        await WriteScopeAsync(scopedRole.Id, command, ct).ConfigureAwait(false);
 
         return await BuildScopedUserRoleDtoAsync(scopedRole, ct).ConfigureAwait(false);
+    }
+
+    private async Task WriteScopeAsync(int scopedUserRoleId, IRoleScope scope, CancellationToken ct)
+    {
+        await scopedUserRoleDataProvider.SetProjectScopeAsync(scopedUserRoleId, scope.ProjectIds ?? [], ct).ConfigureAwait(false);
+        await scopedUserRoleDataProvider.SetEnvironmentScopeAsync(scopedUserRoleId, scope.EnvironmentIds ?? [], ct).ConfigureAwait(false);
+        await scopedUserRoleDataProvider.SetProjectGroupScopeAsync(scopedUserRoleId, scope.ProjectGroupIds ?? [], ct).ConfigureAwait(false);
     }
 
     // The ownership rule of every change to one assignment: it must be an assignment of the named team, checked before anything is written.
