@@ -28,8 +28,8 @@ public class ResponseSizeE2ETests : IClassFixture<KestrelApiHostE2EFixture<Respo
     [InlineData(null, null)]
     public async Task Json_IsCompressedForACallerThatAcceptsIt(string accepted, string expectedEncoding)
     {
-        using var plain = await SendAsync(HttpMethod.Get, "/api/openapi/v2.json");
-        using var response = await SendAsync(HttpMethod.Get, "/api/openapi/v2.json", ("Accept-Encoding", accepted));
+        using var plain = await SendAsync(HttpMethod.Get, "/api/v2/permissions?take=100");
+        using var response = await SendAsync(HttpMethod.Get, "/api/v2/permissions?take=100", ("Accept-Encoding", accepted));
 
         var expected = await plain.Content.ReadAsByteArrayAsync();
         var sent = await response.Content.ReadAsByteArrayAsync();
