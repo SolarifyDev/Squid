@@ -98,7 +98,12 @@ public interface IMfaRateLimiter : IScopedDependency
     Task<int> PurgeExpiredAsync(CancellationToken ct = default);
 }
 
-public interface IMfaClientIpResolver : IScopedDependency
+public interface IMfaRateLimitKeyProvider : ISingletonDependency
+{
+    byte[] GetKey();
+}
+
+public interface IMfaClientIpResolver : ISingletonDependency
 {
     string ResolveClientIp();
 }

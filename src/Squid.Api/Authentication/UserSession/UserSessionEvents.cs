@@ -56,6 +56,7 @@ public static class UserSessionEvents
 
         context.HandleResponse();
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        context.Response.Headers.WWWAuthenticate = JwtBearerDefaults.AuthenticationScheme;
         context.Response.ContentType = "application/json; charset=utf-8";
 
         var payload = JsonSerializer.Serialize(new SquidResponse

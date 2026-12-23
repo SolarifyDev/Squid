@@ -68,7 +68,7 @@ public sealed class MfaSecretProtectorTests
         var setting = BuildSecuritySetting(rawMasterKey);
         var encryptionFactoryInvoked = false;
         var protector = new MfaSecretProtector(
-            setting,
+            new Lazy<IMasterKeyProvider>(() => new ConfigurationMasterKeyProvider(setting)),
             new Lazy<IVariableEncryptionService>(() =>
             {
                 encryptionFactoryInvoked = true;
@@ -127,7 +127,7 @@ public sealed class MfaSecretProtectorTests
     private static MfaSecretProtector CreateProtector(SecuritySetting setting)
     {
         return new MfaSecretProtector(
-            setting,
+            new Lazy<IMasterKeyProvider>(() => new ConfigurationMasterKeyProvider(setting)),
             new Lazy<IVariableEncryptionService>(() => new VariableEncryptionService(setting)));
     }
 }

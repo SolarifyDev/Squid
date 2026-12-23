@@ -1,10 +1,13 @@
+using System.IO;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Squid.Api.Authentication.UserSession;
 using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Message.Constants;
 
 namespace Squid.UnitTests.Authentication;
@@ -54,6 +57,61 @@ public class UserSessionEventsTests
         await Should.ThrowAsync<TimeoutException>(() => UserSessionEvents.RejectEndedSignInAsync(context));
 
         context.Result.ShouldBeNull("a 401 makes the web app sign the person out, so a database problem must not look like one");
+    }
+
+    [Fact]
+    public async Task WriteSessionFailureChallenge_Writes401WithBearerHeaderAndStructuredErrorKind()
+    {
+        var jwtValidator = new Mock<IJwtSessionValidator>();
+        jwtValidator
+            .Setup(v => v.ValidateAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, "2FA needed"));
+
+        var http = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddSingleton(jwtValidator.Object).BuildServiceProvider()
+        };
+        http.Response.Body = new MemoryStream();
+
+        var scheme = new AuthenticationScheme(JwtBearerDefaults.AuthenticationScheme, null, typeof(JwtBearerHandler));
+        var validated = new TokenValidatedContext(http, scheme, new JwtBearerOptions()) { Principal = new ClaimsPrincipal(new ClaimsIdentity()) };
+        await UserSessionEvents.RejectEndedSignInAsync(validated);
+
+        var challenge = new JwtBearerChallengeContext(http, scheme, new JwtBearerOptions(), new AuthenticationProperties());
+        await UserSessionEvents.WriteSessionFailureChallengeAsync(challenge);
+
+        challenge.Handled.ShouldBeTrue();
+        http.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+        http.Response.Headers.WWWAuthenticate.ToString().ShouldBe(JwtBearerDefaults.AuthenticationScheme);
+        http.Response.Body.Position = 0;
+        using var doc = await JsonDocument.ParseAsync(http.Response.Body);
+        doc.RootElement.GetProperty("errorKind").GetString().ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+    }
+
+    [Fact]
+    public async Task WriteSessionFailureChallenge_WhenAlreadyAuthenticatedByAnotherScheme_DoesNothing()
+    {
+        var jwtValidator = new Mock<IJwtSessionValidator>();
+        jwtValidator
+            .Setup(v => v.ValidateAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, "revoked"));
+
+        var http = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddSingleton(jwtValidator.Object).BuildServiceProvider(),
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "5")], "ApiKey"))
+        };
+        http.Response.Body = new MemoryStream();
+
+        var scheme = new AuthenticationScheme(JwtBearerDefaults.AuthenticationScheme, null, typeof(JwtBearerHandler));
+        var validated = new TokenValidatedContext(http, scheme, new JwtBearerOptions()) { Principal = new ClaimsPrincipal(new ClaimsIdentity()) };
+        await UserSessionEvents.RejectEndedSignInAsync(validated);
+
+        var challenge = new JwtBearerChallengeContext(http, scheme, new JwtBearerOptions(), new AuthenticationProperties());
+        await UserSessionEvents.WriteSessionFailureChallengeAsync(challenge);
+
+        challenge.Handled.ShouldBeFalse();
+        http.Response.Body.Length.ShouldBe(0);
     }
 
     private static TokenValidatedContext TokenOf(string userId, string version = "3")

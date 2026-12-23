@@ -8,25 +8,46 @@ using Squid.Message.Constants;
 
 namespace Squid.Core.Services.Authentication.TwoFactor;
 
-public sealed class MfaRateLimiter : IMfaRateLimiter
+public sealed class MfaRateLimitKeyProvider : IMfaRateLimitKeyProvider
 {
     private const string RateLimitKeyPurpose = "squid.mfa.rate-limit.v1";
 
+    private readonly Lazy<byte[]> _hmacKey;
+
+    public MfaRateLimitKeyProvider(IConfiguration configuration = null)
+    {
+        _hmacKey = new Lazy<byte[]>(() => DeriveHmacKey(configuration), LazyThreadSafetyMode.ExecutionAndPublication);
+    }
+
+    public byte[] GetKey() => _hmacKey.Value;
+
+    private static byte[] DeriveHmacKey(IConfiguration configuration)
+    {
+        var jwtKey = configuration != null ? new JwtSymmetricKeySetting(configuration).Value : null;
+        if (!string.IsNullOrEmpty(jwtKey))
+            return JwtDerivedKey.Derive(jwtKey, RateLimitKeyPurpose);
+
+        return SHA256.HashData(Encoding.UTF8.GetBytes(RateLimitKeyPurpose));
+    }
+}
+
+public sealed class MfaRateLimiter : IMfaRateLimiter
+{
     private readonly IRepository _repository;
     private readonly TwoFactorAuthenticationSetting _setting;
+    private readonly IMfaRateLimitKeyProvider _keyProvider;
     private readonly TimeProvider _time;
-    private readonly Lazy<byte[]> _hmacKey;
 
     public MfaRateLimiter(
         IRepository repository,
         TwoFactorAuthenticationSetting setting,
-        IConfiguration configuration,
+        IMfaRateLimitKeyProvider keyProvider,
         TimeProvider time = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _setting = setting ?? throw new ArgumentNullException(nameof(setting));
+        _keyProvider = keyProvider ?? throw new ArgumentNullException(nameof(keyProvider));
         _time = time ?? TimeProvider.System;
-        _hmacKey = new Lazy<byte[]>(() => DeriveHmacKey(configuration), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     public async Task EnsureAllowedAsync(string accountSubject, string clientIp, CancellationToken ct = default)
@@ -142,7 +163,7 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
     {
         var normalized = subject.Trim().ToLowerInvariant();
         var payload = Encoding.UTF8.GetBytes($"{scope}:{normalized}");
-        var mac = HMACSHA256.HashData(_hmacKey.Value, payload);
+        var mac = HMACSHA256.HashData(_keyProvider.GetKey(), payload);
         return Convert.ToHexStringLower(mac);
     }
 
@@ -184,14 +205,5 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                     ELSE NULL
                 END
             """, ct).ConfigureAwait(false);
-    }
-
-    private static byte[] DeriveHmacKey(IConfiguration configuration)
-    {
-        var jwtKey = configuration != null ? new JwtSymmetricKeySetting(configuration).Value : null;
-        if (!string.IsNullOrEmpty(jwtKey))
-            return JwtDerivedKey.Derive(jwtKey, RateLimitKeyPurpose);
-
-        return SHA256.HashData(Encoding.UTF8.GetBytes(RateLimitKeyPurpose));
     }
 }

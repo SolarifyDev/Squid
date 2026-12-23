@@ -288,9 +288,13 @@ public sealed class JwtSessionValidatorTests
                 return filtered.AsQueryable().BuildMock();
             });
 
-        repository.Setup(r => r.AnyAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Expression<Func<UserAccountMfa, bool>> predicate, CancellationToken _) =>
-                mfaStore.Any(predicate.Compile()));
+        repository.Setup(r => r.QueryNoTracking<UserAccountMfa>(It.IsAny<Expression<Func<UserAccountMfa, bool>>>()))
+            .Returns((Expression<Func<UserAccountMfa, bool>> predicate) =>
+            {
+                var compiled = predicate?.Compile();
+                var filtered = compiled == null ? mfaStore.ToList() : mfaStore.Where(compiled).ToList();
+                return filtered.AsQueryable().BuildMock();
+            });
 
         return new JwtSessionValidator(repository.Object);
     }

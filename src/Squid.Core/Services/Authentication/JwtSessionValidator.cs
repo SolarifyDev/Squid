@@ -29,24 +29,33 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
             return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, InvalidTokenMessage);
         }
 
-        var user = await _repository.QueryNoTracking<UserAccount>(u => u.Id == userId)
-            .Select(u => new { u.IsDisabled, u.IsService, u.IsSystem, u.MustChangePassword, u.SignInVersion })
+        var settingsQuery = _repository.QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId);
+        var mfaQuery = _repository.QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId && m.EnabledAt != null);
+
+        var session = await _repository.QueryNoTracking<UserAccount>(u => u.Id == userId)
+            .Select(u => new
+            {
+                u.IsDisabled,
+                u.IsService,
+                u.IsSystem,
+                u.MustChangePassword,
+                u.SignInVersion,
+                RequireTwoFactor = settingsQuery.Select(s => s.RequireTwoFactor).FirstOrDefault(),
+                HasActiveEnrollment = mfaQuery.Any()
+            })
             .FirstOrDefaultAsync(ct)
             .ConfigureAwait(false);
 
-        if (user == null || user.IsDisabled || user.IsService || user.IsSystem)
+        if (session == null || session.IsDisabled || session.IsService || session.IsSystem)
             return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
 
-        var requireTwoFactor = await _repository.QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId)
-            .Select(s => s.RequireTwoFactor)
-            .FirstOrDefaultAsync(ct)
-            .ConfigureAwait(false);
+        var requireTwoFactor = session.RequireTwoFactor;
 
         var signInVersionClaim = principal.FindFirst(SquidClaimTypes.SignInVersion);
         if (signInVersionClaim != null)
         {
             if (!int.TryParse(signInVersionClaim.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var tokenSignInVersion)
-                || tokenSignInVersion != user.SignInVersion)
+                || tokenSignInVersion != session.SignInVersion)
             {
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
             }
@@ -56,23 +65,19 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
             if (requireTwoFactor)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
 
-            if (user.SignInVersion != 0)
+            if (session.SignInVersion != 0)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
         }
 
         if (requireTwoFactor)
         {
-            if (user.MustChangePassword)
+            if (session.MustChangePassword)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
 
             if (!AuthMethodClaims.HasAuthMethod(principal, AuthMethodValues.Mfa))
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
 
-            var hasActiveEnrollment = await _repository
-                .AnyAsync<UserAccountMfa>(m => m.UserAccountId == userId && m.EnabledAt != null, ct)
-                .ConfigureAwait(false);
-
-            if (!hasActiveEnrollment)
+            if (!session.HasActiveEnrollment)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
         }
 

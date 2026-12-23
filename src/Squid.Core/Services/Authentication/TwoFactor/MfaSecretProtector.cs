@@ -1,21 +1,20 @@
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Security;
-using Squid.Core.Settings.Security;
 
 namespace Squid.Core.Services.Authentication.TwoFactor;
 
 public sealed class MfaSecretProtector(
-    SecuritySetting securitySetting,
+    Lazy<IMasterKeyProvider> masterKeyProvider,
     Lazy<IVariableEncryptionService> encryption) : IMfaSecretProtector
 {
-    private readonly SecuritySetting _securitySetting = securitySetting ?? throw new ArgumentNullException(nameof(securitySetting));
+    private readonly Lazy<IMasterKeyProvider> _masterKeyProvider = masterKeyProvider ?? throw new ArgumentNullException(nameof(masterKeyProvider));
     private readonly Lazy<IVariableEncryptionService> _encryption = encryption ?? throw new ArgumentNullException(nameof(encryption));
 
     public bool IsMasterKeyReady()
     {
         try
         {
-            return new ConfigurationMasterKeyProvider(_securitySetting).GetActiveKey().IsStrongKey;
+            return _masterKeyProvider.Value.GetActiveKey().IsStrongKey;
         }
         catch (Exception)
         {

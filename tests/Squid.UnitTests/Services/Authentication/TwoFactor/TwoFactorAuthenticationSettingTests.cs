@@ -121,6 +121,15 @@ public sealed class TwoFactorAuthenticationSettingTests
         Should.Throw<InvalidOperationException>(() => new TwoFactorAuthenticationSetting(config));
     }
 
+    [Fact]
+    public void StartupCheck_FailsFastOnInvalidConfiguration_AndPassesOnDefaults()
+    {
+        Should.NotThrow(() => new Squid.Core.Services.Authentication.TwoFactor.TwoFactorAuthenticationStartupCheck(new TwoFactorAuthenticationSetting()).Start());
+
+        var invalid = new TwoFactorAuthenticationSetting { ChallengeLifetimeSeconds = 1 };
+        Should.Throw<InvalidOperationException>(() => new Squid.Core.Services.Authentication.TwoFactor.TwoFactorAuthenticationStartupCheck(invalid).Start());
+    }
+
     private static IConfiguration BuildConfiguration(Dictionary<string, string> values)
     {
         return new ConfigurationBuilder()
