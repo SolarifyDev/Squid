@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS authentication_settings
     last_modified_by integer NOT NULL DEFAULT 8888
 );
 
+INSERT INTO authentication_settings (id, require_two_factor, two_factor_policy_version)
+VALUES (1, false, 0)
+ON CONFLICT (id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS user_account_mfa
 (
     user_account_id integer PRIMARY KEY REFERENCES user_account(id) ON DELETE CASCADE,

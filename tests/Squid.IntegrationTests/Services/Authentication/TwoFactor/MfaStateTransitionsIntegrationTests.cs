@@ -155,7 +155,7 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
         .CountAsync<MfaRecoveryCode>(code => code.UserAccountId == userId && code.UsedAt == null));
 
     private Task<int> CountEventsAsync(int userId, EventCategory category) => Run<IRepository, int>(repository => repository
-        .CountAsync<Event>(eventRow => eventRow.UserId == null
+        .CountAsync<Event>(eventRow => eventRow.UserId == userId
             && eventRow.DocumentId == userId
             && eventRow.Category == category));
 

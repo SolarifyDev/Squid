@@ -238,6 +238,7 @@ public static class SquidErrorResponses
         MfaDisableForbiddenByPolicyException => HttpStatusCode.Conflict,
         MfaUnsupportedFactorException => HttpStatusCode.BadRequest,
         MfaNotSupportedForAccountException => HttpStatusCode.BadRequest,
+        MfaSelfResetNotAllowedException => HttpStatusCode.Conflict,
         AuthenticationSettingsConcurrentChangeException => HttpStatusCode.Conflict,
         _ => HttpStatusCode.InternalServerError
     };
@@ -362,6 +363,7 @@ public static class SquidErrorResponses
         MfaDisableForbiddenByPolicyException => MfaDisableForbiddenByPolicyException.ErrorKind,
         MfaUnsupportedFactorException => MfaUnsupportedFactorException.ErrorKind,
         MfaNotSupportedForAccountException => MfaNotSupportedForAccountException.ErrorKind,
+        MfaSelfResetNotAllowedException => MfaSelfResetNotAllowedException.ErrorKind,
         AuthenticationSettingsConcurrentChangeException => AuthenticationSettingsConcurrentChangeException.ErrorKind,
         _ => null
     };

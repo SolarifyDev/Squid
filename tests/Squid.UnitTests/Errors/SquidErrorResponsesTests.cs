@@ -213,6 +213,7 @@ public class SquidErrorResponsesTests
         { typeof(MfaDisableForbiddenByPolicyException), HttpStatusCode.Conflict },
         { typeof(MfaUnsupportedFactorException), HttpStatusCode.BadRequest },
         { typeof(MfaNotSupportedForAccountException), HttpStatusCode.BadRequest },
+        { typeof(MfaSelfResetNotAllowedException), HttpStatusCode.Conflict },
         { typeof(AuthenticationSettingsConcurrentChangeException), HttpStatusCode.Conflict },
     };
 

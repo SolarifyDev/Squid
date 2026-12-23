@@ -353,6 +353,7 @@ public static class McpNextSteps
         [MfaDisableForbiddenByPolicyException.ErrorKind] = TellTheUser,
         [MfaUnsupportedFactorException.ErrorKind] = TellTheUser,
         [MfaNotSupportedForAccountException.ErrorKind] = TellTheUser,
+        [MfaSelfResetNotAllowedException.ErrorKind] = TellTheUser,
         [AuthenticationSettingsConcurrentChangeException.ErrorKind] = "Authentication settings changed at the same moment: read them again, then retry.",
 
         // Package uploads

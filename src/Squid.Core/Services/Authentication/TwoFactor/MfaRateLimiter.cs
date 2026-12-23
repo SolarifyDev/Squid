@@ -161,11 +161,26 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
             INSERT INTO mfa_rate_limit (scope, subject_hash, window_started_at, attempts, blocked_until)
             VALUES ({scope}, {subjectHash}, {now}, 1, CASE WHEN 1 >= {maxAttempts} THEN {blockUntil} ELSE NULL END)
             ON CONFLICT (scope, subject_hash) DO UPDATE SET
-                window_started_at = CASE WHEN mfa_rate_limit.window_started_at <= {windowCutoff} THEN {now} ELSE mfa_rate_limit.window_started_at END,
-                attempts = CASE WHEN mfa_rate_limit.window_started_at <= {windowCutoff} THEN 1 ELSE mfa_rate_limit.attempts + 1 END,
+                window_started_at = CASE
+                    WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
+                      OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
+                    THEN {now}
+                    ELSE mfa_rate_limit.window_started_at
+                END,
+                attempts = CASE
+                    WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
+                      OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
+                    THEN 1
+                    ELSE mfa_rate_limit.attempts + 1
+                END,
                 blocked_until = CASE
                     WHEN mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until > {now} THEN mfa_rate_limit.blocked_until
-                    WHEN (CASE WHEN mfa_rate_limit.window_started_at <= {windowCutoff} THEN 1 ELSE mfa_rate_limit.attempts + 1 END) >= {maxAttempts} THEN {blockUntil}
+                    WHEN (CASE
+                            WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
+                              OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
+                            THEN 1
+                            ELSE mfa_rate_limit.attempts + 1
+                          END) >= {maxAttempts} THEN {blockUntil}
                     ELSE NULL
                 END
             """, ct).ConfigureAwait(false);

@@ -65,6 +65,8 @@ public interface IMfaChallengeStore : IScopedDependency
 
     Task<MfaAuthChallenge> ValidateActiveAsync(string rawToken, string expectedPurpose, CancellationToken ct = default);
 
+    Task<MfaAuthChallenge> GetByIdAsync(Guid challengeId, CancellationToken ct = default);
+
     Task<bool> TryReserveAttemptAsync(Guid challengeId, string expectedPurpose, CancellationToken ct = default);
 
     Task<bool> TryConsumeAsync(Guid challengeId, string expectedPurpose, CancellationToken ct = default);
@@ -133,6 +135,10 @@ public interface IMfaService : IScopedDependency
     Task ResetUserMfaAsync(int operatorUserId, ResetUserMfaCommand command, CancellationToken ct = default);
 
     Task VerifyActiveFactorForSensitiveActionAsync(int userId, string code, CancellationToken ct = default);
+
+    Task ExecuteWithVerifiedActiveFactorAsync(int userId, string code, Func<CancellationToken, Task> action, CancellationToken ct = default);
+
+    Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(int userId, string code, Func<CancellationToken, Task<T>> action, CancellationToken ct = default);
 
     Task<int> PurgeExpiredRecordsAsync(CancellationToken ct = default);
 }

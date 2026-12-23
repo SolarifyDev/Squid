@@ -75,6 +75,9 @@ public sealed class MfaChallengeStore(
         return challenge;
     }
 
+    public Task<MfaAuthChallenge> GetByIdAsync(Guid challengeId, CancellationToken ct = default) =>
+        _repository.QueryNoTracking<MfaAuthChallenge>(c => c.Id == challengeId).FirstOrDefaultAsync(ct);
+
     public async Task<bool> TryReserveAttemptAsync(Guid challengeId, string expectedPurpose, CancellationToken ct = default)
     {
         var now = _time.GetUtcNow();

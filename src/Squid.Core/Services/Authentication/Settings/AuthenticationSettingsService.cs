@@ -94,36 +94,68 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         if (command.RequireTwoFactor)
             _secretProtector.EnsureMasterKeyReady();
 
-        await _mfaService.Value.VerifyActiveFactorForSensitiveActionAsync(callerUserId, command.OperatorVerificationCode, ct).ConfigureAwait(false);
-
-        var row = await LoadTrackedOrCreateAsync(ct).ConfigureAwait(false);
-        var previousRequireTwoFactor = row.RequireTwoFactor;
-
-        row.RequireTwoFactor = command.RequireTwoFactor;
-
-        if (!previousRequireTwoFactor && command.RequireTwoFactor)
-        {
-            row.TwoFactorPolicyVersion++;
-            row.TwoFactorEnforcedAt = _time.GetUtcNow();
-        }
-
-        // RecordAsync stages the audit event in the same unit of work as the policy.
-        await _eventService.RecordAsync(new RecordEventRequest
-        {
-            Category = EventCategory.TwoFactorPolicyChanged,
-            SpaceId = 0,
-            DocumentId = AuthenticationSettings.SingletonId,
-            References = new
+        await _mfaService.Value.ExecuteWithVerifiedActiveFactorAsync(
+            callerUserId,
+            command.OperatorVerificationCode,
+            async token =>
             {
-                PreviousRequireTwoFactor = previousRequireTwoFactor,
-                RequireTwoFactor = row.RequireTwoFactor,
-                TwoFactorPolicyVersion = row.TwoFactorPolicyVersion
-            }
-        }, ct).ConfigureAwait(false);
+                await AcquirePolicyWriteLockAsync(token).ConfigureAwait(false);
 
-        await SaveChangesAsync(row, ct).ConfigureAwait(false);
+                var row = await LoadTrackedOrCreateAsync(token).ConfigureAwait(false);
+                var previousRequireTwoFactor = row.RequireTwoFactor;
+
+                if (previousRequireTwoFactor == command.RequireTwoFactor)
+                    return;
+
+                row.RequireTwoFactor = command.RequireTwoFactor;
+
+                if (command.RequireTwoFactor)
+                {
+                    row.TwoFactorPolicyVersion++;
+                    row.TwoFactorEnforcedAt = _time.GetUtcNow();
+                }
+                else
+                {
+                    row.TwoFactorEnforcedAt = null;
+                }
+
+                // RecordAsync stages the audit event in the same unit of work as the policy.
+                await _eventService.RecordAsync(new RecordEventRequest
+                {
+                    Category = EventCategory.TwoFactorPolicyChanged,
+                    SpaceId = 0,
+                    DocumentId = AuthenticationSettings.SingletonId,
+                    References = new
+                    {
+                        Action = row.RequireTwoFactor ? "enabled" : "disabled",
+                        PreviousRequireTwoFactor = previousRequireTwoFactor,
+                        RequireTwoFactor = row.RequireTwoFactor,
+                        TwoFactorPolicyVersion = row.TwoFactorPolicyVersion
+                    }
+                }, token).ConfigureAwait(false);
+
+                await SaveChangesAsync(token).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
 
         return await GetAsync(callerUserId, ct).ConfigureAwait(false);
+    }
+
+    private async Task AcquirePolicyWriteLockAsync(CancellationToken ct)
+    {
+        if (_repository.Database == null || !_repository.Database.IsRelational())
+            return;
+
+        await _repository.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO authentication_settings (id, require_two_factor, two_factor_policy_version)
+            VALUES ({AuthenticationSettings.SingletonId}, false, 0)
+            ON CONFLICT (id) DO NOTHING
+            """, ct).ConfigureAwait(false);
+
+        await _repository.Database
+            .SqlQueryRaw<int>("SELECT id AS \"Value\" FROM authentication_settings WHERE id = {0} FOR UPDATE", AuthenticationSettings.SingletonId)
+            .FirstOrDefaultAsync(ct)
+            .ConfigureAwait(false);
     }
 
     private async Task<AuthenticationSettings> LoadTrackedOrCreateAsync(CancellationToken ct)
@@ -142,7 +174,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         return row;
     }
 
-    private async Task SaveChangesAsync(AuthenticationSettings row, CancellationToken ct)
+    private async Task SaveChangesAsync(CancellationToken ct)
     {
         try
         {
@@ -151,7 +183,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException ||
             ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "authentication_settings" })
         {
-            _repository.Detach(row);
+            _repository.ClearChangeTracker();
 
             throw new AuthenticationSettingsConcurrentChangeException();
         }

@@ -26,8 +26,8 @@ public static class EventFactory
         MachineId = request.MachineId,
         ServerTaskId = request.ServerTaskId,
         DocumentId = request.DocumentId,
-        UserId = ResolveUserId(currentUser),
-        Username = ResolveUsername(currentUser),
+        UserId = ResolveUserId(currentUser, request),
+        Username = ResolveUsername(currentUser, request),
         EstablishedWith = provenance.EstablishedWith,
         ApiKeyId = provenance.ApiKeyId,
         UserAgent = provenance.UserAgent,
@@ -37,8 +37,14 @@ public static class EventFactory
 
     public static string Serialize(object references) => references is null ? "{}" : JsonSerializer.Serialize(references);
 
-    private static int? ResolveUserId(ICurrentUser currentUser) => currentUser is { IsInternal: false } ? currentUser.Id : null;
+    private static int? ResolveUserId(ICurrentUser currentUser, RecordEventRequest request) =>
+        currentUser is { IsInternal: false } ? currentUser.Id : request.ActorUserId;
 
-    private static string ResolveUsername(ICurrentUser currentUser) =>
-        currentUser is null || currentUser.IsInternal || string.IsNullOrWhiteSpace(currentUser.Name) ? "system" : currentUser.Name;
+    private static string ResolveUsername(ICurrentUser currentUser, RecordEventRequest request)
+    {
+        if (currentUser is { IsInternal: false } && !string.IsNullOrWhiteSpace(currentUser.Name))
+            return currentUser.Name;
+
+        return !string.IsNullOrWhiteSpace(request.ActorUsername) ? request.ActorUsername : "system";
+    }
 }

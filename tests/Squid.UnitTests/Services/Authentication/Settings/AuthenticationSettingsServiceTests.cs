@@ -41,6 +41,13 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         _repository = new EfRepository(_db);
 
         _secretProtector.Setup(p => p.IsMasterKeyReady()).Returns(true);
+        _mfaService
+            .Setup(m => m.ExecuteWithVerifiedActiveFactorAsync(
+                It.IsAny<int>(),
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((int _, string _, Func<CancellationToken, Task> action, CancellationToken token) => action(token));
         _eventService
             .Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()))
             .Callback<RecordEventRequest, CancellationToken>((req, _) => _recordedEvents.Add(req))
@@ -120,7 +127,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             OperatorVerificationCode = "123456"
         }));
 
-        mockMfa.Verify(m => m.VerifyActiveFactorForSensitiveActionAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        mockMfa.Verify(m => m.ExecuteWithVerifiedActiveFactorAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
         mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
         mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -135,7 +142,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var mockEvents = new Mock<IEventService>();
 
         mockMfa
-            .Setup(m => m.VerifyActiveFactorForSensitiveActionAsync(1, "123456", It.IsAny<CancellationToken>()))
+            .Setup(m => m.ExecuteWithVerifiedActiveFactorAsync(1, "123456", It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new MfaNotEnrolledException());
 
         var service = new AuthenticationSettingsService(
@@ -167,7 +174,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var mockEvents = new Mock<IEventService>();
 
         mockMfa
-            .Setup(m => m.VerifyActiveFactorForSensitiveActionAsync(1, "000000", It.IsAny<CancellationToken>()))
+            .Setup(m => m.ExecuteWithVerifiedActiveFactorAsync(1, "000000", It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new MfaVerificationFailedException());
 
         var service = new AuthenticationSettingsService(
@@ -217,7 +224,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         persisted.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
 
         _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
-        _mfaService.Verify(m => m.VerifyActiveFactorForSensitiveActionAsync(1, operatorCode, It.IsAny<CancellationToken>()), Times.Once);
+        _mfaService.Verify(m => m.ExecuteWithVerifiedActiveFactorAsync(1, operatorCode, It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
 
         _recordedEvents.Count.ShouldBe(1);
         var audit = _recordedEvents[0];
@@ -228,13 +235,14 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var refsJson = JsonSerializer.Serialize(audit.References);
         refsJson.ShouldNotContain(operatorCode);
         using var doc = JsonDocument.Parse(refsJson);
+        doc.RootElement.GetProperty("Action").GetString().ShouldBe("enabled");
         doc.RootElement.GetProperty("PreviousRequireTwoFactor").GetBoolean().ShouldBeFalse();
         doc.RootElement.GetProperty("RequireTwoFactor").GetBoolean().ShouldBeTrue();
         doc.RootElement.GetProperty("TwoFactorPolicyVersion").GetInt64().ShouldBe(1);
     }
 
     [Fact]
-    public async Task UpdateAsync_Enable_WhenAlreadyEnabled_DoesNotIncrementPolicyVersionOrChangeEnforcedAt()
+    public async Task UpdateAsync_Enable_WhenAlreadyEnabled_DoesNotIncrementPolicyVersionChangeEnforcedAtOrEmitAudit()
     {
         await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
@@ -242,6 +250,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             OperatorVerificationCode = "111222"
         });
 
+        _recordedEvents.Clear();
         _time.Advance(TimeSpan.FromHours(2));
 
         var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
@@ -253,6 +262,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         dto.RequireTwoFactor.ShouldBeTrue();
         dto.TwoFactorPolicyVersion.ShouldBe(1);
         dto.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
+        _recordedEvents.ShouldBeEmpty();
     }
 
     [Fact]
@@ -266,7 +276,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
 
         _recordedEvents.Clear();
         _mfaService
-            .Setup(m => m.VerifyActiveFactorForSensitiveActionAsync(1, "999999", It.IsAny<CancellationToken>()))
+            .Setup(m => m.ExecuteWithVerifiedActiveFactorAsync(1, "999999", It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new MfaVerificationFailedException());
 
         await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
@@ -282,7 +292,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateAsync_Disable_SetsRequireFalse_PreservesPolicyVersion_AndRecordsAuditEvent()
+    public async Task UpdateAsync_Disable_SetsRequireFalse_ClearsEnforcedAt_PreservesPolicyVersion_AndRecordsAuditEvent()
     {
         await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
@@ -303,10 +313,10 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
 
         dto.RequireTwoFactor.ShouldBeFalse();
         dto.TwoFactorPolicyVersion.ShouldBe(1);
-        dto.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
+        dto.TwoFactorEnforcedAt.ShouldBeNull();
 
         _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Never);
-        _mfaService.Verify(m => m.VerifyActiveFactorForSensitiveActionAsync(1, disableCode, It.IsAny<CancellationToken>()), Times.Once);
+        _mfaService.Verify(m => m.ExecuteWithVerifiedActiveFactorAsync(1, disableCode, It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
 
         _recordedEvents.Count.ShouldBe(1);
         var audit = _recordedEvents[0];
@@ -317,6 +327,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var refsJson = JsonSerializer.Serialize(audit.References);
         refsJson.ShouldNotContain(disableCode);
         using var doc = JsonDocument.Parse(refsJson);
+        doc.RootElement.GetProperty("Action").GetString().ShouldBe("disabled");
         doc.RootElement.GetProperty("PreviousRequireTwoFactor").GetBoolean().ShouldBeTrue();
         doc.RootElement.GetProperty("RequireTwoFactor").GetBoolean().ShouldBeFalse();
         doc.RootElement.GetProperty("TwoFactorPolicyVersion").GetInt64().ShouldBe(1);
@@ -364,13 +375,13 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             OperatorVerificationCode = "123456"
         }));
 
-        mockRepo.Verify(r => r.Detach(existingRow), Times.Once);
+        mockRepo.Verify(r => r.ClearChangeTracker(), Times.Once);
         mockEvents.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.TwoFactorPolicyChanged), It.IsAny<CancellationToken>()), Times.Once);
         mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task UpdateAsync_PostgresUniqueViolation_DetachesRowAndThrowsConcurrentChangeException()
+    public async Task UpdateAsync_PostgresUniqueViolation_ClearsChangeTrackerAndThrowsConcurrentChangeException()
     {
         var mockRepo = CreateRepositoryWithRow(null);
         var mockUow = new Mock<IUnitOfWork>();
@@ -398,7 +409,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             OperatorVerificationCode = "123456"
         }));
 
-        mockRepo.Verify(r => r.Detach(It.Is<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId)), Times.Once);
+        mockRepo.Verify(r => r.ClearChangeTracker(), Times.Once);
         mockEvents.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.TwoFactorPolicyChanged), It.IsAny<CancellationToken>()), Times.Once);
         mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }

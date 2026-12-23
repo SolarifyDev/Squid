@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -5,12 +6,15 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Events;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Commands.Account;
 using Squid.Message.Constants;
+using Squid.Message.Enums;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Account;
 
@@ -27,6 +31,7 @@ public class MfaService : IMfaService
     private readonly IMfaRecoveryCodeStore _recoveryCodeStore;
     private readonly IMfaRateLimiter _rateLimiter;
     private readonly IMfaClientIpResolver _clientIpResolver;
+    private readonly IAuthorizationService _authorizationService;
     private readonly IEventService _eventService;
     private readonly TwoFactorAuthenticationSetting _setting;
     private readonly TimeProvider _time;
@@ -42,6 +47,7 @@ public class MfaService : IMfaService
         IMfaRecoveryCodeStore recoveryCodeStore,
         IMfaRateLimiter rateLimiter,
         IMfaClientIpResolver clientIpResolver,
+        IAuthorizationService authorizationService,
         IEventService eventService,
         TwoFactorAuthenticationSetting setting,
         TimeProvider time = null)
@@ -55,6 +61,7 @@ public class MfaService : IMfaService
         _recoveryCodeStore = recoveryCodeStore;
         _rateLimiter = rateLimiter;
         _clientIpResolver = clientIpResolver;
+        _authorizationService = authorizationService;
         _eventService = eventService;
         _setting = setting;
         _time = time ?? TimeProvider.System;
@@ -141,7 +148,7 @@ public class MfaService : IMfaService
         var clientIp = _clientIpResolver.ResolveClientIp();
         await _rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
-        var challenge = await _challengeStore.ValidateActiveAsync(command.ChallengeToken, MfaChallengePurposes.PasswordChange, ct).ConfigureAwait(false);
+        var challenge = await ValidateActiveChallengeOrRecordIpFailureAsync(command.ChallengeToken, MfaChallengePurposes.PasswordChange, clientIp, ct).ConfigureAwait(false);
         var user = await LoadInteractiveUserForChallengeAsync(challenge.UserAccountId, allowMustChangePassword: true, ct).ConfigureAwait(false);
 
         if (!user.MustChangePassword)
@@ -165,7 +172,7 @@ public class MfaService : IMfaService
             user.LastModifiedDate = now;
 
             await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
-            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await SaveChangesHandlingUserConcurrencyAsync(user.Id, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
 
         return await EvaluatePostPasswordLoginAsync(user, ct).ConfigureAwait(false);
@@ -180,10 +187,12 @@ public class MfaService : IMfaService
         var clientIp = _clientIpResolver.ResolveClientIp();
         await _rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
-        var challenge = await _challengeStore.ValidateActiveAsync(command.ChallengeToken, MfaChallengePurposes.Enrollment, ct).ConfigureAwait(false);
+        var challenge = await ValidateActiveChallengeOrRecordIpFailureAsync(command.ChallengeToken, MfaChallengePurposes.Enrollment, clientIp, ct).ConfigureAwait(false);
+        await _rateLimiter.EnsureAllowedAsync(AccountSubject(challenge.UserAccountId), null, ct).ConfigureAwait(false);
+
         var user = await LoadInteractiveUserForChallengeAsync(challenge.UserAccountId, allowMustChangePassword: false, ct).ConfigureAwait(false);
 
-        return await StartEnrollmentForUserAsync(user, command.FactorType, ct).ConfigureAwait(false);
+        return await StartEnrollmentForUserAsync(user, command.FactorType, isChallengeFlow: true, ct).ConfigureAwait(false);
     }
 
     public async Task<MfaEnrollmentConfirmData> ConfirmEnrollmentAsync(ConfirmMfaEnrollmentCommand command, CancellationToken ct = default)
@@ -195,10 +204,10 @@ public class MfaService : IMfaService
         var clientIp = _clientIpResolver.ResolveClientIp();
         await _rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
-        var challenge = await _challengeStore.ValidateActiveAsync(command.ChallengeToken, MfaChallengePurposes.Enrollment, ct).ConfigureAwait(false);
+        var challenge = await ValidateActiveChallengeOrRecordIpFailureAsync(command.ChallengeToken, MfaChallengePurposes.Enrollment, clientIp, ct).ConfigureAwait(false);
         var accountSubject = AccountSubject(challenge.UserAccountId);
 
-        await _rateLimiter.EnsureAllowedAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+        await _rateLimiter.EnsureAllowedAsync(accountSubject, null, ct).ConfigureAwait(false);
 
         var user = await LoadInteractiveUserForChallengeAsync(challenge.UserAccountId, allowMustChangePassword: false, ct).ConfigureAwait(false);
         var mfa = await ReadUserMfaNoTrackingAsync(user.Id, ct).ConfigureAwait(false);
@@ -209,12 +218,15 @@ public class MfaService : IMfaService
         if (mfa == null || string.IsNullOrWhiteSpace(mfa.PendingSecretCiphertext))
             throw new MfaChallengeInvalidException();
 
+        var now = UtcNow();
+        if (mfa.UpdatedAt <= PendingEnrollmentCutoff(now))
+            throw new MfaChallengeExpiredException();
+
         var reserved = await _challengeStore.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, ct).ConfigureAwait(false);
 
         if (!reserved)
-            throw new MfaChallengeLockedException();
+            await ThrowReservationFailureAsync(challenge.Id, MfaChallengePurposes.Enrollment, ct).ConfigureAwait(false);
 
-        var now = UtcNow();
         var expectedPendingCiphertext = mfa.PendingSecretCiphertext;
         var rawSecret = _secretProtector.Unprotect(expectedPendingCiphertext, user.Id);
         var provider = _providerRegistry.GetRequired(mfa.FactorType);
@@ -244,10 +256,10 @@ public class MfaService : IMfaService
         var clientIp = _clientIpResolver.ResolveClientIp();
         await _rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
-        var challenge = await _challengeStore.ValidateActiveAsync(command.ChallengeToken, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
+        var challenge = await ValidateActiveChallengeOrRecordIpFailureAsync(command.ChallengeToken, MfaChallengePurposes.LoginVerify, clientIp, ct).ConfigureAwait(false);
         var accountSubject = AccountSubject(challenge.UserAccountId);
 
-        await _rateLimiter.EnsureAllowedAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+        await _rateLimiter.EnsureAllowedAsync(accountSubject, null, ct).ConfigureAwait(false);
 
         var user = await LoadInteractiveUserForChallengeAsync(challenge.UserAccountId, allowMustChangePassword: false, ct).ConfigureAwait(false);
         var mfa = await ReadUserMfaNoTrackingAsync(user.Id, ct).ConfigureAwait(false);
@@ -255,19 +267,16 @@ public class MfaService : IMfaService
         if (mfa == null || mfa.EnabledAt == null || string.IsNullOrWhiteSpace(mfa.SecretCiphertext))
             throw new MfaChallengeInvalidException();
 
-        var reserved = await _challengeStore.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
-
-        if (!reserved)
-            throw new MfaChallengeLockedException();
-
         var hasCode = !string.IsNullOrWhiteSpace(command.Code);
         var hasRecoveryCode = !string.IsNullOrWhiteSpace(command.RecoveryCode);
 
         if (hasCode == hasRecoveryCode)
-        {
-            await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-            throw new MfaVerificationFailedException();
-        }
+            throw new MfaVerificationFailedException("Provide either a verification code or a recovery code.");
+
+        var reserved = await _challengeStore.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
+
+        if (!reserved)
+            await ThrowReservationFailureAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
 
         if (hasCode)
             return await VerifyLoginTotpAsync(user, mfa, challenge, command.Code, accountSubject, clientIp, ct).ConfigureAwait(false);
@@ -302,9 +311,11 @@ public class MfaService : IMfaService
     {
         _secretProtector.EnsureMasterKeyReady();
 
+        await _rateLimiter.EnsureAllowedAsync(AccountSubject(userId), _clientIpResolver.ResolveClientIp(), ct).ConfigureAwait(false);
+
         var user = await LoadInteractiveUserForSelfAsync(userId, ct).ConfigureAwait(false);
 
-        return await StartEnrollmentForUserAsync(user, factorType, ct).ConfigureAwait(false);
+        return await StartEnrollmentForUserAsync(user, factorType, isChallengeFlow: false, ct).ConfigureAwait(false);
     }
 
     public async Task<MfaEnrollmentConfirmData> ConfirmSelfEnrollmentAsync(int userId, ConfirmSelfMfaEnrollmentCommand command, CancellationToken ct = default)
@@ -328,6 +339,9 @@ public class MfaService : IMfaService
             throw new MfaVerificationFailedException("Two-factor enrollment has not been started.");
 
         var now = UtcNow();
+        if (mfa.UpdatedAt <= PendingEnrollmentCutoff(now))
+            throw new MfaVerificationFailedException("Two-factor enrollment has expired. Please start enrollment again.");
+
         var expectedPendingCiphertext = mfa.PendingSecretCiphertext;
         var rawSecret = _secretProtector.Unprotect(expectedPendingCiphertext, user.Id);
         var provider = _providerRegistry.GetRequired(mfa.FactorType);
@@ -362,27 +376,26 @@ public class MfaService : IMfaService
         var user = await LoadInteractiveUserForSelfAsync(userId, ct).ConfigureAwait(false);
 
         await VerifyCurrentPasswordAsync(user, command.CurrentPassword, ct).ConfigureAwait(false);
-        await VerifyActiveFactorForSensitiveActionAsync(userId, command.Code, ct).ConfigureAwait(false);
 
         var now = UtcNow();
 
-        await ExecuteInTransactionAsync(async () =>
+        await ExecuteWithVerifiedActiveFactorAsync(userId, command.Code, async token =>
         {
-            // Re-check policy inside transaction to close the TOCTOU window if an administrator enabled 2FA concurrently.
-            var latestSettings = await ReadAuthenticationSettingsAsync(ct).ConfigureAwait(false);
-            if (latestSettings?.RequireTwoFactor == true)
+            // Acquire a row-level FOR SHARE lock on PostgreSQL (or re-read in tests) to close the READ COMMITTED TOCTOU window
+            // if an administrator enables global 2FA concurrently.
+            if (await ReadRequireTwoFactorWithShareLockAsync(token).ConfigureAwait(false))
                 throw new MfaDisableForbiddenByPolicyException();
 
-            var mfa = await FindUserMfaAsync(user.Id, ct).ConfigureAwait(false);
+            var mfa = await FindUserMfaAsync(user.Id, token).ConfigureAwait(false);
 
             if (mfa != null)
             {
                 ClearMfaEnrollment(mfa, now);
-                await _repository.UpdateAsync(mfa, ct).ConfigureAwait(false);
+                await _repository.UpdateAsync(mfa, token).ConfigureAwait(false);
             }
 
-            await _recoveryCodeStore.RevokeAllAsync(user.Id, ct).ConfigureAwait(false);
-            await _challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
+            await _recoveryCodeStore.RevokeAllAsync(user.Id, token).ConfigureAwait(false);
+            await _challengeStore.RevokeUserChallengesAsync(user.Id, token).ConfigureAwait(false);
 
             await _eventService.RecordAsync(new RecordEventRequest
             {
@@ -390,9 +403,9 @@ public class MfaService : IMfaService
                 SpaceId = 0,
                 DocumentId = user.Id,
                 References = new { Document = user.UserName }
-            }, ct).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
 
-            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await _unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
@@ -403,11 +416,10 @@ public class MfaService : IMfaService
         var user = await LoadInteractiveUserForSelfAsync(userId, ct).ConfigureAwait(false);
 
         await VerifyCurrentPasswordAsync(user, command.CurrentPassword, ct).ConfigureAwait(false);
-        await VerifyActiveFactorForSensitiveActionAsync(userId, command.Code, ct).ConfigureAwait(false);
 
-        return await ExecuteInTransactionAsync(async () =>
+        return await ExecuteWithVerifiedActiveFactorAsync(userId, command.Code, async token =>
         {
-            var generated = await _recoveryCodeStore.GenerateAndReplaceAsync(user.Id, ct).ConfigureAwait(false);
+            var generated = await _recoveryCodeStore.GenerateAndReplaceAsync(user.Id, token).ConfigureAwait(false);
 
             await _eventService.RecordAsync(new RecordEventRequest
             {
@@ -415,9 +427,9 @@ public class MfaService : IMfaService
                 SpaceId = 0,
                 DocumentId = user.Id,
                 References = new { Document = user.UserName }
-            }, ct).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
 
-            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await _unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
 
             return new RotateRecoveryCodesData { RecoveryCodes = generated };
         }, ct).ConfigureAwait(false);
@@ -427,7 +439,7 @@ public class MfaService : IMfaService
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        // Validate target eligibility before consuming the operator's TOTP timestep.
+        // Validate target eligibility and privilege boundaries before consuming the operator's verification code.
         var target = await _repository.FirstOrDefaultAsync<UserAccount>(u => u.Id == command.UserId, ct).ConfigureAwait(false);
 
         if (target == null)
@@ -436,26 +448,42 @@ public class MfaService : IMfaService
         if (target.IsSystem || target.IsService)
             throw new MfaNotSupportedForAccountException();
 
-        await VerifyActiveFactorForSensitiveActionAsync(operatorUserId, command.OperatorVerificationCode, ct).ConfigureAwait(false);
+        if (target.Id == operatorUserId)
+            throw new MfaSelfResetNotAllowedException();
+
+        var targetAdminCheck = await _authorizationService.CheckPermissionAsync(new PermissionCheckRequest
+        {
+            UserId = target.Id,
+            Permission = Permission.AdministerSystem
+        }, ct).ConfigureAwait(false);
+
+        if (targetAdminCheck.IsAuthorized)
+        {
+            await _authorizationService.EnsurePermissionAsync(new PermissionCheckRequest
+            {
+                UserId = operatorUserId,
+                Permission = Permission.AdministerSystem
+            }, ct).ConfigureAwait(false);
+        }
 
         var now = UtcNow();
 
-        await ExecuteInTransactionAsync(async () =>
+        await ExecuteWithVerifiedActiveFactorAsync(operatorUserId, command.OperatorVerificationCode, async token =>
         {
-            var targetMfa = await FindUserMfaAsync(target.Id, ct).ConfigureAwait(false);
+            var targetMfa = await FindUserMfaAsync(target.Id, token).ConfigureAwait(false);
 
             if (targetMfa != null)
             {
                 ClearMfaEnrollment(targetMfa, now);
-                await _repository.UpdateAsync(targetMfa, ct).ConfigureAwait(false);
+                await _repository.UpdateAsync(targetMfa, token).ConfigureAwait(false);
             }
 
-            await _recoveryCodeStore.RevokeAllAsync(target.Id, ct).ConfigureAwait(false);
-            await _challengeStore.RevokeUserChallengesAsync(target.Id, ct).ConfigureAwait(false);
+            await _recoveryCodeStore.RevokeAllAsync(target.Id, token).ConfigureAwait(false);
+            await _challengeStore.RevokeUserChallengesAsync(target.Id, token).ConfigureAwait(false);
 
             target.SignInVersion++;
             target.LastModifiedDate = now;
-            await _repository.UpdateAsync(target, ct).ConfigureAwait(false);
+            await _repository.UpdateAsync(target, token).ConfigureAwait(false);
 
             await _eventService.RecordAsync(new RecordEventRequest
             {
@@ -463,14 +491,30 @@ public class MfaService : IMfaService
                 SpaceId = 0,
                 DocumentId = target.Id,
                 References = new { Document = target.UserName, TargetUserId = target.Id }
-            }, ct).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
 
-            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await SaveChangesHandlingUserConcurrencyAsync(target.Id, token).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
-    public async Task VerifyActiveFactorForSensitiveActionAsync(int userId, string code, CancellationToken ct = default)
+    public Task VerifyActiveFactorForSensitiveActionAsync(int userId, string code, CancellationToken ct = default) =>
+        ExecuteWithVerifiedActiveFactorAsync(userId, code, _ => Task.CompletedTask, ct);
+
+    public async Task ExecuteWithVerifiedActiveFactorAsync(int userId, string code, Func<CancellationToken, Task> action, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(action);
+
+        await ExecuteWithVerifiedActiveFactorAsync(userId, code, async token =>
+        {
+            await action(token).ConfigureAwait(false);
+            return true;
+        }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(int userId, string code, Func<CancellationToken, Task<T>> action, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
         var accountSubject = AccountSubject(userId);
         var clientIp = _clientIpResolver.ResolveClientIp();
 
@@ -488,40 +532,57 @@ public class MfaService : IMfaService
 
         if (!result.IsValid)
         {
+            // Record failure outside any DB transaction so it is never rolled back.
             await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new MfaVerificationFailedException();
         }
 
-        if (result.MatchedTimestep.HasValue)
+        try
         {
-            var matchedTimestep = result.MatchedTimestep.Value;
-
-            var rows = await _repository.ExecuteUpdateAsync<UserAccountMfa>(
-                m => m.UserAccountId == userId
-                    && m.EnabledAt != null
-                    && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
-                s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
-                ct).ConfigureAwait(false);
-
-            if (rows != 1)
+            return await ExecuteInTransactionAsync(async () =>
             {
-                await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-                throw new MfaVerificationFailedException();
-            }
-        }
+                if (result.MatchedTimestep.HasValue)
+                {
+                    var matchedTimestep = result.MatchedTimestep.Value;
 
-        await _rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
+                    var rows = await _repository.ExecuteUpdateAsync<UserAccountMfa>(
+                        m => m.UserAccountId == userId
+                            && m.EnabledAt != null
+                            && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
+                        s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
+                        ct).ConfigureAwait(false);
+
+                    if (rows != 1)
+                        throw new MfaTimestepReplayDetectedException();
+                }
+
+                var outcome = await action(ct).ConfigureAwait(false);
+
+                await _rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
+
+                return outcome;
+            }, ct).ConfigureAwait(false);
+        }
+        catch (MfaTimestepReplayDetectedException)
+        {
+            await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+            throw new MfaVerificationFailedException();
+        }
     }
 
     public async Task<int> PurgeExpiredRecordsAsync(CancellationToken ct = default)
     {
         var challenges = await _challengeStore.PurgeExpiredAsync(ct).ConfigureAwait(false);
         var buckets = await _rateLimiter.PurgeExpiredAsync(ct).ConfigureAwait(false);
+        var pendingCutoff = PendingEnrollmentCutoff(UtcNow());
+        var stalePending = await _repository.ExecuteDeleteAsync<UserAccountMfa>(
+            m => m.EnabledAt == null && m.SecretCiphertext == null && m.UpdatedAt <= pendingCutoff,
+            ct).ConfigureAwait(false);
 
-        return challenges + buckets;
+        return challenges + buckets + stalePending;
     }
 
-    private async Task<MfaEnrollmentSetupDto> StartEnrollmentForUserAsync(UserAccount user, string factorType, CancellationToken ct)
+    private async Task<MfaEnrollmentSetupDto> StartEnrollmentForUserAsync(UserAccount user, string factorType, bool isChallengeFlow, CancellationToken ct)
     {
         var requestedFactor = string.IsNullOrWhiteSpace(factorType) ? MfaFactorTypes.Totp : factorType.Trim();
         var provider = _providerRegistry.GetRequired(requestedFactor);
@@ -530,20 +591,31 @@ public class MfaService : IMfaService
         if (existing?.EnabledAt != null)
             throw new MfaAlreadyEnrolledException();
 
-        TwoFactorEnrollmentMaterial material;
+        var now = UtcNow();
+        var pendingCutoff = PendingEnrollmentCutoff(now);
+        var effectiveFactorType = provider.FactorType;
+        TwoFactorEnrollmentMaterial material = null;
 
         if (existing != null
             && !string.IsNullOrWhiteSpace(existing.PendingSecretCiphertext)
-            && string.Equals(existing.FactorType, provider.FactorType, StringComparison.OrdinalIgnoreCase))
+            && string.Equals(existing.FactorType, provider.FactorType, StringComparison.OrdinalIgnoreCase)
+            && existing.UpdatedAt > pendingCutoff)
         {
-            var rawSecret = _secretProtector.Unprotect(existing.PendingSecretCiphertext, user.Id);
-            material = provider.BuildEnrollmentFromSecret(rawSecret, _setting.Issuer, user.UserName);
+            try
+            {
+                var rawSecret = _secretProtector.Unprotect(existing.PendingSecretCiphertext, user.Id);
+                material = provider.BuildEnrollmentFromSecret(rawSecret, _setting.Issuer, user.UserName);
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException or InvalidOperationException && ex is not MfaMasterKeyRequiredException)
+            {
+                Log.Warning(ex, "Stored pending MFA secret for user {UserId} could not be decrypted; regenerating a fresh pending enrollment secret.", user.Id);
+            }
         }
-        else
+
+        if (material == null)
         {
             material = provider.CreateEnrollment(_setting.Issuer, user.UserName);
             var protectedSecret = _secretProtector.Protect(material.RawSecret, user.Id);
-            var now = UtcNow();
 
             if (existing == null)
             {
@@ -563,28 +635,29 @@ public class MfaService : IMfaService
                 catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
                 {
                     _repository.Detach(created);
-                    material = await ReadWinningPendingEnrollmentAsync(user, provider, ct).ConfigureAwait(false);
+                    (effectiveFactorType, material) = await ReadWinningPendingEnrollmentAsync(user, isChallengeFlow, ct).ConfigureAwait(false);
                 }
             }
             else
             {
+                var previousPending = existing.PendingSecretCiphertext;
                 var updated = await _repository.ExecuteUpdateAsync<UserAccountMfa>(
                     m => m.UserAccountId == user.Id
                         && m.EnabledAt == null
-                        && (m.PendingSecretCiphertext == null || m.FactorType != provider.FactorType),
+                        && m.PendingSecretCiphertext == previousPending,
                     s => s.SetProperty(m => m.FactorType, provider.FactorType)
                         .SetProperty(m => m.PendingSecretCiphertext, protectedSecret)
                         .SetProperty(m => m.UpdatedAt, now),
                     ct).ConfigureAwait(false);
 
                 if (updated != 1)
-                    material = await ReadWinningPendingEnrollmentAsync(user, provider, ct).ConfigureAwait(false);
+                    (effectiveFactorType, material) = await ReadWinningPendingEnrollmentAsync(user, isChallengeFlow, ct).ConfigureAwait(false);
             }
         }
 
         return new MfaEnrollmentSetupDto
         {
-            FactorType = provider.FactorType,
+            FactorType = effectiveFactorType,
             ManualEntryKey = material.ManualEntryKey,
             OtpAuthUri = material.OtpAuthUri,
             Issuer = _setting.Issuer,
@@ -592,9 +665,9 @@ public class MfaService : IMfaService
         };
     }
 
-    private async Task<TwoFactorEnrollmentMaterial> ReadWinningPendingEnrollmentAsync(
+    private async Task<(string FactorType, TwoFactorEnrollmentMaterial Material)> ReadWinningPendingEnrollmentAsync(
         UserAccount user,
-        ITwoFactorFactorProvider provider,
+        bool isChallengeFlow,
         CancellationToken ct)
     {
         var winner = await ReadUserMfaNoTrackingAsync(user.Id, ct).ConfigureAwait(false);
@@ -603,10 +676,15 @@ public class MfaService : IMfaService
             throw new MfaAlreadyEnrolledException();
 
         if (winner == null || string.IsNullOrWhiteSpace(winner.PendingSecretCiphertext))
-            throw new MfaChallengeInvalidException();
+        {
+            throw isChallengeFlow
+                ? new MfaChallengeInvalidException()
+                : new MfaVerificationFailedException("Two-factor enrollment state changed. Please start enrollment again.");
+        }
 
+        var winnerProvider = _providerRegistry.GetRequired(winner.FactorType);
         var rawSecret = _secretProtector.Unprotect(winner.PendingSecretCiphertext, user.Id);
-        return provider.BuildEnrollmentFromSecret(rawSecret, _setting.Issuer, user.UserName);
+        return (winnerProvider.FactorType, winnerProvider.BuildEnrollmentFromSecret(rawSecret, _setting.Issuer, user.UserName));
     }
 
     private async Task<MfaEnrollmentConfirmData> ActivateEnrollmentAndIssueSessionAsync(
@@ -641,7 +719,15 @@ public class MfaService : IMfaService
                 ct).ConfigureAwait(false);
 
             if (activated != 1)
-                throw new MfaAlreadyEnrolledException();
+            {
+                var latest = await ReadUserMfaNoTrackingAsync(user.Id, ct).ConfigureAwait(false);
+                if (latest?.EnabledAt != null)
+                    throw new MfaAlreadyEnrolledException();
+
+                throw challengeId.HasValue
+                    ? new MfaChallengeInvalidException()
+                    : new MfaVerificationFailedException("Two-factor enrollment state changed. Please start enrollment again.");
+            }
 
             // Increment sign_in_version and revoke remaining challenges so any pre-enrollment password-only JWTs are invalidated immediately.
             user.SignInVersion++;
@@ -657,10 +743,12 @@ public class MfaService : IMfaService
                 Category = EventCategory.UserTwoFactorEnrolled,
                 SpaceId = 0,
                 DocumentId = user.Id,
+                ActorUserId = user.Id,
+                ActorUsername = user.UserName,
                 References = new { Document = user.UserName, FactorType = factorType }
             }, ct).ConfigureAwait(false);
 
-            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await SaveChangesHandlingUserConcurrencyAsync(user.Id, ct).ConfigureAwait(false);
 
             // Only the hashes are stored. Prepare the complete response before committing the new codes.
             await _rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
@@ -785,10 +873,12 @@ public class MfaService : IMfaService
                 Category = EventCategory.UserRecoveryCodeUsed,
                 SpaceId = 0,
                 DocumentId = user.Id,
+                ActorUserId = user.Id,
+                ActorUsername = user.UserName,
                 References = new { Document = user.UserName }
             }, ct).ConfigureAwait(false);
 
-            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await SaveChangesHandlingUserConcurrencyAsync(user.Id, ct).ConfigureAwait(false);
 
             var enrollment = await CreateEnrollmentChallengeAsync(user, ct).ConfigureAwait(false);
             await _rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
@@ -817,18 +907,75 @@ public class MfaService : IMfaService
         };
     }
 
-    private async Task ExecuteInTransactionAsync(Func<Task> action, CancellationToken ct)
+    private async Task<MfaAuthChallenge> ValidateActiveChallengeOrRecordIpFailureAsync(
+        string rawToken,
+        string expectedPurpose,
+        string clientIp,
+        CancellationToken ct)
     {
-        if (_repository.Database == null || _repository.Database.CurrentTransaction != null)
+        try
         {
-            await action().ConfigureAwait(false);
-            return;
+            return await _challengeStore.ValidateActiveAsync(rawToken, expectedPurpose, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is MfaChallengeInvalidException or MfaChallengeExpiredException or MfaChallengeLockedException)
+        {
+            await _rateLimiter.RecordFailureAsync(null, clientIp, ct).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task ThrowReservationFailureAsync(Guid challengeId, string expectedPurpose, CancellationToken ct)
+    {
+        var latest = await _challengeStore.GetByIdAsync(challengeId, ct).ConfigureAwait(false);
+
+        if (latest == null || !string.Equals(latest.Purpose, expectedPurpose, StringComparison.Ordinal) || latest.ConsumedAt != null)
+            throw new MfaChallengeInvalidException();
+
+        if (latest.ExpiresAt <= UtcNow())
+            throw new MfaChallengeExpiredException();
+
+        throw new MfaChallengeLockedException();
+    }
+
+    private async Task<bool> ReadRequireTwoFactorWithShareLockAsync(CancellationToken ct)
+    {
+        if (_repository.Database != null && _repository.Database.IsRelational())
+        {
+            await _repository.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO authentication_settings (id, require_two_factor, two_factor_policy_version)
+                VALUES ({AuthenticationSettings.SingletonId}, false, 0)
+                ON CONFLICT (id) DO NOTHING
+                """, ct).ConfigureAwait(false);
+
+            return await _repository.Database
+                .SqlQueryRaw<bool>("SELECT require_two_factor AS \"Value\" FROM authentication_settings WHERE id = {0} FOR SHARE", AuthenticationSettings.SingletonId)
+                .FirstOrDefaultAsync(ct)
+                .ConfigureAwait(false);
         }
 
-        await using var transaction = await _repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await action().ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        var latestSettings = await ReadAuthenticationSettingsAsync(ct).ConfigureAwait(false);
+        return latestSettings?.RequireTwoFactor == true;
     }
+
+    private async Task SaveChangesHandlingUserConcurrencyAsync(int userId, CancellationToken ct)
+    {
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _repository.ClearChangeTracker();
+            throw new UserAccountConcurrentChangeException(userId);
+        }
+    }
+
+    private Task ExecuteInTransactionAsync(Func<Task> action, CancellationToken ct) =>
+        ExecuteInTransactionAsync(async () =>
+        {
+            await action().ConfigureAwait(false);
+            return true;
+        }, ct);
 
     private async Task<T> ExecuteInTransactionAsync<T>(Func<Task<T>> action, CancellationToken ct)
     {
@@ -849,6 +996,11 @@ public class MfaService : IMfaService
             throw;
         }
     }
+
+    private DateTimeOffset PendingEnrollmentCutoff(DateTimeOffset now) =>
+        now.AddSeconds(-_setting.ChallengeLifetimeSeconds);
+
+    private sealed class MfaTimestepReplayDetectedException : Exception;
 
     private async Task VerifyCurrentPasswordAsync(UserAccount user, string currentPassword, CancellationToken ct)
     {

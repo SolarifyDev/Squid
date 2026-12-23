@@ -26,4 +26,14 @@ public sealed record RecordEventRequest
 
     /// <summary>Structured message arguments; serialized to the jsonb references column by the service.</summary>
     public object? References { get; init; }
+
+    /// <summary>
+    /// Optional fallback actor user id for pre-session authentication events (such as anonymous login MFA enrollment
+    /// or recovery-code sign-in) where no ambient authenticated session exists; ignored whenever a non-internal
+    /// <c>ICurrentUser</c> is present.
+    /// </summary>
+    public int? ActorUserId { get; init; }
+
+    /// <summary>Optional fallback actor username paired with <see cref="ActorUserId"/>.</summary>
+    public string? ActorUsername { get; init; }
 }

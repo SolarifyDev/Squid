@@ -68,6 +68,12 @@ public sealed class MfaNotSupportedForAccountException(string message = "Two-fac
     public const string ErrorKind = "MfaNotSupportedForAccount";
 }
 
+public sealed class MfaSelfResetNotAllowedException(string message = "Administrators cannot reset their own two-factor authentication. Use the self-service flow or ask another administrator.")
+    : InvalidOperationException(message)
+{
+    public const string ErrorKind = "MfaSelfResetNotAllowed";
+}
+
 public sealed class AuthenticationSettingsConcurrentChangeException()
     : InvalidOperationException("Authentication settings were modified concurrently. Refresh and try again.")
 {
