@@ -134,7 +134,7 @@ public class SweepProgressInvariantTests
 
             machines.Setup(p => p.GetMachinesAllSpacesLeastRecentlyCheckedFirstAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => ListLikeTheDatabase());
             machines.Setup(p => p.GetMachinesByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync((int id, CancellationToken _) => ReloadBeforeProbe(id));
-            machines.Setup(p => p.UpdateMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback<Machine, bool, CancellationToken>((m, _, _) => CheckVerdict(m)).Returns(Task.CompletedTask);
+            machines.RecordsHealth(CheckVerdict, id => _machines.Single(m => m.Id == id));
 
             return machines;
         }
