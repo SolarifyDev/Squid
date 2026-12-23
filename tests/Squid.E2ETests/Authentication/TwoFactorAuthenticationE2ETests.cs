@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Autofac;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
@@ -15,10 +16,14 @@ using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Events;
 using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Authentication;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Commands.Authentication;
 using Squid.Message.Constants;
+using Squid.Message.Models.Account;
+using Squid.Message.Models.Events;
 using Xunit;
 
 namespace Squid.E2ETests.Authentication;
@@ -60,6 +65,31 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task PolicyUpdate_AuditWriteFails_LeavesPolicyUnchanged()
+    {
+        Task<TwoFactorPolicySnapshot> ReadPolicyAsync() =>
+            _fixture.Run<IAuthenticationSettingsService, TwoFactorPolicySnapshot>(service => service.GetPolicySnapshotAsync());
+
+        var (secret, _) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var before = await ReadPolicyAsync();
+        before.RequireTwoFactor.ShouldBeTrue();
+        AdvanceTimestep();
+
+        var events = Substitute.For<IEventService>();
+        var failure = new IOException("Audit write failed");
+        events.RecordAsync(Arg.Any<RecordEventRequest>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(failure));
+        var command = new UpdateAuthenticationSettingsCommand { RequireTwoFactor = false, OperatorTotpCode = ComputeTotp(secret) };
+
+        var error = await Should.ThrowAsync<IOException>(() =>
+            _fixture.Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(
+                service => service.UpdateAsync(_admin.Id, command),
+                builder => builder.RegisterInstance(events).As<IEventService>()));
+
+        error.ShouldBeSameAs(failure);
+        (await ReadPolicyAsync()).ShouldBe(before);
+    }
 
     [Fact]
     public async Task DefaultOffBehavior_And_PreconditionEnforcement_FailClosed()

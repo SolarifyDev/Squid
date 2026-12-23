@@ -115,8 +115,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
             row.TwoFactorEnforcedAt = _time.GetUtcNow();
         }
 
-        await SaveChangesAsync(row, ct).ConfigureAwait(false);
-
+        // RecordAsync stages the audit event in the same unit of work as the policy.
         await _eventService.RecordAsync(new RecordEventRequest
         {
             Category = EventCategory.TwoFactorPolicyChanged,
@@ -130,7 +129,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
             }
         }, ct).ConfigureAwait(false);
 
-        await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        await SaveChangesAsync(row, ct).ConfigureAwait(false);
 
         return await GetAsync(callerUserId, ct).ConfigureAwait(false);
     }
@@ -157,7 +156,8 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         {
             await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is DbUpdateConcurrencyException || ex is DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } })
+        catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException ||
+            ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "authentication_settings" })
         {
             _repository.Detach(row);
 

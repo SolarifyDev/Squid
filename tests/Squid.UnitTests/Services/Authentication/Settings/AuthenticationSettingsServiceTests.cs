@@ -223,6 +223,8 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
     {
         await SeedUsersAndMfaAsync();
         const string operatorCode = "849201";
+        var saveCount = 0;
+        _db.SavingChanges += (_, _) => saveCount++;
 
         var dto = await _sut.UpdateAsync(callerUserId: 1, new UpdateAuthenticationSettingsCommand
         {
@@ -230,6 +232,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             OperatorTotpCode = operatorCode
         });
 
+        saveCount.ShouldBe(1);
         dto.RequireTwoFactor.ShouldBeTrue();
         dto.TwoFactorPolicyVersion.ShouldBe(1);
         dto.TwoFactorEnforcedAt.ShouldBe(InitialUtc);
@@ -392,7 +395,8 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         }));
 
         mockRepo.Verify(r => r.Detach(existingRow), Times.Once);
-        mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        mockEvents.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.TwoFactorPolicyChanged), It.IsAny<CancellationToken>()), Times.Once);
+        mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -404,7 +408,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
 
         var uniqueViolation = new DbUpdateException(
             "duplicate singleton insert",
-            new PostgresException("duplicate key", "ERROR", "ERROR", PostgresErrorCodes.UniqueViolation));
+            new PostgresException("duplicate key", "ERROR", "ERROR", PostgresErrorCodes.UniqueViolation, tableName: "authentication_settings"));
 
         mockUow
             .Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()))
@@ -425,7 +429,8 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         }));
 
         mockRepo.Verify(r => r.Detach(It.Is<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId)), Times.Once);
-        mockEvents.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        mockEvents.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.TwoFactorPolicyChanged), It.IsAny<CancellationToken>()), Times.Once);
+        mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private static Mock<IRepository> CreateRepositoryWithRow(AuthenticationSettings existingRow)
