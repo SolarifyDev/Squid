@@ -99,7 +99,7 @@ public class OpenApiDocumentRouteE2ETests : IClassFixture<ApiHostE2EFixture<Open
     {
         using var response = await _fixture.Client.SendAsync(Request(path, Credential.Jwt));
 
-        response.StatusCode.ShouldBe(HttpStatusCode.NotFound, $"GET {path} must not be served outside Development");
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound, $"GET {path} must not be served when Swagger:Enabled is false");
     }
 
     private HttpRequestMessage Request(string path, Credential credential) => credential switch
