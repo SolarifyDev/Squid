@@ -32,6 +32,7 @@ public class MachineHealthCheckServiceTests
 
     public MachineHealthCheckServiceTests()
     {
+        _machineDataProvider.RecordsHealth();
         _transport.Setup(t => t.HealthChecker).Returns(_healthChecker.Object);
         _transport.Setup(t => t.CommunicationStyle).Returns(CommunicationStyle.KubernetesApi);
         _transportRegistry.Setup(r => r.Resolve(It.IsAny<CommunicationStyle>())).Returns(_transport.Object);

@@ -329,12 +329,9 @@ public class MachineHealthCheckService : IMachineHealthCheckService
     {
         var now = DateTimeOffset.UtcNow;
 
-        machine.UnavailableSince = ResolveUnavailableSince(machine.HealthStatus, machine.UnavailableSince, status, now);
-        machine.HealthStatus = status;
-        machine.HealthLastChecked = now;
-        machine.HealthDetail = detail;
+        var unavailableSince = ResolveUnavailableSince(machine.HealthStatus, machine.UnavailableSince, status, now);
 
-        await _machineDataProvider.UpdateMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await _machineDataProvider.RecordHealthAsync(machine.Id, new MachineHealth(status, detail, now, unavailableSince), cancellationToken).ConfigureAwait(false);
     }
 
     // Track the FIRST instant a machine became Unavailable: stamp it on entry,

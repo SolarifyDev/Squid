@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Moq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Caching.Redis;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
@@ -14,6 +15,7 @@ using Squid.IntegrationTests.Base;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Caching;
+using Squid.Message.Enums.Events;
 using Squid.Message.Models.Machines;
 
 namespace Squid.IntegrationTests.Services.Machines;
@@ -48,6 +50,24 @@ public class IntegrationMachineAgentStateKept : IntegrationTestBase<IntegrationM
         var hydrated = await Run<IMachineRuntimeCapabilitiesPersistence, IReadOnlyList<(int MachineId, MachineRuntimeCapabilities Capabilities)>>(p => p.LoadAllAsync(default)).ConfigureAwait(false);
         hydrated.Single(m => m.MachineId == machineId).Capabilities.AgentVersion.ShouldBe("2.0.0", "a restarted server fills its cache from here");
         (await LoadMachineAsync(machineId).ConfigureAwait(false)).HealthStatus.ShouldBe(MachineHealthStatus.Healthy);
+    }
+
+    // A check may take a minute. It saved the whole machine as it had read it: a line in the history each time, and an edit made meanwhile was gone.
+    [Fact]
+    public async Task HealthCheck_IsNoEdit_AndLeavesTheOneMadeWhileItRan()
+    {
+        var machineId = await InsertMachineAsync().ConfigureAwait(false);
+        var agent = new AnsweringAgent("2.0.0", () => EditAsync(machineId, "[\"web\"]"));
+
+        await Run<IMachineHealthCheckService, ManualHealthCheckResult>(s => s.ManualHealthCheckAsync(machineId), b => Register(b, agent)).ConfigureAwait(false);
+
+        var machine = await LoadMachineAsync(machineId).ConfigureAwait(false);
+        machine.HealthStatus.ShouldBe(MachineHealthStatus.Healthy);
+        machine.HealthLastChecked.ShouldNotBeNull();
+        machine.HealthDetail.ShouldContain("2.0.0");
+        machine.Roles.ShouldBe("[\"web\"]");
+        var edits = await Run<IRepository, int>(r => r.QueryNoTracking<Event>(e => e.MachineId == machineId && e.Category == EventCategory.DocumentModified).CountAsync()).ConfigureAwait(false);
+        edits.ShouldBe(1, "only the edit is in the history");
     }
 
     [Fact]
@@ -105,6 +125,14 @@ public class IntegrationMachineAgentStateKept : IntegrationTestBase<IntegrationM
     private Task<Machine> LoadMachineAsync(int machineId)
         => Run<IRepository, Machine>(r => r.QueryNoTracking<Machine>(m => m.Id == machineId).SingleAsync());
 
+    private Task EditAsync(int machineId, string roles)
+        => Run<IMachineDataProvider>(async provider =>
+        {
+            var machine = await provider.GetMachinesByIdAsync(machineId, default).ConfigureAwait(false);
+            machine.Roles = roles;
+            await provider.UpdateMachineAsync(machine).ConfigureAwait(false);
+        });
+
     private async Task<int> InsertMachineAsync()
     {
         var name = $"agent-state-{Guid.NewGuid():N}";
@@ -122,11 +150,16 @@ public class IntegrationMachineAgentStateKept : IntegrationTestBase<IntegrationM
     private sealed class AnsweringAgent : IHalibutClientFactory, IAsyncCapabilitiesService
     {
         private readonly string _version;
+        private readonly Func<Task> _meanwhile;
 
-        public AnsweringAgent(string version) => _version = version;
+        public AnsweringAgent(string version, Func<Task> meanwhile = null) => (_version, _meanwhile) = (version, meanwhile ?? (() => Task.CompletedTask));
 
-        public Task<CapabilitiesResponse> GetCapabilitiesAsync(CapabilitiesRequest request)
-            => Task.FromResult(new CapabilitiesResponse { AgentVersion = _version, SupportedServices = new List<string> { "IScriptService/v1", ScriptServiceCapabilities.V2 }, Metadata = new Dictionary<string, string> { ["os"] = "Linux" } });
+        public async Task<CapabilitiesResponse> GetCapabilitiesAsync(CapabilitiesRequest request)
+        {
+            await _meanwhile().ConfigureAwait(false);
+
+            return new CapabilitiesResponse { AgentVersion = _version, SupportedServices = new List<string> { "IScriptService/v1", ScriptServiceCapabilities.V2 }, Metadata = new Dictionary<string, string> { ["os"] = "Linux" } };
+        }
 
         public IAsyncCapabilitiesService CreateCapabilitiesClient(ServiceEndPoint endpoint) => this;
 
