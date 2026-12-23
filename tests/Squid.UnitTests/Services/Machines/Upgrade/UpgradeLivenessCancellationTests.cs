@@ -16,7 +16,7 @@ namespace Squid.UnitTests.Services.Machines.Upgrade;
 /// <para>If a future refactor disconnects the probe from the upgrade
 /// observer — for example, by adding a parameterless ctor path that
 /// skips the probe — these tests catch it before a real agent hang
-/// stretches the Redis-lock recovery window past about a minute.</para>
+/// stretches the Redis-lock recovery window past a minute and a half.</para>
 /// </summary>
 public sealed class UpgradeLivenessCancellationTests
 {
@@ -43,13 +43,13 @@ public sealed class UpgradeLivenessCancellationTests
 
     // Shorter, and the restart of an agent or a short break of the network pauses every deployment on it, for somebody to resume. Longer, and an agent that is gone goes unnoticed.
     [Fact]
-    public void LivenessSettings_ByDefault_AnAgentIsGoneAfterAboutAMinuteWithoutAnAnswer()
+    public void LivenessSettings_ByDefault_AnAgentIsGoneAfterAbout80SecondsWithoutAnAnswer()
     {
         var defaults = new LivenessSettings();
 
         (defaults.ProbeIntervalSeconds, defaults.ProbeTimeoutSeconds, defaults.FailureThreshold).ShouldBe((5, 3, 10));
-        (defaults.FailureThreshold * defaults.ProbeIntervalSeconds).ShouldBe(50, "when each question is refused at once");
-        (defaults.FailureThreshold * (defaults.ProbeIntervalSeconds + defaults.ProbeTimeoutSeconds)).ShouldBe(80, "when each question is left without an answer");
+        (defaults.FailureThreshold * defaults.ProbeIntervalSeconds).ShouldBe(50, "at the soonest, were each probe to fail at once");
+        (defaults.FailureThreshold * (defaults.ProbeIntervalSeconds + defaults.ProbeTimeoutSeconds)).ShouldBe(80, "for an agent that has gone: a probe then lasts its whole timeout");
     }
 
     [Fact]

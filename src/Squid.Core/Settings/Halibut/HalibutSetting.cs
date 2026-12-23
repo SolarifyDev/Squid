@@ -185,7 +185,7 @@ public class LivenessSettings
     /// <summary>Per-probe timeout. Should be well under ProbeIntervalSeconds.</summary>
     public int ProbeTimeoutSeconds { get; set; } = 3;
 
-    /// <summary>Consecutive failed probes that mark an agent unreachable; one answer starts the count again. By default that is about a minute (50 to 80 s) without an answer, so that a restart or a short break of the network does not pause a deployment.</summary>
+    /// <summary>Consecutive failed probes that mark an agent unreachable; one answer starts the count again. By default that is about 80 s without an answer (a probe of an agent that has gone lasts its whole timeout), so that a restart or a short break of the network does not pause a deployment. A status call then under way may have to end first.</summary>
     public int FailureThreshold { get; set; } = 10;
 }
 

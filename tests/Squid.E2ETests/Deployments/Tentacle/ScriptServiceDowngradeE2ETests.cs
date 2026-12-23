@@ -201,7 +201,7 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         await agent.StartAsync(v2: true);
         var run = NewRun(agent);
 
-        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(Request(run, "echo before; sleep 10; echo after"), CancellationToken.None);
+        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(DeploymentRequest(run, "echo before; sleep 10; echo after"), CancellationToken.None);
         await UntilAsync(() => agent.V2.StatusCalls > 0);
         await agent.AwayAsync(TimeSpan.FromSeconds(6));
         var result = await deployment.WaitAsync(Wait);
@@ -211,22 +211,32 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         agent.V2.StartCalls.ShouldBe(1);
     }
 
+    // Ten probes, each a second after the last and given up after a second, are 20 s; the status call then under way ends within 5 s. No cancel is
+    // sent: against an agent that is not there it would take its whole budget of 20 s more, and it would end the script a resume is to find.
     [Fact]
-    public async Task AgentThatStaysAway_PausesTheDeployment_SoThatItCanBeResumed()
+    public async Task AgentThatStaysAway_PausesTheDeployment_AndAResumeFindsTheScript()
     {
+        const string script = "echo before; sleep 25; echo after";
         var agent = new DowngradableAgent(this);
         await agent.StartAsync(v2: true);
         var run = NewRun(agent);
 
-        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(Request(run, "echo before; sleep 60"), CancellationToken.None);
+        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(DeploymentRequest(run, script), CancellationToken.None);
         await UntilAsync(() => agent.V2.StatusCalls > 0);
         var gone = Stopwatch.GetTimestamp();
-        await agent.StopAsync();
+        var port = await agent.StopAsync();
 
         await Should.ThrowAsync<AgentUnreachableException>(() => deployment.WaitAsync(Wait));
 
-        Stopwatch.GetElapsedTime(gone).ShouldBeInRange(TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(40), "ten probes of one to two seconds, and the call that was under way");
+        Stopwatch.GetElapsedTime(gone).ShouldBeInRange(TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(35), "20 s of probes and the call under way; about 40 s mean that a cancel was sent to the agent that has gone");
         run.Store.HasPointer.ShouldBeTrue("a resumed deployment finds the script it started");
+
+        await agent.StartAsync(v2: true, port);
+        var resumed = await run.Strategy(ProbedEverySecond).ExecuteScriptAsync(DeploymentRequest(run, script), CancellationToken.None).WaitAsync(Wait);
+
+        resumed.Success.ShouldBeTrue();
+        resumed.LogLines.ShouldContain("after");
+        agent.V2.StartCalls.ShouldBe(1);
     }
 
     private static LivenessSettings ProbedEverySecond => new() { ProbeIntervalSeconds = 1, ProbeTimeoutSeconds = 1 };
@@ -276,6 +286,15 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         cache.Store(machine.Id, agent.Capabilities.Metadata, agent.Capabilities.AgentVersion, agent.Capabilities.SupportedServices);
 
         return new Run(machine, cache, _factory);
+    }
+
+    /// <summary>As the pipeline sends it. Nobody has stopped the deployment, so its decision is "cancel"; an agent that is gone must not be sent one all the same.</summary>
+    private static ScriptExecutionRequest DeploymentRequest(Run run, string script)
+    {
+        var request = Request(run, script);
+        request.ShouldCancelRemoteScript = () => true;
+
+        return request;
     }
 
     private static ScriptExecutionRequest Request(Run run, string script) => new()
@@ -338,14 +357,20 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
             Capabilities = await _test._factory.CreateCapabilitiesClient(Endpoint).GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(Wait);
         }
 
-        public async Task StopAsync() => await _host.DisposeAsync();
+        /// <summary>Returns the port it listened on, so that it can come back there.</summary>
+        public async Task<int> StopAsync()
+        {
+            var port = _host.ListeningPort;
+
+            await _host.DisposeAsync();
+
+            return port;
+        }
 
         /// <summary>Unreachable for a while and then back at the same address, with its script still running.</summary>
         public async Task AwayAsync(TimeSpan time)
         {
-            var port = _host.ListeningPort;
-
-            await StopAsync();
+            var port = await StopAsync();
             await Task.Delay(time);
             await StartAsync(v2: true, port);
         }
