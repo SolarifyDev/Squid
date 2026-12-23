@@ -160,15 +160,16 @@ public class OctopusImportDestinationDataProviderTests
     }
 
     [Fact]
-    public async Task GetResourcesAsync_Feeds_CarryBuiltInFlag()
+    public async Task GetResourcesAsync_Feeds_CarryBuiltInFlag_AndExcludeLegacyBuiltInWithUri()
     {
         await using var db = CreateDbContext();
         var provider = new OctopusImportDestinationDataProvider(new EfRepository(db));
 
         db.Set<ExternalFeed>().AddRange(
-            new ExternalFeed { Id = 1, SpaceId = 7, FeedType = "BuiltIn", Name = "Built-in feed", Slug = "builtin" },
-            new ExternalFeed { Id = 2, SpaceId = 7, FeedType = "NuGet", Name = "NuGet", Slug = "nuget" },
-            new ExternalFeed { Id = 3, SpaceId = 8, FeedType = "BuiltIn", Name = "Other built-in", Slug = "builtin" });
+            new ExternalFeed { Id = 1, SpaceId = 7, FeedType = "BuiltIn", FeedUri = "", Name = "Built-in feed", Slug = "builtin" },
+            new ExternalFeed { Id = 2, SpaceId = 7, FeedType = "NuGet", FeedUri = "https://nuget.example.com", Name = "NuGet", Slug = "nuget" },
+            new ExternalFeed { Id = 3, SpaceId = 8, FeedType = "BuiltIn", FeedUri = "", Name = "Other built-in", Slug = "builtin" },
+            new ExternalFeed { Id = 4, SpaceId = 7, FeedType = "BuiltIn", FeedUri = "https://legacy.example.com", Name = "Legacy built-in", Slug = "legacy" });
         await db.SaveChangesAsync();
 
         var feeds = (await provider.GetResourcesAsync(7)).Where(r => r.Kind == OctopusResourceKind.Feed).ToDictionary(r => r.Id);

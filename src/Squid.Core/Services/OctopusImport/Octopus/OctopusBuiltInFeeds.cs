@@ -24,6 +24,8 @@ public static class OctopusBuiltInFeeds
 
     public const string ReferencedMessage = "This uses Octopus's built-in project-release feed, which Squid cannot import (Squid has no equivalent). Push the packages to an external feed (NuGet, Docker, Helm or GitHub) or Squid's built-in feed, point the step at that feed, and import again.";
 
+    public const string NonStandardBuiltInMessage = "This uses a non-standard Octopus built-in feed that Squid cannot map automatically. Point the step at the standard built-in repository ('feeds-builtin') or an external feed, and import again.";
+
     public const string ExcludedMessage = "Octopus's built-in package repository is not imported because no imported project uses it.";
 
     public const string EquivalentMissingMessage = "Octopus's built-in package repository maps to this space's Squid built-in feed, which does not exist in the destination. Restore the Squid built-in feed (it is seeded at server start-up) before importing.";

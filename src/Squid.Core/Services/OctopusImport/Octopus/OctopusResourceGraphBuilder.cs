@@ -92,7 +92,7 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
 
     private static IEnumerable<string> ReleaseReferencedBuiltInFeedIds(IReadOnlyCollection<OctopusResourceNode> resources)
     {
-        var lookup = new OctopusImportReleasePackageFeedLookup(new OctopusResourceGraph(resources.ToList(), [], [], []), resources.Where(r => !r.IsHistorical));
+        var lookup = new OctopusImportReleasePackageFeedLookup(resources, resources.Where(r => !r.IsHistorical));
 
         foreach (var node in resources.Where(r => r.Kind == OctopusResourceKind.Release))
         {

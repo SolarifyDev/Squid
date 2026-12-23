@@ -118,8 +118,8 @@ public static class OctopusImportFillEvidences
     /// <summary>The space records where its imports came from: an installation id or a pinned export fingerprint.</summary>
     public static bool HasRecordedOrigin(OctopusImportPriorMappings prior) => HasId(prior?.InstallationId) || prior?.ExportSourceIds.Count > 0;
 
-    // The live rows the source would link to. Octopus's built-in teams carry the same id on every installation by design, so they link
-    // nothing server-specific.
+    // The live rows the source would link to. Octopus's built-in teams and built-in package repository carry fixed ids on every
+    // installation by design, so they link nothing server-specific.
     private static IEnumerable<OctopusImportPriorMapping> HitRows(IEnumerable<OctopusResourceNode> nodes, OctopusImportPriorMappings prior)
     {
         prior ??= OctopusImportPriorMappings.Empty;

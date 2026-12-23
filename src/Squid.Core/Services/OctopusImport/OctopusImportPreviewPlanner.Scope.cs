@@ -30,9 +30,13 @@ public partial class OctopusImportPreviewPlanner
             if (OctopusBuiltInFeeds.HasSquidEquivalent(resource))
                 return referenced ? null : BuiltInFeedExcluded(resource);
 
-            return referenced
-                ? Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage))
-                : BuiltInFeedExcluded(resource);
+            if (!referenced) return BuiltInFeedExcluded(resource);
+
+            var message = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryType(resource.GetSource<OctopusFeedDto>()?.FeedType)
+                ? OctopusBuiltInFeeds.NonStandardBuiltInMessage
+                : OctopusBuiltInFeeds.ReferencedMessage;
+
+            return Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, message));
         }
         if (IsReusedByName(resource, context)) return null;
         if (UnsupportedReason(resource) is { } reason) return referenced ? Blocked(resource, reason) : SkippedUnreferenced(resource, reason.Message);

@@ -161,10 +161,21 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 if (plannedFeeds.HasPlannedDestination(sourceFeedId))
                     continue;
 
-                if (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(sourceFeedId))
+                var feedNode = plan.FindResource(sourceFeedId);
+                var mapsToSquidBuiltIn = feedNode != null
+                    ? OctopusBuiltInFeeds.HasSquidEquivalent(feedNode)
+                    : OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(sourceFeedId);
+
+                if (mapsToSquidBuiltIn)
                     AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing, OctopusBuiltInFeeds.EquivalentMissingMessage);
-                else if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId))
-                    AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage);
+                else if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId) || OctopusBuiltInFeeds.IsBuiltInType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType))
+                    AddReferenceDiagnostic(
+                        result,
+                        releaseResource,
+                        OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced,
+                        OctopusBuiltInFeeds.IsBuiltInPackageRepositoryType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType)
+                            ? OctopusBuiltInFeeds.NonStandardBuiltInMessage
+                            : OctopusBuiltInFeeds.ReferencedMessage);
                 else
                     AddReferenceDiagnostic(
                         result,
