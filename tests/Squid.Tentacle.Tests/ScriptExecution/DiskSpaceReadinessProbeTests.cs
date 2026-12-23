@@ -58,7 +58,12 @@ public class DiskSpaceReadinessProbeTests
 
         try
         {
-            for (var i = 0; i < 10; i++) probe.IsReady().ShouldBeFalse();
+            probe.IsReady().ShouldBeFalse();
+
+            // On a busy machine the check gets its pool thread later than the 100 ms the probe waits for it.
+            SpinWait.SpinUntil(() => Volatile.Read(ref started) == 1, TimeSpan.FromSeconds(30)).ShouldBeTrue("the check never began: no free pool thread within 30 s");
+
+            for (var i = 0; i < 9; i++) probe.IsReady().ShouldBeFalse();
 
             started.ShouldBe(1, "a hung hard-mounted volume must strand ONE thread, not one per probe");
         }

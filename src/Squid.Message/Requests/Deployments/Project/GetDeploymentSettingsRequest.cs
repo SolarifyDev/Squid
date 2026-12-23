@@ -5,7 +5,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Deployments.Project;
 
-[RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.ProjectView, ThroughRoleOnly = true)]
 [MessageSummary("Get the deployment settings of a project.")]
 public class GetDeploymentSettingsRequest : IRequest, ISpaceScoped
 {

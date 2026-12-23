@@ -234,6 +234,7 @@ public class RunbookConcurrencyAndTxTests
             Mock.Of<IDeploymentCompletionDataProvider>(),
             Mock.Of<IResourceScopeFilter>(),
             Mock.Of<ISpaceReferenceValidator>(),
+            Mock.Of<IReleaseDeployabilityReader>(),
             Mock.Of<IRunbookAggregateDataProvider>(),
             genericDataProvider.Object);
 
@@ -297,6 +298,8 @@ public class RunbookConcurrencyAndTxTests
             Mock.Of<ITeamDataProvider>(),
             Mock.Of<IScopedUserRoleDataProvider>(),
             Mock.Of<IUserRoleDataProvider>(),
+            Mock.Of<IRoleGivingGuard>(),
+            Mock.Of<IRoleGivingTransaction>(),
             Mock.Of<IBuiltInFeedProvisioner>(),
             Mock.Of<IDefaultMachinePolicyProvisioner>(),
             Mock.Of<Squid.Core.Services.Assistant.Conversations.IAssistantConversationStore>(),

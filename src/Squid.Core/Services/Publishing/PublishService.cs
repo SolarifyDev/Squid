@@ -1,3 +1,4 @@
+using System.Globalization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Transport;
@@ -25,7 +26,12 @@ public interface IPublishService : IScopedDependency
     Task<PublishPackageResponseData> PublishAsync(PublishPackageCommand command, CancellationToken ct);
 
     /// <summary>
-    /// What <see cref="PublishAsync"/> would do for the same command, found by the same checks without writing anything: the recipe, the project it uses or creates and
+    /// As <see cref="PublishAsync(PublishPackageCommand, CancellationToken)"/>, but the deployment is limited to the targets the placement names, and a host port the command does not give is left to the target.
+    /// </summary>
+    Task<PublishPackageResponseData> PublishAsync(PublishPackageCommand command, PublishPlacement placement, CancellationToken ct);
+
+    /// <summary>
+    /// What <see cref="PublishAsync(PublishPackageCommand, CancellationToken)"/> would do for the same command, found by the same checks without writing anything: the recipe, the project it uses or creates and
     /// what happens to its process, the steps, the inputs, the release and the deployment. Throws what publishing would throw for the same reasons.
     /// </summary>
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
@@ -35,9 +41,11 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 {
     private PublishContext _ctx;
 
-    public async Task<PublishPackageResponseData> PublishAsync(PublishPackageCommand command, CancellationToken ct)
+    public Task<PublishPackageResponseData> PublishAsync(PublishPackageCommand command, CancellationToken ct) => PublishAsync(command, null, ct);
+
+    public async Task<PublishPackageResponseData> PublishAsync(PublishPackageCommand command, PublishPlacement placement, CancellationToken ct)
     {
-        _ctx = new PublishContext { Command = command, TargetRoles = NormalizeRoles(command.TargetRoles) };
+        _ctx = new PublishContext { Command = command, Placement = placement, TargetRoles = NormalizeRoles(command.TargetRoles) };
 
         await publishedProjects.RunInTransactionAsync(PrepareAsync, ct).ConfigureAwait(false);
         await StartDeploymentAsync(ct).ConfigureAwait(false);
@@ -54,7 +62,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         SelectRecipe();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
-        _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
+        ValidateInputs();
         await ApplyPlanAsync(ct).ConfigureAwait(false);
         await EnsureReleaseAsync(ct).ConfigureAwait(false);
         await EnsureDeployableAsync(ct).ConfigureAwait(false);
@@ -98,7 +106,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     private async Task EnsureRecipeRunsOnTargetsAsync(CancellationToken ct)
     {
         var machines = await readers.Machines.GetMachinesByFilterAsync([_ctx.Command.EnvironmentId], _ctx.TargetRoles.ToHashSet(StringComparer.OrdinalIgnoreCase), ct).ConfigureAwait(false);
-        var found = machines.Where(m => m.SpaceId == _ctx.Package.SpaceId).Select(m => TargetKinds.Of(m.Endpoint)).OfType<ActionTargetKind>().Distinct().Order().ToList();
+        var found = machines.Where(m => m.SpaceId == _ctx.Package.SpaceId && IsPlacedOn(m.Id)).Select(m => TargetKinds.Of(m.Endpoint)).OfType<ActionTargetKind>().Distinct().Order().ToList();
 
         if (found.Count == 0 || RunsOn(_ctx.Recipe, found)) return;
 
@@ -107,13 +115,20 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         throw new PublishRecipeTargetMismatchException(_ctx.Recipe.Kind, _ctx.Recipe.Declaration.TargetKinds, found, _ctx.Command.EnvironmentId, alternative?.Kind);
     }
 
+    private bool IsPlacedOn(int machineId) => _ctx.Placement is not { MachineIds.Count: > 0 } placement || placement.MachineIds.Contains(machineId);
+
     private static bool RunsOn(IDeployRecipe recipe, IReadOnlyCollection<ActionTargetKind> kinds) => recipe.Declaration.TargetKinds.Any(kinds.Contains);
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new() };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
+    }
+
+    private void ValidateInputs()
+    {
+        _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Command.Inputs);
     }
 
     private async Task ApplyPlanAsync(CancellationToken ct)
@@ -153,7 +168,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     // The checks a deployment makes when it is created (the lifecycle lets this release go to the environment, the roles have targets), made before the commit so a refusal keeps nothing.
     private async Task EnsureDeployableAsync(CancellationToken ct)
     {
-        var preview = await deployments.PreviewDeploymentAsync(new DeploymentRequestPayload { ReleaseId = _ctx.ReleaseId, EnvironmentId = _ctx.Command.EnvironmentId }, ct).ConfigureAwait(false);
+        var preview = await deployments.PreviewDeploymentAsync(new DeploymentRequestPayload { ReleaseId = _ctx.ReleaseId, EnvironmentId = _ctx.Command.EnvironmentId, SpecificMachineIds = PlacedMachineIds() }, ct).ConfigureAwait(false);
 
         if (preview.CanDeploy) return;
 
@@ -186,13 +201,15 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task StartDeploymentAsync(CancellationToken ct)
     {
-        var command = new CreateDeploymentCommand { SpaceId = _ctx.Package.SpaceId, ReleaseId = _ctx.ReleaseId, EnvironmentId = _ctx.Command.EnvironmentId };
+        var command = new CreateDeploymentCommand { SpaceId = _ctx.Package.SpaceId, ReleaseId = _ctx.ReleaseId, EnvironmentId = _ctx.Command.EnvironmentId, SpecificMachineIds = PlacedMachineIds().Select(id => id.ToString(CultureInfo.InvariantCulture)).ToList() };
 
         var created = await deployments.CreateDeploymentAsync(command, ct).ConfigureAwait(false);
 
         _ctx.DeploymentId = created.Deployment.Id;
         _ctx.TaskId = created.TaskId;
     }
+
+    private List<int> PlacedMachineIds() => _ctx.Placement?.MachineIds.ToList() ?? [];
 
     private PublishPackageResponseData BuildResponse()
     {
@@ -225,6 +242,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     {
         // Request
         public PublishPackageCommand Command { get; set; }
+        public PublishPlacement Placement { get; set; }
         public List<string> TargetRoles { get; set; }
 
         // Package

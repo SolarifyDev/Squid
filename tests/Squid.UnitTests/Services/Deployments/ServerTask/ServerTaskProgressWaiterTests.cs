@@ -1,12 +1,16 @@
 using System.Linq;
 using System.Diagnostics;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.UnitTests.Services.LiveEvents;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.UnitTests.Services.Deployments.ServerTask;
@@ -24,6 +28,7 @@ public class ServerTaskProgressWaiterTests
     private readonly Mock<IActivityLogDataProvider> _activities = new();
     private readonly Queue<ServerTaskEntity> _taskReads = new();
     private readonly Queue<List<ServerTaskLog>> _lineReads = new();
+    private readonly Queue<List<ServerTaskLog>> _lastLineReads = new();
     private ServerTaskEntity _lastTask;
     private List<ServerTaskLog> _lastLines = [];
 
@@ -31,7 +36,9 @@ public class ServerTaskProgressWaiterTests
     {
         _tasks.Setup(t => t.GetServerTaskByIdNoTrackingAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastTask = _taskReads.Count > 0 ? _taskReads.Dequeue() : _lastTask);
         _logs.Setup(l => l.GetLogsByTaskIdAfterSequenceAsync(TaskId, It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastLines = _lineReads.Count > 0 ? _lineReads.Dequeue() : _lastLines);
+        _logs.Setup(l => l.GetLatestLogsByTaskAsync(TaskId, 1, It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastLineReads.Count > 0 ? _lastLineReads.Dequeue() : []);
         _activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        _activities.Setup(a => a.GetRunningNodesAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _logs.Setup(l => l.GetLastLogPerNodeAsync(TaskId, It.IsAny<IReadOnlyCollection<long>>(), ServerTaskLogCategory.Error, It.IsAny<CancellationToken>())).ReturnsAsync([]);
     }
 
@@ -103,8 +110,10 @@ public class ServerTaskProgressWaiterTests
     {
         _taskReads.Enqueue(TaskIn("Executing"));
         _lineReads.Enqueue([]);
-        _lineReads.Enqueue([]);
         _lineReads.Enqueue(Lines(8));
+        _lastLineReads.Enqueue(Lines(7));
+        _lastLineReads.Enqueue(Lines(7));
+        _lastLineReads.Enqueue(Lines(8));
 
         var (update, elapsed) = await TimedWaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, AfterSequenceNumber = 7, WaitSeconds = 20 });
 
@@ -223,12 +232,10 @@ public class ServerTaskProgressWaiterTests
     [Fact]
     public async Task AFinishedTaskWhoseNodeStillRuns_IsReadAgain_UntilItsOutcomeLineIsStored()
     {
-        var trees = new Queue<List<ActivityLog>>([[RootNode(DeploymentActivityLogNodeStatus.Running)], [RootNode(DeploymentActivityLogNodeStatus.Success)]]);
-
-        _activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync(() => trees.Count > 1 ? trees.Dequeue() : trees.Peek());
+        var looks = 0;
+        _activities.Setup(a => a.GetRunningNodesAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync(() => ++looks < 3 ? [RootNode(DeploymentActivityLogNodeStatus.Running)] : []);
+        _logs.Setup(l => l.GetLogsByTaskIdAfterSequenceAsync(TaskId, It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => looks < 3 ? Lines(5) : Lines(5, 6));
         _taskReads.Enqueue(TaskIn("Success"));
-        _lineReads.Enqueue(Lines(5));
-        _lineReads.Enqueue(Lines(5, 6));
 
         var update = await WaiterWith(50).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, AfterSequenceNumber = 4 });
 
@@ -239,11 +246,11 @@ public class ServerTaskProgressWaiterTests
     [Fact]
     public async Task ANodeThatNeverLeavesRunning_CostsOnlyTheSettleBound()
     {
-        _activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([RootNode(DeploymentActivityLogNodeStatus.Running)]);
+        _activities.Setup(a => a.GetRunningNodesAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([RootNode(DeploymentActivityLogNodeStatus.Running)]);
         _taskReads.Enqueue(TaskIn("Failed"));
 
         var clock = Stopwatch.StartNew();
-        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 50, OutcomeSettleMilliseconds = 300 }, new McpSetting()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
+        var update = await new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { OutcomeSettleMilliseconds = 300 }, new McpSetting(), TaskPulseFakes.PulsesOver(_tasks.Object, _logs.Object, _activities.Object), new LiveSignal(new FakeLiveRelay()), new LiveEventSetting { FallbackReadMilliseconds = 50, MinReadGapMilliseconds = 1 }, new CallProgress()).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, WaitSeconds = 20 });
 
         update.IsCompleted.ShouldBeTrue();
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2));
@@ -264,7 +271,19 @@ public class ServerTaskProgressWaiterTests
     [InlineData(0, 1)]
     [InlineData(50, 50)]
     [InlineData(9999, 500)]
-    public void Take_DefaultsAndIsCapped(int? take, int expected) => ServerTaskProgressWaiter.TakeOf(new WaitServerTaskProgressRequest { Take = take }).ShouldBe(expected);
+    public void Take_DefaultsAndIsCapped(int? take, int expected) => ServerTaskProgressWaiter.TakeOf(new WaitServerTaskProgressRequest { Take = take }, 200).ShouldBe(expected);
+
+    [Fact]
+    public async Task WithoutTake_AnAnswerCarriesAsManyNewLinesAsTheSettingSays()
+    {
+        _taskReads.Enqueue(TaskIn("Executing"));
+        _lineReads.Enqueue(Lines(1, 2, 3, 4));
+
+        var update = await WaiterWith(10, logTailLines: 3).WaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId });
+
+        update.NewLines.Select(l => l.SequenceNumber).ShouldBe([1L, 2L, 3L]);
+        new McpSetting().LogTailLines.ShouldBe(WaitServerTaskProgressRequest.DefaultTake, "what the request says is its default");
+    }
 
     [Theory]
     [InlineData(0, 1)]
@@ -276,11 +295,11 @@ public class ServerTaskProgressWaiterTests
     public void TheDefaults_ArePinned()
     {
         new WaitServerTaskProgressRequest().WaitSeconds.ShouldBe(20);
-        new ServerTaskProgressWaitSetting().PollIntervalMilliseconds.ShouldBe(1000);
+        new ServerTaskProgressWaitSetting().ReadGapMilliseconds.ShouldBe(500);
         new ServerTaskProgressWaitSetting().OutcomeSettleMilliseconds.ShouldBe(3000);
     }
 
-    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting { MaxResultChars = maxResultChars });
+    private ServerTaskProgressWaiter WaiterWith(int pollMilliseconds, int maxResultChars = McpSetting.DefaultMaxResultChars, int logTailLines = McpSetting.DefaultLogTailLines) => new(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting { MaxResultChars = maxResultChars, LogTailLines = logTailLines }, TaskPulseFakes.PulsesOver(_tasks.Object, _logs.Object, _activities.Object), new LiveSignal(new FakeLiveRelay()), new LiveEventSetting { FallbackReadMilliseconds = pollMilliseconds, MinReadGapMilliseconds = 1 }, new CallProgress());
 
     private async Task<(Squid.Message.Models.Deployments.ServerTask.ServerTaskProgressUpdateDto Update, TimeSpan Elapsed)> TimedWaitAsync(WaitServerTaskProgressRequest request)
     {

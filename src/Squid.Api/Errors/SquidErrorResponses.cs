@@ -1,10 +1,13 @@
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Account.Exceptions;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
 using Squid.Core.Services.Assistant.Writes.Exceptions;
+using Squid.Api.LiveEvents.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -70,6 +73,7 @@ public static class SquidErrorResponses
     {
         IdempotentRequestInFlightException => IdempotentRequestInFlightException.RetryAfterSeconds,
         PlanApplyInProgressException => PlanApplyInProgressException.RetryAfterSeconds,
+        LiveStreamLimitReachedException => LiveStreamLimitReachedException.RetryAfterSeconds,
         _ => null
     };
 
@@ -161,9 +165,13 @@ public static class SquidErrorResponses
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
+        AppServerNotUsableException => HttpStatusCode.Conflict,
+        AppServerChangeException => HttpStatusCode.Conflict,
+        AppAlreadyExistsException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
+        UserAccountConcurrentChangeException => HttpStatusCode.Conflict,
         ApiKeyNotFoundException => HttpStatusCode.NotFound,
         ApiKeyOwnerNotFoundException => HttpStatusCode.NotFound,
         ApiKeyForAnotherPersonException => HttpStatusCode.Forbidden,
@@ -218,6 +226,7 @@ public static class SquidErrorResponses
         AssistantSpaceRequiredException => HttpStatusCode.BadRequest,
         RunnerPairingInvalidException => HttpStatusCode.Unauthorized,
         RunnerPairingRateLimitedException => HttpStatusCode.TooManyRequests,
+        LiveStreamLimitReachedException => HttpStatusCode.TooManyRequests,
         RunnerRevokedException => HttpStatusCode.Unauthorized,
         RunnerTokenInvalidException => HttpStatusCode.Unauthorized,
         AssistantRunTokenInvalidException => HttpStatusCode.Unauthorized,
@@ -236,7 +245,7 @@ public static class SquidErrorResponses
         _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
     };
 
-    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception);
 
     private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 
@@ -340,6 +349,8 @@ public static class SquidErrorResponses
         AssistantEngineInvalidException => AssistantEngineInvalidException.ErrorKind,
         _ => null
     };
+
+    private static string LiveStreamErrorKind(Exception exception) => exception is LiveStreamLimitReachedException ? LiveStreamLimitReachedException.ErrorKind : null;
 
     private static List<SquidFieldError> FieldErrorsOf(ValidationException exception) => exception.Errors.Select(e => new SquidFieldError(e.PropertyName, e.ErrorMessage)).ToList();
 

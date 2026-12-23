@@ -13,6 +13,7 @@ using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Release;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
@@ -52,6 +53,7 @@ public class ReleaseServiceCreateReleaseExceptionTests
             _releaseSelectedPackageDataProvider.Object,
             _deploymentCompletionDataProvider.Object,
             _deploymentSnapshotService.Object,
+            new SensitiveVariableHandler(),
             _channelVersionRuleDataProvider.Object,
             _channelVersionRuleValidator.Object,
             _lifecycleResolver.Object,

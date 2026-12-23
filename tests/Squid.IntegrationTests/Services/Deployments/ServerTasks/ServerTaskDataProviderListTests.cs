@@ -41,21 +41,15 @@ public class ServerTaskDataProviderListTests : IntegrationTestBase<ServerTaskDat
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM server_task AS s
-            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
+            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = ANY (@__listed_2))
             ---
             SELECT s.id, s.batch_id, s.business_process_state, s.completed_time, s.concurrency_tag, s.created_by, s.created_date, s.data_version, s.description, s.duration_seconds, s.environment_id, s.error_message, s.has_pending_interruptions, s.has_warnings_or_errors, s.json, s.job_id, s.last_modified_by, s.last_modified_date, s.lease_owner, s.lease_renewed_at, s.name, s.parent_server_task_id, s.priority_time, s.project_id, s.queue_time, s.server_node_id, s.server_task_type, s.space_id, s.start_time, s.state, s.state_order, s.weight
             FROM server_task AS s
-            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = 101)
+            WHERE s.project_id = @__projectId_0 AND (s.server_task_type <> 'Runbook' OR s.server_task_type IS NULL) AND s.state = @__state_1 AND (s.project_id <= 0 OR s.project_id = ANY (@__listed_2))
             ORDER BY s.queue_time DESC
-            LIMIT @__p_3 OFFSET @__p_2
+            LIMIT @__p_4 OFFSET @__p_3
             """
         }
     };

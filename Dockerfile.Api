@@ -58,7 +58,7 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then PARCH="x64"; else PARCH="$TARGETARCH"; 
 # Runtime
 FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS api
 
-RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends python3 git ca-certificates && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY --from=build /app .
@@ -87,9 +87,9 @@ ENTRYPOINT ["dotnet", "Squid.Api.dll"]
 FROM --platform=$BUILDPLATFORM node:20-alpine AS web
 WORKDIR /web
 RUN apk add --no-cache git
-COPY --from=squidweb package.json ./
-COPY --from=squidweb package-lock.json* pnpm-lock.yaml* ./
-RUN npm install --force
+COPY --from=squidweb package.json pnpm-lock.yaml ./
+# The versions in the UI's lockfile, so that the image holds the same app that was tested.
+RUN corepack enable && pnpm install --frozen-lockfile
 COPY --from=squidweb . .
 RUN rm -rf dist node_modules/.vite && npm run build
 # Same-origin build: empty base URLs make the UI call the server that served it.

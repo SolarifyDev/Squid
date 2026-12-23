@@ -15,7 +15,14 @@ public partial class TentacleStub : IAsyncDisposable
     public string SubscriptionId { get; }
     public int? ListeningPort { get; }
 
+    /// <summary>How often this agent itself was asked what it can do and how its upgrade goes.</summary>
+    public int CapabilitiesCalls => _capabilities.Calls;
+
+    /// <summary>What this agent says of its latest upgrade from now on, as a real one reads it from its files on every call.</summary>
+    public void ReportUpgrade(string statusJson, string eventLines, string log) => _capabilities.Upgrade = new() { [CapabilitiesService.UpgradeStatusMetadataKey] = statusJson, [CapabilitiesService.UpgradeEventsMetadataKey] = eventLines, [CapabilitiesService.UpgradeLogMetadataKey] = log };
+
     private readonly HalibutRuntime _agentRuntime;
+    private AsyncCapabilitiesServiceAdapter _capabilities;
 
     /// <summary>Creates a Polling-mode TentacleStub that connects outbound to the Server's polling listener.</summary>
     public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null,
@@ -78,7 +85,7 @@ public partial class TentacleStub : IAsyncDisposable
         await _agentRuntime.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath,
+    private HalibutRuntime BuildRuntime(X509Certificate2 agentCert, string kubeconfigPath,
         IScriptService service = null, IScriptServiceV2 scriptServiceV2 = null,
         Func<ScriptTicket, Task> beforeStart = null, Action<bool> afterStart = null,
         string reportedOs = null)
@@ -89,13 +96,13 @@ public partial class TentacleStub : IAsyncDisposable
 
         var metadata = reportedOs == null ? null : new Dictionary<string, string> { [RuntimeCapabilitiesInspector.MetaOs] = reportedOs };
         var capsService = new CapabilitiesService(metadata, advertiseScriptServiceV2: v2 != null);
-        var asyncCapsAdapter = new AsyncCapabilitiesServiceAdapter(capsService);
+        _capabilities = new AsyncCapabilitiesServiceAdapter(capsService);
 
         var serviceFactory = new DelegateServiceFactory();
         serviceFactory.Register<IScriptService, IScriptServiceAsync>(() => asyncAdapter);
         if (v2 != null)
             serviceFactory.Register<IScriptServiceV2, IScriptServiceV2Async>(() => new AsyncScriptServiceV2Adapter(v2, beforeStart, afterStart));
-        serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => asyncCapsAdapter);
+        serviceFactory.Register<ICapabilitiesService, ICapabilitiesServiceAsync>(() => _capabilities);
 
         return new HalibutRuntimeBuilder()
             .WithServiceFactory(serviceFactory)
@@ -127,11 +134,24 @@ public partial class TentacleStub : IAsyncDisposable
     private sealed class AsyncCapabilitiesServiceAdapter : ICapabilitiesServiceAsync
     {
         private readonly ICapabilitiesService _inner;
+        private int _calls;
 
         public AsyncCapabilitiesServiceAdapter(ICapabilitiesService inner) => _inner = inner;
 
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Dictionary<string, string> Upgrade { get; set; } = new();
+
         public Task<CapabilitiesResponse> GetCapabilitiesAsync(CapabilitiesRequest request, CancellationToken ct)
-            => Task.FromResult(_inner.GetCapabilities(request));
+        {
+            Interlocked.Increment(ref _calls);
+
+            var response = _inner.GetCapabilities(request);
+
+            foreach (var (key, value) in Upgrade) response.Metadata[key] = value;
+
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class AsyncScriptServiceAdapter(IScriptService inner, Func<ScriptTicket, Task> beforeStart, Action<bool> afterStart) : IScriptServiceAsync

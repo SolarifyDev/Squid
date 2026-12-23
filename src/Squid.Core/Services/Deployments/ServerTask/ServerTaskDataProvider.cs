@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Core.Services.OctopusImport.SourceMap;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -65,9 +66,11 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
     // A suspending parallel step pauses the task while its siblings use the same scoped DbContext, so state transitions go through the gate.
     private readonly IScopedDbGate _dbGate;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly ILiveSignal _live;
 
-    public ServerTaskDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter, IScopedDbGate dbGate = null)
+    public ServerTaskDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter, IScopedDbGate dbGate = null, ILiveSignal live = null)
     {
+        _live = live;
         _scopeFilter = scopeFilter;
         _repository = repository;
         _unitOfWork = unitOfWork;
@@ -167,6 +170,8 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
 
         if (rowsAffected == 0)
             await ThrowTransitionErrorAsync(taskId, expectedCurrentState, newState, leaseOwner, cancellationToken).ConfigureAwait(false);
+
+        _live?.Changed(LiveTopic.ServerTask(taskId));
     }
 
     // A run leaves a running state only while it still holds the lease: another run's row is never this run's to pause, finish or cancel.
@@ -363,6 +368,8 @@ public class ServerTaskDataProvider : IServerTaskDataProvider
             t => t.Id == taskId,
             s => s.SetProperty(t => t.HasPendingInterruptions, hasPending).SetProperty(t => t.LastModifiedDate, DateTimeOffset.UtcNow),
             cancellationToken).ConfigureAwait(false);
+
+        _live?.Changed(LiveTopic.ServerTask(taskId));
     }
 
     public async Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default)

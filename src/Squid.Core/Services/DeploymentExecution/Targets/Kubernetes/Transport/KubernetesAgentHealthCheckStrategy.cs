@@ -56,7 +56,7 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
         _capabilitiesRecorder = capabilitiesRecorder;
     }
 
-    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null)
+    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null, bool askAgent = false)
     {
         var endpoint = ParseAgentEndpoint(machine);
 
@@ -67,7 +67,7 @@ public class KubernetesAgentHealthCheckStrategy : IHealthCheckStrategy
         {
             var capsClient = _halibutClientFactory.CreateCapabilitiesClient(endpoint);
             // The Halibut async contract carries no CancellationToken, so WaitAsync is what makes the probe honour ct.
-            var response = await capsClient.GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(ct).ConfigureAwait(false);
+            var response = await capsClient.GetCapabilitiesAsync(askAgent ? CapabilitiesRequest.AnsweredByTheAgent() : new CapabilitiesRequest()).WaitAsync(ct).ConfigureAwait(false);
 
             if (response == null)
                 return new HealthCheckResult(false, "Agent returned null capabilities response");

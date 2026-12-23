@@ -75,7 +75,8 @@ public class ConfirmOctopusImportCommandHandlerTests
             It.Is<PermissionCheckRequest>(request =>
                 request.UserId == 42
                 && request.SpaceId == 7
-                && request.Permission == Permission.ProjectCreate),
+                && request.Permission == Permission.ProjectCreate
+                && !request.ActsOnEveryProject),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -136,9 +137,10 @@ public class ConfirmOctopusImportCommandHandlerTests
             It.Is<PermissionCheckRequest>(request =>
                 request.UserId == 42
                 && request.SpaceId == 7
-                && request.Permission == expectedPermission),
+                && request.Permission == expectedPermission
+                && !request.ActsOnEveryProject),
             It.IsAny<CancellationToken>()), Times.Once);
-        harness.AuthorizationService.Invocations.Count.ShouldBe(1);
+        harness.ResourcePermissionChecks.ShouldBe(1);
     }
 
     [Theory]
@@ -161,7 +163,7 @@ public class ConfirmOctopusImportCommandHandlerTests
 
         await harness.Sut.Handle(Context(new ConfirmOctopusImportCommand { SessionId = sessionId, SpaceId = 7 }), CancellationToken.None);
 
-        harness.AuthorizationService.Invocations.Count.ShouldBe(0);
+        harness.ResourcePermissionChecks.ShouldBe(0);
     }
 
     [Fact]
@@ -487,6 +489,9 @@ public class ConfirmOctopusImportCommandHandlerTests
 
     private sealed class Harness
     {
+        // Besides the one question every confirmation asks first: whether its owner reaches every project of the space.
+        public int ResourcePermissionChecks => AuthorizationService.Invocations.Count(i => !((PermissionCheckRequest)i.Arguments[0]).ActsOnEveryProject);
+
         public Harness()
         {
             CurrentUser.SetupGet(u => u.Id).Returns(42);

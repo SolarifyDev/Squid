@@ -9,10 +9,14 @@ using Squid.Api.Routing;
 using Squid.Core.Middlewares.ProcessContext;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
+using Squid.Core.Services.Plans;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Commands.Deployments.Process.Step;
@@ -21,6 +25,8 @@ using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Requests.Deployments.ServerTask;
 using Squid.Message.Response;
 using Squid.UnitTests.OpenApi;
+using Squid.UnitTests.Services.Deployments.ServerTask;
+using Squid.UnitTests.Services.LiveEvents;
 
 namespace Squid.UnitTests.Services.Deployments.Runbooks;
 
@@ -105,9 +111,13 @@ public class RunbookHardeningRegressionTests
         var logProvider = new Mock<IServerTaskLogDataProvider>();
         logProvider.Setup(p => p.GetLogsByTaskIdAfterSequenceAsync(500, It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
+        logProvider.Setup(p => p.GetLatestLogsByTaskAsync(500, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
 
         var activityProvider = new Mock<IActivityLogDataProvider>();
         activityProvider.Setup(p => p.GetTreeByTaskIdAsync(500, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        activityProvider.Setup(p => p.GetRunningNodesAsync(500, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
         var stepReader = new Mock<IServerTaskStepReader>();
@@ -121,8 +131,12 @@ public class RunbookHardeningRegressionTests
             logProvider.Object,
             activityProvider.Object,
             stepReader.Object,
-            new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = 10, OutcomeSettleMilliseconds = 0 },
+            new ServerTaskProgressWaitSetting { OutcomeSettleMilliseconds = 0 },
             new McpSetting(),
+            TaskPulseFakes.PulsesOver(taskProvider.Object, logProvider.Object, activityProvider.Object),
+            new LiveSignal(new FakeLiveRelay()),
+            new LiveEventSetting { FallbackReadMilliseconds = 10, MinReadGapMilliseconds = 1 },
+            new CallProgress(),
             runbookTaskAccessGuard: guard.Object);
 
         var update = await waiter.WaitAsync(new WaitServerTaskProgressRequest { TaskId = 500, WaitSeconds = 5 });

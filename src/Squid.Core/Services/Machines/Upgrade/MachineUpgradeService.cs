@@ -56,9 +56,9 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
     private readonly ISquidBackgroundJobClient _backgroundJobClient;
     private readonly IUpgradeDispatchMetadataStore _dispatchMetadata;
     private readonly IInFlightScriptStore _inFlightScriptStore;
-    private readonly IUpgradeEventTimelineStore _upgradeEventStore;
+    private readonly IUpgradeTracePersistence _upgradeTraces;
 
-    public MachineUpgradeService(IMachineDataProvider machineDataProvider, IMachineRuntimeCapabilitiesCache runtimeCache, ITentacleVersionRegistry versionRegistry, IEnumerable<IMachineUpgradeStrategy> strategies, IRedisSafeRunner redisLock, ISquidBackgroundJobClient backgroundJobClient, IMachineCapabilitiesStoreAccess capabilitiesStore = null, IUpgradeDispatchMetadataStore dispatchMetadata = null, IInFlightScriptStore inFlightScriptStore = null, IUpgradeEventTimelineStore upgradeEventStore = null)
+    public MachineUpgradeService(IMachineDataProvider machineDataProvider, IMachineRuntimeCapabilitiesCache runtimeCache, ITentacleVersionRegistry versionRegistry, IEnumerable<IMachineUpgradeStrategy> strategies, IRedisSafeRunner redisLock, ISquidBackgroundJobClient backgroundJobClient, IMachineCapabilitiesStoreAccess capabilitiesStore = null, IUpgradeDispatchMetadataStore dispatchMetadata = null, IInFlightScriptStore inFlightScriptStore = null, IUpgradeTracePersistence upgradeTraces = null)
     {
         _machineDataProvider = machineDataProvider;
         _runtimeCache = runtimeCache;
@@ -69,7 +69,7 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
         _backgroundJobClient = backgroundJobClient;
         _dispatchMetadata = dispatchMetadata;
         _inFlightScriptStore = inFlightScriptStore;
-        _upgradeEventStore = upgradeEventStore;
+        _upgradeTraces = upgradeTraces;
     }
 
     public async Task<UpgradeMachineResponseData> UpgradeAsync(UpgradeMachineCommand command, CancellationToken ct)
@@ -634,7 +634,7 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
         // Fire-and-forget via Hangfire. If the strategy then fails before the
         // script runs, the run is never seen in flight and polling stops at
         // UpgradeProgressPoller.DefaultCeiling, the same budget as before.
-        ScheduleProgressPolling(machine.Id, strategy);
+        await ScheduleProgressPollingAsync(machine.Id, strategy, ct).ConfigureAwait(false);
 
         var outcome = await strategy.UpgradeAsync(machine, targetVersion, ct).ConfigureAwait(false);
 
@@ -701,7 +701,24 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
     /// the strategy's worst case. The status the agent reported before this dispatch is the baseline that tells a
     /// previous run's terminal status apart from this one's. Fire-and-forget: a failed schedule is cosmetic.
     /// </summary>
-    private void ScheduleProgressPolling(int machineId, IMachineUpgradeStrategy strategy) => UpgradeProgressPoller.Start(_backgroundJobClient, machineId, UpgradeProgressPoller.CeilingFor(strategy), _upgradeEventStore?.GetStatus(machineId)?.StartedAt);
+    private async Task ScheduleProgressPollingAsync(int machineId, IMachineUpgradeStrategy strategy, CancellationToken ct) => UpgradeProgressPoller.Start(_backgroundJobClient, machineId, UpgradeProgressPoller.CeilingFor(strategy), await ReadLastRunStartAsync(machineId, ct).ConfigureAwait(false));
+
+    // Without it polling only ends later, so a failed read must not fail the upgrade.
+    private async Task<DateTimeOffset?> ReadLastRunStartAsync(int machineId, CancellationToken ct)
+    {
+        if (_upgradeTraces == null) return null;
+
+        try
+        {
+            return (await _upgradeTraces.LoadAsync(machineId, null, ct).ConfigureAwait(false))?.Snapshot.Status?.StartedAt;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Log.Warning(ex, "[UpgradeAudit] The previous upgrade of machine {MachineId} could not be read before this one", machineId);
+
+            return null;
+        }
+    }
 
     // ── Response shaping ─────────────────────────────────────────────────────
 

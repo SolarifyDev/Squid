@@ -104,6 +104,10 @@ public sealed class MachineRuntimeCapabilities
         string.Equals(s, ScriptServiceCapabilities.FencedStart, StringComparison.OrdinalIgnoreCase)
         || s.StartsWith(ScriptServiceCapabilities.StopFenceEpochPrefix, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>True when the agent can hold a status call until the script has something new. Cold cache or an older agent: false, and the server polls as before.</summary>
+    public bool SupportsStatusWait =>
+        SupportedServices.Any(s => string.Equals(s, ScriptServiceCapabilities.StatusWait, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// explicit-claim OS predicates the upgrade-strategy
     /// resolvers + version registry use INSTEAD of inline string comparisons.

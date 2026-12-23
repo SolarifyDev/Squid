@@ -1,6 +1,7 @@
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Core.Services.DeploymentExecution.Lifecycle;
@@ -27,6 +28,7 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
     private const int DefaultBufferCapacity = 50_000;
 
     private readonly DbContextOptions<SquidDbContext> _dbOptions;
+    private readonly ILiveSignal _live;
     private readonly System.Threading.Channels.Channel<ServerTaskLog> _channel;
     private readonly SemaphoreSlim _flushLock = new(1, 1);
     private readonly CancellationTokenSource _cts = new();
@@ -46,8 +48,8 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
     /// Production constructor — reads capacity from
     /// <see cref="BufferCapacityEnvVar"/>, falls back to 50_000.
     /// </summary>
-    public DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions)
-        : this(dbOptions, ParseBufferCapacity(System.Environment.GetEnvironmentVariable(BufferCapacityEnvVar)))
+    public DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions, ILiveSignal live = null)
+        : this(dbOptions, ParseBufferCapacity(System.Environment.GetEnvironmentVariable(BufferCapacityEnvVar)), live)
     {
     }
 
@@ -56,9 +58,10 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
     /// callers should use the single-arg ctor which threads through the env
     /// var.
     /// </summary>
-    internal DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions, int? capacity)
+    internal DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions, int? capacity, ILiveSignal live = null)
     {
         _dbOptions = dbOptions;
+        _live = live;
         _channel = capacity.HasValue
             ? System.Threading.Channels.Channel.CreateBounded<ServerTaskLog>(
                 new System.Threading.Channels.BoundedChannelOptions(capacity.Value)
@@ -108,6 +111,8 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
         await using var db = CreateContext();
         await db.AddAsync(node, ct).ConfigureAwait(false);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        _live?.Changed(LiveTopic.ServerTask(taskId));
 
         return node;
     }
@@ -254,6 +259,8 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
             await using var db = CreateContext();
             await db.AddRangeAsync(logs, ct).ConfigureAwait(false);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+            _live?.Changed(LiveTopic.ServerTask(taskId));
         }
         finally
         {
@@ -357,6 +364,8 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
         await using var db = CreateContext();
         await db.AddRangeAsync(batch, timeout.Token).ConfigureAwait(false);
         await db.SaveChangesAsync(timeout.Token).ConfigureAwait(false);
+
+        foreach (var taskId in batch.Select(log => log.ServerTaskId).Distinct()) _live?.Changed(LiveTopic.ServerTask(taskId));
     }
 
     private SquidDbContext CreateContext() => new(_dbOptions);

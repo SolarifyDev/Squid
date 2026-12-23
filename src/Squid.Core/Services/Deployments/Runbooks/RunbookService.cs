@@ -86,7 +86,8 @@ public class RunbookService(
     ITransportRegistry transportRegistry = null,
     IActionHandlerRegistry actionHandlerRegistry = null,
     IGenericDataProvider genericDataProvider = null,
-    IRunbookHistoryDataProvider historyDataProvider = null) : IRunbookService
+    IRunbookHistoryDataProvider historyDataProvider = null,
+    IProjectAccessReader projectAccess = null) : IRunbookService
 {
     public async Task<RunbookDto> CreateRunbookAsync(
         CreateRunbookCommand command,
@@ -389,7 +390,8 @@ public class RunbookService(
                 SpaceId = spaceId
             }, cancellationToken).ConfigureAwait(false);
             var projectScope = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
-            var projectGrants = grants.Where(grant => ResourceScopeRules.Allows(grant, projectScope)).ToList();
+            var access = await GetProjectAccessAsync(Permission.RunbookView, grants, projectScope, cancellationToken).ConfigureAwait(false);
+            var projectGrants = grants.Where(grant => ResourceScopeRules.Allows(grant, projectScope, access)).ToList();
             if (projectGrants.All(ResourceScopeRules.IsEnvironmentRestricted))
                 allowedEnvironments = projectGrants.SelectMany(grant => grant.EnvironmentIds).ToHashSet();
         }
@@ -447,11 +449,16 @@ public class RunbookService(
         }, cancellationToken).ConfigureAwait(false);
         var machines = await machineDataProvider.GetMachinesInSpaceInListOrderAsync(spaceId, cancellationToken).ConfigureAwait(false);
 
+        var projectScope = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+        var access = grants == null
+            ? ProjectAccessLevels.AllFollowSpace
+            : await GetProjectAccessAsync(Permission.RunbookRun, grants, projectScope, cancellationToken).ConfigureAwait(false);
+
         var result = new GetRunbookEligibleEnvironmentsResponseData();
         foreach (var environment in environments.OrderBy(e => e.SortOrder).ThenBy(e => e.Name).ThenBy(e => e.Id))
         {
             var scope = new ResourceScopeTarget(project.Id, project.ProjectGroupId, environment.Id);
-            if (grants != null && !grants.Any(grant => ResourceScopeRules.Allows(grant, scope)))
+            if (grants != null && !grants.Any(grant => ResourceScopeRules.Allows(grant, scope, access)))
                 continue;
 
             if (!IsEnvironmentEligible(published.Process, environment, machines))
@@ -753,9 +760,10 @@ public class RunbookService(
             SpaceId = project.SpaceId
         }, ct).ConfigureAwait(false);
         var projectScope = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+        var access = await GetProjectAccessAsync(permission, grants, projectScope, ct).ConfigureAwait(false);
         var allowed = allowedEnvironmentIds.Length == 0
-            ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope))
-            : ResourceScopeRules.Covers(grants, allowedEnvironmentIds.Select(id => new ResourceScopeTarget(project.Id, project.ProjectGroupId, id)).ToArray());
+            ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope, access))
+            : ResourceScopeRules.Covers(grants, allowedEnvironmentIds.Select(id => new ResourceScopeTarget(project.Id, project.ProjectGroupId, id)).ToArray(), access);
 
         if (!allowed)
             throw new PermissionDeniedException(permission, "Permission does not cover all environments allowed by this Runbook.");
@@ -775,9 +783,10 @@ public class RunbookService(
             SpaceId = project.SpaceId
         }, ct).ConfigureAwait(false);
         var projectScope = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
+        var access = await GetProjectAccessAsync(Permission.RunbookEdit, grants, projectScope, ct).ConfigureAwait(false);
         var allowed = previous.Length == 0 || next.Length == 0
-            ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope))
-            : ResourceScopeRules.Covers(grants, changed.Select(id => new ResourceScopeTarget(project.Id, project.ProjectGroupId, id)).ToArray());
+            ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope, access))
+            : ResourceScopeRules.Covers(grants, changed.Select(id => new ResourceScopeTarget(project.Id, project.ProjectGroupId, id)).ToArray(), access);
 
         if (!allowed)
             throw new PermissionDeniedException(Permission.RunbookEdit, "Runbook edit permission does not cover the requested environment changes.");
@@ -796,9 +805,16 @@ public class RunbookService(
         }, ct).ConfigureAwait(false);
 
         var target = new ResourceScopeTarget(project.Id, project.ProjectGroupId);
-        if (!grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, target)))
+        var access = await GetProjectAccessAsync(Permission.RunbookEdit, grants, target, ct).ConfigureAwait(false);
+        if (!grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, target, access)))
             throw new PermissionDeniedException(Permission.RunbookEdit, "Runbook history management requires edit access across the project's environments.");
     }
+
+    private async Task<ProjectAccessLevels> GetProjectAccessAsync(
+        Permission permission, IReadOnlyList<RoleScopeGrant> grants, ResourceScopeTarget target, CancellationToken ct)
+        => projectAccess == null
+            ? ProjectAccessLevels.AllFollowSpace
+            : await projectAccess.GetLevelsAsync([new PermissionGrants(permission, grants)], [target], ct).ConfigureAwait(false);
 
     private async Task EnsurePermissionAsync(
         Persistence.Entities.Deployments.Project project,

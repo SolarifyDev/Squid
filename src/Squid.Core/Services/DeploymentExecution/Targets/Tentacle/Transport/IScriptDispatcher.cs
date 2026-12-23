@@ -35,7 +35,11 @@ public interface IScriptDispatcher : IScopedDependency
 
 /// <summary>What the strategy hands a dispatcher so the session can apply the shared retry budgets and observe the script.</summary>
 /// <param name="Downgrade">What a V2 cancel needs to fall back to V1 when the agent was downgraded since; without it a failing V2 cancel simply fails.</param>
-public sealed record ScriptSessionContext(RpcRetryHandler Retry, TimeSpan ScriptTimeout, CancellationToken Ct, IHalibutScriptObserver Observer, CancelDowngradeFallback Downgrade = null);
+public sealed record ScriptSessionContext(RpcRetryHandler Retry, TimeSpan ScriptTimeout, CancellationToken Ct, IHalibutScriptObserver Observer, CancelDowngradeFallback Downgrade = null)
+{
+    /// <summary>How long the agent may hold a status call until the script has something new; zero for an agent that does not advertise it.</summary>
+    public TimeSpan StatusWait { get; init; }
+}
 
 /// <summary>The collaborators of the V2 to V1 cancel fall-back (<see cref="ProtocolDowngrade"/>); <paramref name="Grace"/> is the slack on top of the cancel budget in the one deadline the whole cancel shares; <paramref name="Time"/> is the clock that deadline runs on (the system clock unless a test injects one).</summary>
 public sealed record CancelDowngradeFallback(IScriptDispatcherSelector Selector, IMachineCapabilitiesRefresher Refresher, TimeSpan Grace, TimeProvider Time = null);

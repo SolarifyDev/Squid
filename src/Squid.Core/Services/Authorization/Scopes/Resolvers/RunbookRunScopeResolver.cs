@@ -9,6 +9,8 @@ public sealed class RunbookRunScopeResolver(IRepository repository) : LocatingRe
 {
     public override ResourceKind Kind => ResourceKind.RunbookRun;
 
+    public override bool IsInsideAProject => true;
+
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();

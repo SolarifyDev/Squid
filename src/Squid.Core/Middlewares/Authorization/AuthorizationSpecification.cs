@@ -79,7 +79,11 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
         var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, permissions, ct => _targetResolver.ResolveAsync(message, ct))
         {
             ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct),
-            ChangesResources = message is ICommand
+            ChangesResources = message is ICommand,
+            ThroughRolesOnly = required.Any(a => a.ThroughRoleOnly),
+            ActsOnEveryProject = message.GetType().GetCustomAttribute<SpaceLevelResourceAttribute>(true)?.ActsOnEveryProject == true,
+            NamesMissing = ct => _targetResolver.NamesMissingAsync(message, ct),
+            ResolveTargetsWithout = (projectIds, ct) => _targetResolver.ResolveWithoutAsync(message, projectIds, ct)
         };
 
         var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);

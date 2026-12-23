@@ -96,6 +96,14 @@ public class ScriptStatusRequestV2
     public ScriptTicket Ticket { get; }
 
     public long LastLogSequence { get; }
+
+    /// <summary>
+    /// How long the agent may hold this call until the script has something new. Asked only of an agent that advertises
+    /// <see cref="ScriptServiceCapabilities.StatusWait"/>; left off the wire when zero, so no other agent ever sees it.
+    /// </summary>
+    public int WaitMilliseconds { get; init; }
+
+    public bool ShouldSerializeWaitMilliseconds() => WaitMilliseconds > 0;
 }
 
 public class ScriptStatusResponseV2
@@ -120,6 +128,13 @@ public class ScriptStatusResponseV2
 
     /// <summary>The cursor to send as <see cref="ScriptStatusRequestV2.LastLogSequence"/> on the next poll.</summary>
     public long NextLogSequence { get; }
+
+    /// <summary>The agent answered as soon as there was something new, or after the whole wait: ask again at once. Otherwise it answered without waiting, and the caller paces itself.</summary>
+    public bool Waited { get; init; }
+
+    public bool ShouldSerializeWaited() => Waited;
+
+    public ScriptStatusResponseV2 AfterWaiting() => new(Ticket, State, ExitCode, Logs, NextLogSequence) { Waited = true };
 
     public bool HasExitCode() => State == ScriptStateV2.Completed;
 

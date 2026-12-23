@@ -10,7 +10,8 @@ public interface ITargetTagDataProvider : IScopedDependency
 
     Task DeleteAsync(List<TargetTag> tags, bool forceSave = true, CancellationToken cancellationToken = default);
 
-    Task<List<TargetTag>> GetAllAsync(CancellationToken cancellationToken = default);
+    /// <summary>The tags of <paramref name="spaceId"/> and those that belong to no space; every tag when no space is given.</summary>
+    Task<List<TargetTag>> GetAllAsync(int? spaceId, CancellationToken cancellationToken = default);
 
     Task<PagedResult<TargetTag>> GetSpacePageAsync(int spaceId, int skip, int take, CancellationToken cancellationToken = default);
 
@@ -37,9 +38,9 @@ public class TargetTagDataProvider(IUnitOfWork unitOfWork, IRepository repositor
         if (forceSave) await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<List<TargetTag>> GetAllAsync(CancellationToken cancellationToken = default)
+    public async Task<List<TargetTag>> GetAllAsync(int? spaceId, CancellationToken cancellationToken = default)
     {
-        return await repository.Query<TargetTag>()
+        return await repository.Query<TargetTag>(t => spaceId == null || t.SpaceId == spaceId || t.SpaceId == 0)
             .OrderBy(t => t.Name)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);

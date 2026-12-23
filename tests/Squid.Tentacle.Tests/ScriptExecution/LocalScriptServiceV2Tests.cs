@@ -9,6 +9,7 @@ using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Tentacle.ScriptExecution;
+using Squid.Tentacle.ScriptExecution.Logging;
 using Squid.Tentacle.ScriptExecution.State;
 using Squid.Tentacle.ScriptExecution.V2;
 
@@ -384,6 +385,49 @@ public class LocalScriptServiceV2Tests : IDisposable
         started.State.ShouldBe(ProcessState.Complete);
         completed.ExitCode.ShouldBe(2);
         new ScriptTombstoneStore(_tombstoneDir).TryRead(v1Command.ScriptTicket.TaskId).ShouldBeNull("V1 Complete must not write V2 tombstones");
+    }
+
+    [Fact]
+    public void GetStatus_OfALongLog_DoesNotReadItFromTheStartAgain()
+    {
+        if (OperatingSystem.IsWindows()) return;   // the running script's log cannot be changed from outside there
+
+        const int lines = SequencedLogWriter.LinesPerMark * 3;
+        var service = NewService();
+        var ticket = service.StartScript(NewCommand($"for i in $(seq 0 {lines - 1}); do echo \"line $i\"; done; sleep 60")).Ticket;
+        WaitUntil(() => service.HasNews(ticket, lines - 1), $"{lines} lines of output");
+
+        // Only a reader that starts at the beginning sees that the first line now claims to be the newest.
+        using (var log = new FileStream(Path.Combine(WorkDir(ticket), "output.log"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+            log.Write("999999999999"u8);
+
+        var status = service.GetStatus(new ScriptStatusRequestV2(ticket, lines - 2));
+
+        Text(status).ShouldBe($"line {lines - 2}\nline {lines - 1}");
+        status.NextLogSequence.ShouldBe(lines);
+    }
+
+    // The script ends by itself between the cancel's flag and its record: whoever waits for its end must not be told of it yet, or would read an ordinary exit.
+    [Fact]
+    public void ACancelledScript_HasNoNewsOfItsEnd_UntilTheCancelIsRecorded()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = service.StartScript(NewCommand("while [ ! -f go ]; do sleep 0.05; done")).Ticket;
+        bool? newsBeforeTheRecord = null;
+
+        service.AfterCancelFlaggedHookForTests = () =>
+        {
+            File.WriteAllText(Path.Combine(WorkDir(ticket), "go"), string.Empty);
+            WaitForCompleted(service, ticket);
+            newsBeforeTheRecord = service.HasNews(ticket, long.MaxValue);
+        };
+
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+
+        newsBeforeTheRecord.ShouldBe(false);
+        service.HasNews(ticket, long.MaxValue).ShouldBeTrue();
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

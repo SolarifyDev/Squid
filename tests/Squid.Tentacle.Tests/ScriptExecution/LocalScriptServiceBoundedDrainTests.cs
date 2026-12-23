@@ -515,14 +515,15 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var service = NewService(TimeSpan.FromSeconds(4));
-        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = "echo own-output; sleep 1.0; sleep 8 & exit 3", ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
+        using var script = new LeakyScriptOnCue();
+        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = script.Body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
         var sibling = TicketInSameLockSlotAs(command.ScriptTicket);
         service.StartScript(command);
 
         // The script is still running during the pre-lock drain (a no-op), then exits and leaves its pipe held before the lock is taken.
         using var aboutToLock = new ManualResetEventSlim();
-        service.AfterPreLockDrainHookForTests = () => { Thread.Sleep(1800); aboutToLock.Set(); };
-        var duplicate = Task.Run(() => service.StartScript(command));
+        service.AfterPreLockDrainHookForTests = () => { script.ExitAndWait(); aboutToLock.Set(); };
+        var duplicate = OnItsOwnThread(() => service.StartScript(command));
 
         aboutToLock.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
         Thread.Sleep(300);
@@ -539,7 +540,8 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var service = NewService(TimeSpan.FromSeconds(4));
-        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = "echo own-output; sleep 1.0; sleep 8 & exit 3", ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
+        using var script = new LeakyScriptOnCue();
+        var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = script.Body, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
         var sibling = TicketInSameLockSlotAs(command.ScriptTicket);
         service.StartScript(command);
         using var firstFlagged = new ManualResetEventSlim();
@@ -547,7 +549,7 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
 
         // The first cancel owns the stop. The second must return without draining or confirming it.
         service.AfterCancelFlaggedHookForTests = () => { service.AfterCancelFlaggedHookForTests = null; firstFlagged.Set(); releaseFirst.Wait(TimeSpan.FromSeconds(20)); };
-        var first = Task.Run(() => service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)));
+        var first = OnItsOwnThread(() => service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0)));
         firstFlagged.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
         try
         {
@@ -924,6 +926,49 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         return (legacy.StopConfirmed, legacy.KnownTicketStopConfirmed);
     }
 
+    // On a busy machine a pool thread can come seconds late.
+    private static Task<T> OnItsOwnThread<T>(Func<T> action) => Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary>A script that runs until it is told to exit, and then leaves a child that holds its stdout. It gives up by itself after a while, so a failed test leaves nothing behind.</summary>
+    private sealed class LeakyScriptOnCue : IDisposable
+    {
+        private readonly string _cue = Path.Combine(Path.GetTempPath(), $"squid-drain-cue-{Guid.NewGuid():N}");
+
+        private string PidFile => _cue + ".pid";
+
+        public string Body => $"echo $$ > '{PidFile}'; echo own-output; for i in $(seq 1 600); do [ -e '{_cue}' ] && break; sleep 0.05; done; sleep 8 & exit 3";
+
+        public void ExitAndWait()
+        {
+            WaitUntil(() => File.Exists(PidFile) && File.ReadAllText(PidFile).EndsWith('\n'), TimeSpan.FromSeconds(10), "the script did not start");
+
+            var pid = int.Parse(File.ReadAllText(PidFile));
+            File.WriteAllText(_cue, string.Empty);
+
+            WaitUntil(() => IsGone(pid), TimeSpan.FromSeconds(10), $"the script (pid {pid}) did not exit after its cue");
+        }
+
+        private static bool IsGone(int pid)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+
+                return false;
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
+        }
+
+        public void Dispose()
+        {
+            File.Delete(_cue);
+            File.Delete(PidFile);
+        }
+    }
+
     private StartScriptCommandV2 StartLeakyV2AndWaitForExit(LocalScriptService service)
     {
         var command = new StartScriptCommandV2 { ScriptTicket = NewTicket(), ScriptBody = LeakyScript, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) };
@@ -1032,13 +1077,13 @@ public class LocalScriptServiceBoundedDrainTests : IDisposable
         catch { return false; }
     }
 
-    private static void WaitUntil(Func<bool> condition, TimeSpan limit)
+    private static void WaitUntil(Func<bool> condition, TimeSpan limit, string missed = "persisted Complete state was not observed")
     {
         var sw = Stopwatch.StartNew();
 
         while (!condition())
         {
-            if (sw.Elapsed > limit) throw new TimeoutException("persisted Complete state was not observed");
+            if (sw.Elapsed > limit) throw new TimeoutException(missed);
 
             Thread.Sleep(5);
         }

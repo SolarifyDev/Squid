@@ -1,6 +1,7 @@
 using Squid.Core.Handlers.RequestHandlers.Machines;
 using Squid.Core.Services.Machines.Upgrade;
 using Squid.Message.Requests.Machines;
+using Squid.UnitTests.Services.Machines.Upgrade;
 
 namespace Squid.UnitTests.Services.Machines;
 
@@ -18,21 +19,15 @@ namespace Squid.UnitTests.Services.Machines;
 /// field round-trips to the matching <see cref="UpgradeStatusDto"/> field
 /// (especially ExitCode); (3) MachineId is preserved end-to-end (lookup
 /// key correctness pin).</para>
-///
-/// <para>Uses the real <see cref="InMemoryUpgradeEventTimelineStore"/>
-/// rather than a Moq because the in-memory impl is the production
-/// singleton; the contract under test IS the cache + projection
-/// composition, not an arbitrary <c>IUpgradeEventTimelineStore</c>
-/// behaviour.</para>
 /// </summary>
 public sealed class GetUpgradeStatusRequestHandlerTests
 {
-    private readonly InMemoryUpgradeEventTimelineStore _store = new();
+    private readonly FakeUpgradeTraces _traces = new();
     private readonly GetUpgradeStatusRequestHandler _handler;
 
     public GetUpgradeStatusRequestHandlerTests()
     {
-        _handler = new GetUpgradeStatusRequestHandler(_store);
+        _handler = new GetUpgradeStatusRequestHandler(_traces);
     }
 
     private static Mock<IReceiveContext<GetUpgradeStatusRequest>> CreateContext(int machineId)
@@ -66,8 +61,8 @@ public sealed class GetUpgradeStatusRequestHandlerTests
         // Multi-machine concurrency pin: the response must carry the
         // SAME machineId the request asked for, even when the cache has
         // entries for other machines too.
-        _store.StoreStatus(1, new UpgradeStatusPayload { Status = "SUCCESS" });
-        _store.StoreStatus(2, new UpgradeStatusPayload { Status = "FAILED", ExitCode = 7 });
+        _traces.SaveStatus(1, new UpgradeStatusPayload { Status = "SUCCESS" });
+        _traces.SaveStatus(2, new UpgradeStatusPayload { Status = "FAILED", ExitCode = 7 });
 
         var result1 = await _handler.Handle(CreateContext(1).Object, CancellationToken.None);
         var result2 = await _handler.Handle(CreateContext(2).Object, CancellationToken.None);
@@ -99,7 +94,7 @@ public sealed class GetUpgradeStatusRequestHandlerTests
             UpdatedAt = new DateTimeOffset(2026, 5, 4, 10, 0, 30, TimeSpan.Zero),
             ScriptPid = 12345
         };
-        _store.StoreStatus(42, stored);
+        _traces.SaveStatus(42, stored);
 
         var result = await _handler.Handle(CreateContext(42).Object, CancellationToken.None);
 
@@ -135,7 +130,7 @@ public sealed class GetUpgradeStatusRequestHandlerTests
             ScriptPid = 21539,
             ExitCode = null
         };
-        _store.StoreStatus(50, stored);
+        _traces.SaveStatus(50, stored);
 
         var result = await _handler.Handle(CreateContext(50).Object, CancellationToken.None);
 
@@ -148,7 +143,7 @@ public sealed class GetUpgradeStatusRequestHandlerTests
     {
         // Successful run reports exitCode=0 explicitly (terminal-status
         // write). Wire DTO must distinguish this from null.
-        _store.StoreStatus(60, new UpgradeStatusPayload
+        _traces.SaveStatus(60, new UpgradeStatusPayload
         {
             SchemaVersion = 2,
             Status = "SUCCESS",
@@ -170,7 +165,7 @@ public sealed class GetUpgradeStatusRequestHandlerTests
         // Windows access-violation exits (-1073741819 etc) flow through
         // unchanged. Same coverage as the parser test from 12.E.7.B-2
         // but pinned at the projection layer.
-        _store.StoreStatus(70, new UpgradeStatusPayload
+        _traces.SaveStatus(70, new UpgradeStatusPayload
         {
             Status = "FAILED",
             ExitCode = -1073741819
@@ -186,7 +181,7 @@ public sealed class GetUpgradeStatusRequestHandlerTests
     {
         // 1.4.x agent payload — no schemaVersion field → defaults to 1
         // in the parser → projection MUST preserve this.
-        _store.StoreStatus(80, new UpgradeStatusPayload
+        _traces.SaveStatus(80, new UpgradeStatusPayload
         {
             SchemaVersion = 1,
             Status = "SUCCESS",

@@ -22,8 +22,9 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
     }
 
     public async Task<ScriptExecutionResult> RunAsync(
-        string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
+        string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null, ScriptOutputSink outputSink = null)
     {
+        using var live = new LiveScriptOutput(outputSink, ct);
         var logLines = new List<string>();
         var stderrLines = new List<string>();
         var outputLines = new List<ScriptOutputLine>();
@@ -54,6 +55,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
                 logLines.Add(e.Data);
                 outputLines.Add(new ScriptOutputLine(e.Data, IsStdErr: false));
             }
+            live.Add(e.Data, isStdErr: false);
             Log.Information("[Deploy:stdout] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
 
@@ -67,6 +69,8 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
                 stderrLines.Add(e.Data);
                 outputLines.Add(new ScriptOutputLine(e.Data, IsStdErr: true));
             }
+
+            live.Add(e.Data, isStdErr: true);
 
             Log.Warning("[Deploy:stderr] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
@@ -101,13 +105,16 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
                 outputSnapshot = outputLines.ToList();
             }
 
+            var streamedOnTimeout = await live.EndAsync().ConfigureAwait(false);
+
             return new ScriptExecutionResult
             {
                 Success = false,
                 LogLines = logSnapshot,
                 StderrLines = stderrSnapshot,
-                UnacknowledgedOutput = outputSnapshot,
-                ExitCode = ScriptExitCodes.Timeout
+                UnacknowledgedOutput = streamedOnTimeout ? null : outputSnapshot,
+                ExitCode = ScriptExitCodes.Timeout,
+                OutputStreamed = streamedOnTimeout
             };
         }
         catch (OperationCanceledException)
@@ -122,17 +129,21 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         {
             logLines.Add(RunnerPermissionHint.Message);
             outputLines.Add(new ScriptOutputLine(RunnerPermissionHint.Message, IsStdErr: false));
+            live.Add(RunnerPermissionHint.Message, isStdErr: false);
         }
 
         Log.Information("[Deploy] Local process exited with code {ExitCode}", exitCode);
+
+        var streamed = await live.EndAsync().ConfigureAwait(false);
 
         return new ScriptExecutionResult
         {
             Success = exitCode == 0,
             LogLines = logLines,
             StderrLines = stderrLines,
-            UnacknowledgedOutput = outputLines,
-            ExitCode = exitCode
+            UnacknowledgedOutput = streamed ? null : outputLines,
+            ExitCode = exitCode,
+            OutputStreamed = streamed
         };
     }
 

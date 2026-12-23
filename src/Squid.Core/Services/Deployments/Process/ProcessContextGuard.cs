@@ -64,7 +64,8 @@ public interface IProcessContextGuard : IScopedDependency
 public class ProcessContextGuard(
     IRepository repository,
     IAuthorizationService authorizationService,
-    ICurrentUser currentUser) : IProcessContextGuard
+    ICurrentUser currentUser,
+    IProjectAccessReader projectAccess = null) : IProcessContextGuard
 {
     private const string ContextMismatchMessage =
         "The requested deployment process does not match the requested context.";
@@ -163,9 +164,12 @@ public class ProcessContextGuard(
                 },
                 cancellationToken).ConfigureAwait(false);
             var projectScope = new ResourceScopeTarget(context.ProjectId, context.ProjectGroupId);
+            var access = projectAccess == null
+                ? ProjectAccessLevels.AllFollowSpace
+                : await projectAccess.GetLevelsAsync([new PermissionGrants(requiredPermission, grants)], [projectScope], cancellationToken).ConfigureAwait(false);
             var allowed = context.AllowedEnvironmentIds.Length == 0
-                ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope))
-                : ResourceScopeRules.Covers(grants, context.AllowedEnvironmentIds.Select(id => new ResourceScopeTarget(context.ProjectId, context.ProjectGroupId, id)).ToArray());
+                ? grants.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant) && ResourceScopeRules.Allows(grant, projectScope, access))
+                : ResourceScopeRules.Covers(grants, context.AllowedEnvironmentIds.Select(id => new ResourceScopeTarget(context.ProjectId, context.ProjectGroupId, id)).ToArray(), access);
 
             if (!allowed)
             {

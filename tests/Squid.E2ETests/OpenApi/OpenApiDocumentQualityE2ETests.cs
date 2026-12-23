@@ -61,6 +61,8 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "GET api/server-configuration",
         "GET api/setup/status",
         "GET api/v2/assistant-conversations/{conversationId}/runs/{runId}/events",
+        "GET api/v2/machines/{machineId}/upgrade-progress",
+        "GET api/v2/tasks/{taskId}/events",
     ];
 
     private readonly ApiHostE2EFixture<OpenApiDocumentQualityE2ETests> _fixture;

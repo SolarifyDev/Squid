@@ -68,6 +68,9 @@ public class CapabilitiesService : ICapabilitiesService
     private readonly Dictionary<string, string> _metadata;
     private readonly Squid.Tentacle.Platform.IUpgradeStatusStorage _upgradeStorage;
 
+    /// <summary>Whether the backend can hold a status call until its script has something new (<see cref="ScriptExecution.IScriptNews"/>).</summary>
+    public bool AdvertiseStatusWait { get; init; }
+
     public CapabilitiesService() : this(metadata: null) { }
 
     public CapabilitiesService(Dictionary<string, string> metadata)
@@ -144,6 +147,9 @@ public class CapabilitiesService : ICapabilitiesService
 
         if (_advertiseScriptServiceV2)
             services.Add(ScriptServiceCapabilities.V2);
+
+        if (AdvertiseStatusWait)
+            services.Add(ScriptServiceCapabilities.StatusWait);
 
         if (_serverTrust is { CanFollowRotation: true })
             services.Add(ServerCertificateCapabilities.V1);

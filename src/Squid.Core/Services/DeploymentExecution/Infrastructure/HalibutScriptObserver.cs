@@ -173,6 +173,10 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             return StreamLinesAsync(lines);
         }
 
+        // Cap the buffer; if truncation produced a gap marker, stream it too so
+        // it persists even when the streaming path skips the bulk persist (the
+        // marker is also left in allLogs for the non-streaming bulk path — so it
+        // lands exactly once in either mode, however often the buffer is cut).
         async Task TruncateAndStreamMarkerAsync()
         {
             var marker = TruncateIfExceeded(allLogs);
@@ -215,15 +219,19 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         // Cancellation while waiting between polls: cancel-or-leave the remote script, then propagate.
         async Task DelayBeforeNextPollAsync()
         {
+            var agentWaited = statusResponse.Waited;
+
             try
             {
-                await Task.Delay(pollInterval, ct).ConfigureAwait(false);
+                await Task.Delay(agentWaited ? TimeSpan.FromMilliseconds(_observerSettings.StatusWaitGapMs) : pollInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 await CancelUnlessPausingAsync(scriptClient, ticket, statusResponse.NextLogSequence, shouldCancelRemoteScript, interruptionIsFinal: true).ConfigureAwait(false);
                 throw;
             }
+
+            if (agentWaited) return;
 
             pollInterval = TimeSpan.FromMilliseconds(Math.Min(pollInterval.TotalMilliseconds * backoffFactor, maxPollInterval.TotalMilliseconds));
         }
@@ -493,7 +501,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
     /// inserts an operator-visible gap marker at the head and RETURNS it so the
     /// caller can also stream it — without a marker the operator's log silently
     /// jumps (oldest lines vanish with only a Seq warning). Returns null when no
-    /// truncation was needed.
+    /// truncation was needed, or when the marker was returned before.
     /// </summary>
     private ProcessOutput TruncateIfExceeded(List<ProcessOutput> logs)
     {
@@ -523,7 +531,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             BuildTruncationMessage(max),
             anchor);
         logs.Insert(0, marker);
-        return marker;
+        return hasMarker ? null : marker;
     }
 
     private static string BuildTruncationMessage(int max)

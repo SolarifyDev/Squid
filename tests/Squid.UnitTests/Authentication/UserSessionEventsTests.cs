@@ -1,0 +1,76 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Squid.Api.Authentication.UserSession;
+using Squid.Core.Services.Authentication;
+using Squid.Message.Constants;
+
+namespace Squid.UnitTests.Authentication;
+
+public class UserSessionEventsTests
+{
+    private const int Active = 5;
+    private const int NeverChanged = 6;
+    private const int Unreadable = 7;
+    private const int CurrentVersion = 3;
+
+    [Theory]
+    [InlineData("5", true)]
+    [InlineData("8", false)]    // an account that is not active
+    [InlineData("", false)]
+    [InlineData("five", false)]
+    [InlineData(null, false)]   // a token that names no account
+    public async Task ATokenIsKept_OnlyForAnActiveAccount(string userId, bool kept)
+    {
+        var context = TokenOf(userId);
+
+        await UserSessionEvents.RejectEndedSignInAsync(context);
+
+        (context.Result?.Failure == null).ShouldBe(kept);
+    }
+
+    [Theory]
+    [InlineData(Active, "3", true)]
+    [InlineData(Active, "2", false)]           // from before the last password change
+    [InlineData(Active, null, false)]          // from before the upgrade, and the password has changed since
+    [InlineData(NeverChanged, null, true)]     // from before the upgrade
+    [InlineData(Active, "three", false)]
+    public async Task ATokenIsKept_OnlyWithTheAccountsCurrentVersion_AndATokenThatNamesNoneHasVersionZero(int userId, string version, bool kept)
+    {
+        var context = TokenOf(userId.ToString(), version);
+
+        await UserSessionEvents.RejectEndedSignInAsync(context);
+
+        (context.Result?.Failure == null).ShouldBe(kept);
+    }
+
+    [Fact]
+    public async Task ALookupThatFails_IsAServerError_NeverASignOut()
+    {
+        var context = TokenOf(Unreadable.ToString());
+
+        await Should.ThrowAsync<TimeoutException>(() => UserSessionEvents.RejectEndedSignInAsync(context));
+
+        context.Result.ShouldBeNull("a 401 makes the web app sign the person out, so a database problem must not look like one");
+    }
+
+    private static TokenValidatedContext TokenOf(string userId, string version = "3")
+    {
+        var sessions = new Mock<IUserSessionValidator>();
+
+        sessions.Setup(s => s.IsActiveAsync(Active, CurrentVersion, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        sessions.Setup(s => s.IsActiveAsync(NeverChanged, 0, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        sessions.Setup(s => s.IsActiveAsync(Unreadable, It.IsAny<int>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+
+        var http = new DefaultHttpContext { RequestServices = new ServiceCollection().AddSingleton(sessions.Object).BuildServiceProvider() };
+        var identity = new ClaimsIdentity(JwtBearerDefaults.AuthenticationScheme);
+        var scheme = new AuthenticationScheme(JwtBearerDefaults.AuthenticationScheme, null, typeof(JwtBearerHandler));
+
+        if (userId != null) identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, userId));
+        if (version != null) identity.AddClaim(new Claim(SquidClaimTypes.SignInVersion, version));
+
+        return new TokenValidatedContext(http, scheme, new JwtBearerOptions()) { Principal = new ClaimsPrincipal(identity) };
+    }
+}

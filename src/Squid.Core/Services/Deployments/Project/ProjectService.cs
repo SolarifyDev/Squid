@@ -59,6 +59,7 @@ public partial class ProjectService : IProjectService
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IResourceScopeFilter _scopeFilter;
     private readonly ISpaceReferenceValidator _spaceReferences;
+    private readonly IReleaseDeployabilityReader _releaseDeployability;
     private readonly IRunbookAggregateDataProvider _runbookAggregateDataProvider;
     private readonly IGenericDataProvider _genericDataProvider;
 
@@ -77,9 +78,11 @@ public partial class ProjectService : IProjectService
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IResourceScopeFilter scopeFilter,
         ISpaceReferenceValidator spaceReferences,
+        IReleaseDeployabilityReader releaseDeployability,
         IRunbookAggregateDataProvider runbookAggregateDataProvider = null,
         IGenericDataProvider genericDataProvider = null)
     {
+        _releaseDeployability = releaseDeployability;
         _scopeFilter = scopeFilter;
         _spaceReferences = spaceReferences;
         _runbookAggregateDataProvider = runbookAggregateDataProvider;

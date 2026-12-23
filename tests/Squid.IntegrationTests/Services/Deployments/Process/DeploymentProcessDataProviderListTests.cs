@@ -40,22 +40,16 @@ public class DeploymentProcessDataProviderListTests : IntegrationTestBase<Deploy
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM deployment_process AS d
-            WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
+            WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = ANY (@__listed_2))
             ---
             SELECT d0.id, d0.created_by, d0.created_date, d0.last_modified_by, d0.last_modified_date, d0.owner_id, d0.process_kind, d0.project_id, d0.space_id, d0.version
             FROM (
                 SELECT d.id, d.created_by, d.created_date, d.last_modified_by, d.last_modified_date, d.owner_id, d.process_kind, d.project_id, d.space_id, d.version
                 FROM deployment_process AS d
-                WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = 301)
-                LIMIT @__p_2 OFFSET @__p_2
+                WHERE d.process_kind = 0 AND d.owner_id IS NULL AND d.space_id = @__spaceId_Value_0 AND d.project_id = @__projectId_Value_1 AND (d.project_id <= 0 OR d.project_id = ANY (@__listed_2))
+                LIMIT @__p_3 OFFSET @__p_3
             ) AS d0
             ORDER BY d0.version DESC, d0.last_modified_date DESC
             """

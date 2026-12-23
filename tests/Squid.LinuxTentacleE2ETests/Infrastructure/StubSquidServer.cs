@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -163,62 +162,25 @@ public sealed class StubSquidServer : IAsyncDisposable
     public static async Task<StubSquidServer> StartAsync()
     {
         var cert = CreateSelfSignedCert();
-        Exception lastAddressInUseException = null;
+        var runtime = BuildRuntime(cert);
 
-        for (var attempt = 1; attempt <= 5; attempt++)
-        {
-            HalibutRuntime runtime = null;
-            HttpListener httpListener = null;
+        // Halibut binds a free port itself and says which: nothing can take it in between.
+        var pollingPort = runtime.Listen();
 
-            try
-            {
-                runtime = BuildRuntime(cert);
+        // Plain HTTP loopback works without admin / netsh urlacl on Windows.
+        var httpListener = LoopbackHttpListener.Start("localhost", out var serverPort);
 
-                // Two unique loopback ports — Halibut polling + HTTP REST.
-                // TcpListener(0) is still a probe-then-bind flow, so retry if
-                // another parallel E2E grabs either port before we bind it.
-                var pollingPort = GetEphemeralPort();
-                var serverPort = GetEphemeralPort();
+        var httpLoopCts = new CancellationTokenSource();
+        var server = new StubSquidServer(cert, runtime, pollingPort, httpListener, serverPort, httpLoopCts);
 
-                // Halibut.Listen returns the actually-bound port (caller-port
-                // hint is just a suggestion). Re-read authoritatively for the
-                // canonical PollingUri.
-                var assignedPollingPort = runtime.Listen(pollingPort);
+        // Start the listener loop AFTER construction so the loop body
+        // can bind `this` for HandleRequestAsync. Single assignment to
+        // _httpLoopTask; subsequent code never mutates it.
+        server._httpLoopTask = Task.Run(() => server.RunHttpLoopAsync(httpLoopCts.Token));
 
-                // HttpListener — must register the URL prefix before Start.
-                // Plain HTTP loopback works without admin / netsh urlacl on
-                // Windows.
-                httpListener = new HttpListener();
-                httpListener.Prefixes.Add($"http://localhost:{serverPort}/");
-                httpListener.Start();
+        await Task.Yield();   // gives the listener loop a chance to start accepting
 
-                var httpLoopCts = new CancellationTokenSource();
-                var server = new StubSquidServer(cert, runtime, assignedPollingPort, httpListener, serverPort, httpLoopCts);
-
-                // Start the listener loop AFTER construction so the loop body
-                // can bind `this` for HandleRequestAsync. Single assignment to
-                // _httpLoopTask; subsequent code never mutates it.
-                server._httpLoopTask = Task.Run(() => server.RunHttpLoopAsync(httpLoopCts.Token));
-
-                await Task.Yield();   // gives the listener loop a chance to start accepting
-
-                return server;
-            }
-            catch (Exception ex) when (IsAddressAlreadyInUse(ex))
-            {
-                lastAddressInUseException = ex;
-                try { httpListener?.Close(); } catch { }
-                if (runtime != null)
-                {
-                    try { await runtime.DisposeAsync().ConfigureAwait(false); } catch { }
-                }
-                if (attempt == 5) break;
-                await Task.Delay(25).ConfigureAwait(false);
-            }
-        }
-
-        try { cert.Dispose(); } catch { }
-        throw new InvalidOperationException("StubSquidServer failed to start after retrying loopback port allocation.", lastAddressInUseException);
+        return server;
     }
 
     /// <summary>
@@ -661,29 +623,6 @@ public sealed class StubSquidServer : IAsyncDisposable
         using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddYears(1));
 
         return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx, string.Empty), string.Empty, X509KeyStorageFlags.Exportable);
-    }
-
-    private static int GetEphemeralPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
-
-    private static bool IsAddressAlreadyInUse(Exception ex)
-    {
-        if (ex is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse })
-            return true;
-
-        if (ex is HttpListenerException { NativeErrorCode: 98 or 10048 })
-            return true;
-
-        if (ex is AggregateException aggregate)
-            return aggregate.InnerExceptions.Any(IsAddressAlreadyInUse);
-
-        return ex.InnerException != null && IsAddressAlreadyInUse(ex.InnerException);
     }
 }
 

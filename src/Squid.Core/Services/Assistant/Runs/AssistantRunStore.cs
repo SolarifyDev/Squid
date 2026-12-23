@@ -1,13 +1,14 @@
 using System.Text.Json;
 using Npgsql;
 using Squid.Core.Services.Assistant.Conversations;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Models.Assistant;
 
 namespace Squid.Core.Services.Assistant.Runs;
 
 /// <inheritdoc cref="IAssistantRunStore"/>
-public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
+public sealed class AssistantRunStore(AssistantDb db, ILiveSignal live) : IAssistantRunStore
 {
     /// <summary>
     /// The claim, fairly: among the runs that can be claimed (queued; one a dead worker left, lease expired, in Running or Cancelling; one waiting for an approval whose expiry has passed), first a run woken from an approval
@@ -119,6 +120,8 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        foreach (var run in ended) live.Changed(LiveTopic.AssistantRun(run.Id));
     }
 
     private static string ExhaustedMessage => $"The run was ended after its worker stopped on it {MaxTakeovers} times";
@@ -181,6 +184,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         if (completion.ClearsLocalTurn) await Runners.LocalTurnStorage.ClearAsync(connection, transaction, runId).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return true;
     }
@@ -202,6 +206,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         await InsertEventsAsync(connection, transaction, runId, events).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return true;
     }
@@ -227,6 +232,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         await AssistantDb.ExecuteAsync(connection, transaction, WakeIfDecidedSql, runId, pause.Awaiting.PlanId).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return true;
     }
@@ -247,6 +253,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
         if (resolution.NextInput != null) await AssistantDb.ExecuteAsync(connection, transaction, RequeueForRunnerSql, runId, resolution.NextInput).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return true;
     }
@@ -266,6 +273,7 @@ public sealed class AssistantRunStore(AssistantDb db) : IAssistantRunStore
 
         await InsertEventsAsync(connection, transaction, runId, FinalEvents(outcome, totals.Single())).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return true;
     }

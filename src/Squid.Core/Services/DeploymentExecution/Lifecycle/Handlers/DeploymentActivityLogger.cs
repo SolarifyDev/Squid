@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Security;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
@@ -20,6 +21,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
     private long? _taskNodeId;
     private readonly IDeploymentLogWriter _logWriter;
     private readonly SemaphoreSlim _logWrites = new(1, 1);
+    private readonly ILiveSignal _live;
     private readonly ConcurrentDictionary<int, long?> _stepNodes = new();
     private readonly ConcurrentDictionary<(int StepDisplayOrder, string MachineName, int ActionSortOrder), long?> _actionNodes = new();
     private readonly object _maskerLock = new();
@@ -39,9 +41,10 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         }
     }
 
-    public DeploymentActivityLogger(IDeploymentLogWriter logWriter)
+    public DeploymentActivityLogger(IDeploymentLogWriter logWriter, ILiveSignal live = null)
     {
         _logWriter = logWriter;
+        _live = live;
     }
 
     // === Deployment ===
@@ -711,6 +714,8 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     private async Task PersistScriptOutputAsync(ScriptExecutionResult execResult, string source, long? activityNodeId, CancellationToken ct)
     {
+        // Output already streamed live (line-by-line) while the script ran — skip the bulk persist
+        // so those lines are not duplicated.
         if (execResult == null || execResult.OutputStreamed) return;
 
         var chunk = execResult.UnacknowledgedOutput;
@@ -836,6 +841,8 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         try
         {
             await _logWriter.UpdateActivityNodeStatusAsync(nodeId.Value, status, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+
+            _live?.Changed(LiveTopic.ServerTask(Ctx.ServerTaskId));
         }
         catch (Exception ex)
         {

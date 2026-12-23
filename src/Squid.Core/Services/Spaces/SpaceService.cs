@@ -38,6 +38,8 @@ public class SpaceService(
     ITeamDataProvider teamDataProvider,
     IScopedUserRoleDataProvider scopedUserRoleDataProvider,
     IUserRoleDataProvider userRoleDataProvider,
+    IRoleGivingGuard roleGiving,
+    IRoleGivingTransaction roleGivingTransaction,
     IBuiltInFeedProvisioner builtInFeeds,
     IDefaultMachinePolicyProvisioner defaultMachinePolicies,
     IAssistantConversationStore assistantConversations,
@@ -59,12 +61,16 @@ public class SpaceService(
         return mapper.Map<SpaceDto>(space);
     }
 
-    public async Task<SpaceDto> UpdateAsync(UpdateSpaceCommand command, CancellationToken ct = default)
+    public Task<SpaceDto> UpdateAsync(UpdateSpaceCommand command, CancellationToken ct = default) => roleGivingTransaction.RunAsync(() => ChangeAsync(command, ct), ct);
+
+    private async Task<SpaceDto> ChangeAsync(UpdateSpaceCommand command, CancellationToken ct)
     {
         var space = await spaceDataProvider.GetByIdAsync(command.Id, ct).ConfigureAwait(false);
 
         if (space == null)
             throw new SpaceNotFoundException(command.Id);
+
+        await EnsureMayAddOwnersAsync(space, command, ct).ConfigureAwait(false);
 
         if (command.DefaultRunbookRunRetentionPolicy is { } policy)
         {
@@ -187,7 +193,7 @@ public class SpaceService(
 
         var teams = await repository.QueryNoTracking<ScopedUserRole>()
             .Where(sr => sr.SpaceId == spaceId && sr.UserRoleId == spaceOwnerRoleId)
-            .Join(repository.QueryNoTracking<Team>(), sr => sr.TeamId, t => t.Id, (sr, t) => new SpaceManagerTeamDto { TeamId = t.Id, TeamName = t.Name })
+            .Join(repository.QueryNoTracking<Team>(), sr => sr.TeamId, t => (int?)t.Id, (sr, t) => new SpaceManagerTeamDto { TeamId = t.Id, TeamName = t.Name })
             .ToListAsync(ct).ConfigureAwait(false);
 
         var result = new SpaceManagersDto();
@@ -212,14 +218,38 @@ public class SpaceService(
         return result;
     }
 
-    private async Task<int> ResolveSpaceOwnerRoleIdAsync(CancellationToken ct)
+    // Only when owners are added. A space that is being created holds nothing yet, so whoever may create it chooses its owners.
+    private async Task EnsureMayAddOwnersAsync(Persistence.Entities.Deployments.Space space, UpdateSpaceCommand command, CancellationToken ct)
+    {
+        var ownerRole = await ResolveSpaceOwnerRoleAsync(ct).ConfigureAwait(false);
+        var ownerTeamIds = (await OwnerAssignmentsAsync(space.Id, ownerRole.Id, space.OwnerTeamId, ct).ConfigureAwait(false)).Select(r => r.TeamId.Value);
+        var ownerUserIds = space.OwnerTeamId is { } teamId ? (await teamDataProvider.GetMembersByTeamIdAsync(teamId, ct).ConfigureAwait(false) ?? []).Select(m => m.UserId) : [];
+        var addsUsers = command.OwnerUserIds.Except(ownerUserIds).Any();
+
+        if (command.OwnerTeamIds.Except(ownerTeamIds).Any() || (addsUsers && space.OwnerTeamId == null)) await roleGiving.EnsureMayGiveAsync(ownerRole, space.Id, null, ct).ConfigureAwait(false);
+        if (addsUsers && space.OwnerTeamId != null) await roleGiving.EnsureMayAddMemberAsync(space.OwnerTeamId.Value, ct).ConfigureAwait(false);
+    }
+
+    // The teams that own the space, besides the one that holds its single owners.
+    private async Task<List<ScopedUserRole>> OwnerAssignmentsAsync(int spaceId, int spaceOwnerRoleId, int? autoTeamId, CancellationToken ct)
+    {
+        var assignments = await repository.QueryNoTracking<ScopedUserRole>()
+            .Where(sr => sr.SpaceId == spaceId && sr.UserRoleId == spaceOwnerRoleId && sr.TeamId != null)
+            .ToListAsync(ct).ConfigureAwait(false);
+
+        return assignments.Where(sr => sr.TeamId != autoTeamId).ToList();
+    }
+
+    private async Task<int> ResolveSpaceOwnerRoleIdAsync(CancellationToken ct) => (await ResolveSpaceOwnerRoleAsync(ct).ConfigureAwait(false)).Id;
+
+    private async Task<UserRole> ResolveSpaceOwnerRoleAsync(CancellationToken ct)
     {
         var role = await userRoleDataProvider.GetByNameAsync(SpaceOwnerRoleName, ct).ConfigureAwait(false);
 
         if (role == null)
             throw new InvalidOperationException($"Built-in role '{SpaceOwnerRoleName}' not found");
 
-        return role.Id;
+        return role;
     }
 
     private async Task AssignOwnerTeamsAsync(int spaceId, List<int> teamIds, CancellationToken ct)
@@ -241,20 +271,12 @@ public class SpaceService(
         var spaceOwnerRoleId = await ResolveSpaceOwnerRoleIdAsync(ct).ConfigureAwait(false);
 
         var space = await spaceDataProvider.GetByIdAsync(spaceId, ct).ConfigureAwait(false);
-        var autoTeamId = space?.OwnerTeamId;
-
-        var currentScopedRoles = await repository.QueryNoTracking<ScopedUserRole>()
-            .Where(sr => sr.SpaceId == spaceId && sr.UserRoleId == spaceOwnerRoleId)
-            .ToListAsync(ct).ConfigureAwait(false);
-
-        if (autoTeamId != null)
-            currentScopedRoles.RemoveAll(sr => sr.TeamId == autoTeamId.Value);
-
-        var currentTeamIds = currentScopedRoles.Select(sr => sr.TeamId).ToHashSet();
+        var currentScopedRoles = await OwnerAssignmentsAsync(spaceId, spaceOwnerRoleId, space?.OwnerTeamId, ct).ConfigureAwait(false);
+        var currentTeamIds = currentScopedRoles.Select(sr => sr.TeamId.Value).ToHashSet();
         var newTeamIdSet = newTeamIds.ToHashSet();
 
         var toAdd = newTeamIdSet.Except(currentTeamIds).ToList();
-        var toRemove = currentScopedRoles.Where(sr => !newTeamIdSet.Contains(sr.TeamId)).ToList();
+        var toRemove = currentScopedRoles.Where(sr => !newTeamIdSet.Contains(sr.TeamId.Value)).ToList();
 
         foreach (var scopedRole in toRemove)
         {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Halibut;
@@ -90,8 +91,10 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
             .ShouldBeTrue($"a V1-only agent's answer to a V2 call ({failure.GetType().Name}: {failure.Message}) must be one the strategy recognises, or a downgraded agent pauses forever");
     }
 
-    [Fact]
-    public async Task ScriptStartedOverV2_ThenAgentDowngraded_ResumesOverV1_FinishesTheSameRun_NeverStartsASecond()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // a real downgrade: the agent is back at its old address, where Halibut still holds its answer of a moment ago
+    public async Task ScriptStartedOverV2_ThenAgentDowngraded_ResumesOverV1_FinishesTheSameRun_NeverStartsASecond(bool samePort)
     {
         var agent = new DowngradableAgent(this);
         await agent.StartAsync(v2: true);
@@ -104,7 +107,7 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         await Should.ThrowAsync<OperationCanceledException>(() => run.Strategy().ExecuteScriptAsync(request, pause.Token)).WaitAsync(Wait);
         run.Store.Version.ShouldBe(ScriptProtocolVersion.V2);
 
-        await agent.DowngradeAsync(run.Machine);
+        await agent.DowngradeAsync(run.Machine, samePort);
         var resumed = await run.Strategy().ExecuteScriptAsync(Request(run, "sleep 5; echo finished-after-downgrade; exit 0"), CancellationToken.None).WaitAsync(Wait);
 
         resumed.Success.ShouldBeTrue("the script that was running when the agent was downgraded must run to completion and be reported");
@@ -159,6 +162,99 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AgentDowngradedAtTheSameAddress_AHealthCheckIsStillAnsweredFromTheCache_AndARefreshByTheAgent()
+    {
+        var agent = new DowngradableAgent(this);
+        await agent.StartAsync(v2: true);
+        var run = NewRun(agent);
+        await agent.DowngradeAsync(run.Machine, samePort: true);
+
+        (await AskAsHealthCheckAsync(agent)).SupportedServices.ShouldContain(ScriptServiceCapabilities.V2, "within a minute the same question is answered without a call");
+
+        var refreshed = await run.Refresher().RefreshFromAgentAsync(run.Machine.Id, agent.Endpoint, CancellationToken.None).WaitAsync(Wait);
+
+        refreshed.ShouldNotBeNull();
+        refreshed.SupportsScriptServiceV2.ShouldBeFalse("the agent itself was asked");
+        (await AskAsHealthCheckAsync(agent)).SupportedServices.ShouldContain(ScriptServiceCapabilities.V2, "a refresh leaves the answer other callers share as it is");
+    }
+
+    // The answer the server kept of a minute ago says nothing about an agent that has gone since.
+    [Fact]
+    public async Task AgentThatHasGoneAway_IsNotCalledAlive_BecauseOfWhatItAnsweredBefore()
+    {
+        var probe = new HalibutLivenessProbe(_factory);
+        var agent = new DowngradableAgent(this);
+        await agent.StartAsync(v2: true);
+
+        (await probe.ProbeAsync(agent.Endpoint, TimeSpan.FromSeconds(10), CancellationToken.None)).ShouldBeTrue();
+
+        await agent.StopAsync();
+
+        (await probe.ProbeAsync(agent.Endpoint, TimeSpan.FromSeconds(10), CancellationToken.None)).ShouldBeFalse();
+    }
+
+    // With the default patience, probed every second instead of every five: 30 s without an answer are 6 s here.
+    [Fact]
+    public async Task AgentThatIsAwayForAWhile_FinishesItsScript_WithoutAPause()
+    {
+        var agent = new DowngradableAgent(this);
+        await agent.StartAsync(v2: true);
+        var run = NewRun(agent);
+
+        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(DeploymentRequest(run, "echo before; sleep 10; echo after"), CancellationToken.None);
+        await UntilAsync(() => agent.V2.StatusCalls > 0);
+        await agent.AwayAsync(TimeSpan.FromSeconds(6));
+        var result = await deployment.WaitAsync(Wait);
+
+        result.Success.ShouldBeTrue();
+        result.LogLines.ShouldBe(["before", "after"]);
+        agent.V2.StartCalls.ShouldBe(1);
+    }
+
+    // Ten probes, each a second after the last and given up after a second, are 20 s; the status call then under way ends within 5 s. No cancel is
+    // sent: against an agent that is not there it would take its whole budget of 20 s more, and it would end the script a resume is to find.
+    [Fact]
+    public async Task AgentThatStaysAway_PausesTheDeployment_AndAResumeFindsTheScript()
+    {
+        const string script = "echo before; sleep 25; echo after";
+        var agent = new DowngradableAgent(this);
+        await agent.StartAsync(v2: true);
+        var run = NewRun(agent);
+
+        var deployment = run.Strategy(ProbedEverySecond).ExecuteScriptAsync(DeploymentRequest(run, script), CancellationToken.None);
+        await UntilAsync(() => agent.V2.StatusCalls > 0);
+        var gone = Stopwatch.GetTimestamp();
+        var port = await agent.StopAsync();
+
+        await Should.ThrowAsync<AgentUnreachableException>(() => deployment.WaitAsync(Wait));
+
+        Stopwatch.GetElapsedTime(gone).ShouldBeInRange(TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(35), "20 s of probes and the call under way; about 40 s mean that a cancel was sent to the agent that has gone");
+        run.Store.HasPointer.ShouldBeTrue("a resumed deployment finds the script it started");
+
+        await agent.StartAsync(v2: true, port);
+        var resumed = await run.Strategy(ProbedEverySecond).ExecuteScriptAsync(DeploymentRequest(run, script), CancellationToken.None).WaitAsync(Wait);
+
+        resumed.Success.ShouldBeTrue();
+        resumed.LogLines.ShouldContain("after");
+        agent.V2.StartCalls.ShouldBe(1);
+    }
+
+    private static LivenessSettings ProbedEverySecond => new() { ProbeIntervalSeconds = 1, ProbeTimeoutSeconds = 1 };
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        var started = Stopwatch.GetTimestamp();
+
+        while (!condition())
+        {
+            Stopwatch.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromSeconds(20), "the agent was never asked how its script is doing");
+            await Task.Delay(50);
+        }
+    }
+
+    private Task<CapabilitiesResponse> AskAsHealthCheckAsync(DowngradableAgent agent) => _factory.CreateCapabilitiesClient(agent.Endpoint).GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(Wait);
+
+    [Fact]
     public async Task AgentThatIsStillV2_AndUnreachable_StillPauses_AndChargesTheBreaker_NotTreatedAsADowngrade()
     {
         var agent = new DowngradableAgent(this);
@@ -190,6 +286,15 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         cache.Store(machine.Id, agent.Capabilities.Metadata, agent.Capabilities.AgentVersion, agent.Capabilities.SupportedServices);
 
         return new Run(machine, cache, _factory);
+    }
+
+    /// <summary>As the pipeline sends it. Nobody has stopped the deployment, so its decision is "cancel"; an agent that is gone must not be sent one all the same.</summary>
+    private static ScriptExecutionRequest DeploymentRequest(Run run, string script)
+    {
+        var request = Request(run, script);
+        request.ShouldCancelRemoteScript = () => true;
+
+        return request;
     }
 
     private static ScriptExecutionRequest Request(Run run, string script) => new()
@@ -239,26 +344,44 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         public CapabilitiesResponse Capabilities { get; private set; } = null!;
         public string EndpointJson => $$"""{"CommunicationStyle":"TentacleListening","Uri":"{{Endpoint.BaseUri}}","Thumbprint":"{{_cert.Thumbprint}}"}""";
 
-        public async Task StartAsync(bool v2)
+        public async Task StartAsync(bool v2, int port = 0)
         {
-            _cert = NewCert("CN=downgrade-e2e-agent");
+            _cert ??= NewCert("CN=downgrade-e2e-agent");
             IScriptService service = v2 ? new BackendScriptServiceV2Adapter(_local, V2) : _v1;
 
             _host = new TentacleHalibutHost(_cert, service, new TentacleSettings(), new CapabilitiesService(metadata: null, advertiseScriptServiceV2: service is IScriptServiceV2));
-            _host.StartListening(0, _test._serverCert.Thumbprint);
+            _host.StartListening(port, _test._serverCert.Thumbprint);
             _test._disposables.Add(_host);
 
             Endpoint = new ServiceEndPoint(new Uri($"https://localhost:{_host.ListeningPort}/"), _cert.Thumbprint, _test._limits);
             Capabilities = await _test._factory.CreateCapabilitiesClient(Endpoint).GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(Wait);
         }
 
-        public async Task StopAsync() => await _host.DisposeAsync();
-
-        /// <summary>Replaces the V2-serving host with a V1-only one (new port, same script state) and points the machine at it.</summary>
-        public async Task DowngradeAsync(Machine machine)
+        /// <summary>Returns the port it listened on, so that it can come back there.</summary>
+        public async Task<int> StopAsync()
         {
+            var port = _host.ListeningPort;
+
             await _host.DisposeAsync();
-            await StartAsync(v2: false);
+
+            return port;
+        }
+
+        /// <summary>Unreachable for a while and then back at the same address, with its script still running.</summary>
+        public async Task AwayAsync(TimeSpan time)
+        {
+            var port = await StopAsync();
+            await Task.Delay(time);
+            await StartAsync(v2: true, port);
+        }
+
+        /// <summary>Replaces the V2-serving host with a V1-only one (same script state and certificate) and points the machine at it.</summary>
+        public async Task DowngradeAsync(Machine machine, bool samePort = false)
+        {
+            var port = samePort ? _host.ListeningPort : 0;
+
+            await _host.DisposeAsync();
+            await StartAsync(v2: false, port);
 
             machine.Endpoint = EndpointJson;
         }
@@ -282,15 +405,25 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
         public InMemoryStore Store { get; }
         public MachineCircuitBreakerRegistry Breakers { get; }
 
-        public HalibutMachineExecutionStrategy Strategy()
+        public MachineCapabilitiesRefresher Refresher()
         {
-            var setting = new HalibutSetting { RpcRetry = new RpcRetrySettings { BudgetSeconds = 2, CancelBudgetSeconds = 2, CompleteBudgetSeconds = 2 } };
-            var observer = new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 });
-            var selector = new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(_factory), new V2ScriptDispatcher(_factory) }, Cache);
             var store = new DirectStoreAccess(Substitute.For<IMachineRuntimeCapabilitiesPersistence>());
-            var refresher = new MachineCapabilitiesRefresher(_factory, Cache, store, new MachineCapabilitiesRecorder(Cache, store), setting);
 
-            return new HalibutMachineExecutionStrategy(_factory, new CalamariPayloadBuilder(Substitute.For<IYamlNuGetPacker>()), observer, setting, Breakers, inFlightStore: Store, dispatcherSelector: selector, capabilitiesRefresher: refresher);
+            return new MachineCapabilitiesRefresher(_factory, Cache, store, new MachineCapabilitiesRecorder(Cache, store), new HalibutSetting());
+        }
+
+        public HalibutMachineExecutionStrategy Strategy()
+            => Strategy(new RpcRetrySettings { BudgetSeconds = 2, CancelBudgetSeconds = 2, CompleteBudgetSeconds = 2 }, new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 }));
+
+        public HalibutMachineExecutionStrategy Strategy(LivenessSettings liveness)
+            => Strategy(new RpcRetrySettings(), new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 }, liveness, new HalibutLivenessProbe(_factory)));
+
+        private HalibutMachineExecutionStrategy Strategy(RpcRetrySettings retry, HalibutScriptObserver observer)
+        {
+            var setting = new HalibutSetting { RpcRetry = retry };
+            var selector = new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(_factory), new V2ScriptDispatcher(_factory) }, Cache);
+
+            return new HalibutMachineExecutionStrategy(_factory, new CalamariPayloadBuilder(Substitute.For<IYamlNuGetPacker>()), observer, setting, Breakers, inFlightStore: Store, dispatcherSelector: selector, capabilitiesRefresher: Refresher());
         }
     }
 
@@ -368,10 +501,12 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
     {
         private readonly IScriptServiceV2 _inner;
         private int _startCalls;
+        private int _statusCalls;
 
         public CountingV2(IScriptServiceV2 inner) => _inner = inner;
 
         public int StartCalls => _startCalls;
+        public int StatusCalls => _statusCalls;
 
         public ScriptStatusResponseV2 StartScript(StartScriptCommandV2 command)
         {
@@ -380,7 +515,12 @@ public sealed class ScriptServiceDowngradeE2ETests : IAsyncLifetime
             return _inner.StartScript(command);
         }
 
-        public ScriptStatusResponseV2 GetStatus(ScriptStatusRequestV2 request) => _inner.GetStatus(request);
+        public ScriptStatusResponseV2 GetStatus(ScriptStatusRequestV2 request)
+        {
+            Interlocked.Increment(ref _statusCalls);
+
+            return _inner.GetStatus(request);
+        }
 
         public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command) => _inner.CancelScript(command);
 
