@@ -161,6 +161,7 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
     [InlineData(Caller.InTwoSpaces, Request.PolledRead, 2, 0, 1)]        // what is asked about is in space 1, so nothing more is read for it
     [InlineData(Caller.SpaceUnrestricted, Request.GroupRead, 1, 1, 1)]   // whose role reaches the group already: whether it holds an open project is not asked
     [InlineData(Caller.SpaceUnrestricted, Request.GroupRead, 2, 0, 1)]
+    [InlineData(Caller.ProjectScoped, Request.GroupRead, 1, 1, 2)]       // who sees open projects as a member: one more, whether the group holds one
     [InlineData(Caller.SpaceUnrestricted, Request.GroupChange, 1, 1, 1)]
     [InlineData(Caller.Unrestricted, Request.PolledRead, 2, 1, 2)]       // held in every space, so in that one too
     public async Task PrivateAndOpenProjects_CostOnlyThoseWhoMeetThem_HoweverManyThereAre(Caller caller, Request request, int spaceId, int expectedResolverCommands, int expectedAccessCommands)
