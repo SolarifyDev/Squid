@@ -71,7 +71,6 @@ public class UserTokenService : IUserTokenService
         claims.Add(new Claim(SquidClaimTypes.AuthMethod, AuthMethodValues.Mfa));
         claims.Add(new Claim(SquidClaimTypes.AuthMethod, factorType));
         claims.Add(new Claim(SquidClaimTypes.MfaFactor, factorType));
-        claims.Add(new Claim(SquidClaimTypes.MfaPolicyVersion, verifiedMfa.PolicyVersion.ToString(CultureInfo.InvariantCulture)));
         claims.Add(new Claim(SquidClaimTypes.AuthTime, verifiedMfa.AuthenticatedAtUtc.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
 
         return CreateSignedToken(claims, nowUtc);

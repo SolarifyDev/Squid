@@ -11,8 +11,6 @@ namespace Squid.Message.Commands.Account;
 [HumanOnly]
 public class CompletePasswordChangeChallengeCommand : ICommand
 {
-    public const int MinimumPasswordLength = 6;
-
     [SecretField] public string ChallengeToken { get; set; }
 
     [SecretField] public string NewPassword { get; set; }
@@ -132,7 +130,7 @@ public class ResetUserMfaCommand : ICommand
 {
     public int UserId { get; set; }
 
-    [SecretField] public string OperatorTotpCode { get; set; }
+    [SecretField] public string OperatorVerificationCode { get; set; }
 }
 
 public class ResetUserMfaResponse : SquidResponse

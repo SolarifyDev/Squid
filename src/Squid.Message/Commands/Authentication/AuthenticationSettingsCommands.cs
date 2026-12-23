@@ -15,7 +15,7 @@ public class UpdateAuthenticationSettingsCommand : ICommand
 {
     public bool RequireTwoFactor { get; set; }
 
-    [SecretField] public string OperatorTotpCode { get; set; }
+    [SecretField] public string OperatorVerificationCode { get; set; }
 }
 
 public class UpdateAuthenticationSettingsResponse : SquidResponse<AuthenticationSettingsDto>

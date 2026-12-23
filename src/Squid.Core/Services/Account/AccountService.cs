@@ -99,26 +99,6 @@ public class AccountService : IAccountService
         _challengeStore = challengeStore ?? throw new ArgumentNullException(nameof(challengeStore));
     }
 
-    internal AccountService(
-        IRepository repository,
-        IUnitOfWork unitOfWork,
-        IUserTokenService userTokenService,
-        ITeamDataProvider teamDataProvider,
-        ICacheManager cacheManager,
-        IMfaService mfaService = null,
-        IMfaChallengeStore challengeStore = null,
-        bool allowUnwiredMfaForTests = true)
-    {
-        _ = allowUnwiredMfaForTests;
-        _repository = repository;
-        _unitOfWork = unitOfWork;
-        _userTokenService = userTokenService;
-        _teamDataProvider = teamDataProvider;
-        _cacheManager = cacheManager;
-        _mfaService = mfaService;
-        _challengeStore = challengeStore;
-    }
-
     public async Task<CreateUserResponseData> CreateUserAsync(CreateUserCommand command, CancellationToken cancellationToken = default)
     {
         var userName = NormalizeUserNameInput(command.UserName);
@@ -189,19 +169,7 @@ public class AccountService : IAccountService
             await SaveChangeAsync(user, endSignIns: false, cancellationToken).ConfigureAwait(false);
         }
 
-        if (_mfaService != null)
-            return await _mfaService.EvaluatePostPasswordLoginAsync(user, cancellationToken).ConfigureAwait(false);
-
-        var token = _userTokenService.GenerateToken(user);
-
-        return new LoginResponseData
-        {
-            Stage = LoginStages.Authenticated,
-            AccessToken = token.AccessToken,
-            ExpiresAtUtc = token.ExpiresAtUtc,
-            UserAccount = ToDto(user),
-            MustChangePassword = user.MustChangePassword
-        };
+        return await _mfaService.EvaluatePostPasswordLoginAsync(user, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<UserAccountDto>> GetAllAsync(CancellationToken cancellationToken = default)
@@ -249,8 +217,8 @@ public class AccountService : IAccountService
 
     public async Task<ChangePasswordResponseData?> ChangePasswordAsync(int userId, string? currentPassword, string newPassword, bool isSelf, VerifiedMfaSession verifiedMfa, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
-            throw new ArgumentException("New password must be at least 6 characters");
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < PasswordPolicy.MinimumLength)
+            throw new ArgumentException($"New password must be at least {PasswordPolicy.MinimumLength} characters");
 
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(x => x.Id == userId, ct).ConfigureAwait(false);
 
@@ -319,7 +287,7 @@ public class AccountService : IAccountService
             await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
             await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
 
-            if (endSignIns && _challengeStore != null)
+            if (endSignIns)
                 await _challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
 
             if (transaction != null)
@@ -459,8 +427,8 @@ public class AccountService : IAccountService
         if (string.IsNullOrWhiteSpace(password))
             throw new ArgumentException("Password is required");
 
-        if (password.Length < 6)
-            throw new ArgumentException("Password length must be at least 6 characters");
+        if (password.Length < PasswordPolicy.MinimumLength)
+            throw new ArgumentException($"Password length must be at least {PasswordPolicy.MinimumLength} characters");
     }
 
     private async Task AddToEveryoneTeamAsync(int userId, CancellationToken ct)

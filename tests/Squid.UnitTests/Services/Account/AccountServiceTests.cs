@@ -32,14 +32,28 @@ public class AccountServiceTests
     private readonly Mock<IUserTokenService> _tokenService = new();
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
     private readonly Mock<ICacheManager> _cacheManager = new();
+    private readonly Mock<IMfaService> _mfaService = new();
     private readonly Mock<IMfaChallengeStore> _challengeStore = new();
     private readonly AccountService _sut;
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
     public AccountServiceTests()
     {
+        _mfaService.Setup(m => m.EvaluatePostPasswordLoginAsync(It.IsAny<UserAccount>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((UserAccount user, CancellationToken _) =>
+            {
+                var token = _tokenService.Object.GenerateToken(user);
+                return new LoginResponseData
+                {
+                    Stage = LoginStages.Authenticated,
+                    AccessToken = token.AccessToken,
+                    ExpiresAtUtc = token.ExpiresAtUtc,
+                    MustChangePassword = user.MustChangePassword
+                };
+            });
+
         _sut = new AccountService(_repository.Object, _unitOfWork.Object, _tokenService.Object, _teamDataProvider.Object,
-            _cacheManager.Object, challengeStore: _challengeStore.Object);
+            _cacheManager.Object, _mfaService.Object, _challengeStore.Object);
     }
 
     #region CreateUser

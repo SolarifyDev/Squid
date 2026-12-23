@@ -1,17 +1,5 @@
 namespace Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 
-public sealed class TwoFactorRequiredException(string message = "Two-factor authentication is required by instance policy. Please sign in again to enroll or verify your authenticator.")
-    : UnauthorizedAccessException(message)
-{
-    public const string ErrorKind = "TwoFactorRequired";
-}
-
-public sealed class SessionRevokedException(string message = "Your session is no longer valid. Please sign in again.")
-    : UnauthorizedAccessException(message)
-{
-    public const string ErrorKind = "SessionRevoked";
-}
-
 public sealed class MfaChallengeInvalidException(string message = "The authentication challenge is invalid or has already been used.")
     : UnauthorizedAccessException(message)
 {
@@ -44,7 +32,7 @@ public sealed class MfaRateLimitedException(int retryAfterSeconds = 60, string m
     public int RetryAfterSeconds { get; } = Math.Max(1, retryAfterSeconds);
 }
 
-public sealed class MfaMasterKeyRequiredException(string message = "Two-factor authentication cannot be enabled because a strong at-rest encryption master key (Security:VariableEncryption:MasterKey) is not configured.")
+public sealed class MfaMasterKeyRequiredException(string message = "Two-factor authentication cannot be enabled because a strong at-rest encryption master key (Security:VariableEncryption:MasterKey or Security:VariableEncryption:Keys) is not configured.")
     : InvalidOperationException(message)
 {
     public const string ErrorKind = "MfaMasterKeyRequired";

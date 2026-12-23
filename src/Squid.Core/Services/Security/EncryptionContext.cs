@@ -33,5 +33,5 @@ public static class EncryptionPurposes
     public const string OctopusSessionFileKey = "octopus.session.file.key";
     public const string ServerSecret = "server.secret";
     public const string AssistantModel = "assistant.model";
-    public const string TwoFactorSecret = "auth.totp";
+    public const string TwoFactorSecret = "auth.mfa";
 }

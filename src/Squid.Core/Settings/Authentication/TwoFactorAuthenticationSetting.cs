@@ -57,13 +57,6 @@ public class TwoFactorAuthenticationSetting : IConfigurationSetting
     public int RateLimitBlockSeconds { get; set; } = DefaultRateLimitBlockSeconds;
 
     /// <summary>
-    /// When true, toggling global 2FA enforcement ON also forces previously MFA-authenticated sessions
-    /// from earlier policy versions to re-authenticate. When false (default), only password-only or
-    /// un-enrolled sessions are invalidated immediately, while already MFA-verified sessions stay active.
-    /// </summary>
-    public bool EnforcePolicyVersionOnSession { get; set; }
-
-    /// <summary>
     /// Registered reverse-proxy IP addresses or CIDRs whose <c>X-Forwarded-For</c> header may be trusted
     /// when computing rate-limit source buckets. Empty by default (always use direct socket <c>RemoteIpAddress</c>).
     /// </summary>
@@ -92,7 +85,6 @@ public class TwoFactorAuthenticationSetting : IConfigurationSetting
         RateLimitMaxIpAttempts = rateLimit.GetValue<int?>("MaxIpAttempts") ?? DefaultRateLimitMaxIpAttempts;
         RateLimitBlockSeconds = rateLimit.GetValue<int?>("BlockSeconds") ?? DefaultRateLimitBlockSeconds;
 
-        EnforcePolicyVersionOnSession = section.GetValue<bool?>("EnforcePolicyVersionOnSession") ?? false;
         TrustedProxies = section.GetSection("TrustedProxies").GetChildren()
             .Select(c => c.Value?.Trim())
             .Where(v => !string.IsNullOrWhiteSpace(v))

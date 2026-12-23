@@ -9,25 +9,19 @@ namespace Squid.Core.Services.Authentication.TwoFactor;
 
 public sealed record TwoFactorEnrollmentMaterial(string RawSecret, string ManualEntryKey, string OtpAuthUri);
 
-public sealed record TwoFactorVerificationResult(bool IsValid, long? MatchedTimestep, bool IsReplay)
+public sealed record TwoFactorVerificationResult(bool IsValid, long? MatchedTimestep = null)
 {
-    public static TwoFactorVerificationResult Invalid { get; } = new(false, null, false);
-    public static TwoFactorVerificationResult Replayed(long timestep) => new(false, timestep, true);
-    public static TwoFactorVerificationResult Matched(long timestep) => new(true, timestep, false);
+    public static TwoFactorVerificationResult Invalid { get; } = new(false);
+    public static TwoFactorVerificationResult Matched(long? timestep = null) => new(true, timestep);
 }
 
 public sealed record IssuedMfaChallenge(Guid ChallengeId, string RawToken, DateTimeOffset ExpiresAtUtc);
-
-public sealed record TwoFactorPolicySnapshot(bool RequireTwoFactor, long PolicyVersion, DateTimeOffset? EnforcedAt)
-{
-    public static TwoFactorPolicySnapshot Default { get; } = new(false, 0, null);
-}
 
 /// <summary>
 /// Proof object representing a completed second-factor verification. Only produced after
 /// atomic factor verification so JWT issuance cannot accidentally stamp MFA claims.
 /// </summary>
-public sealed record VerifiedMfaSession(string FactorType, DateTimeOffset AuthenticatedAtUtc, long PolicyVersion);
+public sealed record VerifiedMfaSession(string FactorType, DateTimeOffset AuthenticatedAtUtc);
 
 public sealed record JwtSessionValidationResult(bool IsValid, string ErrorKind = null, string Message = null)
 {
@@ -52,8 +46,6 @@ public interface ITwoFactorFactorProvider : ISingletonDependency
 public interface ITwoFactorFactorProviderRegistry : ISingletonDependency
 {
     ITwoFactorFactorProvider GetRequired(string factorType);
-
-    IReadOnlyCollection<string> SupportedFactorTypes { get; }
 }
 
 public interface IMfaSecretProtector : IScopedDependency
@@ -76,8 +68,6 @@ public interface IMfaChallengeStore : IScopedDependency
     Task<bool> TryReserveAttemptAsync(Guid challengeId, string expectedPurpose, CancellationToken ct = default);
 
     Task<bool> TryConsumeAsync(Guid challengeId, string expectedPurpose, CancellationToken ct = default);
-
-    Task<int> RecordFailureAsync(Guid challengeId, CancellationToken ct = default);
 
     Task RevokeUserChallengesAsync(int userId, CancellationToken ct = default);
 
@@ -113,8 +103,6 @@ public interface IMfaClientIpResolver : IScopedDependency
 
 public interface IAuthenticationSettingsService : IScopedDependency
 {
-    Task<TwoFactorPolicySnapshot> GetPolicySnapshotAsync(CancellationToken ct = default);
-
     Task<AuthenticationSettingsDto> GetAsync(int callerUserId, CancellationToken ct = default);
 
     Task<AuthenticationSettingsDto> UpdateAsync(int callerUserId, UpdateAuthenticationSettingsCommand command, CancellationToken ct = default);

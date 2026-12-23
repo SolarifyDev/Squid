@@ -103,7 +103,8 @@ public class MfaService : IMfaService
 
             return new LoginResponseData
             {
-                Stage = LoginStages.TotpRequired,
+                Stage = LoginStages.MfaRequired,
+                FactorType = mfa.FactorType,
                 ChallengeToken = challenge.RawToken,
                 ChallengeExpiresAtUtc = challenge.ExpiresAtUtc,
                 UserAccount = ToDto(user),
@@ -133,7 +134,7 @@ public class MfaService : IMfaService
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        const int minimumLength = CompletePasswordChangeChallengeCommand.MinimumPasswordLength;
+        const int minimumLength = PasswordPolicy.MinimumLength;
         if (string.IsNullOrWhiteSpace(command.NewPassword) || command.NewPassword.Length < minimumLength)
             throw new ArgumentException($"New password must be at least {minimumLength} characters");
 
@@ -219,7 +220,7 @@ public class MfaService : IMfaService
         var provider = _providerRegistry.GetRequired(mfa.FactorType);
         var result = VerifyCode(provider, rawSecret, command.Code, now, lastAcceptedTimestep: null);
 
-        if (!result.IsValid || !result.MatchedTimestep.HasValue)
+        if (!result.IsValid)
         {
             await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new MfaVerificationFailedException();
@@ -229,7 +230,7 @@ public class MfaService : IMfaService
             user,
             mfa.FactorType,
             expectedPendingCiphertext,
-            result.MatchedTimestep.Value,
+            result.MatchedTimestep,
             now,
             accountSubject,
             challengeId: challenge.Id,
@@ -276,10 +277,16 @@ public class MfaService : IMfaService
 
     public async Task<MfaStatusDto> GetMyStatusAsync(int userId, CancellationToken ct = default)
     {
+        var user = await _repository.QueryNoTracking<UserAccount>(u => u.Id == userId)
+            .Select(u => new { u.IsSystem, u.IsService })
+            .FirstOrDefaultAsync(ct)
+            .ConfigureAwait(false);
+
         var mfa = await ReadUserMfaNoTrackingAsync(userId, ct).ConfigureAwait(false);
         var settings = await ReadAuthenticationSettingsAsync(ct).ConfigureAwait(false);
         var unusedCodes = await _recoveryCodeStore.CountUnusedAsync(userId, ct).ConfigureAwait(false);
         var enabled = mfa?.EnabledAt != null;
+        var isInteractiveAccount = user is { IsSystem: false, IsService: false };
 
         return new MfaStatusDto
         {
@@ -287,7 +294,7 @@ public class MfaService : IMfaService
             FactorType = enabled ? mfa!.FactorType : null,
             EnabledAt = mfa?.EnabledAt,
             UnusedRecoveryCodeCount = unusedCodes,
-            RequiredByPolicy = settings?.RequireTwoFactor ?? false
+            RequiredByPolicy = isInteractiveAccount && settings?.RequireTwoFactor == true
         };
     }
 
@@ -326,7 +333,7 @@ public class MfaService : IMfaService
         var provider = _providerRegistry.GetRequired(mfa.FactorType);
         var result = VerifyCode(provider, rawSecret, command.Code, now, lastAcceptedTimestep: null);
 
-        if (!result.IsValid || !result.MatchedTimestep.HasValue)
+        if (!result.IsValid)
         {
             await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new MfaVerificationFailedException();
@@ -336,7 +343,7 @@ public class MfaService : IMfaService
             user,
             mfa.FactorType,
             expectedPendingCiphertext,
-            result.MatchedTimestep.Value,
+            result.MatchedTimestep,
             now,
             accountSubject,
             challengeId: null,
@@ -429,7 +436,7 @@ public class MfaService : IMfaService
         if (target.IsSystem || target.IsService)
             throw new MfaNotSupportedForAccountException();
 
-        await VerifyActiveFactorForSensitiveActionAsync(operatorUserId, command.OperatorTotpCode, ct).ConfigureAwait(false);
+        await VerifyActiveFactorForSensitiveActionAsync(operatorUserId, command.OperatorVerificationCode, ct).ConfigureAwait(false);
 
         var now = UtcNow();
 
@@ -479,25 +486,28 @@ public class MfaService : IMfaService
         var provider = _providerRegistry.GetRequired(mfa.FactorType);
         var result = VerifyCode(provider, rawSecret, code, now, mfa.LastAcceptedTimestep);
 
-        if (!result.IsValid || !result.MatchedTimestep.HasValue)
+        if (!result.IsValid)
         {
             await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new MfaVerificationFailedException();
         }
 
-        var matchedTimestep = result.MatchedTimestep.Value;
-
-        var rows = await _repository.ExecuteUpdateAsync<UserAccountMfa>(
-            m => m.UserAccountId == userId
-                && m.EnabledAt != null
-                && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
-            s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
-            ct).ConfigureAwait(false);
-
-        if (rows != 1)
+        if (result.MatchedTimestep.HasValue)
         {
-            await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-            throw new MfaVerificationFailedException();
+            var matchedTimestep = result.MatchedTimestep.Value;
+
+            var rows = await _repository.ExecuteUpdateAsync<UserAccountMfa>(
+                m => m.UserAccountId == userId
+                    && m.EnabledAt != null
+                    && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
+                s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
+                ct).ConfigureAwait(false);
+
+            if (rows != 1)
+            {
+                await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+                throw new MfaVerificationFailedException();
+            }
         }
 
         await _rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
@@ -603,7 +613,7 @@ public class MfaService : IMfaService
         UserAccount user,
         string factorType,
         string expectedPendingCiphertext,
-        long matchedTimestep,
+        long? matchedTimestep,
         DateTimeOffset now,
         string accountSubject,
         Guid? challengeId,
@@ -655,9 +665,7 @@ public class MfaService : IMfaService
             // Only the hashes are stored. Prepare the complete response before committing the new codes.
             await _rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
 
-            var settings = await ReadAuthenticationSettingsAsync(ct).ConfigureAwait(false);
-            var policyVersion = settings?.TwoFactorPolicyVersion ?? 0L;
-            var token = _userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(factorType, now, policyVersion));
+            var token = _userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(factorType, now));
 
             return new MfaEnrollmentConfirmData
             {
@@ -685,25 +693,28 @@ public class MfaService : IMfaService
         var provider = _providerRegistry.GetRequired(mfa.FactorType);
         var result = VerifyCode(provider, rawSecret, code, now, mfa.LastAcceptedTimestep);
 
-        if (!result.IsValid || !result.MatchedTimestep.HasValue)
+        if (!result.IsValid)
         {
             await _rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new MfaVerificationFailedException();
         }
 
-        var matchedTimestep = result.MatchedTimestep.Value;
-
         var succeeded = await ExecuteInTransactionAsync(async () =>
         {
-            var updated = await _repository.ExecuteUpdateAsync<UserAccountMfa>(
-                m => m.UserAccountId == user.Id
-                    && m.EnabledAt != null
-                    && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
-                s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
-                ct).ConfigureAwait(false);
+            if (result.MatchedTimestep.HasValue)
+            {
+                var matchedTimestep = result.MatchedTimestep.Value;
 
-            if (updated != 1)
-                return false;
+                var updated = await _repository.ExecuteUpdateAsync<UserAccountMfa>(
+                    m => m.UserAccountId == user.Id
+                        && m.EnabledAt != null
+                        && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
+                    s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
+                    ct).ConfigureAwait(false);
+
+                if (updated != 1)
+                    return false;
+            }
 
             var consumed = await _challengeStore.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
 
@@ -721,9 +732,7 @@ public class MfaService : IMfaService
 
         await _rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
 
-        var settings = await ReadAuthenticationSettingsAsync(ct).ConfigureAwait(false);
-        var policyVersion = settings?.TwoFactorPolicyVersion ?? 0L;
-        var token = _userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(mfa.FactorType, now, policyVersion));
+        var token = _userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(mfa.FactorType, now));
 
         return new LoginResponseData
         {

@@ -53,7 +53,8 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
         var user = await ReadUserAsync(userId);
         var login = await Run<IMfaService, LoginResponseData>(service =>
             service.EvaluatePostPasswordLoginAsync(user));
-        login.Stage.ShouldBe(LoginStages.TotpRequired);
+        login.Stage.ShouldBe(LoginStages.MfaRequired);
+        login.FactorType.ShouldBe(MfaFactorTypes.Totp);
 
         var recovery = await Run<IMfaService, LoginResponseData>(service =>
             service.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand

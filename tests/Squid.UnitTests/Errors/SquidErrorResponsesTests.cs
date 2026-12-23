@@ -202,8 +202,6 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantLocalEnginesDisabledException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
-        { typeof(TwoFactorRequiredException), HttpStatusCode.Unauthorized },
-        { typeof(SessionRevokedException), HttpStatusCode.Unauthorized },
         { typeof(MfaChallengeInvalidException), HttpStatusCode.Unauthorized },
         { typeof(MfaChallengeExpiredException), HttpStatusCode.Gone },
         { typeof(MfaChallengeLockedException), HttpStatusCode.TooManyRequests },

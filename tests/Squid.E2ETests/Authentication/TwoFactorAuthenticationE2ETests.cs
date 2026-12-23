@@ -75,8 +75,8 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     [Fact]
     public async Task PolicyUpdate_AuditWriteFails_LeavesPolicyUnchanged()
     {
-        Task<TwoFactorPolicySnapshot> ReadPolicyAsync() =>
-            _fixture.Run<IAuthenticationSettingsService, TwoFactorPolicySnapshot>(service => service.GetPolicySnapshotAsync());
+        Task<AuthenticationSettingsDto> ReadPolicyAsync() =>
+            _fixture.Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(service => service.GetAsync(_admin.Id));
 
         var (secret, _) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
         var before = await ReadPolicyAsync();
@@ -86,7 +86,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var events = Substitute.For<IEventService>();
         var failure = new IOException("Audit write failed");
         events.RecordAsync(Arg.Any<RecordEventRequest>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(failure));
-        var command = new UpdateAuthenticationSettingsCommand { RequireTwoFactor = false, OperatorTotpCode = ComputeTotp(secret) };
+        var command = new UpdateAuthenticationSettingsCommand { RequireTwoFactor = false, OperatorVerificationCode = ComputeTotp(secret) };
 
         var error = await Should.ThrowAsync<IOException>(() =>
             _fixture.Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(
@@ -94,7 +94,10 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
                 builder => builder.RegisterInstance(events).As<IEventService>()));
 
         error.ShouldBeSameAs(failure);
-        (await ReadPolicyAsync()).ShouldBe(before);
+        var after = await ReadPolicyAsync();
+        after.RequireTwoFactor.ShouldBe(before.RequireTwoFactor);
+        after.TwoFactorPolicyVersion.ShouldBe(before.TwoFactorPolicyVersion);
+        after.TwoFactorEnforcedAt.ShouldBe(before.TwoFactorEnforcedAt);
     }
 
     public enum AccountChange { SelfPasswordChange, AdminPasswordReset, Disable }
@@ -306,7 +309,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var unenrolledEnable = await SendJwtAsync(_admin.Jwt, HttpMethod.Put, "/api/v2/authentication-settings", new
         {
             requireTwoFactor = true,
-            operatorTotpCode = "123456"
+            operatorVerificationCode = "123456"
         });
         unenrolledEnable.Status.ShouldBe(HttpStatusCode.Conflict, unenrolledEnable.Raw);
         unenrolledEnable.ErrorKind.ShouldBe(MfaNotEnrolledException.ErrorKind);
@@ -321,7 +324,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var apiKeyEnable = await SendApiKeyAsync(adminApiKey, HttpMethod.Put, "/api/v2/authentication-settings", new
         {
             requireTwoFactor = true,
-            operatorTotpCode = "123456"
+            operatorVerificationCode = "123456"
         });
         apiKeyEnable.Status.ShouldBe(HttpStatusCode.Forbidden, apiKeyEnable.Raw);
         apiKeyEnable.ErrorKind.ShouldBe(InteractiveSessionRequiredException.ErrorKind);
@@ -371,7 +374,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         // Admin's old pre-enrollment password-only JWT is IMMEDIATELY rejected with SessionRevoked.
         var oldAdminMe = await SendJwtAsync(adminPwdJwt, HttpMethod.Get, "/api/v2/users/me");
         oldAdminMe.Status.ShouldBe(HttpStatusCode.Unauthorized, oldAdminMe.Raw);
-        oldAdminMe.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+        oldAdminMe.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
 
         // Admin's upgraded MFA JWT works immediately.
         (await SendJwtAsync(adminMfaJwt, HttpMethod.Get, "/api/v2/users/me"))
@@ -382,7 +385,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var enablePolicy = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
         {
             requireTwoFactor = true,
-            operatorTotpCode = ComputeTotp(adminSecret)
+            operatorVerificationCode = ComputeTotp(adminSecret)
         });
         enablePolicy.Status.ShouldBe(HttpStatusCode.OK, enablePolicy.Raw);
         enablePolicy.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeTrue();
@@ -395,7 +398,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         // CORE REQUIREMENT: Alice's existing password-only JWT is IMMEDIATELY kicked out with 401 TwoFactorRequired.
         var kickedOutAlice = await SendJwtAsync(alicePwdJwt, HttpMethod.Get, "/api/v2/users/me");
         kickedOutAlice.Status.ShouldBe(HttpStatusCode.Unauthorized, kickedOutAlice.Raw);
-        kickedOutAlice.ErrorKind.ShouldBe(TwoFactorRequiredException.ErrorKind);
+        kickedOutAlice.ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
 
         // Alice's API key is UNAFFECTED and still returns 200 OK.
         var aliceKeyStillWorks = await SendApiKeyAsync(aliceApiKey, HttpMethod.Get, "/api/v2/users/me");
@@ -480,7 +483,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         // 5. Subsequent TOTP login + replay protection + recovery code re-enrollment.
         var aliceTotpLogin = await LoginHttpAsync(_alice.UserName, Password);
         aliceTotpLogin.Status.ShouldBe(HttpStatusCode.OK, aliceTotpLogin.Raw);
-        aliceTotpLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.TotpRequired);
+        aliceTotpLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.MfaRequired);
         aliceTotpLogin.Data["accessToken"].ShouldBeNull();
         var aliceVerifyChallenge = aliceTotpLogin.Data["challengeToken"]!.GetValue<string>();
 
@@ -509,7 +512,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         // Recovery code login revokes active factor + previous MFA JWT and forces re-enrollment without a JWT.
         var aliceRecoveryLogin = await LoginHttpAsync(_alice.UserName, Password);
         aliceRecoveryLogin.Status.ShouldBe(HttpStatusCode.OK, aliceRecoveryLogin.Raw);
-        aliceRecoveryLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.TotpRequired);
+        aliceRecoveryLogin.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.MfaRequired);
         var aliceRecoveryChallenge = aliceRecoveryLogin.Data["challengeToken"]!.GetValue<string>();
 
         var recoveryUsed = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
@@ -526,7 +529,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         // Alice's previous MFA JWT is IMMEDIATELY revoked after recovery code use.
         var revokedAfterRecovery = await SendJwtAsync(aliceSessionJwt, HttpMethod.Get, "/api/v2/users/me");
         revokedAfterRecovery.Status.ShouldBe(HttpStatusCode.Unauthorized, revokedAfterRecovery.Raw);
-        revokedAfterRecovery.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+        revokedAfterRecovery.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
 
         // Re-enrolling restores Alice's MFA access with a fresh secret.
         AdvanceTimestep();
@@ -544,14 +547,14 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         AdvanceTimestep();
         var resetBob = await SendJwtAsync(adminMfaJwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/mfa/reset", new
         {
-            operatorTotpCode = ComputeTotp(adminSecret)
+            operatorVerificationCode = ComputeTotp(adminSecret)
         });
         resetBob.Status.ShouldBe(HttpStatusCode.OK, resetBob.Raw);
 
         // Bob's existing MFA JWT is IMMEDIATELY rejected with SessionRevoked.
         var revokedBob = await SendJwtAsync(bobMfaJwt, HttpMethod.Get, "/api/v2/users/me");
         revokedBob.Status.ShouldBe(HttpStatusCode.Unauthorized, revokedBob.Raw);
-        revokedBob.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+        revokedBob.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
 
         // Bob logging in again under enforced policy is sent to enrollment-required.
         var bobAfterResetLogin = await LoginHttpAsync(_bob.UserName, Password);
@@ -564,7 +567,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var disablePolicy = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
         {
             requireTwoFactor = false,
-            operatorTotpCode = ComputeTotp(adminSecret)
+            operatorVerificationCode = ComputeTotp(adminSecret)
         });
         disablePolicy.Status.ShouldBe(HttpStatusCode.OK, disablePolicy.Raw);
         disablePolicy.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
@@ -579,7 +582,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         // Already-enrolled Alice STILL requires TOTP (existing enrollment preserved).
         var aliceStillTotp = await LoginHttpAsync(_alice.UserName, Password);
         aliceStillTotp.Status.ShouldBe(HttpStatusCode.OK, aliceStillTotp.Raw);
-        aliceStillTotp.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.TotpRequired);
+        aliceStillTotp.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.MfaRequired);
         aliceStillTotp.Data["accessToken"].ShouldBeNull();
 
         AdvanceTimestep();
@@ -625,7 +628,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         // Bob's prior JWT is revoked immediately.
         var bobOldMe = await SendJwtAsync(_bob.Jwt, HttpMethod.Get, "/api/v2/users/me");
         bobOldMe.Status.ShouldBe(HttpStatusCode.Unauthorized, bobOldMe.Raw);
-        bobOldMe.ErrorKind.ShouldBe(SessionRevokedException.ErrorKind);
+        bobOldMe.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
 
         // Bob logs in with temporary password -> password-change-required (no JWT yet).
         var bobLogin = await LoginHttpAsync(_bob.UserName, tempPassword);
@@ -796,7 +799,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var enable = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
         {
             requireTwoFactor = true,
-            operatorTotpCode = ComputeTotp(adminSecret)
+            operatorVerificationCode = ComputeTotp(adminSecret)
         });
         enable.Status.ShouldBe(HttpStatusCode.OK, enable.Raw);
 
@@ -997,7 +1000,7 @@ public class MfaMissingMasterKeyE2ETests : IClassFixture<MissingMasterKeyApiHost
         var enablePolicy = await SendJwtAsync(HttpMethod.Put, "/api/v2/authentication-settings", new
         {
             requireTwoFactor = true,
-            operatorTotpCode = "123456"
+            operatorVerificationCode = "123456"
         });
         enablePolicy.Status.ShouldBe(HttpStatusCode.Conflict, enablePolicy.Raw);
         enablePolicy.Body["errorKind"]!.GetValue<string>().ShouldBe(MfaMasterKeyRequiredException.ErrorKind);

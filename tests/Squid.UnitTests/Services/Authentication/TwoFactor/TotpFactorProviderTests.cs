@@ -34,7 +34,6 @@ public sealed class TotpFactorProviderTests
         var result = _provider.Verify(Rfc6238SecretBase32, expectedCode, utcNow, lastAcceptedTimestep: null);
 
         result.IsValid.ShouldBeTrue();
-        result.IsReplay.ShouldBeFalse();
         result.MatchedTimestep.ShouldBe(expectedStep);
     }
 
@@ -52,7 +51,6 @@ public sealed class TotpFactorProviderTests
         var result = _provider.Verify(Rfc6238SecretBase32, code, utcNow, lastAcceptedTimestep: null);
 
         result.IsValid.ShouldBeTrue();
-        result.IsReplay.ShouldBeFalse();
         result.MatchedTimestep.ShouldBe(targetStep);
     }
 
@@ -70,7 +68,6 @@ public sealed class TotpFactorProviderTests
         var result = _provider.Verify(Rfc6238SecretBase32, outOfWindowCode, utcNow, lastAcceptedTimestep: null);
 
         result.IsValid.ShouldBeFalse();
-        result.IsReplay.ShouldBeFalse();
         result.MatchedTimestep.ShouldBeNull();
     }
 
@@ -85,17 +82,14 @@ public sealed class TotpFactorProviderTests
 
         var sameStepReplay = _provider.Verify(Rfc6238SecretBase32, codeAtCurrent, utcNow, lastAcceptedTimestep: currentStep);
         sameStepReplay.IsValid.ShouldBeFalse();
-        sameStepReplay.IsReplay.ShouldBeTrue();
-        sameStepReplay.MatchedTimestep.ShouldBe(currentStep);
+        sameStepReplay.MatchedTimestep.ShouldBeNull();
 
         var earlierStepReplay = _provider.Verify(Rfc6238SecretBase32, codeAtPrevious, utcNow, lastAcceptedTimestep: currentStep);
         earlierStepReplay.IsValid.ShouldBeFalse();
-        earlierStepReplay.IsReplay.ShouldBeTrue();
-        earlierStepReplay.MatchedTimestep.ShouldBe(currentStep - 1);
+        earlierStepReplay.MatchedTimestep.ShouldBeNull();
 
         var laterStepAccepted = _provider.Verify(Rfc6238SecretBase32, codeAtNext, utcNow, lastAcceptedTimestep: currentStep);
         laterStepAccepted.IsValid.ShouldBeTrue();
-        laterStepAccepted.IsReplay.ShouldBeFalse();
         laterStepAccepted.MatchedTimestep.ShouldBe(currentStep + 1);
     }
 
@@ -115,7 +109,6 @@ public sealed class TotpFactorProviderTests
         var result = _provider.Verify(Rfc6238SecretBase32, collidingCode, utcNow, lastAcceptedTimestep: stepA);
 
         result.IsValid.ShouldBeTrue();
-        result.IsReplay.ShouldBeFalse();
         result.MatchedTimestep.ShouldBe(stepB);
     }
 
@@ -148,7 +141,6 @@ public sealed class TotpFactorProviderTests
         var result = _provider.Verify(Rfc6238SecretBase32, malformedCode, utcNow, lastAcceptedTimestep: null);
 
         result.IsValid.ShouldBeFalse();
-        result.IsReplay.ShouldBeFalse();
         result.MatchedTimestep.ShouldBeNull();
     }
 

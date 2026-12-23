@@ -20,7 +20,4 @@ public static class SquidClaimTypes
 
     /// <summary>The MFA factor type that satisfied the second factor (e.g. <c>totp</c>).</summary>
     public const string MfaFactor = "squid:mfa_factor";
-
-    /// <summary>The instance's <c>two_factor_policy_version</c> at MFA JWT issuance time.</summary>
-    public const string MfaPolicyVersion = "squid:mfa_policy_version";
 }

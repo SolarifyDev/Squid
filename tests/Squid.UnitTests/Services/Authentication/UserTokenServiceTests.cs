@@ -36,10 +36,9 @@ public sealed class UserTokenServiceTests
         var amrValues = jwt.Claims.Where(c => c.Type == SquidClaimTypes.AuthMethod).Select(c => c.Value).ToList();
         amrValues.ShouldBe([AuthMethodValues.Password]);
         amrValues.ShouldNotContain(AuthMethodValues.Mfa);
-        amrValues.ShouldNotContain(AuthMethodValues.Totp);
+        amrValues.ShouldNotContain(MfaFactorTypes.Totp);
 
         jwt.Claims.ShouldNotContain(c => c.Type == SquidClaimTypes.MfaFactor);
-        jwt.Claims.ShouldNotContain(c => c.Type == SquidClaimTypes.MfaPolicyVersion);
     }
 
     [Fact]
@@ -67,13 +66,13 @@ public sealed class UserTokenServiceTests
     }
 
     [Fact]
-    public void GenerateMfaToken_ValidVerifiedSession_IncludesAuthVersionMfaAmrFactorPolicyVersionAndAuthTime()
+    public void GenerateMfaToken_ValidVerifiedSession_IncludesAuthVersionMfaAmrFactorAndAuthTime()
     {
         var fixedNow = new DateTimeOffset(2026, 6, 15, 10, 30, 45, TimeSpan.Zero);
         var authenticatedAt = new DateTimeOffset(2026, 6, 15, 10, 30, 40, TimeSpan.Zero);
         var service = new UserTokenService(CreateConfiguration(expiryHours: 12), new FixedTimeProvider(fixedNow));
         var user = CreateUser(id: 99, userName: "carol", authVersion: 4);
-        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, authenticatedAt, PolicyVersion: 3);
+        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, authenticatedAt);
 
         var (accessToken, expiresAtUtc) = service.GenerateMfaToken(user, verifiedMfa);
 
@@ -84,7 +83,6 @@ public sealed class UserTokenServiceTests
         jwt.Claims.Single(c => c.Type == JwtRegisteredClaimNames.Jti).Value.ShouldNotBeNullOrWhiteSpace();
         jwt.Claims.Single(c => c.Type == SquidClaimTypes.SignInVersion).Value.ShouldBe("4");
         jwt.Claims.Single(c => c.Type == SquidClaimTypes.MfaFactor).Value.ShouldBe(MfaFactorTypes.Totp);
-        jwt.Claims.Single(c => c.Type == SquidClaimTypes.MfaPolicyVersion).Value.ShouldBe("3");
         jwt.Claims.Single(c => c.Type == SquidClaimTypes.AuthTime).Value.ShouldBe(authenticatedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
 
         var amrValues = jwt.Claims.Where(c => c.Type == SquidClaimTypes.AuthMethod).Select(c => c.Value).ToList();
@@ -94,7 +92,6 @@ public sealed class UserTokenServiceTests
         principal.FindFirst(ClaimTypes.NameIdentifier)?.Value.ShouldBe("99");
         principal.FindFirst(ClaimTypes.Name)?.Value.ShouldBe("carol");
         principal.FindFirst(SquidClaimTypes.MfaFactor)?.Value.ShouldBe(MfaFactorTypes.Totp);
-        principal.FindFirst(SquidClaimTypes.MfaPolicyVersion)?.Value.ShouldBe("3");
     }
 
     [Fact]
@@ -110,7 +107,7 @@ public sealed class UserTokenServiceTests
     public void GenerateMfaToken_NullUserAccount_ThrowsArgumentNullException()
     {
         var service = new UserTokenService(CreateConfiguration());
-        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, DateTimeOffset.UtcNow, PolicyVersion: 1);
+        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, DateTimeOffset.UtcNow);
 
         Should.Throw<ArgumentNullException>(() => service.GenerateMfaToken(null, verifiedMfa));
     }
@@ -123,7 +120,7 @@ public sealed class UserTokenServiceTests
     {
         var service = new UserTokenService(CreateConfiguration());
         var user = CreateUser(id: 1, userName: "admin", authVersion: 0);
-        var verifiedMfa = new VerifiedMfaSession(factorType, DateTimeOffset.UtcNow, PolicyVersion: 1);
+        var verifiedMfa = new VerifiedMfaSession(factorType, DateTimeOffset.UtcNow);
 
         Should.Throw<ArgumentException>(() => service.GenerateMfaToken(user, verifiedMfa));
     }

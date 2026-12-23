@@ -57,36 +57,6 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
 
     public void Dispose() => _db.Dispose();
 
-    [Fact]
-    public async Task GetPolicySnapshotAsync_WhenNoRowExists_ReturnsDefault()
-    {
-        var snapshot = await _sut.GetPolicySnapshotAsync();
-
-        snapshot.ShouldBe(TwoFactorPolicySnapshot.Default);
-        snapshot.RequireTwoFactor.ShouldBeFalse();
-        snapshot.PolicyVersion.ShouldBe(0);
-        snapshot.EnforcedAt.ShouldBeNull();
-    }
-
-    [Fact]
-    public async Task GetPolicySnapshotAsync_WhenRowExists_ReturnsPersistedValues()
-    {
-        _db.Set<AuthenticationSettings>().Add(new AuthenticationSettings
-        {
-            Id = AuthenticationSettings.SingletonId,
-            RequireTwoFactor = true,
-            TwoFactorPolicyVersion = 3,
-            TwoFactorEnforcedAt = InitialUtc
-        });
-        await _db.SaveChangesAsync();
-
-        var snapshot = await _sut.GetPolicySnapshotAsync();
-
-        snapshot.RequireTwoFactor.ShouldBeTrue();
-        snapshot.PolicyVersion.ShouldBe(3);
-        snapshot.EnforcedAt.ShouldBe(InitialUtc);
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -147,7 +117,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await Should.ThrowAsync<MfaMasterKeyRequiredException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "123456"
+            OperatorVerificationCode = "123456"
         }));
 
         mockMfa.Verify(m => m.VerifyActiveFactorForSensitiveActionAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -179,7 +149,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await Should.ThrowAsync<MfaNotEnrolledException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "123456"
+            OperatorVerificationCode = "123456"
         }));
 
         mockProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
@@ -211,7 +181,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await Should.ThrowAsync<MfaVerificationFailedException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "000000"
+            OperatorVerificationCode = "000000"
         }));
 
         mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
@@ -229,7 +199,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var dto = await _sut.UpdateAsync(callerUserId: 1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = operatorCode
+            OperatorVerificationCode = operatorCode
         });
 
         saveCount.ShouldBe(1);
@@ -269,7 +239,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "111222"
+            OperatorVerificationCode = "111222"
         });
 
         _time.Advance(TimeSpan.FromHours(2));
@@ -277,7 +247,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "333444"
+            OperatorVerificationCode = "333444"
         });
 
         dto.RequireTwoFactor.ShouldBeTrue();
@@ -291,7 +261,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "111222"
+            OperatorVerificationCode = "111222"
         });
 
         _recordedEvents.Clear();
@@ -302,12 +272,12 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await Should.ThrowAsync<MfaVerificationFailedException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = false,
-            OperatorTotpCode = "999999"
+            OperatorVerificationCode = "999999"
         }));
 
-        var snapshot = await _sut.GetPolicySnapshotAsync();
-        snapshot.RequireTwoFactor.ShouldBeTrue();
-        snapshot.PolicyVersion.ShouldBe(1);
+        var current = await _sut.GetAsync(1);
+        current.RequireTwoFactor.ShouldBeTrue();
+        current.TwoFactorPolicyVersion.ShouldBe(1);
         _recordedEvents.ShouldBeEmpty();
     }
 
@@ -317,7 +287,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "111222"
+            OperatorVerificationCode = "111222"
         });
 
         _secretProtector.Invocations.Clear();
@@ -328,7 +298,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = false,
-            OperatorTotpCode = disableCode
+            OperatorVerificationCode = disableCode
         });
 
         dto.RequireTwoFactor.ShouldBeFalse();
@@ -355,13 +325,13 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
     [Fact]
     public async Task UpdateAsync_ReEnableAfterDisable_IncrementsPolicyVersionAndUpdatesEnforcedAt()
     {
-        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorTotpCode = "111222" });
-        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = false, OperatorTotpCode = "222333" });
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorVerificationCode = "111222" });
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = false, OperatorVerificationCode = "222333" });
 
         _time.Advance(TimeSpan.FromDays(1));
         var reEnabledAt = _time.GetUtcNow();
 
-        var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorTotpCode = "333444" });
+        var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorVerificationCode = "333444" });
 
         dto.RequireTwoFactor.ShouldBeTrue();
         dto.TwoFactorPolicyVersion.ShouldBe(2);
@@ -391,7 +361,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "123456"
+            OperatorVerificationCode = "123456"
         }));
 
         mockRepo.Verify(r => r.Detach(existingRow), Times.Once);
@@ -425,7 +395,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
         {
             RequireTwoFactor = true,
-            OperatorTotpCode = "123456"
+            OperatorVerificationCode = "123456"
         }));
 
         mockRepo.Verify(r => r.Detach(It.Is<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId)), Times.Once);

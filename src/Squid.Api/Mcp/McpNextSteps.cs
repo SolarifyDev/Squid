@@ -18,6 +18,7 @@ using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.BuiltInPackages;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Constants;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.BuiltInPackages;
@@ -339,8 +340,8 @@ public static class McpNextSteps
         [LiveStreamLimitReachedException.ErrorKind] = "The user already follows the most things live that one person may: read the task with squid_wait_task instead.",
 
         // Two-factor authentication and authentication policy (interactive human sign-in and administration)
-        [TwoFactorRequiredException.ErrorKind] = TellTheUser,
-        [SessionRevokedException.ErrorKind] = TellTheUser,
+        [TwoFactorErrorKinds.TwoFactorRequired] = TellTheUser,
+        [TwoFactorErrorKinds.SessionRevoked] = TellTheUser,
         [MfaChallengeInvalidException.ErrorKind] = TellTheUser,
         [MfaChallengeExpiredException.ErrorKind] = TellTheUser,
         [MfaChallengeLockedException.ErrorKind] = TellTheUser,

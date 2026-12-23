@@ -109,23 +109,6 @@ public sealed class MfaChallengeStore(
         return rows == 1;
     }
 
-    public async Task<int> RecordFailureAsync(Guid challengeId, CancellationToken ct = default)
-    {
-        var rows = await _repository.ExecuteUpdateAsync<MfaAuthChallenge>(
-            c => c.Id == challengeId && c.ConsumedAt == null,
-            s => s.SetProperty(c => c.FailedAttempts, c => c.FailedAttempts + 1),
-            ct).ConfigureAwait(false);
-
-        if (rows == 0)
-            return 0;
-
-        var query = _repository.QueryNoTracking<MfaAuthChallenge>(c => c.Id == challengeId);
-        if (query == null)
-            return rows;
-
-        return await query.Select(c => c.FailedAttempts).FirstOrDefaultAsync(ct).ConfigureAwait(false);
-    }
-
     public async Task RevokeUserChallengesAsync(int userId, CancellationToken ct = default)
     {
         var now = _time.GetUtcNow();

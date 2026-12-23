@@ -78,8 +78,6 @@ public static class SquidErrorResponses
     public static HttpStatusCode StatusFor(Exception exception) => exception switch
     {
         ValidationException => HttpStatusCode.BadRequest,
-        TwoFactorRequiredException => HttpStatusCode.Unauthorized,
-        SessionRevokedException => HttpStatusCode.Unauthorized,
         MfaChallengeInvalidException => HttpStatusCode.Unauthorized,
         MfaVerificationFailedException => HttpStatusCode.Unauthorized,
         UnauthorizedAccessException => HttpStatusCode.Unauthorized,
@@ -353,8 +351,6 @@ public static class SquidErrorResponses
 
     private static string TwoFactorErrorKind(Exception exception) => exception switch
     {
-        TwoFactorRequiredException => TwoFactorRequiredException.ErrorKind,
-        SessionRevokedException => SessionRevokedException.ErrorKind,
         MfaChallengeInvalidException => MfaChallengeInvalidException.ErrorKind,
         MfaChallengeExpiredException => MfaChallengeExpiredException.ErrorKind,
         MfaChallengeLockedException => MfaChallengeLockedException.ErrorKind,

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Constants;
 using Squid.Message.Models.Account;
 using Squid.Message.Response;
@@ -25,9 +26,14 @@ public class LoginResponseData
 
     public DateTime? ExpiresAtUtc { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [SecretField] public string ChallengeToken { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? ChallengeExpiresAtUtc { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string FactorType { get; set; }
 
     public UserAccountDto UserAccount { get; set; }
 

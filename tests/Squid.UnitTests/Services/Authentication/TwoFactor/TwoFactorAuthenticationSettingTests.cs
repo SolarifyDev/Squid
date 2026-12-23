@@ -19,7 +19,6 @@ public sealed class TwoFactorAuthenticationSettingTests
         setting.RateLimitMaxAccountAttempts.ShouldBe(TwoFactorAuthenticationSetting.DefaultRateLimitMaxAccountAttempts);
         setting.RateLimitMaxIpAttempts.ShouldBe(TwoFactorAuthenticationSetting.DefaultRateLimitMaxIpAttempts);
         setting.RateLimitBlockSeconds.ShouldBe(TwoFactorAuthenticationSetting.DefaultRateLimitBlockSeconds);
-        setting.EnforcePolicyVersionOnSession.ShouldBeFalse();
         setting.TrustedProxies.ShouldBeEmpty();
     }
 
@@ -36,7 +35,6 @@ public sealed class TwoFactorAuthenticationSettingTests
             ["Authentication:TwoFactor:RateLimit:MaxAccountAttempts"] = "15",
             ["Authentication:TwoFactor:RateLimit:MaxIpAttempts"] = "60",
             ["Authentication:TwoFactor:RateLimit:BlockSeconds"] = "1200",
-            ["Authentication:TwoFactor:EnforcePolicyVersionOnSession"] = "true",
             ["Authentication:TwoFactor:TrustedProxies:0"] = " 10.0.0.0/8 ",
             ["Authentication:TwoFactor:TrustedProxies:1"] = "   ",
             ["Authentication:TwoFactor:TrustedProxies:2"] = "127.0.0.1"
@@ -52,7 +50,6 @@ public sealed class TwoFactorAuthenticationSettingTests
         setting.RateLimitMaxAccountAttempts.ShouldBe(15);
         setting.RateLimitMaxIpAttempts.ShouldBe(60);
         setting.RateLimitBlockSeconds.ShouldBe(1200);
-        setting.EnforcePolicyVersionOnSession.ShouldBeTrue();
         setting.TrustedProxies.ShouldBe(new[] { "10.0.0.0/8", "127.0.0.1" });
     }
 

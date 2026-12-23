@@ -5,7 +5,7 @@ public static class LoginStages
     public const string Authenticated = "authenticated";
     public const string PasswordChangeRequired = "password-change-required";
     public const string EnrollmentRequired = "enrollment-required";
-    public const string TotpRequired = "totp-required";
+    public const string MfaRequired = "mfa-required";
 }
 
 public static class MfaFactorTypes
@@ -30,5 +30,10 @@ public static class AuthMethodValues
 {
     public const string Password = "pwd";
     public const string Mfa = "mfa";
-    public const string Totp = "totp";
+}
+
+public static class TwoFactorErrorKinds
+{
+    public const string TwoFactorRequired = "TwoFactorRequired";
+    public const string SessionRevoked = "SessionRevoked";
 }

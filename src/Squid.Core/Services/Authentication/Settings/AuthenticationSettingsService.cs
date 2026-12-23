@@ -53,21 +53,13 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
     {
     }
 
-    public async Task<TwoFactorPolicySnapshot> GetPolicySnapshotAsync(CancellationToken ct = default)
+    public async Task<AuthenticationSettingsDto> GetAsync(int callerUserId, CancellationToken ct = default)
     {
         var row = await _repository
             .QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId)
             .FirstOrDefaultAsync(ct)
             .ConfigureAwait(false);
 
-        return row == null
-            ? TwoFactorPolicySnapshot.Default
-            : new TwoFactorPolicySnapshot(row.RequireTwoFactor, row.TwoFactorPolicyVersion, row.TwoFactorEnforcedAt);
-    }
-
-    public async Task<AuthenticationSettingsDto> GetAsync(int callerUserId, CancellationToken ct = default)
-    {
-        var snapshot = await GetPolicySnapshotAsync(ct).ConfigureAwait(false);
         var masterKeyReady = _secretProtector.IsMasterKeyReady();
         var callerMfaEnabled = callerUserId > 0
             && await _repository.AnyAsync<UserAccountMfa>(m => m.UserAccountId == callerUserId && m.EnabledAt != null, ct).ConfigureAwait(false);
@@ -85,9 +77,9 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
 
         return new AuthenticationSettingsDto
         {
-            RequireTwoFactor = snapshot.RequireTwoFactor,
-            TwoFactorPolicyVersion = snapshot.PolicyVersion,
-            TwoFactorEnforcedAt = snapshot.EnforcedAt,
+            RequireTwoFactor = row?.RequireTwoFactor ?? false,
+            TwoFactorPolicyVersion = row?.TwoFactorPolicyVersion ?? 0,
+            TwoFactorEnforcedAt = row?.TwoFactorEnforcedAt,
             MasterKeyReady = masterKeyReady,
             CallerMfaEnabled = callerMfaEnabled,
             EnrolledUserCount = enrolledUserCount,
@@ -102,7 +94,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         if (command.RequireTwoFactor)
             _secretProtector.EnsureMasterKeyReady();
 
-        await _mfaService.Value.VerifyActiveFactorForSensitiveActionAsync(callerUserId, command.OperatorTotpCode, ct).ConfigureAwait(false);
+        await _mfaService.Value.VerifyActiveFactorForSensitiveActionAsync(callerUserId, command.OperatorVerificationCode, ct).ConfigureAwait(false);
 
         var row = await LoadTrackedOrCreateAsync(ct).ConfigureAwait(false);
         var previousRequireTwoFactor = row.RequireTwoFactor;

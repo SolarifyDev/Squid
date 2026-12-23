@@ -19,7 +19,6 @@ public sealed class TotpFactorProvider : ITwoFactorFactorProvider
     public const int MaxStepSkew = 1;
 
     private const int CodeModulo = 1_000_000;
-    private const string Base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
     public string FactorType => MfaFactorTypes.Totp;
 
@@ -100,7 +99,7 @@ public sealed class TotpFactorProvider : ITwoFactorFactorProvider
                 return TwoFactorVerificationResult.Invalid;
 
             if (lastAcceptedTimestep.HasValue && matchedStep.Value <= lastAcceptedTimestep.Value)
-                return TwoFactorVerificationResult.Replayed(matchedStep.Value);
+                return TwoFactorVerificationResult.Invalid;
 
             return TwoFactorVerificationResult.Matched(matchedStep.Value);
         }
@@ -143,100 +142,9 @@ public sealed class TotpFactorProvider : ITwoFactorFactorProvider
         return otp.ToString("D6", CultureInfo.InvariantCulture);
     }
 
-    internal static string Base32Encode(ReadOnlySpan<byte> data)
-    {
-        if (data.IsEmpty)
-            return string.Empty;
+    internal static string Base32Encode(ReadOnlySpan<byte> data) => Base32Codec.Encode(data);
 
-        var outputLength = (data.Length * 8 + 4) / 5;
-        var chars = new char[outputLength];
-        var buffer = 0;
-        var bitsLeft = 0;
-        var index = 0;
-
-        foreach (var b in data)
-        {
-            buffer = (buffer << 8) | b;
-            bitsLeft += 8;
-
-            while (bitsLeft >= 5)
-            {
-                bitsLeft -= 5;
-                chars[index++] = Base32Alphabet[(buffer >> bitsLeft) & 0x1F];
-            }
-        }
-
-        if (bitsLeft > 0)
-            chars[index++] = Base32Alphabet[(buffer << (5 - bitsLeft)) & 0x1F];
-
-        return new string(chars, 0, index);
-    }
-
-    internal static bool TryBase32Decode(string input, out byte[] bytes)
-    {
-        bytes = null;
-
-        if (string.IsNullOrWhiteSpace(input))
-            return false;
-
-        var values = new List<int>(input.Length);
-        var seenPadding = false;
-
-        foreach (var ch in input)
-        {
-            if (char.IsWhiteSpace(ch) || ch == '-')
-                continue;
-
-            if (ch == '=')
-            {
-                seenPadding = true;
-                continue;
-            }
-
-            if (seenPadding)
-                return false;
-
-            var value = ch switch
-            {
-                >= 'A' and <= 'Z' => ch - 'A',
-                >= 'a' and <= 'z' => ch - 'a',
-                >= '2' and <= '7' => ch - '2' + 26,
-                _ => -1
-            };
-
-            if (value < 0)
-                return false;
-
-            values.Add(value);
-        }
-
-        if (values.Count == 0)
-            return false;
-
-        var outputLength = values.Count * 5 / 8;
-        if (outputLength == 0)
-            return false;
-
-        var output = new byte[outputLength];
-        var buffer = 0;
-        var bitsLeft = 0;
-        var outIndex = 0;
-
-        foreach (var value in values)
-        {
-            buffer = (buffer << 5) | value;
-            bitsLeft += 5;
-
-            if (bitsLeft >= 8)
-            {
-                bitsLeft -= 8;
-                output[outIndex++] = (byte)((buffer >> bitsLeft) & 0xFF);
-            }
-        }
-
-        bytes = output;
-        return true;
-    }
+    internal static bool TryBase32Decode(string input, out byte[] bytes) => Base32Codec.TryDecode(input, out bytes);
 
     private static bool TryNormalizeCode(string code, out string normalized)
     {

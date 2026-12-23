@@ -89,7 +89,7 @@ public sealed class MfaRecoveryCodeStore(
         var bytes = RandomNumberGenerator.GetBytes(CodeEntropyBytes);
         try
         {
-            var encoded = TotpFactorProvider.Base32Encode(bytes);
+            var encoded = Base32Codec.Encode(bytes);
             return $"{encoded[..4]}-{encoded[4..8]}-{encoded[8..12]}-{encoded[12..16]}";
         }
         finally
