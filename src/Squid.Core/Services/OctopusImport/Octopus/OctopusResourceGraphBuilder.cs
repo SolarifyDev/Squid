@@ -83,12 +83,16 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
 
         foreach (var feedId in referencedFeedIds)
         {
-            if (resourceIndexes.ContainsKey(feedId)) continue;
+            var trimmedFeedId = feedId.Trim();
+            if (resourceIndexes.ContainsKey(trimmedFeedId) || HasExistingBuiltInPackageRepositoryFeed(resources)) continue;
 
-            resourceIndexes[feedId] = resources.Count;
-            resources.Add(BuiltInFeedNode(feedId));
+            resourceIndexes[trimmedFeedId] = resources.Count;
+            resources.Add(BuiltInFeedNode(trimmedFeedId));
         }
     }
+
+    private static bool HasExistingBuiltInPackageRepositoryFeed(IEnumerable<OctopusResourceNode> resources)
+        => resources.Any(r => r.Kind == OctopusResourceKind.Feed && OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(r.SourceId));
 
     private static IEnumerable<string> ReleaseReferencedBuiltInFeedIds(IReadOnlyCollection<OctopusResourceNode> resources)
     {
@@ -338,6 +342,13 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
 
         foreach (var package in action.Packages)
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Feed, package.FeedId, OctopusResourceKind.Feed, process.OwnerId, true);
+
+        if (action.Packages.Count == 0)
+        {
+            var legacyFeedId = GetProperty(action.Properties, OctopusPropertyNames.ActionPackageFeedId)
+                               ?? GetProperty(action.Properties, "Octopus.Action.Package.NuGetFeedId");
+            AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Feed, legacyFeedId, OctopusResourceKind.Feed, process.OwnerId, true);
+        }
 
         foreach (var targetRole in OctopusReferenceList.Split(GetProperty(action.Properties, OctopusPropertyNames.ActionTargetRoles)))
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.TargetRole, targetRole, null, process.OwnerId, false);

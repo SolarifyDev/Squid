@@ -152,6 +152,7 @@ public partial class OctopusImportPreviewPlanner : IOctopusImportPreviewPlanner
         if (OctopusImportPriorMappingPolicy.Decide(resource, context.Prior, context.PreviewActionOf, context.LegacyChildIds) is { } decided)
         {
             ApplyPriorDecision(result, resource, decided, context);
+            AddAlreadyImportedFeedWarning(result, resource);
             ApplySecretFill(result, resource, context);
             return result;
         }
@@ -263,6 +264,18 @@ public partial class OctopusImportPreviewPlanner : IOctopusImportPreviewPlanner
                 OctopusBuiltInFeeds.PackagesNotMigratedMessage,
                 resource));
         }
+    }
+
+    private static void AddAlreadyImportedFeedWarning(OctopusImportResourceResultDto result, OctopusResourceNode resource)
+    {
+        if (!OctopusBuiltInFeeds.HasSquidEquivalent(resource) || result.PreviewAction != OctopusImportPreviewAction.AlreadyImported)
+            return;
+
+        result.Diagnostics.Add(Diagnostic(
+            OctopusImportCompatibilitySeverity.Warning,
+            OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated,
+            OctopusBuiltInFeeds.PackagesNotMigratedMessage,
+            resource));
     }
 
     private static void AddReusedTeamWarning(OctopusImportResourceResultDto result, OctopusResourceNode resource, OctopusImportDestinationResource destination)

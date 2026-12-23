@@ -24,7 +24,7 @@ public static class OctopusBuiltInFeeds
 
     public const string ReferencedMessage = "This uses Octopus's built-in project-release feed, which Squid cannot import (Squid has no equivalent). Push the packages to an external feed (NuGet, Docker, Helm or GitHub) or Squid's built-in feed, point the step at that feed, and import again.";
 
-    public const string NonStandardBuiltInMessage = "This uses a non-standard Octopus built-in feed that Squid cannot map automatically. Point the step at the standard built-in repository ('feeds-builtin') or an external feed, and import again.";
+    public const string NonStandardBuiltInMessage = "This uses a reserved or non-standard Octopus built-in feed configuration that Squid cannot map automatically. Verify its feed type in Octopus or point the step at an external feed, and import again.";
 
     public const string ExcludedMessage = "Octopus's built-in package repository is not imported because no imported project uses it.";
 
@@ -47,12 +47,11 @@ public static class OctopusBuiltInFeeds
            && string.Equals(feedType.Trim(), BuiltInFeedType, StringComparison.OrdinalIgnoreCase);
 
     public static bool HasSquidEquivalent(string feedId, string feedType = null)
-        => IsBuiltInPackageRepositoryId(feedId)
-           || (string.IsNullOrWhiteSpace(feedId) && IsBuiltInPackageRepositoryType(feedType));
+        => (string.IsNullOrWhiteSpace(feedType) || IsBuiltInPackageRepositoryType(feedType))
+           && (IsBuiltInPackageRepositoryId(feedId)
+               || (string.IsNullOrWhiteSpace(feedId) && IsBuiltInPackageRepositoryType(feedType)));
 
     public static bool HasSquidEquivalent(OctopusResourceNode resource)
         => resource?.Kind == OctopusResourceKind.Feed
-           && HasSquidEquivalent(resource.SourceId, resource.GetSource<OctopusFeedDto>()?.FeedType)
-           && (resource.GetSource<OctopusFeedDto>()?.FeedType == null
-               || IsBuiltInPackageRepositoryType(resource.GetSource<OctopusFeedDto>()?.FeedType));
+           && HasSquidEquivalent(resource.SourceId, resource.GetSource<OctopusFeedDto>()?.FeedType);
 }

@@ -53,8 +53,13 @@ public class OctopusBuiltInFeedsTests
     [InlineData("feeds-builtin", "BuiltIn", true)]
     [InlineData("feeds-builtin-0123456789ABCDEF0123456789ABCDEF", "BuiltIn", true)]
     [InlineData("feeds-builtin", null, true)]
+    [InlineData("feeds-builtin", "", true)]
+    [InlineData("feeds-builtin", "OctopusProject", false)]
+    [InlineData("feeds-builtin", "NuGet", false)]
+    [InlineData("feeds-builtin-releases", "BuiltIn", false)]
     [InlineData("feeds-builtin-releases", "OctopusProject", false)]
     [InlineData("feeds-builtin-releases", null, false)]
+    [InlineData("Feeds-99", "BuiltIn", false)]
     [InlineData("Feeds-1", "NuGet", false)]
     public void HasSquidEquivalent(string feedId, string feedType, bool expected)
         => OctopusBuiltInFeeds.HasSquidEquivalent(feedId, feedType).ShouldBe(expected);
