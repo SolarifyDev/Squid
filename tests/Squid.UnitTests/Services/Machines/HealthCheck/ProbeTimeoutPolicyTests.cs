@@ -189,7 +189,7 @@ public class ProbeTimeoutPolicyTests
         var machines = new Mock<IMachineDataProvider>();
         machines.Setup(p => p.GetMachinesByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(machine);
         var checker = new Mock<IHealthCheckStrategy>();
-        checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>())).ReturnsAsync(new HealthCheckResult(true, "ok"));
+        checker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>())).ReturnsAsync(new HealthCheckResult(true, "ok"));
         var transport = new Mock<IDeploymentTransport>();
         transport.Setup(t => t.HealthChecker).Returns(checker.Object);
         transport.Setup(t => t.CommunicationStyle).Returns(CommunicationStyle.TentaclePolling);

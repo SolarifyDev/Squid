@@ -1,3 +1,5 @@
+using Squid.Core.Persistence.Entities;
+
 namespace Squid.Core.Services.Authorization.Scopes;
 
 /// <summary>
@@ -9,7 +11,7 @@ public interface IResourceScopeFilter : IScopedDependency
 {
     Task<IQueryable<T>> RestrictAsync<T>(IQueryable<T> query, CancellationToken ct);
 
-    Task<List<T>> FilterAsync<T>(IEnumerable<T> items, CancellationToken ct);
+    Task<List<T>> FilterAsync<T>(IEnumerable<T> items, CancellationToken ct) where T : class, IEntity<int>;
 
     /// <summary>Whether the caller's scope can hide any <typeparamref name="T"/> at all; false means a list of it is returned whole.</summary>
     Task<bool> RestrictsAsync<T>(CancellationToken ct);

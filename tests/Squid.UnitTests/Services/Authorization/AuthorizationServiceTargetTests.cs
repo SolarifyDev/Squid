@@ -21,7 +21,7 @@ public class AuthorizationServiceTargetTests
 
     public AuthorizationServiceTargetTests()
     {
-        _sut = new AuthorizationService(_teams.Object, _scopedRoles.ServeRolesWithScopes().Object, _roles.Object);
+        _sut = new AuthorizationService(_teams.Object, _scopedRoles.ServeRolesWithScopes().Object, _roles.Object, ProjectAccessMocks.Reader());
 
         _teams.Setup(t => t.GetTeamIdsByUserIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync([5]);
         _scopedRoles.Setup(s => s.GetByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([new ScopedUserRole { Id = 100, TeamId = 5, UserRoleId = 50, SpaceId = 1 }, new ScopedUserRole { Id = 101, TeamId = 5, UserRoleId = 50, SpaceId = 1 }]);
@@ -109,7 +109,7 @@ public class AuthorizationServiceTargetTests
         await _sut.AuthorizeAsync(new MessageAuthorizationRequest(1, 1, [Permission.DeploymentCreate, Permission.DeploymentView], _ => { resolved++; return Task.FromResult<IReadOnlyList<ResourceScopeTarget>>([new ResourceScopeTarget(1, 10, 100)]); }));
 
         resolved.ShouldBe(expectResolved ? 1 : 0);
-        _scopedRoles.Verify(s => s.GetWithScopesByTeamIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Once, failMessage: "roles and scopes are loaded once for all of the message's permissions");
+        _scopedRoles.Verify(s => s.GetWithScopesByHolderAsync(It.IsAny<int>(), It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Once, failMessage: "roles and scopes are loaded once for all of the message's permissions");
         _teams.Verify(t => t.GetTeamIdsByUserIdAsync(1, It.IsAny<CancellationToken>()), Times.Once);
     }
 

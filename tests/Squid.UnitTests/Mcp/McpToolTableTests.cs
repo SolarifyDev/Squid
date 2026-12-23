@@ -292,14 +292,14 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void TheWaitTool_TakesTheTaskTheCursorAndTheWait_AndDefaultsToTheLogTail()
+    public void TheWaitTool_TakesTheTaskTheCursorAndTheWait_AndNamesNoNumberOfLines()
     {
         var wait = Schema(McpTools.WaitTask);
 
         wait["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldContain("taskId");
         wait["properties"]!["afterSequenceNumber"].ShouldNotBeNull();
         wait["properties"]!["waitSeconds"].ShouldNotBeNull();
-        wait["properties"]!["take"]!["default"]!.GetValue<int>().ShouldBe(200);
+        wait["properties"]!["take"]!["default"].ShouldBeNull("a wait for the end answers fewer lines than a wait for the next one");
         wait["properties"]!["spaceId"].ShouldBeNull("a task is not space-scoped");
         _host.Catalog.Find(McpTools.WaitTask).ProtocolTool.Description.ShouldContain("untrusted");
     }

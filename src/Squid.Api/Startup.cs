@@ -5,6 +5,7 @@ using Squid.Api.Assistant;
 using Squid.Api.Assistant.Runners;
 using Squid.Api.Assistant.Runs;
 using Squid.Api.Filters;
+using Squid.Api.LiveEvents;
 using Squid.Api.Mcp;
 using Squid.Api.PackageUploads;
 using Squid.Api.Controllers;
@@ -38,9 +39,11 @@ public class Startup
         services.AddHttpClientInternal();
         services.AddLogging();
         services.AddCorsPolicy(Configuration);
+        services.AddJsonCompression();
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
         services.AddSquidMcp();
+        services.AddSquidLiveStreams();
         services.AddSquidAssistantToolExecutor();
         services.AddSquidAssistantRuns();
         services.AddScoped<IAssistantRunnerProtocol, AssistantRunnerProtocolService>();
@@ -65,6 +68,7 @@ public class Startup
         app.UseSerilogRequestLogging();
         app.UseCorrelate();
         app.UseBundledSpaFiles(env);
+        app.UseResponseCompression();
         app.UseRouting();
         app.UseAiAgentEntry();
         app.UseCors();

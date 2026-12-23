@@ -5,13 +5,16 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Settings.Mcp;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.UnitTests.Services.LiveEvents;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.UnitTests.Services.Deployments.ServerTask;
@@ -36,6 +39,7 @@ public class ServerTaskProgressUntilDoneTests
         _logs.Setup(l => l.GetLatestLogsByTaskAsync(TaskId, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync((int _, int take, CancellationToken _) => Lines(Enumerable.Range(1, 100).Select(n => (long)n).TakeLast(take).ToArray()));
         _logs.Setup(l => l.GetLogsByTaskIdAfterSequenceAsync(TaskId, It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(Lines(1));
         _activities.Setup(a => a.GetTreeByTaskIdAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        _activities.Setup(a => a.GetRunningNodesAsync(TaskId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _logs.Setup(l => l.GetLastLogPerNodeAsync(TaskId, It.IsAny<IReadOnlyCollection<long>>(), ServerTaskLogCategory.Error, It.IsAny<CancellationToken>())).ReturnsAsync([]);
     }
 
@@ -49,7 +53,7 @@ public class ServerTaskProgressUntilDoneTests
 
         provenance.Setup(p => p.Current).Returns(RequestProvenance.Server with { Origin = origin });
 
-        return new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting { PollIntervalMilliseconds = pollMilliseconds }, new McpSetting(), provenance.Object, run.Object);
+        return new ServerTaskProgressWaiter(_tasks.Object, _logs.Object, _activities.Object, new ServerTaskStepReader(_logs.Object), new ServerTaskProgressWaitSetting(), new McpSetting(), TaskPulseFakes.PulsesOver(_tasks.Object, _logs.Object, _activities.Object), new LiveSignal(new FakeLiveRelay()), new LiveEventSetting { FallbackReadMilliseconds = pollMilliseconds, MinReadGapMilliseconds = 1 }, new CallProgress(), provenance.Object, run.Object);
     }
 
     private static WaitServerTaskProgressRequest Request(int waitSeconds = 20, int? take = null) => new() { TaskId = TaskId, UntilDone = true, WaitSeconds = waitSeconds, Take = take };

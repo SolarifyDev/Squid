@@ -137,6 +137,8 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
                               join scope in repository.QueryNoTracking<VariableScope>(s => s.ScopeType == VariableScopeType.Environment && s.ScopeValue == scopeValue) on variable.Id equals scope.VariableId
                               select variable).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
+        // An empty value says the same as no variable, so nothing is added for an optional input nobody gave.
+        if (existing == null && string.IsNullOrEmpty(value)) return false;
         if (existing != null && existing.Value == value) return false;
 
         if (existing == null)

@@ -4,7 +4,7 @@ namespace Squid.Core.Services.Deployments.ServerTask;
 
 public partial class ServerTaskService
 {
-    private static ServerTaskSummaryDto MapTask(Persistence.Entities.Deployments.ServerTask task)
+    internal static ServerTaskSummaryDto MapTask(Persistence.Entities.Deployments.ServerTask task)
     {
         if (task == null)
             return null;

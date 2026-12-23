@@ -51,7 +51,7 @@ public class StaticSiteRecipeTests
 
         plan.Steps.Select(s => s.Name).ShouldBe([ContainerAppPlan.DeployPackageStepName, "Serve site"]);
         plan.Steps.ShouldAllBe(s => s.TargetRoles.SequenceEqual(new[] { "web", "edge" }));
-        plan.Inputs.Select(i => i.Name).ShouldBe([PlanInputNames.HostPort]);
+        plan.Inputs.Select(i => i.Name).ShouldBe([PlanInputNames.HostPort, PlanInputNames.HealthPath]);
 
         var deploy = plan.Steps[0].Actions.Single();
 
@@ -110,7 +110,7 @@ public class StaticSiteRecipeTests
         var script = ScriptOf(plan);
 
         script.ShouldContain("read_squid_var HOST_PORT \"the host port\" '#{Squid.Publish.Input.hostPort | ToBase64}'");
-        script.ShouldNotContain("HOST_PORT=");
+        script.ShouldNotMatch(@"(?m)^HOST_PORT=");
         script.ShouldContain("CONTAINER_PORT=80");
         script.ShouldContain("SERVER_IMAGE='caddy:2.11.9'");
         StaticSiteRecipe.ServerImage.ShouldMatch(@"^caddy:\d+\.\d+\.\d+$", "an exact version, never a floating tag");

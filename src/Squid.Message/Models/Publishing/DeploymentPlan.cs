@@ -67,13 +67,20 @@ public enum PlanInputType
     ContainerImage = 2,
 
     /// <summary>A Kubernetes namespace name: a DNS-1123 label of at most 63 lowercase letters, digits and dashes.</summary>
-    KubernetesNamespace = 3
+    KubernetesNamespace = 3,
+
+    /// <summary>The path of an HTTP request, starting with a slash (one is added when it is missing).</summary>
+    HttpPath = 4
 }
 
 /// <summary>The names recipes declare their inputs under.</summary>
 public static class PlanInputNames
 {
     public const string HostPort = "hostPort";
+
+    public const string ContainerPort = "containerPort";
+
+    public const string HealthPath = "healthPath";
 
     public const string Image = "image";
 

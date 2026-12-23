@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Machine;
@@ -16,6 +17,7 @@ namespace Squid.Core.Services.Deployments.Usage;
 ///   <item>machine policies (<c>MachineUpdatePolicy.TentacleUpdateAccountId</c>) — accounts;</item>
 ///   <item>variables of type Certificate (the value is the certificate id) — certificates.</item>
 /// </list>
+/// A variable of a project the caller may not see still counts, as one <see cref="ResourceUsage.IsHidden"/> entry that says nothing about it.
 /// </summary>
 public interface IResourceUsageFinder : IScopedDependency
 {
@@ -24,7 +26,7 @@ public interface IResourceUsageFinder : IScopedDependency
     Task<List<ResourceUsage>> FindCertificateUsagesAsync(IReadOnlyCollection<int> certificateIds, CancellationToken ct);
 }
 
-public class ResourceUsageFinder(IRepository repository) : IResourceUsageFinder
+public class ResourceUsageFinder(IRepository repository, IResourceScopeFilter scopeFilter) : IResourceUsageFinder
 {
     public const string DeploymentTarget = "deployment target";
     private const string MachinePolicyKind = "machine policy";
@@ -80,10 +82,21 @@ public class ResourceUsageFinder(IRepository repository) : IResourceUsageFinder
         var values = certificateIds.Select(id => id.ToString()).ToList();
 
         var variables = await repository.QueryNoTracking<Variable>().Where(v => v.Type == VariableType.Certificate && values.Contains(v.Value))
-            .Join(repository.QueryNoTracking<VariableSet>(), v => v.VariableSetId, s => s.Id, (v, s) => new { v.Id, v.Name, v.Value, SetName = s.Name })
+            .Join(repository.QueryNoTracking<VariableSet>(), v => v.VariableSetId, s => s.Id, (v, s) => new { v.Id, v.Name, v.Value, SetId = s.Id, SetName = s.Name })
             .ToListAsync(ct).ConfigureAwait(false);
 
-        return variables.Select(v => Usage(int.Parse(v.Value), VariableKind, v.Id, $"{v.Name} (variable set {v.SetName})")).ToList();
+        var visible = await VisibleSetsAsync(variables.Select(v => v.SetId).ToHashSet(), ct).ConfigureAwait(false);
+
+        return variables.Select(v => visible.Contains(v.SetId) ? Usage(int.Parse(v.Value), VariableKind, v.Id, $"{v.Name} (variable set {v.SetName})") : ResourceUsage.Hidden(int.Parse(v.Value))).Distinct().ToList();
+    }
+
+    private async Task<IReadOnlySet<int>> VisibleSetsAsync(IReadOnlySet<int> setIds, CancellationToken ct)
+    {
+        if (setIds.Count == 0 || !await scopeFilter.RestrictsAsync<VariableSet>(ct).ConfigureAwait(false)) return setIds;
+
+        var visible = await scopeFilter.RestrictAsync(repository.QueryNoTracking<VariableSet>(s => setIds.Contains(s.Id)), ct).ConfigureAwait(false);
+
+        return (await visible.Select(s => s.Id).ToListAsync(ct).ConfigureAwait(false)).ToHashSet();
     }
 
     private static List<EndpointResourceReference> ReadReferences(string endpointJson) => EndpointVariableFactory.TryDeserialize<EndpointReferences>(endpointJson)?.ResourceReferences ?? new();

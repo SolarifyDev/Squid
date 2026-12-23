@@ -12,4 +12,7 @@ public class RequiresPermissionAttribute(Permission permission) : Attribute
     /// another user's needs <see cref="Permission"/>. On any other message the permission is always required.
     /// </summary>
     public bool UnlessSelf { get; set; }
+
+    /// <summary>When true, only a role gives the permission: being a member of the space an open project is open to is not enough, because the answer tells more than the project, its releases and where they run.</summary>
+    public bool ThroughRoleOnly { get; set; }
 }

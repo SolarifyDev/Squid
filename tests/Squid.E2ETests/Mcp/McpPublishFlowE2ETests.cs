@@ -338,6 +338,7 @@ public class McpPublishFlowE2ETests : IClassFixture<McpPublishFlowE2ETests.Publi
         $"Step 1 \"Deploy package\" (new): Deploy a Package, package {packageId}, Squid.Action.Package.InstallationDirectoryMode=Versioned",
         "Step 2 \"Serve site\" (new): Run a Script, Squid.Action.Script.ScriptBody=(script, N lines), Squid.Action.Script.Syntax=Bash",
         $"Set hostPort = 18080 for {_worldName}-environment",
+        $"Set healthPath =  for {_worldName}-environment",
         "Create release 1.0.0 with the process above",
         $"Deploy to {_worldName}-environment (#{_world.EnvironmentId}) on target-{_role} (roles {_role})"
     ];

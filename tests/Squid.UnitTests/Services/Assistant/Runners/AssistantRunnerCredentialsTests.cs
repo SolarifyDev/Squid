@@ -11,6 +11,7 @@ public class AssistantRunnerCredentialsTests
     {
         AssistantRunnerProtocol.RunnerTokenHeader.ShouldBe("X-Squid-Runner-Token");
         AssistantRunnerProtocol.RunTokenHeader.ShouldBe("X-Squid-Run-Token");
+        AssistantRunnerProtocol.RelaysProgressHeader.ShouldBe("X-Squid-Relays-Progress");
         AssistantRunnerProtocol.RunnerTokenPrefix.ShouldBe("sqr_");
         AssistantRunnerProtocol.RunTokenPrefix.ShouldBe("sqt_");
         AssistantRunnerProtocol.Version.ShouldBe(1);
