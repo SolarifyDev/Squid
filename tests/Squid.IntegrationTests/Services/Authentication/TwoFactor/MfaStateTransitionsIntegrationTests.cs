@@ -1,0 +1,217 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Security.Cryptography;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Events;
+using Squid.Core.Services.Account;
+using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authentication.TwoFactor;
+using Squid.Core.Settings.Authentication;
+using Squid.Message.Commands.Account;
+using Squid.Message.Constants;
+using Squid.Message.Enums.Events;
+using Squid.Message.Requests.Account;
+
+namespace Squid.IntegrationTests.Services.Authentication.TwoFactor;
+
+/// <summary>
+/// MFA state transitions against real PostgreSQL and separate scoped DbContexts.
+/// </summary>
+public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<MfaStateTransitionsIntegrationTests>
+{
+    private const string Password = "MfaIntegrationPassword123!";
+
+    public MfaStateTransitionsIntegrationTests()
+        : base("MfaStateTransitions", "squid_it_mfa_state_transitions", RegisterFakes)
+    {
+    }
+
+    [Fact]
+    public async Task EnrollmentAndRecoveryCodeUse_PersistEveryStateTransitionAcrossContexts()
+    {
+        var userId = await AddUserAsync();
+
+        var setup = await Run<IMfaService, MfaEnrollmentSetupDto>(service =>
+            service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
+        var enrollment = await Run<IMfaService, MfaEnrollmentConfirmData>(service =>
+            service.ConfirmSelfEnrollmentAsync(userId, new ConfirmSelfMfaEnrollmentCommand
+            {
+                Code = ComputeTotp(setup.ManualEntryKey)
+            }));
+
+        enrollment.Stage.ShouldBe(LoginStages.Authenticated);
+        enrollment.RecoveryCodes.Count.ShouldBe(TwoFactorAuthenticationSetting.DefaultRecoveryCodeCount);
+
+        var enabledMfa = await ReadMfaAsync(userId);
+        enabledMfa.EnabledAt.ShouldNotBeNull();
+        enabledMfa.PendingSecretCiphertext.ShouldBeNull();
+        (await ReadSignInVersionAsync(userId)).ShouldBe(1);
+        (await CountUnusedRecoveryCodesAsync(userId)).ShouldBe(enrollment.RecoveryCodes.Count);
+        (await CountEventsAsync(userId, EventCategory.UserTwoFactorEnrolled)).ShouldBe(1);
+
+        var userName = await ReadUserNameAsync(userId);
+        var login = await Run<IAccountService, LoginResponseData>(service => service.LoginAsync(new LoginRequest
+        {
+            UserName = userName,
+            Password = Password
+        }));
+        login.Stage.ShouldBe(LoginStages.TotpRequired);
+
+        var recovery = await Run<IMfaService, LoginResponseData>(service =>
+            service.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            {
+                ChallengeToken = login.ChallengeToken,
+                RecoveryCode = enrollment.RecoveryCodes[0]
+            }));
+
+        recovery.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        recovery.AccessToken.ShouldBeNull();
+        recovery.ChallengeToken.ShouldNotBeNullOrWhiteSpace();
+
+        var disabledMfa = await ReadMfaAsync(userId);
+        disabledMfa.EnabledAt.ShouldBeNull();
+        disabledMfa.SecretCiphertext.ShouldBeNull();
+        disabledMfa.PendingSecretCiphertext.ShouldBeNull();
+        (await ReadSignInVersionAsync(userId)).ShouldBe(2);
+        (await CountUnusedRecoveryCodesAsync(userId)).ShouldBe(0);
+        (await CountEventsAsync(userId, EventCategory.UserRecoveryCodeUsed)).ShouldBe(1);
+
+        var oldChallenge = await Run<IRepository, MfaAuthChallenge>(repository => repository
+            .QueryNoTracking<MfaAuthChallenge>(c => c.UserAccountId == userId
+                && c.Purpose == MfaChallengePurposes.LoginVerify
+                && c.ConsumedAt != null)
+            .SingleAsync());
+        oldChallenge.ConsumedAt.ShouldNotBeNull();
+
+        var reEnrollment = await Run<IRepository, MfaAuthChallenge>(repository => repository
+            .QueryNoTracking<MfaAuthChallenge>(c => c.UserAccountId == userId
+                && c.Purpose == MfaChallengePurposes.Enrollment
+                && c.ConsumedAt == null)
+            .SingleAsync());
+        reEnrollment.ExpiresAt.ShouldBeGreaterThan(DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task ChallengeAndRecoveryCodeConsumption_IsSingleUseAcrossIndependentContexts()
+    {
+        var userId = await AddUserAsync();
+        var challengeStoreResult = await Run<IMfaChallengeStore, IssuedMfaChallenge>(store =>
+            store.CreateAsync(userId, MfaChallengePurposes.LoginVerify));
+
+        var challengeConsumes = await Task.WhenAll(
+            ConsumeChallengeAsync(challengeStoreResult.ChallengeId),
+            ConsumeChallengeAsync(challengeStoreResult.ChallengeId));
+
+        challengeConsumes.Count(consumed => consumed).ShouldBe(1);
+        var challenge = await ReadChallengeAsync(challengeStoreResult.ChallengeId);
+        challenge.ConsumedAt.ShouldNotBeNull();
+
+        var recoveryCodes = await Run<IMfaRecoveryCodeStore, List<string>>(store => store.GenerateAndReplaceAsync(userId));
+        var recoveryConsumes = await Task.WhenAll(
+            ConsumeRecoveryCodeAsync(userId, recoveryCodes[0]),
+            ConsumeRecoveryCodeAsync(userId, recoveryCodes[0]));
+
+        recoveryConsumes.Count(consumed => consumed).ShouldBe(1);
+        (await CountUnusedRecoveryCodesAsync(userId)).ShouldBe(recoveryCodes.Count - 1);
+    }
+
+    private Task<bool> ConsumeChallengeAsync(Guid challengeId) => Run<IMfaChallengeStore, bool>(store =>
+        store.TryConsumeAsync(challengeId, MfaChallengePurposes.LoginVerify));
+
+    private Task<bool> ConsumeRecoveryCodeAsync(int userId, string recoveryCode) => Run<IMfaRecoveryCodeStore, bool>(store =>
+        store.TryConsumeAsync(userId, recoveryCode));
+
+    private async Task<int> AddUserAsync()
+    {
+        var created = await Run<IAccountService, CreateUserResponseData>(service => service.CreateUserAsync(new CreateUserCommand
+        {
+            UserName = $"mfa-{Guid.NewGuid():N}",
+            Password = Password
+        }));
+
+        return created.UserAccount.Id;
+    }
+
+    private Task<UserAccountMfa> ReadMfaAsync(int userId) => Run<IRepository, UserAccountMfa>(repository => repository
+        .QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId)
+        .SingleAsync());
+
+    private Task<int> ReadSignInVersionAsync(int userId) => Run<IRepository, int>(repository => repository
+        .QueryNoTracking<UserAccount>(user => user.Id == userId)
+        .Select(user => user.SignInVersion)
+        .SingleAsync());
+
+    private Task<int> CountUnusedRecoveryCodesAsync(int userId) => Run<IRepository, int>(repository => repository
+        .CountAsync<MfaRecoveryCode>(code => code.UserAccountId == userId && code.UsedAt == null));
+
+    private Task<int> CountEventsAsync(int userId, EventCategory category) => Run<IRepository, int>(repository => repository
+        .CountAsync<Event>(eventRow => eventRow.UserId == null
+            && eventRow.DocumentId == userId
+            && eventRow.Category == category));
+
+    private Task<MfaAuthChallenge> ReadChallengeAsync(Guid challengeId) => Run<IRepository, MfaAuthChallenge>(repository => repository
+        .QueryNoTracking<MfaAuthChallenge>(challenge => challenge.Id == challengeId)
+        .SingleAsync());
+
+    private Task<string> ReadUserNameAsync(int userId) => Run<IRepository, string>(repository => repository
+        .QueryNoTracking<UserAccount>(user => user.Id == userId)
+        .Select(user => user.UserName)
+        .SingleAsync());
+
+    private static string ComputeTotp(string base32Secret)
+    {
+        var secret = DecodeBase32(base32Secret);
+        var timestep = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / TotpFactorProvider.PeriodSeconds;
+        Span<byte> counter = stackalloc byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64BigEndian(counter, timestep);
+
+        using var hmac = new HMACSHA1(secret);
+        var hash = hmac.ComputeHash(counter.ToArray());
+        var offset = hash[^1] & 0x0F;
+        var binaryCode = ((hash[offset] & 0x7F) << 24)
+            | ((hash[offset + 1] & 0xFF) << 16)
+            | ((hash[offset + 2] & 0xFF) << 8)
+            | (hash[offset + 3] & 0xFF);
+
+        return (binaryCode % 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+    }
+
+    private static byte[] DecodeBase32(string value)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var buffer = 0;
+        var bits = 0;
+        var bytes = new List<byte>();
+
+        foreach (var character in value.TrimEnd('=').ToUpperInvariant())
+        {
+            var index = alphabet.IndexOf(character);
+            index.ShouldBeGreaterThanOrEqualTo(0);
+            buffer = (buffer << 5) | index;
+            bits += 5;
+
+            if (bits < 8) continue;
+
+            bits -= 8;
+            bytes.Add((byte)(buffer >> bits));
+            buffer &= (1 << bits) - 1;
+        }
+
+        return bytes.ToArray();
+    }
+
+    private static void RegisterFakes(ContainerBuilder builder)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Authentication:Jwt:SymmetricKey"] = "squid-integration-mfa-state-transitions-key"
+            })
+            .Build();
+
+        builder.RegisterInstance(new UserTokenService(configuration)).As<IUserTokenService>();
+    }
+}
