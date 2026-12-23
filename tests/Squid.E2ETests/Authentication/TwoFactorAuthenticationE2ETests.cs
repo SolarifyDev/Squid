@@ -11,8 +11,10 @@ using NSubstitute;
 using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Authorization;
@@ -21,10 +23,13 @@ using Squid.Core.Services.Events;
 using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Authentication;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Authentication;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
 using Squid.Message.Models.Events;
+using Squid.Message.Requests.Account;
 using Xunit;
 
 namespace Squid.E2ETests.Authentication;
@@ -145,6 +150,120 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         revoked.ShouldBeTrue();
         var me = await SendJwtAsync(change.Data["accessToken"]!.GetValue<string>(), HttpMethod.Get, "/api/v2/users/me");
         me.Status.ShouldBe(HttpStatusCode.OK, me.Raw);
+    }
+
+    [Fact]
+    public async Task SelfEnrollment_RateLimitResetFails_LeavesFactorAndRecoveryCodesUnchanged()
+    {
+        var setup = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        setup.Status.ShouldBe(HttpStatusCode.OK, setup.Raw);
+        var command = new ConfirmSelfMfaEnrollmentCommand { Code = ComputeTotp(setup.Data["manualEntryKey"]!.GetValue<string>()) };
+        var failure = new IOException("Account rate limit reset failed");
+
+        var error = await Should.ThrowAsync<IOException>(() =>
+            _fixture.Run<IMfaService, MfaEnrollmentConfirmData>(
+                service => service.ConfirmSelfEnrollmentAsync(_alice.Id, command),
+                builder => FailRateLimitReset(builder, failure)));
+
+        error.ShouldBeSameAs(failure);
+        var status = await SendJwtAsync(_alice.Jwt, HttpMethod.Get, "/api/v2/users/me/mfa");
+        status.Status.ShouldBe(HttpStatusCode.OK, status.Raw);
+        status.Data["enabled"]!.GetValue<bool>().ShouldBeFalse();
+        status.Data["unusedRecoveryCodeCount"]!.GetValue<int>().ShouldBe(0);
+        (await _fixture.Run<IRepository, bool>(repository => repository.AnyAsync<Event>(
+            e => e.DocumentId == _alice.Id && e.Category == EventCategory.UserTwoFactorEnrolled))).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ChallengeEnrollment_TokenGenerationFails_CanRetryWithSameChallenge()
+    {
+        await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var login = await LoginHttpAsync(_alice.UserName, Password);
+        login.Status.ShouldBe(HttpStatusCode.OK, login.Raw);
+        var challengeToken = login.Data["challengeToken"]!.GetValue<string>();
+        var setup = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/start", new { challengeToken });
+        setup.Status.ShouldBe(HttpStatusCode.OK, setup.Raw);
+        var command = new ConfirmMfaEnrollmentCommand
+        {
+            ChallengeToken = challengeToken,
+            Code = ComputeTotp(setup.Data["manualEntryKey"]!.GetValue<string>())
+        };
+        var tokens = Substitute.For<IUserTokenService>();
+        var failure = new InvalidOperationException("Token generation failed");
+        tokens.GenerateMfaToken(Arg.Any<UserAccount>(), Arg.Any<VerifiedMfaSession>()).Returns(_ => throw failure);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() =>
+            _fixture.Run<IMfaService, MfaEnrollmentConfirmData>(
+                service => service.ConfirmEnrollmentAsync(command),
+                builder => builder.RegisterInstance(tokens).As<IUserTokenService>()));
+
+        error.ShouldBeSameAs(failure);
+        var retry = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", command);
+        retry.Status.ShouldBe(HttpStatusCode.OK, retry.Raw);
+        retry.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        retry.Data["accessToken"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+        ReadStringList(retry.Data["recoveryCodes"]).Count.ShouldBe(TwoFactorAuthenticationSetting.DefaultRecoveryCodeCount);
+    }
+
+    [Fact]
+    public async Task RecoveryCode_RateLimitResetFails_PreservesFactorCodesAndLoginChallenge()
+    {
+        await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var enrollment = await LoginHttpAsync(_alice.UserName, Password);
+        enrollment.Status.ShouldBe(HttpStatusCode.OK, enrollment.Raw);
+        var (_, jwt, codes) = await CompleteChallengeEnrollmentAsync(enrollment.Data["challengeToken"]!.GetValue<string>());
+        var login = await LoginHttpAsync(_alice.UserName, Password);
+        login.Status.ShouldBe(HttpStatusCode.OK, login.Raw);
+        var command = new VerifyMfaChallengeCommand
+        {
+            ChallengeToken = login.Data["challengeToken"]!.GetValue<string>(),
+            RecoveryCode = codes[0]
+        };
+        var failure = new IOException("Account rate limit reset failed");
+
+        var error = await Should.ThrowAsync<IOException>(() =>
+            _fixture.Run<IMfaService, LoginResponseData>(
+                service => service.VerifyLoginChallengeAsync(command),
+                builder => FailRateLimitReset(builder, failure)));
+
+        error.ShouldBeSameAs(failure);
+        var status = await SendJwtAsync(jwt, HttpMethod.Get, "/api/v2/users/me/mfa");
+        status.Status.ShouldBe(HttpStatusCode.OK, status.Raw);
+        status.Data["enabled"]!.GetValue<bool>().ShouldBeTrue();
+        status.Data["unusedRecoveryCodeCount"]!.GetValue<int>().ShouldBe(codes.Count);
+        (await _fixture.Run<IRepository, bool>(repository => repository.AnyAsync<MfaAuthChallenge>(
+            c => c.UserAccountId == _alice.Id && c.Purpose == MfaChallengePurposes.Enrollment && c.ConsumedAt == null))).ShouldBeFalse();
+
+        var retry = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", command);
+        retry.Status.ShouldBe(HttpStatusCode.OK, retry.Raw);
+        retry.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.EnrollmentRequired);
+        retry.Data["challengeToken"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+        retry.Data["accessToken"].ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RotateRecoveryCodes_ReplacesCodesAndUpdatesStatus()
+    {
+        await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var login = await LoginHttpAsync(_alice.UserName, Password);
+        login.Status.ShouldBe(HttpStatusCode.OK, login.Raw);
+        var (secret, jwt, initialCodes) = await CompleteChallengeEnrollmentAsync(login.Data["challengeToken"]!.GetValue<string>());
+        AdvanceTimestep();
+
+        var rotated = await SendJwtAsync(jwt, HttpMethod.Post, "/api/v2/users/me/mfa/recovery-codes/rotate", new
+        {
+            currentPassword = Password,
+            code = ComputeTotp(secret)
+        });
+        rotated.Status.ShouldBe(HttpStatusCode.OK, rotated.Raw);
+        var newCodes = ReadStringList(rotated.Data["recoveryCodes"]);
+        newCodes.Count.ShouldBe(TwoFactorAuthenticationSetting.DefaultRecoveryCodeCount);
+        newCodes.Intersect(initialCodes).Any().ShouldBeFalse();
+
+        var status = await SendJwtAsync(jwt, HttpMethod.Get, "/api/v2/users/me/mfa");
+        status.Status.ShouldBe(HttpStatusCode.OK, status.Raw);
+        status.Data["enabled"]!.GetValue<bool>().ShouldBeTrue();
+        status.Data["unusedRecoveryCodeCount"]!.GetValue<int>().ShouldBe(newCodes.Count);
     }
 
     [Fact]
@@ -608,6 +727,13 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static void FailRateLimitReset(ContainerBuilder builder, Exception failure)
+    {
+        var limiter = Substitute.For<IMfaRateLimiter>();
+        limiter.ResetAccountAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(failure));
+        builder.RegisterInstance(limiter).As<IMfaRateLimiter>();
+    }
 
     private void AdvanceTimestep() => _fixture.Clock.Advance(TimeSpan.FromSeconds(35));
 

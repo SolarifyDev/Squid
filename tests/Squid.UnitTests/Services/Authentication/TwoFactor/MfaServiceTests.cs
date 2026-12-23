@@ -781,6 +781,8 @@ public class MfaServiceTests
 
         callOrder.ShouldBe(new[] { "revoke", "create" });
         _recoveryCodeStore.Verify(r => r.RevokeAllAsync(1, It.IsAny<CancellationToken>()), Times.Once);
+        _rateLimiter.Verify(r => r.ResetAccountAsync("user:1", It.IsAny<CancellationToken>()), Times.Once);
+        _rateLimiter.Verify(r => r.RecordFailureAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         _userTokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
         _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
 
@@ -816,6 +818,8 @@ public class MfaServiceTests
         user.SignInVersion.ShouldBe(5);
         _challengeStore.Verify(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()), Times.Once);
         _challengeStore.Verify(s => s.RecordFailureAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _challengeStore.Verify(s => s.CreateAsync(1, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()), Times.Never);
+        _rateLimiter.Verify(r => r.ResetAccountAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         _rateLimiter.Verify(r => r.RecordFailureAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
     }
 
