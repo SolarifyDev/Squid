@@ -51,9 +51,9 @@ var core = Assembly.LoadFrom("/app/Squid.Core.dll");
 var runnerType = core.GetType("Squid.Core.Services.DeploymentExecution.Infrastructure.LocalProcessRunner", throwOnError: true);
 var runner = Activator.CreateInstance(runnerType, new object[] { null });
 
-// RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout, SensitiveValueMasker masker, Dictionary<string,string> environmentVariables)
+// RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout, SensitiveValueMasker masker, Dictionary<string,string> environmentVariables, ScriptOutputSink outputSink)
 var runAsync = runnerType.GetMethod("RunAsync", BindingFlags.Public | BindingFlags.Instance);
-var task = (Task)runAsync.Invoke(runner, new object[] { "bash", "\"" + scriptPath + "\"", workDir, CancellationToken.None, (TimeSpan?)TimeSpan.FromMinutes(2), null, null });
+var task = (Task)runAsync.Invoke(runner, new object[] { "bash", "\"" + scriptPath + "\"", workDir, CancellationToken.None, (TimeSpan?)TimeSpan.FromMinutes(2), null, null, null });
 
 await task;
 

@@ -1,5 +1,10 @@
+using Squid.Api.LiveEvents;
 using Squid.Api.Routing;
+using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Commands.Deployments.ServerTask;
+using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Models.LiveEvents;
 using Squid.Message.Requests.Deployments.ServerTask;
 
 namespace Squid.Api.Controllers;
@@ -10,10 +15,12 @@ namespace Squid.Api.Controllers;
 public class ServerTaskController : ControllerBase
 {
     private readonly IMediator _mediator;
+    private readonly ILiveStreams _live;
 
-    public ServerTaskController(IMediator mediator)
+    public ServerTaskController(IMediator mediator, ILiveStreams live)
     {
         _mediator = mediator;
+        _live = live;
     }
 
     [HttpGet]
@@ -91,6 +98,23 @@ public class ServerTaskController : ControllerBase
         var response = await _mediator.RequestAsync<WaitServerTaskProgressRequest, WaitServerTaskProgressResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
+    }
+
+    /// <summary>
+    /// The task as it happens, as server-sent events: first a snapshot, then every change, until it is finished. Each event's <c>data</c> has the parts that changed; its <c>id</c> is your cursor: open the stream again with it as
+    /// <c>after</c> and nothing is lost or repeated. An <c>ended</c> event says why a stream closed before the task was done. For whoever may read the task.
+    /// </summary>
+    [CanonicalRoute("GET", "{taskId:int}/events")]
+    [Produces(ServerSentEvents.ContentType)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ServerTaskLiveUpdateDto))]
+    public Task GetTaskEventsAsync([FromRoute] int taskId, [FromQuery] LiveStreamQuery query) => _live.AnswerAsync(HttpContext, LiveTopic.ServerTask(taskId), query, (mediator, ct) => ReadTaskAsync(mediator, taskId, ct));
+
+    private static async Task ReadTaskAsync(IMediator mediator, int taskId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetServerTaskRequest, GetServerTaskResponse>(new GetServerTaskRequest { TaskId = taskId }, ct).ConfigureAwait(false);
+
+        if (response.Data == null)
+            throw new ServerTaskNotFoundException(taskId);
     }
 
     [HttpGet("{taskId:int}/nodes/{nodeId:long}/logs")]

@@ -1,0 +1,176 @@
+using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Identity;
+using Squid.Message.Commands.Authorization;
+using Squid.Message.Enums;
+using Squid.Message.Hardening;
+using Squid.Message.Models.Authorization;
+
+namespace Squid.Core.Services.Authorization;
+
+/// <summary>
+/// Nobody gives more than they hold. Asked before every write that lets somebody hold a role, or more of one: the caller must hold each permission it hands out, in the same space and at least as
+/// widely, or a <see cref="PermissionDeniedException"/> says which one they do not. Taking access away is never refused here. Squid's own work is not limited.
+/// </summary>
+public interface IRoleGivingGuard : IScopedDependency
+{
+    /// <summary>The role is about to be given in the space (null: at system level), limited to <paramref name="scope"/>; null limits it to nothing in particular.</summary>
+    Task EnsureMayGiveAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct);
+
+    /// <summary>The scope of one assignment of the team is about to change; only what it did not cover before is handed out.</summary>
+    Task EnsureMayChangeScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct);
+
+    /// <summary>Somebody is about to join the team, and to hold every role it holds.</summary>
+    Task EnsureMayAddMemberAsync(int teamId, CancellationToken ct);
+
+    /// <summary>The permissions are about to be added to the role, for everybody who holds it.</summary>
+    Task EnsureMayAddPermissionsAsync(int userRoleId, IReadOnlyCollection<Permission> added, CancellationToken ct);
+}
+
+public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationService authorizationService, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IResourceScopeResolverRegistry resourceScopeResolvers, IProjectAccessReader projectAccess) : IRoleGivingGuard
+{
+    private const string NotHeldReason = "Nobody can give more than they hold themselves: the same permission, in the same space and for at least the same projects and environments.";
+
+    /// <summary>What a change hands out: the permissions of a role, where it is held, less what <paramref name="Before"/> already covered.</summary>
+    private sealed record Gift(ScopedUserRoleWithScope Role, IReadOnlyCollection<Permission> Permissions, RoleScopeGrant Before = null)
+    {
+        public int? SpaceId => Role.Role.SpaceId;
+        public RoleScopeGrant Scope => Role.EffectiveScope;
+        /// <summary>Every project (or group) and environment the scope lists; what it leaves open means all of it.</summary>
+        public IReadOnlyList<ResourceScopeTarget> Targets { get; init; } = [];
+        /// <summary>What the caller holds of each permission there.</summary>
+        public IReadOnlyList<PermissionGrants> Held { get; init; } = [];
+    }
+
+    public async Task EnsureMayGiveAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct)
+    {
+        var given = new ScopedUserRoleWithScope(new ScopedUserRole { UserRoleId = role.Id, SpaceId = spaceId }, LimitedTo(RoleScopeGrant.Everything, scope)) { IsSpaceOwner = BuiltInRoles.IsSpaceOwner(role) };
+
+        await EnsureHeldAsync(await GiftsOfAsync([given], ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+    }
+
+    public async Task EnsureMayChangeScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct)
+    {
+        var held = (await scopedUserRoleDataProvider.GetWithScopesByTeamAsync(command.TeamId, ct).ConfigureAwait(false)).Single(r => r.Role.Id == command.ScopedUserRoleId);
+        var scope = LimitedTo(held.Scope, command);
+        var gifts = await GiftsOfAsync([held with { Scope = scope }], ct).ConfigureAwait(false);
+
+        await EnsureHeldAsync(gifts.Select(gift => gift with { Before = held.EffectiveScope }), ct).ConfigureAwait(false);
+    }
+
+    public async Task EnsureMayAddMemberAsync(int teamId, CancellationToken ct)
+    {
+        var held = await scopedUserRoleDataProvider.GetWithScopesByTeamAsync(teamId, ct).ConfigureAwait(false);
+
+        await EnsureHeldAsync(await GiftsOfAsync(held, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+    }
+
+    public async Task EnsureMayAddPermissionsAsync(int userRoleId, IReadOnlyCollection<Permission> added, CancellationToken ct)
+    {
+        if (added.Count == 0) return;
+
+        var assignments = await scopedUserRoleDataProvider.GetWithScopesByUserRoleAsync(userRoleId, ct).ConfigureAwait(false);
+
+        await EnsureHeldAsync(assignments.Select(held => new Gift(held, added)), ct).ConfigureAwait(false);
+    }
+
+    private static RoleScopeGrant LimitedTo(RoleScopeGrant grant, IRoleScope scope) => scope == null ? grant : grant with { ProjectIds = Ids(scope.ProjectIds), ProjectGroupIds = Ids(scope.ProjectGroupIds), EnvironmentIds = Ids(scope.EnvironmentIds) };
+
+    private static HashSet<int> Ids(List<int> ids) => ids?.ToHashSet() ?? [];
+
+    private async Task<List<Gift>> GiftsOfAsync(IReadOnlyList<ScopedUserRoleWithScope> roles, CancellationToken ct)
+    {
+        if (roles.Count == 0) return [];
+
+        var permissions = await userRoleDataProvider.GetPermissionsAsync(roles.Select(r => r.Role.UserRoleId).ToHashSet(), ct).ConfigureAwait(false);
+
+        return roles.Select(role => new Gift(role, permissions[role.Role.UserRoleId].Where(name => Enum.TryParse<Permission>(name, out _)).Select(Enum.Parse<Permission>).ToList())).ToList();
+    }
+
+    // Everything is read once for all the gifts, however many roles a team holds or teams hold a role.
+    private async Task EnsureHeldAsync(IEnumerable<Gift> handedOut, CancellationToken ct)
+    {
+        var mode = EnforcementModeReader.Read(UserRoleService.RoleAssignmentEnforcementEnvVar, EnforcementMode.Strict);
+        var gifts = handedOut.Select(InEffect).Where(gift => gift.Permissions.Count > 0).ToList();
+
+        if (currentUser.IsInternal || mode == EnforcementMode.Off || gifts.Count == 0) return;
+
+        var caller = await LoadCallerAsync(ct).ConfigureAwait(false);
+
+        if (caller.Holds(null, [Permission.AdministerSystem])[0].IsGranted) return;
+
+        var groups = await GroupsOfAsync(gifts.SelectMany(gift => gift.Scope.ProjectIds).ToHashSet(), ct).ConfigureAwait(false);
+        gifts = gifts.Select(gift => gift with { Held = caller.Holds(gift.SpaceId, gift.Permissions.ToList()), Targets = TargetsOf(gift.Scope, groups) }).ToList();
+        var access = await AccessOfAsync(gifts, ct).ConfigureAwait(false);
+
+        foreach (var gift in gifts)
+        {
+            if (FirstNotHeld(gift, caller.HasPrivateProject(gift.SpaceId) ? MissingAsPrivate(access, gift, groups) : access) is { } permission) Refuse(mode, gift, permission);
+        }
+    }
+
+    // A role held in a space grants nothing there with a permission that only works at system level.
+    private static Gift InEffect(Gift gift) => gift with { Permissions = gift.Permissions.Where(p => gift.SpaceId == null || p.CanApplyAtSpaceLevel()).ToList() };
+
+    // Somebody who is not known holds nothing.
+    private async Task<CallerGrants> LoadCallerAsync(CancellationToken ct)
+    {
+        if (currentUser.Id is { } callerId) return await authorizationService.LoadRoleGrantsAsync(callerId, ct).ConfigureAwait(false);
+
+        return new CallerGrants((_, permissions) => permissions.Select(p => PermissionGrants.Denied(p, "Nobody is signed in")).ToList(), _ => false);
+    }
+
+    private async Task<Dictionary<int, int?>> GroupsOfAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct)
+    {
+        if (projectIds.Count == 0) return [];
+
+        var located = await resourceScopeResolvers.Get(ResourceKind.Project).LocateAsync(projectIds, ct).ConfigureAwait(false);
+
+        return located.ToDictionary(project => project.Id, project => project.Targets.Select(t => t.ProjectGroupId).FirstOrDefault());
+    }
+
+    private static List<ResourceScopeTarget> TargetsOf(RoleScopeGrant scope, Dictionary<int, int?> groups)
+    {
+        var listed = scope.ProjectIds.Select(id => new ResourceScopeTarget(id, groups.GetValueOrDefault(id))).Concat(scope.ProjectGroupIds.Select(id => new ResourceScopeTarget(ProjectGroupId: id)));
+        var projects = ResourceScopeRules.IsProjectDimensionRestricted(scope) ? listed : [new ResourceScopeTarget()];
+        var environments = ResourceScopeRules.IsEnvironmentRestricted(scope) ? scope.EnvironmentIds.Select(id => (int?)id).ToList() : [null];
+
+        return projects.SelectMany(project => environments.Select(environmentId => project with { EnvironmentId = environmentId })).ToList();
+    }
+
+    // The scope before the change is asked about too: whether it reached a private project decides whether naming that project gives something new.
+    private Task<ProjectAccessLevels> AccessOfAsync(List<Gift> gifts, CancellationToken ct)
+    {
+        var before = gifts.Where(gift => gift.Before != null).Select(gift => new PermissionGrants(gift.Held[0].Permission, [gift.Before]));
+
+        return projectAccess.GetLevelsAsync([.. gifts.SelectMany(gift => gift.Held), .. before], gifts.SelectMany(gift => gift.Targets).ToList(), ct);
+    }
+
+    // Where a project is private, whoever it is hidden from is answered the same for the id of a project that does not exist. Elsewhere such an id is an ordinary one, as it always was.
+    private static ProjectAccessLevels MissingAsPrivate(ProjectAccessLevels access, Gift gift, Dictionary<int, int?> found)
+    {
+        var missing = gift.Scope.ProjectIds.Where(id => !found.ContainsKey(id)).ToHashSet();
+
+        return missing.Count == 0 ? access : access with { ByProjectId = access.ByProjectId.Where(p => !missing.Contains(p.Key)).Concat(missing.Select(id => KeyValuePair.Create(id, ProjectAccess.Private))).ToDictionary() };
+    }
+
+    private static Permission? FirstNotHeld(Gift gift, ProjectAccessLevels access)
+    {
+        var given = gift.Targets.Where(target => gift.Before == null || !ResourceScopeRules.AllowsAll(gift.Before, target, access)).ToList();
+
+        return gift.Held.FirstOrDefault(permission => !given.All(target => permission.Grants.Any(held => IsAtLeast(held, gift, target, access))))?.Permission;
+    }
+
+    // Owning a space is more than holding each of its permissions: it reaches the private projects, now and later.
+    private static bool IsAtLeast(RoleScopeGrant held, Gift gift, ResourceScopeTarget target, ProjectAccessLevels access) => (held.OwnsSpace || !gift.Scope.OwnsSpace) && ResourceScopeRules.AllowsAll(held, target, access);
+
+    private void Refuse(EnforcementMode mode, Gift gift, Permission permission)
+    {
+        if (mode == EnforcementMode.Strict)
+            throw new PermissionDeniedException(permission, NotHeldReason);
+
+        Log.Warning("User {UserId} gives user role {UserRoleId} in space {SpaceId} without holding {Permission} there as widely; allowed because {EnvVar} is set to warn", currentUser.Id, gift.Role.Role.UserRoleId, gift.SpaceId, permission, UserRoleService.RoleAssignmentEnforcementEnvVar);
+    }
+}

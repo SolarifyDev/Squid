@@ -1,34 +1,33 @@
 using System.Linq;
 using Squid.Core.Services.Assistant.Conversations;
-using Squid.Core.Services.Assistant.Conversations.Exceptions;
-using Squid.Core.Services.Identity;
+using Squid.Core.Services.LiveEvents;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Models.Assistant;
+using Squid.UnitTests.Services.LiveEvents;
 
 namespace Squid.UnitTests.Services.Assistant.Conversations;
 
 public class AssistantEventStreamTests
 {
     private readonly Mock<IAssistantConversationStore> _store = new();
-    private readonly Mock<ICurrentUser> _user = new();
-    private readonly Mock<ISpaceMembershipResolver> _membership = new();
+    private readonly LiveSignal _signal = new(new FakeLiveRelay());
+    private readonly LiveEventSetting _setting = new();
     private readonly Guid _conversation = Guid.NewGuid();
     private readonly Guid _run = Guid.NewGuid();
     private AssistantRunStatus _status = AssistantRunStatus.Running;
+    private List<AssistantEventDto> _written = [];
 
     public AssistantEventStreamTests()
     {
-        _user.Setup(u => u.Id).Returns(5);
-        _membership.Setup(m => m.IsMemberAsync(5, 7, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        _store.Setup(s => s.FindAsync(_conversation, 5, It.IsAny<CancellationToken>())).ReturnsAsync(new AssistantConversationDto { Id = _conversation, SpaceId = 7 });
         _store.Setup(s => s.FindRunAsync(_conversation, _run, It.IsAny<CancellationToken>())).ReturnsAsync(() => new AssistantRunDto { Id = _run, Status = _status });
     }
 
     private static AssistantEventDto Event(long seq, string kind = AssistantEventKinds.TextDelta) => new() { Seq = seq, Kind = kind, PayloadJson = "{}" };
 
-    private AssistantEventStream Stream(TimeSpan? recheck = null) => new(_store.Object, _user.Object, _membership.Object, recheck ?? AssistantEventStream.MembershipRecheckInterval);
+    private int Reads => _store.Invocations.Count(i => i.Method.Name == nameof(IAssistantConversationStore.ListEventsAsync));
 
-    private Task<List<AssistantEventDto>> ReadAsync(long after = 0, CancellationToken ct = default) => Stream().StreamAsync(_conversation, _run, after, ct).ToListAsync(ct).AsTask();
+    private Task<List<AssistantEventDto>> ReadAsync(long after = 0, CancellationToken ct = default) => new AssistantEventStream(_store.Object, _signal, _setting).StreamAsync(_conversation, _run, after, ct).ToListAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
 
     [Fact]
     public async Task Streams_EventsInOrder_AndEndsAfterTheFinalEvent_WithoutWaiting()
@@ -82,32 +81,6 @@ public class AssistantEventStreamTests
     }
 
     [Fact]
-    public async Task ARunInSomeoneElsesConversation_IsNotFound_BeforeAnyEvent()
-    {
-        _user.Setup(u => u.Id).Returns(6);
-
-        await Should.ThrowAsync<AssistantConversationNotFoundException>(() => ReadAsync());
-        _store.Verify(s => s.ListEventsAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task AnUnknownRun_IsNotFound()
-    {
-        _store.Setup(s => s.FindRunAsync(_conversation, _run, It.IsAny<CancellationToken>())).ReturnsAsync((AssistantRunDto)null);
-
-        await Should.ThrowAsync<AssistantRunNotFoundException>(() => ReadAsync());
-    }
-
-    [Theory]
-    [InlineData(AssistantRunStatus.AwaitingApproval, 2000)]
-    [InlineData(AssistantRunStatus.Running, 500)]
-    [InlineData(AssistantRunStatus.Queued, 500)]
-    public void ThePollIntervalIsLonger_OnlyWhileTheRunWaitsForAnApproval(AssistantRunStatus status, int milliseconds)
-    {
-        AssistantEventStream.PollIntervalFor(status).ShouldBe(TimeSpan.FromMilliseconds(milliseconds));
-    }
-
-    [Fact]
     public async Task AWaitingRun_KeepsTheStreamOpen_AndDeliversTheEventsWrittenAfterTheDecision()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -120,33 +93,67 @@ public class AssistantEventStreamTests
     }
 
     [Fact]
-    public async Task AnOwnerWhoLostTheSpace_FindsTheRunNotFound_BeforeAnythingIsRead()
+    public async Task ARunThatIsGone_EndsTheStream()
     {
-        _membership.Setup(m => m.IsMemberAsync(5, 7, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _store.Setup(s => s.FindRunAsync(_conversation, _run, It.IsAny<CancellationToken>())).ReturnsAsync((AssistantRunDto)null);
+        _store.Setup(s => s.ListEventsAsync(_run, 0, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        await Should.ThrowAsync<AssistantConversationNotFoundException>(() => ReadAsync());
-
-        _store.Verify(s => s.ListEventsAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await ReadAsync()).ShouldBeEmpty();
     }
 
     [Fact]
-    public async Task AStreamAlreadyOpen_EndsWhenTheOwnerLosesTheSpace_AtTheNextRecheck()
+    public async Task AQuietRun_IsReadOnce_UntilItChanges_AndThenAtOnce()
     {
-        var reads = 0;
+        _setting.FallbackReadMilliseconds = 3_600_000;
+        _store.Setup(s => s.ListEventsAsync(_run, 0, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _written);
 
-        _store.Setup(s => s.ListEventsAsync(_run, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => [Event(++reads)]);
-        _membership.SetupSequence(m => m.IsMemberAsync(5, 7, It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(true).ReturnsAsync(false);
+        var reading = ReadAsync();
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var events = await Stream(TimeSpan.Zero).StreamAsync(_conversation, _run, 0, cts.Token).ToListAsync(cts.Token);
+        await Task.Delay(300);
+        Reads.ShouldBe(1, "nothing changed");
 
-        events.Count.ShouldBeLessThan(5, "the stream ended by itself, not by the client leaving");
-        cts.IsCancellationRequested.ShouldBeFalse();
+        _written = [Event(1, AssistantEventKinds.RunFinished)];
+        _signal.Changed(LiveTopic.AssistantRun(_run));
+
+        (await reading).Count.ShouldBe(1);
+        Reads.ShouldBe(2);
+    }
+
+    // The change falls between the read and the wait: it must not be slept through.
+    [Fact]
+    public async Task AChangeDuringARead_IsNotMissed()
+    {
+        _setting.FallbackReadMilliseconds = 3_600_000;
+        _store.Setup(s => s.ListEventsAsync(_run, 0, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            var read = _written;
+
+            _written = [Event(1, AssistantEventKinds.RunFinished)];
+            _signal.Changed(LiveTopic.AssistantRun(_run));
+
+            return read;
+        });
+
+        (await ReadAsync()).Count.ShouldBe(1);
+    }
+
+    // Redis is down and another server does the run: slower, never wrong.
+    [Fact]
+    public async Task AChangeNobodyTellsOf_IsReadAfterTheFallbackTime()
+    {
+        _setting.FallbackReadMilliseconds = 50;
+        _store.Setup(s => s.ListEventsAsync(_run, 0, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Reads < 3 ? [] : [Event(1, AssistantEventKinds.RunFinished)]);
+
+        (await ReadAsync()).Count.ShouldBe(1);
     }
 
     [Fact]
-    public void TheRecheck_IsAboutEveryThirtySeconds()
+    public async Task AnEndedStream_ListensNoMore()
     {
-        AssistantEventStream.MembershipRecheckInterval.ShouldBe(TimeSpan.FromSeconds(30));
+        _store.Setup(s => s.ListEventsAsync(_run, 0, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([Event(1, AssistantEventKinds.RunFinished)]);
+
+        await ReadAsync();
+
+        _signal.Watched.ShouldBeEmpty();
     }
 }

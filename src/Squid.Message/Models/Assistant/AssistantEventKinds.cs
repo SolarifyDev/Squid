@@ -14,6 +14,7 @@ public static class AssistantEventKinds
 
     public const string TextDelta = "text.delta";
 
+    /// <summary>A tool call started (payload: <c>id</c>, <c>name</c>; <c>taskId</c> when it waits for a task, which the page then follows live itself).</summary>
     public const string ToolStarted = "tool.started";
 
     public const string ToolFinished = "tool.finished";

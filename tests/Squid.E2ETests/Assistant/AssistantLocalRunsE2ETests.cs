@@ -267,6 +267,56 @@ public class AssistantLocalRunsE2ETests : IClassFixture<KestrelApiHostE2EFixture
         _ = run;
     }
 
+    // ── A long tool call ────────────────────────────────────────────────────
+
+    // An older runner hands the harness the first message of an answer as the answer: it must get nothing before it, though its harness asked for progress all the same.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWaitForADeployment_TellsHowItGoes_OnlyThroughARunnerThatPassesItOn(bool relaysProgress)
+    {
+        var runner = await PairedAsync();
+        await AskAsync(runner, "Follow the deployment");
+        var run = await runner.NextRunAsync();
+        var taskId = await SeedExecutingTaskAsync();
+        var told = new Told();
+
+        await using var mcp = await runner.ConnectMcpAsync(run["runToken"]!.GetValue<string>(), relaysProgress: relaysProgress);
+
+        var answer = await mcp.CallToolAsync(McpTools.WaitTask, Args(new { taskId, untilDone = true, waitSeconds = 2 }), told);
+
+        answer.IsError.GetValueOrDefault().ShouldBeFalse(TextOf(answer));
+        answer.StructuredContent!.Value.GetProperty("data").GetProperty("state").GetString().ShouldBe("Executing");
+        told.Messages.ShouldBe(relaysProgress ? ["Executing"] : []);
+    }
+
+    private sealed class Told : IProgress<ModelContextProtocol.ProgressNotificationValue>
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
+
+        public string[] Messages => _messages.ToArray();
+
+        public void Report(ModelContextProtocol.ProgressNotificationValue value) => _messages.Enqueue(value.Message);
+    }
+
+    private async Task<int> SeedExecutingTaskAsync()
+    {
+        var task = new Squid.Core.Persistence.Entities.Deployments.ServerTask
+        {
+            Name = $"local wait {Guid.NewGuid():N}"[..24], Description = "local wait", QueueTime = DateTimeOffset.UtcNow, StartTime = DateTimeOffset.UtcNow, State = "Executing", ServerTaskType = "Deploy", ProjectId = _world.ProjectId, EnvironmentId = _world.EnvironmentId, SpaceId = 1,
+            LastModifiedDate = DateTimeOffset.UtcNow, BusinessProcessState = "Queued", StateOrder = 1, Weight = 1, BatchId = 0, JSON = string.Empty, ServerNodeId = Guid.NewGuid(), DataVersion = []
+        };
+
+        await _fixture.Run<SquidDbContext>(async db =>
+        {
+            db.Set<Squid.Core.Persistence.Entities.Deployments.ServerTask>().Add(task);
+
+            await db.SaveChangesAsync();
+        });
+
+        return task.Id;
+    }
+
     // ── A deployment that waits for the person ──────────────────────────────
 
     [Fact]

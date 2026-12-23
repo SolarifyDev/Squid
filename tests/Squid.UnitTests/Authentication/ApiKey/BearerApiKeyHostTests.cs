@@ -31,6 +31,7 @@ namespace Squid.UnitTests.Authentication.ApiKey;
 public sealed class BearerApiKeyHostTests : IAsyncLifetime
 {
     private const string JwtBearerCategory = "Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerHandler";
+    private const int ActiveUserId = 1;
 
     private readonly string _contentRoot = Path.Combine(Path.GetTempPath(), $"squid-bearer-key-{Guid.NewGuid():N}");
     private readonly string _validKey = ApiKeyMaterial.Generate();
@@ -51,6 +52,7 @@ public sealed class BearerApiKeyHostTests : IAsyncLifetime
         builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Trace).AddProvider(_logs);
         builder.Services.AddCustomAuthentication(_configuration);
         builder.Services.AddSingleton(ApiKeys());
+        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(ActiveUserId, It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
 
         _app = builder.Build();
         _app.UseRouting();
@@ -93,12 +95,19 @@ public sealed class BearerApiKeyHostTests : IAsyncLifetime
     [Fact]
     public async Task RealJwt_StillAuthenticatesThroughJwtBearer()
     {
-        var jwt = new UserTokenService(_configuration).GenerateToken(new UserAccount { Id = 1, UserName = "jwt-user", DisplayName = "Jwt User" }).AccessToken;
-
-        using var response = await SendAsync($"Bearer {jwt}");
+        using var response = await SendAsync($"Bearer {JwtOf(ActiveUserId)}");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync()).ShouldBe("jwt-user");
+    }
+
+    [Fact]
+    public async Task RealJwt_OfAnAccountThatIsNoLongerActive_Gets401_WithTheBearerChallenge()
+    {
+        using var response = await SendAsync($"Bearer {JwtOf(ActiveUserId + 1)}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        Challenges(response).ShouldContain("Bearer error=\"invalid_token\"");
     }
 
     [Fact]
@@ -111,6 +120,8 @@ public sealed class BearerApiKeyHostTests : IAsyncLifetime
         Challenges(response).ShouldContain(c => c.StartsWith("Bearer error=\"invalid_token\"", StringComparison.Ordinal));
         JwtBearerFailures().ShouldNotBeEmpty();
     }
+
+    private string JwtOf(int userId) => new UserTokenService(_configuration).GenerateToken(new UserAccount { Id = userId, UserName = "jwt-user", DisplayName = "Jwt User" }).AccessToken;
 
     private async Task<HttpResponseMessage> SendAsync(string authorization)
     {

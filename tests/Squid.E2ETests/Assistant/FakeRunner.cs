@@ -74,9 +74,13 @@ public sealed class FakeRunner(HttpClient http, Uri baseAddress, ExampleRecorder
     }
 
     /// <summary>The harness's view of Squid: the official MCP client over Streamable HTTP, carrying only the run token.</summary>
-    public async Task<McpClient> ConnectMcpAsync(string runToken, string mcpUrl = null)
+    public async Task<McpClient> ConnectMcpAsync(string runToken, string mcpUrl = null, bool relaysProgress = false)
     {
-        var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = new Uri(mcpUrl ?? new Uri(baseAddress, McpEndpoint.Path).ToString()), TransportMode = HttpTransportMode.StreamableHttp, AdditionalHeaders = new Dictionary<string, string> { ["X-Squid-Run-Token"] = runToken } });
+        var headers = new Dictionary<string, string> { ["X-Squid-Run-Token"] = runToken };
+
+        if (relaysProgress) headers["X-Squid-Relays-Progress"] = "1";
+
+        var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = new Uri(mcpUrl ?? new Uri(baseAddress, McpEndpoint.Path).ToString()), TransportMode = HttpTransportMode.StreamableHttp, AdditionalHeaders = headers });
 
         return await McpClient.CreateAsync(transport);
     }

@@ -10,7 +10,7 @@ namespace Squid.Message.Requests.Events;
 /// (release / project / deployment / environment / machine) and keyset-paginated
 /// by the monotonic event id (newest first).
 /// </summary>
-[RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.ProjectView, ThroughRoleOnly = true)]
 [MessageSummary("List the audit events of a project, release, deployment, environment or machine.")]
 public class GetEventsRequest : IRequest, ISpaceScoped, IEventFilter
 {

@@ -90,6 +90,21 @@ public class LoggerSpecificationTests
         sink.Events.Last().RenderMessage().ShouldNotContain(line);
     }
 
+    // Which events are too long is for the log's own system to decide, not for what writes to it.
+    [Fact]
+    public async Task AfterExecute_LogsALongAnswerInFull()
+    {
+        var projects = Enumerable.Range(1, 2000).Select(id => new Squid.Message.Models.Deployments.Project.ProjectDto { Id = id, Name = $"project-{id}." }).ToList();
+        var (sink, context, sut) = CreateHarness(new Squid.Message.Requests.Deployments.Project.ListProjectsRequest());
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Requests.Deployments.Project.ListProjectsResponse { Data = new Squid.Message.Response.PagedResult<Squid.Message.Models.Deployments.Project.ProjectDto> { Items = projects, TotalCount = projects.Count } });
+
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldContain("project-1.");
+        rendered.ShouldContain("project-2000.");
+    }
+
     [Fact]
     public async Task AfterExecute_WhenResponseContainsApiKey_RedactsApiKey()
     {

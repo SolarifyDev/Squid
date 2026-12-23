@@ -405,7 +405,7 @@ public class DeployPackageWindowsPipelineE2ETests
     }
 
     [Fact]
-    public async Task DeployPackage_WindowsTarget_WithMismatchedRole_DoesNotCapture()
+    public async Task DeployPackage_WindowsTarget_WithMismatchedRole_FailsTheDeployment_AndRunsNothing()
     {
         ExecutionCapture.Clear();
 
@@ -422,10 +422,10 @@ public class DeployPackageWindowsPipelineE2ETests
             packageVersion: "1.3.0",
             targetRoles: "windows-other-role").ConfigureAwait(false);
 
-        await ExecuteAsync(serverTaskId).ConfigureAwait(false);
-        await AssertTaskStateAsync(serverTaskId, TaskState.Success).ConfigureAwait(false);
+        await Should.ThrowAsync<DeploymentTargetException>(() => ExecuteAsync(serverTaskId)).ConfigureAwait(false);
+        await AssertTaskStateAsync(serverTaskId, TaskState.Failed).ConfigureAwait(false);
         ExecutionCapture.CapturedRequests.ShouldBeEmpty(
-            "Role mismatch should skip Windows target execution entirely.");
+            "No machine has the role, so nothing may run on the Windows target.");
     }
 
     private async Task ExecuteAsync(int serverTaskId)

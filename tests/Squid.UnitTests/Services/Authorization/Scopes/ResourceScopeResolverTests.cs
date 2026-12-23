@@ -13,8 +13,9 @@ using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Enviro
 namespace Squid.UnitTests.Services.Authorization.Scopes;
 
 /// <summary>
-/// Every resolver against one in-memory world: groups 10/20, project 1 in group 10 and project 2 in group 20, environments 100/200. The same
-/// resolvers run against Postgres in the integration tier; this tier pins what each kind resolves to and that missing ids resolve to nothing.
+/// Every resolver against one in-memory world: groups 10/20, project 1 in group 10 and project 2 in group 20, environments 100/200, and what
+/// project 9 of space 2 left when it was deleted. The same resolvers run against Postgres in the integration tier; this tier pins what each
+/// kind resolves to and that missing ids resolve to nothing.
 /// </summary>
 public class ResourceScopeResolverTests
 {
@@ -25,16 +26,16 @@ public class ResourceScopeResolverTests
         Seed(new ProjectGroup { Id = 10 }, new ProjectGroup { Id = 20 });
         Seed(new Project { Id = 1, ProjectGroupId = 10 }, new Project { Id = 2, ProjectGroupId = 20 });
         Seed(new DeploymentEnvironment { Id = 100 }, new DeploymentEnvironment { Id = 200 });
-        Seed(new Release { Id = 31, ProjectId = 1 }, new Release { Id = 32, ProjectId = 2 });
-        Seed(new Channel { Id = 41, ProjectId = 1 });
-        Seed(new DeploymentProcess { Id = 51, ProjectId = 1 });
-        Seed(new DeploymentStep { Id = 61, ProcessId = 51 });
-        Seed(new DeploymentAction { Id = 66, StepId = 61 });
-        Seed(new Deployment { Id = 71, ProjectId = 1, EnvironmentId = 100 }, new Deployment { Id = 72, ProjectId = 2, EnvironmentId = 200 });
-        Seed(new ServerTask { Id = 81, ProjectId = 1, EnvironmentId = 100 }, new ServerTask { Id = 82, ProjectId = 0, EnvironmentId = 0 });
-        Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 });
+        Seed(new Release { Id = 31, ProjectId = 1 }, new Release { Id = 32, ProjectId = 2 }, new Release { Id = 39, ProjectId = 9, SpaceId = 2 });
+        Seed(new Channel { Id = 41, ProjectId = 1 }, new Channel { Id = 49, ProjectId = 9, SpaceId = 2 });
+        Seed(new DeploymentProcess { Id = 51, ProjectId = 1 }, new DeploymentProcess { Id = 59, ProjectId = 9, SpaceId = 2 });
+        Seed(new DeploymentStep { Id = 61, ProcessId = 51 }, new DeploymentStep { Id = 69, ProcessId = 59 });
+        Seed(new DeploymentAction { Id = 66, StepId = 61 }, new DeploymentAction { Id = 68, StepId = 69 });
+        Seed(new Deployment { Id = 71, ProjectId = 1, EnvironmentId = 100 }, new Deployment { Id = 72, ProjectId = 2, EnvironmentId = 200 }, new Deployment { Id = 79, ProjectId = 9, EnvironmentId = 200, SpaceId = 2 });
+        Seed(new ServerTask { Id = 81, ProjectId = 1, EnvironmentId = 100 }, new ServerTask { Id = 82, ProjectId = 0, EnvironmentId = 0 }, new ServerTask { Id = 89, ProjectId = 9, EnvironmentId = 200, SpaceId = 2 });
+        Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 }, new VariableSet { Id = 99, OwnerType = VariableSetOwnerType.Project, OwnerId = 9, SpaceId = 2 });
         Seed(new Machine { Id = 101, EnvironmentIds = "[100,200]" }, new Machine { Id = 102, EnvironmentIds = "" });
-        Seed(new DeploymentInterruption { Id = 111, DeploymentId = 72 });
+        Seed(new DeploymentInterruption { Id = 111, DeploymentId = 72 }, new DeploymentInterruption { Id = 119, DeploymentId = 79, SpaceId = 2 });
         Seed(new Lifecycle { Id = 121, SpaceId = 2 });
         Seed(new DeploymentAccount { Id = 131, SpaceId = 2 });
         Seed(new Certificate { Id = 141, SpaceId = 2 });
@@ -115,6 +116,33 @@ public class ResourceScopeResolverTests
     public async Task MissingIds_ResolveToNothing(ResourceKind kind)
     {
         (await Registry().Get(kind).ResolveAsync([999], CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    // A deleted project's group is not known any more, so a role limited to groups does not cover what it left.
+    [Theory]
+    [InlineData(ResourceKind.Release, 39, null)]
+    [InlineData(ResourceKind.Channel, 49, null)]
+    [InlineData(ResourceKind.DeploymentProcess, 59, null)]
+    [InlineData(ResourceKind.DeploymentStep, 69, null)]
+    [InlineData(ResourceKind.DeploymentAction, 68, null)]
+    [InlineData(ResourceKind.Deployment, 79, 200)]
+    [InlineData(ResourceKind.ServerTask, 89, 200)]
+    [InlineData(ResourceKind.VariableSet, 99, null)]
+    [InlineData(ResourceKind.Interruption, 119, 200)]
+    public async Task WhatADeletedProjectLeft_StaysInItsSpaceAndProject(ResourceKind kind, int id, int? expectedEnvironment)
+    {
+        var located = (await Registry().Get(kind).LocateAsync([id], CancellationToken.None)).Single();
+
+        located.SpaceId.ShouldBe(2);
+        located.SpaceIsFixed.ShouldBeTrue();
+        located.Targets.ShouldBe([new ResourceScopeTarget(ProjectId: 9, EnvironmentId: expectedEnvironment)]);
+    }
+
+    // Everything that asks whether a project exists (a reference to it, a plan preview) keeps being told that it does not.
+    [Fact]
+    public async Task ADeletedProject_IsNotFound()
+    {
+        (await Registry().Get(ResourceKind.Project).LocateAsync([9], CancellationToken.None)).ShouldBeEmpty();
     }
 
     public static TheoryData<ResourceKind> Kinds => new(Enum.GetValues<ResourceKind>());
