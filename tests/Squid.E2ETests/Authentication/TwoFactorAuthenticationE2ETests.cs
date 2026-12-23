@@ -11,6 +11,7 @@ using NSubstitute;
 using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Account;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
@@ -89,6 +90,61 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
 
         error.ShouldBeSameAs(failure);
         (await ReadPolicyAsync()).ShouldBe(before);
+    }
+
+    public enum AccountChange { SelfPasswordChange, AdminPasswordReset, Disable }
+
+    [Theory]
+    [InlineData(AccountChange.SelfPasswordChange)]
+    [InlineData(AccountChange.AdminPasswordReset)]
+    [InlineData(AccountChange.Disable)]
+    public async Task AccountChange_ChallengeRevocationFails_RollsBackAccount(AccountChange change)
+    {
+        Task<UserAccount> ReadAccountAsync() => _fixture.Run<IRepository, UserAccount>(
+            repository => repository.FirstOrDefaultAsync<UserAccount>(user => user.Id == _bob.Id));
+
+        var before = await ReadAccountAsync();
+        var store = Substitute.For<IMfaChallengeStore>();
+        var failure = new IOException("Challenge revocation failed");
+        store.RevokeUserChallengesAsync(_bob.Id, Arg.Any<CancellationToken>()).Returns(Task.FromException(failure));
+
+        await using var scope = _fixture.LifetimeScope.BeginLifetimeScope(builder => builder.RegisterInstance(store).As<IMfaChallengeStore>());
+        var accounts = scope.Resolve<IAccountService>();
+        var error = await Should.ThrowAsync<IOException>(() => change switch
+        {
+            AccountChange.SelfPasswordChange => accounts.ChangePasswordAsync(_bob.Id, Password, "Updated-Password-123!", isSelf: true),
+            AccountChange.AdminPasswordReset => accounts.ChangePasswordAsync(_bob.Id, null, "Reset-Password-123!", isSelf: false),
+            AccountChange.Disable => accounts.UpdateUserStatusAsync(_bob.Id, isDisabled: true, currentUserId: _admin.Id),
+            _ => throw new ArgumentOutOfRangeException(nameof(change))
+        });
+
+        error.ShouldBeSameAs(failure);
+        var after = await ReadAccountAsync();
+        after.SignInVersion.ShouldBe(before.SignInVersion);
+        after.IsDisabled.ShouldBe(before.IsDisabled);
+        after.MustChangePassword.ShouldBe(before.MustChangePassword);
+        string.Equals(after.PasswordHash, before.PasswordHash, StringComparison.Ordinal).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task SelfPasswordChange_WhenMfaIsRequired_RevokesPendingChallengeAndReturnsUsableSignIn()
+    {
+        var (_, adminJwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var pending = await _fixture.Run<IMfaChallengeStore, IssuedMfaChallenge>(
+            store => store.CreateAsync(_admin.Id, MfaChallengePurposes.LoginVerify));
+
+        var change = await SendJwtAsync(adminJwt, HttpMethod.Post, $"/api/v2/users/{_admin.Id}/password", new
+        {
+            currentPassword = Password,
+            newPassword = "Updated-Password-123!"
+        });
+        change.Status.ShouldBe(HttpStatusCode.OK, change.Raw);
+
+        var revoked = await _fixture.Run<IRepository, bool>(repository => repository.AnyAsync<MfaAuthChallenge>(
+            challenge => challenge.Id == pending.ChallengeId && challenge.ConsumedAt != null));
+        revoked.ShouldBeTrue();
+        var me = await SendJwtAsync(change.Data["accessToken"]!.GetValue<string>(), HttpMethod.Get, "/api/v2/users/me");
+        me.Status.ShouldBe(HttpStatusCode.OK, me.Raw);
     }
 
     [Fact]

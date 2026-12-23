@@ -186,7 +186,7 @@ public class AccountService : IAccountService
         {
             user.PasswordHash = _passwordHasher.HashPassword(user, password);
             user.LastModifiedDate = DateTime.UtcNow;
-            await SaveChangeAsync(user, cancellationToken).ConfigureAwait(false);
+            await SaveChangeAsync(user, endSignIns: false, cancellationToken).ConfigureAwait(false);
         }
 
         if (_mfaService != null)
@@ -267,13 +267,9 @@ public class AccountService : IAccountService
 
         user.PasswordHash = _passwordHasher.HashPassword(user, newPassword);
         user.MustChangePassword = !isSelf;
-        user.SignInVersion++;
         user.LastModifiedDate = DateTime.UtcNow;
 
-        await SaveChangeAsync(user, ct).ConfigureAwait(false);
-
-        if (_challengeStore != null)
-            await _challengeStore.RevokeUserChallengesAsync(userId, ct).ConfigureAwait(false);
+        await SaveChangeAsync(user, endSignIns: true, ct).ConfigureAwait(false);
 
         return isSelf ? NewSignInOf(user, verifiedMfa) : null;
     }
@@ -303,33 +299,43 @@ public class AccountService : IAccountService
         user.IsDisabled = isDisabled;
         user.LastModifiedDate = DateTime.UtcNow;
 
-        if (isDisabled) user.SignInVersion++;
-
-        await SaveChangeAsync(user, ct).ConfigureAwait(false);
+        await SaveChangeAsync(user, endSignIns: isDisabled, ct).ConfigureAwait(false);
 
         if (isDisabled)
-        {
-            if (_challengeStore != null)
-                await _challengeStore.RevokeUserChallengesAsync(userId, ct).ConfigureAwait(false);
-
             await InvalidateApiKeyCacheForUserAsync(userId, ct).ConfigureAwait(false);
-        }
     }
 
-    /// <summary>Saves a change to an account, unless another one was saved since the account was read.</summary>
-    private async Task SaveChangeAsync(UserAccount user, CancellationToken ct)
+    private async Task SaveChangeAsync(UserAccount user, bool endSignIns, CancellationToken ct)
     {
-        await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
+        if (endSignIns) user.SignInVersion++;
 
         try
         {
+            // Revocation runs an immediate UPDATE, so it must share the account write's transaction.
+            await using var transaction = endSignIns && _repository.Database is { CurrentTransaction: null } database
+                ? await database.BeginTransactionAsync(ct).ConfigureAwait(false)
+                : null;
+
+            await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
             await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+
+            if (endSignIns && _challengeStore != null)
+                await _challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
+
+            if (transaction != null)
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
         }
         catch (DbUpdateConcurrencyException)
         {
             _repository.Detach(user);
 
             throw new UserAccountConcurrentChangeException(user.Id);
+        }
+        catch
+        {
+            // A rollback does not restore the account in the change tracker.
+            _repository.Detach(user);
+            throw;
         }
     }
 

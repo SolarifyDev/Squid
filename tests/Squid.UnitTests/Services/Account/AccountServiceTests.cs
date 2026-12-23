@@ -16,6 +16,7 @@ using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Account;
@@ -31,12 +32,14 @@ public class AccountServiceTests
     private readonly Mock<IUserTokenService> _tokenService = new();
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
     private readonly Mock<ICacheManager> _cacheManager = new();
+    private readonly Mock<IMfaChallengeStore> _challengeStore = new();
     private readonly AccountService _sut;
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
     public AccountServiceTests()
     {
-        _sut = new AccountService(_repository.Object, _unitOfWork.Object, _tokenService.Object, _teamDataProvider.Object, _cacheManager.Object);
+        _sut = new AccountService(_repository.Object, _unitOfWork.Object, _tokenService.Object, _teamDataProvider.Object,
+            _cacheManager.Object, challengeStore: _challengeStore.Object);
     }
 
     #region CreateUser
@@ -169,6 +172,7 @@ public class AccountServiceTests
         await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf);
 
         user.SignInVersion.ShouldBe(5);
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(user.Id, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -218,6 +222,25 @@ public class AccountServiceTests
         ex.InnerException.ShouldBeNull("the error answer appends the inner message, which would be the database's");
         PlanIssues.Single(ex).Code.ShouldBe(PlanIssueCodes.Conflict, "an agent that disables a user through a plan is told what kind of refusal it is");
         _repository.Verify(r => r.Detach(user), Times.Once);
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(Saving.ANewPassword)]
+    [InlineData(Saving.ANewStatus)]
+    public async Task ChallengeRevocationFails_DetachesAccountAndSkipsSignInAndCacheInvalidation(Saving saving)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        SetupFindUser(user);
+        var failure = new InvalidOperationException("Challenge revocation failed");
+        _challengeStore.Setup(s => s.RevokeUserChallengesAsync(user.Id, It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => SaveAsync(saving, user));
+
+        error.ShouldBeSameAs(failure);
+        _repository.Verify(r => r.Detach(user), Times.Once);
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+        _repository.Verify(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>()), Times.Never);
     }
 
     #endregion
