@@ -28,6 +28,7 @@ public class MachineHealthCheckSweepTests : IDisposable
 
     public MachineHealthCheckSweepTests()
     {
+        _machines.RecordsHealth();
         _transport.Setup(t => t.HealthChecker).Returns(_checker.Object);
         _transport.Setup(t => t.CommunicationStyle).Returns(CommunicationStyle.KubernetesApi);
         _registry.Setup(r => r.Resolve(It.IsAny<CommunicationStyle>())).Returns(_transport.Object);
@@ -75,7 +76,7 @@ public class MachineHealthCheckSweepTests : IDisposable
         var recordedAt = new TaskCompletionSource<DateTimeOffset>(TaskCreationOptions.RunContinuationsAsynchronously);
         Seed(FastHead(), machine);
         _transport.Setup(t => t.CommunicationStyle).Returns(style);
-        _machines.Setup(p => p.UpdateMachineAsync(It.Is<Machine>(m => m.Id == 1), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback(() => recordedAt.TrySetResult(clock.GetUtcNow())).Returns(Task.CompletedTask);
+        _machines.RecordsHealth(recorded => { if (recorded.Id == 1) recordedAt.TrySetResult(clock.GetUtcNow()); });
         ProbeReturns(async (m, ct) =>
         {
             if (m.Id == HeadId) return new HealthCheckResult(true, "ok");
@@ -142,7 +143,7 @@ public class MachineHealthCheckSweepTests : IDisposable
         return started;
     }
 
-    private void VerifyNeverRecorded(int machineId) => _machines.Verify(p => p.UpdateMachineAsync(It.Is<Machine>(m => m.Id == machineId), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    private void VerifyNeverRecorded(int machineId) => _machines.Verify(p => p.RecordHealthAsync(machineId, It.IsAny<MachineHealth>(), It.IsAny<CancellationToken>()), Times.Never);
 
     [Theory]
     [InlineData(6)]        // #627 probed it with a 1s timeout and recorded it Unavailable for a whole interval
