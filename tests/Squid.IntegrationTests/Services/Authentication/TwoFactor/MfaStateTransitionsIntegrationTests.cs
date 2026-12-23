@@ -6,13 +6,13 @@ using Microsoft.Extensions.Configuration;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Events;
-using Squid.Core.Services.Account;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Commands.Account;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Events;
+using Squid.Message.Models.Account;
 using Squid.Message.Requests.Account;
 
 namespace Squid.IntegrationTests.Services.Authentication.TwoFactor;
@@ -22,8 +22,6 @@ namespace Squid.IntegrationTests.Services.Authentication.TwoFactor;
 /// </summary>
 public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<MfaStateTransitionsIntegrationTests>
 {
-    private const string Password = "MfaIntegrationPassword123!";
-
     public MfaStateTransitionsIntegrationTests()
         : base("MfaStateTransitions", "squid_it_mfa_state_transitions", RegisterFakes)
     {
@@ -52,12 +50,9 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
         (await CountUnusedRecoveryCodesAsync(userId)).ShouldBe(enrollment.RecoveryCodes.Count);
         (await CountEventsAsync(userId, EventCategory.UserTwoFactorEnrolled)).ShouldBe(1);
 
-        var userName = await ReadUserNameAsync(userId);
-        var login = await Run<IAccountService, LoginResponseData>(service => service.LoginAsync(new LoginRequest
-        {
-            UserName = userName,
-            Password = Password
-        }));
+        var user = await ReadUserAsync(userId);
+        var login = await Run<IMfaService, LoginResponseData>(service =>
+            service.EvaluatePostPasswordLoginAsync(user));
         login.Stage.ShouldBe(LoginStages.TotpRequired);
 
         var recovery = await Run<IMfaService, LoginResponseData>(service =>
@@ -126,13 +121,24 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
 
     private async Task<int> AddUserAsync()
     {
-        var created = await Run<IAccountService, CreateUserResponseData>(service => service.CreateUserAsync(new CreateUserCommand
+        var user = new UserAccount
         {
             UserName = $"mfa-{Guid.NewGuid():N}",
-            Password = Password
-        }));
+            NormalizedUserName = string.Empty,
+            DisplayName = "MFA integration user",
+            PasswordHash = "integration-test-password",
+            CreatedDate = DateTimeOffset.UtcNow,
+            LastModifiedDate = DateTimeOffset.UtcNow
+        };
 
-        return created.UserAccount.Id;
+        user.NormalizedUserName = user.UserName.ToUpperInvariant();
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(user);
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        return user.Id;
     }
 
     private Task<UserAccountMfa> ReadMfaAsync(int userId) => Run<IRepository, UserAccountMfa>(repository => repository
@@ -156,9 +162,8 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
         .QueryNoTracking<MfaAuthChallenge>(challenge => challenge.Id == challengeId)
         .SingleAsync());
 
-    private Task<string> ReadUserNameAsync(int userId) => Run<IRepository, string>(repository => repository
+    private Task<UserAccount> ReadUserAsync(int userId) => Run<IRepository, UserAccount>(repository => repository
         .QueryNoTracking<UserAccount>(user => user.Id == userId)
-        .Select(user => user.UserName)
         .SingleAsync());
 
     private static string ComputeTotp(string base32Secret)
