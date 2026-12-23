@@ -33,14 +33,9 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
 
     private static void RegisterFakes(ContainerBuilder builder)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string>
-            {
-                ["Authentication:Jwt:SymmetricKey"] = "squid-integration-mfa-infrastructure-key"
-            })
-            .Build();
-
-        builder.RegisterInstance(new UserTokenService(configuration)).As<IUserTokenService>();
+        // Deliberately do NOT register IUserTokenService / Jwt:SymmetricKey:
+        // proves MfaCleanupRecurringJob -> PurgeExpiredMfaRecordsCommandHandler -> IMfaAccountManagementService
+        // works cleanly in non-JWT worker hosts.
         builder.RegisterInstance<TimeProvider>(Clock).SingleInstance();
     }
 

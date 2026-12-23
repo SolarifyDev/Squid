@@ -25,7 +25,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
     private readonly SquidDbContext _db;
     private readonly EfRepository _repository;
     private readonly Mock<IMfaSecretProtector> _secretProtector = new();
-    private readonly Mock<IMfaService> _mfaService = new();
+    private readonly Mock<IMfaFactorVerificationService> _mfaService = new();
     private readonly Mock<IEventService> _eventService = new();
     private readonly FakeTimeProvider _time = new(InitialUtc);
     private readonly List<RecordEventRequest> _recordedEvents = [];
@@ -57,7 +57,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             _repository,
             _db,
             _secretProtector.Object,
-            new Lazy<IMfaService>(() => _mfaService.Object),
+            _mfaService.Object,
             _eventService.Object,
             _time);
     }
@@ -108,7 +108,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var mockRepo = new Mock<IRepository>();
         var mockUow = new Mock<IUnitOfWork>();
         var mockProtector = new Mock<IMfaSecretProtector>();
-        var mockMfa = new Mock<IMfaService>();
+        var mockMfa = new Mock<IMfaFactorVerificationService>();
         var mockEvents = new Mock<IEventService>();
 
         mockProtector.Setup(p => p.EnsureMasterKeyReady()).Throws(new MfaMasterKeyRequiredException());
@@ -138,7 +138,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var mockRepo = new Mock<IRepository>();
         var mockUow = new Mock<IUnitOfWork>();
         var mockProtector = new Mock<IMfaSecretProtector>();
-        var mockMfa = new Mock<IMfaService>();
+        var mockMfa = new Mock<IMfaFactorVerificationService>();
         var mockEvents = new Mock<IEventService>();
 
         mockMfa
@@ -170,7 +170,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var mockRepo = new Mock<IRepository>();
         var mockUow = new Mock<IUnitOfWork>();
         var mockProtector = new Mock<IMfaSecretProtector>();
-        var mockMfa = new Mock<IMfaService>();
+        var mockMfa = new Mock<IMfaFactorVerificationService>();
         var mockEvents = new Mock<IEventService>();
 
         mockMfa

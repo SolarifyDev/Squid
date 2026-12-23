@@ -22,7 +22,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
     private readonly IRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMfaSecretProtector _secretProtector;
-    private readonly Lazy<IMfaService> _mfaService;
+    private readonly IMfaFactorVerificationService _factorVerification;
     private readonly IEventService _eventService;
     private readonly TimeProvider _time;
 
@@ -30,27 +30,16 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         IRepository repository,
         IUnitOfWork unitOfWork,
         IMfaSecretProtector secretProtector,
-        Lazy<IMfaService> mfaService,
+        IMfaFactorVerificationService factorVerification,
         IEventService eventService,
         TimeProvider time = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
         _secretProtector = secretProtector;
-        _mfaService = mfaService;
+        _factorVerification = factorVerification;
         _eventService = eventService;
         _time = time ?? TimeProvider.System;
-    }
-
-    internal AuthenticationSettingsService(
-        IRepository repository,
-        IUnitOfWork unitOfWork,
-        IMfaSecretProtector secretProtector,
-        IMfaService mfaService,
-        IEventService eventService,
-        TimeProvider time = null)
-        : this(repository, unitOfWork, secretProtector, new Lazy<IMfaService>(() => mfaService), eventService, time)
-    {
     }
 
     public async Task<AuthenticationSettingsDto> GetAsync(int callerUserId, CancellationToken ct = default)
@@ -94,7 +83,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         if (command.RequireTwoFactor)
             _secretProtector.EnsureMasterKeyReady();
 
-        await _mfaService.Value.ExecuteWithVerifiedActiveFactorAsync(
+        await _factorVerification.ExecuteWithVerifiedActiveFactorAsync(
             callerUserId,
             command.OperatorVerificationCode,
             async token =>

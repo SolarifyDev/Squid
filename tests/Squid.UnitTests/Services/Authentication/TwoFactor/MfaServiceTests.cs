@@ -66,7 +66,15 @@ public class MfaServiceTests
         SetupUserMfas();
         SetupUsers();
 
-        _sut = new MfaService(
+        var factorVerification = new MfaFactorVerificationService(
+            _repository.Object,
+            _providerRegistry.Object,
+            _secretProtector.Object,
+            _rateLimiter.Object,
+            _clientIpResolver.Object,
+            _time);
+
+        var loginChallenge = new MfaLoginChallengeService(
             _repository.Object,
             _unitOfWork.Object,
             _userTokenService.Object,
@@ -76,10 +84,37 @@ public class MfaServiceTests
             _recoveryCodeStore.Object,
             _rateLimiter.Object,
             _clientIpResolver.Object,
+            _eventService.Object,
+            _time);
+
+        var enrollment = new MfaEnrollmentService(
+            _repository.Object,
+            _unitOfWork.Object,
+            _userTokenService.Object,
+            _providerRegistry.Object,
+            _secretProtector.Object,
+            _challengeStore.Object,
+            _recoveryCodeStore.Object,
+            _rateLimiter.Object,
+            _clientIpResolver.Object,
+            _eventService.Object,
+            _setting,
+            _time);
+
+        var accountManagement = new MfaAccountManagementService(
+            _repository.Object,
+            _unitOfWork.Object,
+            factorVerification,
+            _challengeStore.Object,
+            _recoveryCodeStore.Object,
+            _rateLimiter.Object,
+            _clientIpResolver.Object,
             _authorizationService.Object,
             _eventService.Object,
             _setting,
             _time);
+
+        _sut = new MfaService(loginChallenge, enrollment, accountManagement, factorVerification);
     }
 
     #region Login Matrix
