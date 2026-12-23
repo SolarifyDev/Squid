@@ -11,6 +11,8 @@ namespace Squid.Message.Commands.Account;
 [HumanOnly]
 public class CompletePasswordChangeChallengeCommand : ICommand
 {
+    public const int MinimumPasswordLength = 6;
+
     [SecretField] public string ChallengeToken { get; set; }
 
     [SecretField] public string NewPassword { get; set; }

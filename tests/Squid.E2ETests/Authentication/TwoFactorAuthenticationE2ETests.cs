@@ -644,6 +644,23 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         bypassAttempt.Status.ShouldBe(HttpStatusCode.Unauthorized, bypassAttempt.Raw);
         bypassAttempt.ErrorKind.ShouldBe(MfaChallengeInvalidException.ErrorKind);
 
+        // Validation must leave the same challenge available for the corrected password below.
+        foreach (var newPassword in new[] { "", "      ", "aB5!x" })
+        {
+            var invalid = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/password/complete", new
+            {
+                challengeToken = pwdChallenge,
+                newPassword
+            });
+
+            invalid.Status.ShouldBe(HttpStatusCode.BadRequest, invalid.Raw);
+            var error = invalid.Body["fieldErrors"]!.AsArray().ShouldHaveSingleItem();
+            error!["field"]!.GetValue<string>().ShouldBe(nameof(CompletePasswordChangeChallengeCommand.NewPassword));
+            error["message"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+            invalid.Raw.ShouldNotContain(pwdChallenge);
+            if (!string.IsNullOrWhiteSpace(newPassword)) invalid.Raw.ShouldNotContain(newPassword);
+        }
+
         // Complete password change -> transitions directly to enrollment-required (still no JWT!).
         var pwdCompleted = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/password/complete", new
         {

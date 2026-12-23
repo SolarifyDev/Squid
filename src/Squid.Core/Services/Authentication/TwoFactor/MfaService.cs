@@ -133,8 +133,9 @@ public class MfaService : IMfaService
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        if (string.IsNullOrWhiteSpace(command.NewPassword) || command.NewPassword.Length < 6)
-            throw new ArgumentException("New password must be at least 6 characters");
+        const int minimumLength = CompletePasswordChangeChallengeCommand.MinimumPasswordLength;
+        if (string.IsNullOrWhiteSpace(command.NewPassword) || command.NewPassword.Length < minimumLength)
+            throw new ArgumentException($"New password must be at least {minimumLength} characters");
 
         var clientIp = _clientIpResolver.ResolveClientIp();
         await _rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
