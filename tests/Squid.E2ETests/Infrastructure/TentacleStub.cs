@@ -3,8 +3,12 @@ using System.Security.Cryptography.X509Certificates;
 using Halibut;
 using Halibut.Diagnostics;
 using Halibut.ServiceModel;
+using Microsoft.Extensions.Configuration;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Tentacle.Abstractions;
+using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Core;
+using Squid.Tentacle.Flavors.Tentacle;
 
 namespace Squid.E2ETests.Infrastructure;
 
@@ -21,7 +25,10 @@ public partial class TentacleStub : IAsyncDisposable
     public void ReportUpgrade(string statusJson, string eventLines, string log) => _capabilities.Upgrade = new() { [CapabilitiesService.UpgradeStatusMetadataKey] = statusJson, [CapabilitiesService.UpgradeEventsMetadataKey] = eventLines, [CapabilitiesService.UpgradeLogMetadataKey] = log };
 
     private readonly HalibutRuntime _agentRuntime;
-    private readonly AsyncCapabilitiesServiceAdapter _capabilities = new(new CapabilitiesService());
+    private readonly AsyncCapabilitiesServiceAdapter _capabilities = new(new CapabilitiesService(WhatAnInstalledAgentAdds()));
+
+    /// <summary>What the agent program gives its answer on top of what it finds out about the computer: without it the server met an agent here that no installation has.</summary>
+    private static Dictionary<string, string> WhatAnInstalledAgentAdds() => new TentacleFlavor().CreateRuntime(new TentacleFlavorContext { TentacleSettings = new TentacleSettings(), Configuration = new ConfigurationBuilder().Build() }).Metadata;
 
     /// <summary>Creates a Polling-mode TentacleStub that connects outbound to the Server's polling listener.</summary>
     public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null)

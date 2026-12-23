@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Machines.Upgrade;
 using Squid.Core.Services.Machines.Upgrade.Methods;
+using Squid.Message.Constants;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
@@ -1223,6 +1224,24 @@ public sealed class WindowsTentacleUpgradeStrategyTests : IDisposable
         outcome.Status.ShouldBe(MachineUpgradeStatus.Initiated,
             "mid-wrapper Halibut disconnect = task may have registered before agent went away → Initiated, NOT Failed");
         outcome.Detail.ShouldContain("disconnect");
+        outcome.AgentVersionMayHaveChanged.ShouldBeTrue();
+    }
+
+    // Seen with a real agent: it was back before the server's next question, and the page said Failed while the upgrade went on and succeeded.
+    [Fact]
+    public async Task UpgradeAsync_AgentRestartedAndNoLongerKnowsTheScript_TreatedAsInitiatedNotFailed()
+    {
+        var (strategy, _, observer) = BuildMockedStrategy();
+        var machine = MakeMachine(26, "TentaclePolling", "sub-26", "AABB");
+
+        observer
+            .Setup(o => o.ObserveAndCompleteAsync(It.IsAny<Machine>(), It.IsAny<IAsyncScriptService>(), It.IsAny<ScriptTicket>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<ScriptStatusResponse>(), It.IsAny<ServiceEndPoint>(), It.IsAny<ScriptOutputSink>()))
+            .ReturnsAsync(new ScriptExecutionResult { Success = false, ExitCode = ScriptExitCodes.UnknownResult, LogLines = new List<string> { "Restarting service" } });
+
+        var outcome = await strategy.UpgradeAsync(machine, "1.6.0", CancellationToken.None);
+
+        outcome.Status.ShouldBe(MachineUpgradeStatus.Initiated);
+        outcome.Detail.ShouldContain("restarted");
         outcome.AgentVersionMayHaveChanged.ShouldBeTrue();
     }
 

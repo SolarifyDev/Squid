@@ -8,6 +8,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Machines.Upgrade;
 using Squid.E2ETests.LiveEvents;
+using Squid.Message.Enums;
 using Squid.Message.Models.Machines;
 using Xunit;
 
@@ -61,6 +62,25 @@ public class AgentCapabilitiesKeptE2ETests : IClassFixture<LiveTaskE2EFixture<Ag
 
         asked.ShouldBe(3);
         ordinary.ShouldBeLessThanOrEqualTo(1, "three checks within a minute reach the agent once at most");
+    }
+
+    // The agent describes its own system: when the server could not read that, no Linux agent could be upgraded from the page.
+    [Fact]
+    public async Task ACheckedAgent_HasExactlyOneWayToBeUpgraded()
+    {
+        var agent = 0;
+        MachineRuntimeCapabilities known = null;
+        await _fixture.Run<IRepository>(async repository => agent = await repository.QueryNoTracking<Machine>().Select(m => m.Id).SingleAsync());
+
+        await _fixture.Run<IMachineHealthCheckService>(service => service.ManualHealthCheckAsync(agent));
+        await _fixture.Run<IMachineRuntimeCapabilitiesCache>(cache => { known = cache.TryGet(agent); return Task.CompletedTask; });
+
+        await _fixture.Run<IEnumerable<IMachineUpgradeStrategy>>(strategies =>
+        {
+            strategies.Count(strategy => strategy.CanHandle(nameof(CommunicationStyle.TentaclePolling), known)).ShouldBe(1, $"the agent reported os '{known.Os}'");
+
+            return Task.CompletedTask;
+        });
     }
 
     [Fact]
