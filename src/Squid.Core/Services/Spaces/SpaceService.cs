@@ -145,7 +145,7 @@ public class SpaceService(IMapper mapper, ISpaceDataProvider spaceDataProvider, 
         var ownerUserIds = space.OwnerTeamId is { } teamId ? (await teamDataProvider.GetMembersByTeamIdAsync(teamId, ct).ConfigureAwait(false) ?? []).Select(m => m.UserId) : [];
         var addsUsers = command.OwnerUserIds.Except(ownerUserIds).Any();
 
-        if (command.OwnerTeamIds.Except(ownerTeamIds).Any() || (addsUsers && space.OwnerTeamId == null)) await roleGiving.EnsureMayGiveAsync(ownerRole, space.Id, ct).ConfigureAwait(false);
+        if (command.OwnerTeamIds.Except(ownerTeamIds).Any() || (addsUsers && space.OwnerTeamId == null)) await roleGiving.EnsureMayGiveAsync(ownerRole, space.Id, null, ct).ConfigureAwait(false);
         if (addsUsers && space.OwnerTeamId != null) await roleGiving.EnsureMayAddMemberAsync(space.OwnerTeamId.Value, ct).ConfigureAwait(false);
     }
 
