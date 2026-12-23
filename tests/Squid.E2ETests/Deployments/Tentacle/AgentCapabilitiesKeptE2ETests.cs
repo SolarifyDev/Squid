@@ -41,6 +41,8 @@ public class AgentCapabilitiesKeptE2ETests : IClassFixture<LiveTaskE2EFixture<Ag
 
         check!.Successful.ShouldBeTrue(check.Detail);
         other.Resolve<IMachineRuntimeCapabilitiesCache>().TryGet(agent).SupportedServices.ShouldNotBeEmpty("a server that starts reads what the last health check stored");
+        other.Resolve<IMachineRuntimeCapabilitiesCache>().TryGet(agent).InstalledShells.ShouldNotBeEmpty("the agent looks for the shells of its own host");
+        check.Detail.ShouldNotContain("shell=unknown");
     }
 
     // An upgrade is followed by asking every 3 seconds: answered from the cache of a minute ago, its log would stand still.
