@@ -106,7 +106,7 @@ public sealed class RoleGivingGuardTests : IDisposable
         await ShouldGiveAsync(true);
     }
 
-    private Task GiveAsync() => _sut.EnsureMayGiveAsync(new UserRole { Id = 9, Name = "a role" }, 1, CancellationToken.None);
+    private Task GiveAsync() => _sut.EnsureMayGiveAsync(new UserRole { Id = 9, Name = "a role" }, 1, null, CancellationToken.None);
 
     private Task ShouldGiveAsync(bool allowed) => allowed ? Should.NotThrowAsync(GiveAsync) : Should.ThrowAsync<PermissionDeniedException>(GiveAsync);
 
@@ -114,5 +114,5 @@ public sealed class RoleGivingGuardTests : IDisposable
 
     private void CallerHolds(params Permission[] held) => _authorizationService
         .Setup(a => a.LoadRoleGrantsAsync(Caller, It.IsAny<CancellationToken>()))
-        .ReturnsAsync((_, asked) => asked.Select(p => held.Contains(p) ? new PermissionGrants(p, [RoleScopeGrant.Everything]) : PermissionGrants.Denied(p, "not held")).ToList());
+        .ReturnsAsync(new CallerGrants((_, asked) => asked.Select(p => held.Contains(p) ? new PermissionGrants(p, [RoleScopeGrant.Everything]) : PermissionGrants.Denied(p, "not held")).ToList(), _ => false));
 }

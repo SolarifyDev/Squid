@@ -22,7 +22,7 @@ public interface IAuthorizationService : IScopedDependency
     /// What the person holds through roles, loaded once and then asked for any space and permissions. What every member of a space sees of its
     /// open projects comes from no role and is left out.
     /// </summary>
-    Task<RoleGrantsLookup> LoadRoleGrantsAsync(int userId, CancellationToken ct = default);
+    Task<CallerGrants> LoadRoleGrantsAsync(int userId, CancellationToken ct = default);
 
     /// <summary>
     /// Authorizes one message: loads the caller's roles and scopes once for all its permissions, evaluates them in the space the message's
@@ -35,6 +35,9 @@ public interface IAuthorizationService : IScopedDependency
 
 /// <summary>The scope of every role that grants each of the permissions in the space (null: at system level), in their order.</summary>
 public delegate IReadOnlyList<PermissionGrants> RoleGrantsLookup(int? spaceId, IReadOnlyList<Permission> permissions);
+
+/// <summary>What a caller holds, and whether a role held in the space (null: everywhere) meets a project that is private.</summary>
+public sealed record CallerGrants(RoleGrantsLookup Holds, Func<int?, bool> HasPrivateProject);
 
 public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IProjectAccessReader projectAccess) : IAuthorizationService
 {
@@ -68,11 +71,11 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
         return grants.Grants;
     }
 
-    public async Task<RoleGrantsLookup> LoadRoleGrantsAsync(int userId, CancellationToken ct = default)
+    public async Task<CallerGrants> LoadRoleGrantsAsync(int userId, CancellationToken ct = default)
     {
         var caller = WithoutOpenProjects(await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false));
 
-        return (spaceId, permissions) => GrantsIn(caller, permissions, spaceId);
+        return new CallerGrants((spaceId, permissions) => GrantsIn(caller, permissions, spaceId), spaceId => HasPrivateProject(caller, spaceId));
     }
 
     public async Task<ResourceScope> GetResourceScopeAsync(ResourceScopeRequest request, CancellationToken ct = default)
