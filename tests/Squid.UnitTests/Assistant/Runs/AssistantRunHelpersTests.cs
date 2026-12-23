@@ -111,6 +111,17 @@ public class AssistantRunHelpersTests
         AssistantRunErrors.Of(new ModelResponseInvalidException("provider body canary-7f")).Message.ShouldNotContain("canary");
     }
 
+    [Theory]
+    [InlineData("squid_wait_task", "{\"taskId\":42,\"untilDone\":true}", "{\"id\":\"c1\",\"name\":\"squid_wait_task\",\"taskId\":42}")]
+    [InlineData("squid_get_task", "{\"taskId\":42}", "{\"id\":\"c1\",\"name\":\"squid_get_task\"}")]
+    [InlineData("squid_wait_task", "{\"taskId\":\"<b>\"}", "{\"id\":\"c1\",\"name\":\"squid_wait_task\"}")]
+    [InlineData("squid_wait_task", "{\"taskId\":4.5}", "{\"id\":\"c1\",\"name\":\"squid_wait_task\"}")]
+    [InlineData("squid_wait_task", "[1]", "{\"id\":\"c1\",\"name\":\"squid_wait_task\"}")]
+    [InlineData("squid_wait_task", "not json", "{\"id\":\"c1\",\"name\":\"squid_wait_task\"}")]
+    [InlineData("squid_wait_task", null, "{\"id\":\"c1\",\"name\":\"squid_wait_task\"}")]
+    public void AStartedCall_SaysWhichTaskItWaitsFor_AndNothingElseOfItsArguments(string tool, string arguments, string payload)
+        => AssistantToolEvents.Started(new ModelToolCall("c1", tool, arguments)).ToJsonString().ShouldBe(payload);
+
     [Fact]
     public void TheEventKinds_AreOnTheWire_SoTheyArePinned()
     {

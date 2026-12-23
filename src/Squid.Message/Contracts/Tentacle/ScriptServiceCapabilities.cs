@@ -8,4 +8,7 @@ namespace Squid.Message.Contracts.Tentacle;
 public static class ScriptServiceCapabilities
 {
     public const string V2 = "IScriptService/v2";
+
+    /// <summary>The agent can hold a V2 GetStatus until the script has something new (<see cref="V2.ScriptStatusRequestV2.WaitMilliseconds"/>).</summary>
+    public const string StatusWait = "IScriptService/v2/status-wait";
 }

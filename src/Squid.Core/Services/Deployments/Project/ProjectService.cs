@@ -55,6 +55,7 @@ public partial class ProjectService : IProjectService
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IResourceScopeFilter _scopeFilter;
     private readonly ISpaceReferenceValidator _spaceReferences;
+    private readonly IReleaseDeployabilityReader _releaseDeployability;
 
     public ProjectService(
         IMapper mapper,
@@ -70,8 +71,10 @@ public partial class ProjectService : IProjectService
         ILifecycleResolver lifecycleResolver,
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IResourceScopeFilter scopeFilter,
-        ISpaceReferenceValidator spaceReferences)
+        ISpaceReferenceValidator spaceReferences,
+        IReleaseDeployabilityReader releaseDeployability)
     {
+        _releaseDeployability = releaseDeployability;
         _scopeFilter = scopeFilter;
         _spaceReferences = spaceReferences;
         _mapper = mapper;

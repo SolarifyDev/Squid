@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Tentacle.Core;
+using Squid.Tentacle.ScriptExecution;
 
 namespace Squid.Tentacle.Tests.Core;
 
@@ -26,6 +27,23 @@ public class CapabilitiesServiceTests
 
         response.SupportedServices.Contains(ScriptServiceCapabilities.V2).ShouldBe(serves);
         response.SupportedServices.ShouldContain("IScriptService/v1", "V1 stays advertised either way so old servers keep working");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetCapabilities_AdvertisesTheStatusWait_OnlyWhenTheBackendCanTellItsNews(bool canTell)
+    {
+        var response = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: true) { AdvertiseStatusWait = canTell }.GetCapabilities(new CapabilitiesRequest());
+
+        response.SupportedServices.Contains(ScriptServiceCapabilities.StatusWait).ShouldBe(canTell);
+    }
+
+    [Fact]
+    public void ScriptPodBackend_CannotTellItsNews_BecauseItsLinesAreGoneOnceRead()
+    {
+        typeof(IScriptNews).IsAssignableFrom(typeof(ScriptPodService)).ShouldBeFalse("a server that leaves a held call would lose the lines the pod backend dequeued for it");
+        typeof(IScriptNews).IsAssignableFrom(typeof(LocalScriptService)).ShouldBeTrue();
     }
 
     [Fact]

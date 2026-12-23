@@ -39,12 +39,12 @@ public class EnvironmentDataProviderListTests : IntegrationTestBase<EnvironmentD
             """
             SELECT count(*)::int
             FROM environment AS e
-            WHERE e.space_id = @__spaceId_Value_0 AND (e.id <= 0 OR e.id = 301)
+            WHERE e.space_id = @__spaceId_Value_0 AND (e.id <= 0 OR e.id = ANY (@__listed_1))
             ---
             SELECT e.id, e.allow_dynamic_infrastructure, e.created_by, e.created_date, e.description, e.is_protected, e.last_modified_by, e.last_modified_date, e.name, e.slug, e.sort_order, e.space_id, e.use_guided_failure
             FROM environment AS e
-            WHERE e.space_id = @__spaceId_Value_0 AND (e.id <= 0 OR e.id = 301)
-            LIMIT @__p_2 OFFSET @__p_1
+            WHERE e.space_id = @__spaceId_Value_0 AND (e.id <= 0 OR e.id = ANY (@__listed_1))
+            LIMIT @__p_3 OFFSET @__p_2
             """
         }
     };

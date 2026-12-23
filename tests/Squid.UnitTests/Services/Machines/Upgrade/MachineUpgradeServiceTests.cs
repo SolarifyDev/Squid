@@ -1016,15 +1016,27 @@ public sealed class MachineUpgradeServiceTests
     public async Task UpgradeAsync_RecordsTheStatusReportedBeforeDispatch_AsTheBaselineRun()
     {
         var previousRun = new DateTimeOffset(2026, 10, 1, 8, 0, 0, TimeSpan.Zero);
-        var store = new InMemoryUpgradeEventTimelineStore();
-        store.StoreStatus(306, new UpgradeStatusPayload { SchemaVersion = 2, Status = "SUCCESS", StartedAt = previousRun });
+        var traces = new FakeUpgradeTraces();
+        traces.SaveStatus(306, new UpgradeStatusPayload { SchemaVersion = 2, Status = "SUCCESS", StartedAt = previousRun });
         ArrangeUpgrade(306, versionMayHaveChanged: true);
         var scheduled = CaptureProgressPolls(_backgroundJobClient);
-        var service = new MachineUpgradeService(_machineDataProvider.Object, _runtimeCache, _versionRegistry.Object, new[] { _linuxStrategy.Object, _k8sStrategy.Object }, _redisLock.Object, _backgroundJobClient.Object, upgradeEventStore: store);
+        var service = new MachineUpgradeService(_machineDataProvider.Object, _runtimeCache, _versionRegistry.Object, new[] { _linuxStrategy.Object, _k8sStrategy.Object }, _redisLock.Object, _backgroundJobClient.Object, upgradeTraces: traces);
 
         await service.UpgradeAsync(new UpgradeMachineCommand { MachineId = 306 }, CancellationToken.None);
 
         scheduled.ShouldHaveSingleItem().Poll.BaselineStartedAt.ShouldBe(previousRun, "without it, the previous run's SUCCESS cannot be told apart from this run's outcome");
+    }
+
+    [Fact]
+    public async Task UpgradeAsync_WhenThePreviousRunCannotBeRead_UpgradesAllTheSame()
+    {
+        ArrangeUpgrade(307, versionMayHaveChanged: true);
+        var scheduled = CaptureProgressPolls(_backgroundJobClient);
+        var service = new MachineUpgradeService(_machineDataProvider.Object, _runtimeCache, _versionRegistry.Object, new[] { _linuxStrategy.Object, _k8sStrategy.Object }, _redisLock.Object, _backgroundJobClient.Object, upgradeTraces: new FakeUpgradeTraces { Failure = new TimeoutException("the database is away") });
+
+        (await service.UpgradeAsync(new UpgradeMachineCommand { MachineId = 307 }, CancellationToken.None)).Status.ShouldBe(MachineUpgradeStatus.Upgraded);
+
+        scheduled.ShouldHaveSingleItem().Poll.BaselineStartedAt.ShouldBeNull();
     }
 
     private static List<(UpgradeProgressPoll Poll, TimeSpan Delay)> CaptureProgressPolls(Mock<ISquidBackgroundJobClient> jobs)

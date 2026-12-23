@@ -9,6 +9,8 @@ public sealed class ServerTaskScopeResolver(IRepository repository) : LocatingRe
 {
     public override ResourceKind Kind => ResourceKind.ServerTask;
 
+    public override bool IsInsideAProject => true;
+
     // Only deployment tasks carry a project and environment; any other task (health check, upgrade, retention) is bound to neither, and a
     // task created outside any space has none.
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)

@@ -271,14 +271,17 @@ public class McpToolInvokerTests
         described["properties"]![1]!.AsObject().ContainsKey("required").ShouldBeFalse("a default is not written");
     }
 
-    [Fact]
-    public async Task TheWaitTool_BindsTheCursorAndWait_AndDefaultsTakeToTheLogTail()
+    // How many lines it carries when the call does not say depends on what it waits for (200, or the last 30 of a wait for the end), so the tool fills in none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheWaitTool_BindsTheCursorAndWait_AndLeavesTheNumberOfLinesToTheWait(bool untilDone)
     {
-        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5 });
+        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5, untilDone });
 
         var sent = (WaitServerTaskProgressRequest)_host.Mediator.Sent.Single();
 
-        (sent.TaskId, sent.AfterSequenceNumber, sent.WaitSeconds, sent.Take).ShouldBe((42, 7L, 5, McpSetting.DefaultLogTailLines));
+        (sent.TaskId, sent.AfterSequenceNumber, sent.WaitSeconds, sent.UntilDone, sent.Take).ShouldBe((42, 7L, 5, untilDone, null));
     }
 
     [Fact]

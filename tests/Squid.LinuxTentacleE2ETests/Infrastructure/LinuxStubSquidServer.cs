@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
@@ -63,19 +62,9 @@ public sealed class LinuxStubSquidServer : IDisposable
 
     public static LinuxStubSquidServer Start()
     {
-        // Allocate a random loopback port via TcpListener(0), then close
-        // before binding HttpListener (small race window acceptable for tests).
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
+        var listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
 
-        var baseUrl = new Uri($"http://127.0.0.1:{port}/");
-        var listener = new HttpListener();
-        listener.Prefixes.Add(baseUrl.ToString());
-        listener.Start();
-
-        return new LinuxStubSquidServer(listener, baseUrl);
+        return new LinuxStubSquidServer(listener, new Uri($"http://127.0.0.1:{port}/"));
     }
 
     /// <summary>Override the register status code (default: 200). Tests injecting 401 / 500 use this.</summary>

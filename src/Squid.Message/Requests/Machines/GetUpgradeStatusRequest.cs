@@ -33,15 +33,11 @@ namespace Squid.Message.Requests.Machines;
 ///   <item>Agent's <c>last-upgrade.json</c> file was missing on the last
 ///         Capabilities probe (operator deleted it manually OR a fresh
 ///         install hasn't been upgraded yet).</item>
-///   <item>Server pod restarted recently — cache cold; refills on next
-///         health check. The agent's file is still authoritative.</item>
 /// </list>
 /// </para>
 ///
-/// <para><b>No side effects, no RPC, no DB hit:</b> reads from the
-/// process-local <see cref="GetUpgradeEventTimelineRequest"/>'s sibling
-/// in-memory cache (populated on every Capabilities probe). FE can poll
-/// at the same 2-3s cadence as the events timeline endpoint.</para>
+/// <para>No side effects and no RPC: one row, that whichever server probed
+/// the machine last wrote.</para>
 /// </summary>
 [RequiresPermission(Permission.MachineView)]
 [MessageSummary("Get the status of a machine's latest agent upgrade.")]

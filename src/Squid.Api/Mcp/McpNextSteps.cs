@@ -1,5 +1,6 @@
 using System.Net;
 using Squid.Api.Errors;
+using Squid.Api.LiveEvents.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
@@ -333,6 +334,9 @@ public static class McpNextSteps
         [RunnerNotFoundException.ErrorKind] = "There is no such computer of this user: list the user's computers and use one of those ids.",
         [AssistantLocalEnginesDisabledException.ErrorKind] = TellTheUser,
         [AssistantEngineInvalidException.ErrorKind] = "The engine cannot be used (the message says why): list the user's computers and pick a ready harness, or start the conversation without an engine.",
+
+        // Live streams (the plugin's command line and a person's web client; an agent meets this only through a mistaken call)
+        [LiveStreamLimitReachedException.ErrorKind] = "The user already follows the most things live that one person may: read the task with squid_wait_task instead.",
 
         // Two-factor authentication and authentication policy (interactive human sign-in and administration)
         [TwoFactorRequiredException.ErrorKind] = TellTheUser,

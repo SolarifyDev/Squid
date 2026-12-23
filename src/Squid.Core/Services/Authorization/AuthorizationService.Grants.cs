@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
 
@@ -6,7 +7,16 @@ namespace Squid.Core.Services.Authorization;
 
 public partial class AuthorizationService
 {
-    private sealed record CallerRoles(List<ScopedUserRoleWithScope> Roles, Dictionary<int, List<string>> PermissionsByRoleId, string DenialReason);
+    private sealed record CallerRoles(List<ScopedUserRoleWithScope> Roles, Dictionary<int, List<string>> PermissionsByRoleId, string DenialReason)
+    {
+        public IReadOnlySet<int> SpacesWithPrivateProjects { get; init; } = new HashSet<int>();
+
+        /// <summary>The spaces the caller is a member of that hold a project open to their members.</summary>
+        public IReadOnlySet<int> SpacesWithOpenProjects { get; init; } = new HashSet<int>();
+    }
+
+    /// <summary>What "every member can see it" means for an open project: the app, its versions and where they run. What tells more with one of these permissions says so with <see cref="Message.Attributes.RequiresPermissionAttribute.ThroughRoleOnly"/>.</summary>
+    public static readonly IReadOnlyList<Permission> OpenProjectPermissions = [Permission.ProjectView, Permission.ReleaseView, Permission.DeploymentView];
 
     private async Task<PermissionGrants> LoadPermissionGrantsAsync(int userId, int? spaceId, Permission permission, CancellationToken ct)
     {
@@ -15,7 +25,7 @@ public partial class AuthorizationService
         return grants[0];
     }
 
-    // One load of the caller's teams, roles WITH their scopes (a single query) and role permissions serves every permission asked for.
+    // One load of the caller's teams, their own and their teams' roles WITH their scopes (a single query) and role permissions serves every permission asked for.
     private async Task<IReadOnlyList<PermissionGrants>> LoadGrantsAsync(int userId, int? spaceId, IReadOnlyList<Permission> permissions, CancellationToken ct)
     {
         var caller = await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false);
@@ -25,8 +35,6 @@ public partial class AuthorizationService
 
     private static IReadOnlyList<PermissionGrants> GrantsIn(CallerRoles caller, IReadOnlyList<Permission> permissions, int? spaceId)
     {
-        if (caller.DenialReason != null) return permissions.Select(p => PermissionGrants.Denied(p, caller.DenialReason)).ToList();
-
         if (HasAdministerSystem(caller)) return permissions.Select(p => new PermissionGrants(p, [RoleScopeGrant.Unrestricted])).ToList();
 
         return permissions.Select(p => GrantsFor(caller, p, spaceId)).ToList();
@@ -36,32 +44,58 @@ public partial class AuthorizationService
     {
         var teamIds = await teamDataProvider.GetTeamIdsByUserIdAsync(userId, ct).ConfigureAwait(false);
 
-        if (teamIds.Count == 0) return new CallerRoles([], [], "User is not a member of any team");
+        var roles = await scopedUserRoleDataProvider.GetWithScopesByHolderAsync(userId, teamIds, ct).ConfigureAwait(false);
 
-        var roles = await scopedUserRoleDataProvider.GetWithScopesByTeamIdsAsync(teamIds, ct).ConfigureAwait(false);
-
-        if (roles.Count == 0) return new CallerRoles([], [], "No roles assigned to user's teams");
+        if (teamIds.Count == 0 && roles.Count == 0) return new CallerRoles([], [], "User is not a member of any team");
 
         var permissionsByRoleId = await BatchLoadPermissionsAsync(roles, ct).ConfigureAwait(false);
 
-        return new CallerRoles(roles, permissionsByRoleId, null);
+        var caller = new CallerRoles(roles, permissionsByRoleId, roles.Count == 0 ? "No roles assigned to user's teams" : null);
+
+        return HasAdministerSystem(caller) ? caller : await WithProjectAccessAsync(caller, teamIds, ct).ConfigureAwait(false);
     }
+
+    private async Task<CallerRoles> WithProjectAccessAsync(CallerRoles caller, List<int> teamIds, CancellationToken ct)
+    {
+        var inUse = await projectAccess.GetInUseAsync(teamIds, ct).ConfigureAwait(false);
+
+        return caller with { SpacesWithPrivateProjects = inUse.SpacesWithPrivateProjects, SpacesWithOpenProjects = inUse.SpacesWithOpenProjects.Where(spaceId => IsMember(caller, inUse.SpacesOfTeams, spaceId)).ToHashSet() };
+    }
+
+    private static CallerRoles WithoutOpenProjects(CallerRoles caller) => caller with { SpacesWithOpenProjects = new HashSet<int>() };
+
+    // A member belongs to a team of the space, or holds a role in that space through a team or on the space itself. Someone only given single projects is a
+    // guest, and a role held everywhere makes no one a member of each space: the shared agent account holds one.
+    private static bool IsMember(CallerRoles caller, IReadOnlySet<int> teamSpaceIds, int spaceId) => teamSpaceIds.Contains(spaceId) || caller.Roles.Any(r => r.Role.SpaceId == spaceId && (r.Role.TeamId != null || !ResourceScopeRules.IsProjectDimensionRestricted(r.Scope)));
 
     private static PermissionGrants GrantsFor(CallerRoles caller, Permission permission, int? spaceId)
     {
         var inSpace = FilterBySpace(caller.Roles, permission, spaceId);
-
-        if (inSpace.Count == 0) return PermissionGrants.Denied(permission, "No roles match the requested space context");
-
         var granting = inSpace.Where(r => Holds(caller, r.Role, permission.ToString())).ToList();
+        var scopes = granting.Select(r => ScopeOf(caller, r)).ToList();
+        var seesOpenProjects = SeesOpenProjects(caller, permission, spaceId) && !scopes.Any(ResourceScopeRules.IsUnscoped);
 
-        if (granting.Count == 0) return PermissionGrants.Denied(permission, NotGrantedReason(permission));
+        if (seesOpenProjects) scopes.Add(RoleScopeGrant.OpenProjects);
 
-        return new PermissionGrants(permission, granting.Select(r => r.Scope).ToList()) { SpaceId = granting.Any(r => r.Role.SpaceId != null) ? spaceId : null };
+        if (scopes.Count == 0) return PermissionGrants.Denied(permission, caller.DenialReason ?? (inSpace.Count == 0 ? "No roles match the requested space context" : NotGrantedReason(permission)));
+
+        return new PermissionGrants(permission, scopes) { SpaceId = seesOpenProjects || granting.Any(r => r.Role.SpaceId != null) ? spaceId : null };
     }
 
+    private static RoleScopeGrant ScopeOf(CallerRoles caller, ScopedUserRoleWithScope role) => HasPrivateProject(caller, role.Role.SpaceId) ? role.EffectiveScope : role.EffectiveScope with { CoversPrivateProjects = true };
+
+    // Only in the space the role is held in: a private project elsewhere neither limits nor slows it. A role held everywhere meets those of every space.
+    private static bool HasPrivateProject(CallerRoles caller, int? roleSpaceId) => roleSpaceId is { } spaceId ? caller.SpacesWithPrivateProjects.Contains(spaceId) : caller.SpacesWithPrivateProjects.Count > 0;
+
+    // What acts on the space as a whole and names no project. A role limited to chosen projects or groups may do so, as before, until the space holds a private project.
+    private static bool MissesAPrivateProject(CallerRoles caller, PermissionGrants permission, int? spaceId) => spaceId is { } id && caller.SpacesWithPrivateProjects.Contains(id) && !permission.Grants.Any(grant => grant.CoversPrivateProjects);
+
+    private static bool SeesOpenProjects(CallerRoles caller, Permission permission, int? spaceId) => spaceId is { } id && caller.SpacesWithOpenProjects.Contains(id) && OpenProjectPermissions.Contains(permission);
+
     // Whether any role, in any space, grants the permission: a caller holding it nowhere is refused without looking at the resources.
-    private static bool HoldsAnywhere(CallerRoles caller, Permission permission) => caller.DenialReason == null && caller.Roles.Any(r => IsApplicable(r.Role, permission) && Holds(caller, r.Role, permission.ToString()));
+    private static bool HoldsAnywhere(CallerRoles caller, Permission permission) => HoldsThroughARole(caller, permission) || (caller.SpacesWithOpenProjects.Count > 0 && OpenProjectPermissions.Contains(permission));
+
+    private static bool HoldsThroughARole(CallerRoles caller, Permission permission) => caller.Roles.Any(r => IsApplicable(r.Role, permission) && Holds(caller, r.Role, permission.ToString()));
 
     private static bool HasAdministerSystem(CallerRoles caller) => caller.Roles.Any(r => r.Role.SpaceId == null && Holds(caller, r.Role, nameof(Permission.AdministerSystem)));
 

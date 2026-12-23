@@ -213,7 +213,7 @@ public sealed partial class AssistantRunExecution
 
     private async Task<ModelMessage> ExecuteToolAsync(ModelToolCall call)
     {
-        await EmitAsync(AssistantEventKinds.ToolStarted, new { id = call.Id, name = call.Name });
+        await EmitAsync(AssistantEventKinds.ToolStarted, AssistantToolEvents.Started(call));
 
         var result = await WaitForApprovalIfAskedAsync(call, await RunToolAsync(call));
 
