@@ -48,7 +48,7 @@ public class ConfirmMfaEnrollmentResponse : SquidResponse<MfaEnrollmentConfirmDa
 {
 }
 
-[MessageSummary("Verify a sign-in second-factor challenge with a TOTP code or recovery code.")]
+[MessageSummary("Verify a sign-in second-factor challenge with a verification code or recovery code.")]
 [ChangeRisk(ChangeRisk.Medium)]
 [HumanOnly]
 public class VerifyMfaChallengeCommand : ICommand

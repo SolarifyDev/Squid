@@ -32,9 +32,9 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
     {
         var userId = await AddUserAsync();
 
-        var setup = await Run<IMfaService, MfaEnrollmentSetupDto>(service =>
+        var setup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
             service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
-        var enrollment = await Run<IMfaService, MfaEnrollmentConfirmData>(service =>
+        var enrollment = await Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(service =>
             service.ConfirmSelfEnrollmentAsync(userId, new ConfirmSelfMfaEnrollmentCommand
             {
                 Code = ComputeTotp(setup.ManualEntryKey)
@@ -51,12 +51,12 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
         (await CountEventsAsync(userId, EventCategory.UserTwoFactorEnrolled)).ShouldBe(1);
 
         var user = await ReadUserAsync(userId);
-        var login = await Run<IMfaService, LoginResponseData>(service =>
+        var login = await Run<IMfaLoginChallengeService, LoginResponseData>(service =>
             service.EvaluatePostPasswordLoginAsync(user));
         login.Stage.ShouldBe(LoginStages.MfaRequired);
         login.FactorType.ShouldBe(MfaFactorTypes.Totp);
 
-        var recovery = await Run<IMfaService, LoginResponseData>(service =>
+        var recovery = await Run<IMfaLoginChallengeService, LoginResponseData>(service =>
             service.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
             {
                 ChallengeToken = login.ChallengeToken,

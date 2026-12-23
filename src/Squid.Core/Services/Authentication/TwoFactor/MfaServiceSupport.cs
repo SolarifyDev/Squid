@@ -15,6 +15,26 @@ internal static class MfaServiceSupport
     public static DateTimeOffset PendingEnrollmentCutoff(TwoFactorAuthenticationSetting setting, DateTimeOffset now) =>
         now.AddSeconds(-setting.ChallengeLifetimeSeconds);
 
+    public static DateTimeOffset PendingEnrollmentReuseCutoff(TwoFactorAuthenticationSetting setting, DateTimeOffset now) =>
+        now.AddSeconds(-Math.Max(1, setting.ChallengeLifetimeSeconds / 2));
+
+    public static async Task<bool> TryAdvanceReplayTimestepAsync(
+        IRepository repository,
+        int userId,
+        long matchedTimestep,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var rows = await repository.ExecuteUpdateAsync<UserAccountMfa>(
+            m => m.UserAccountId == userId
+                && m.EnabledAt != null
+                && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
+            s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
+            ct).ConfigureAwait(false);
+
+        return rows == 1;
+    }
+
     public static TwoFactorVerificationResult VerifyCode(
         ITwoFactorFactorProvider provider,
         string rawSecret,

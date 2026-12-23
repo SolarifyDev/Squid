@@ -56,6 +56,46 @@ public sealed class EventFactoryTests
         @event.Username.ShouldBe("system");
     }
 
+    [Fact]
+    public void Build_AnonymousHttpUser_FallsBackToRequestActor()
+    {
+        var anonymousHttpUser = new Mock<ICurrentUser>();
+        anonymousHttpUser.Setup(u => u.IsInternal).Returns(false);
+        anonymousHttpUser.Setup(u => u.Id).Returns((int?)null);
+        anonymousHttpUser.Setup(u => u.Name).Returns((string)null);
+
+        var request = new RecordEventRequest
+        {
+            Category = EventCategory.UserTwoFactorEnrolled,
+            SpaceId = 0,
+            DocumentId = 7,
+            ActorUserId = 7,
+            ActorUsername = "alice"
+        };
+
+        var @event = EventFactory.Build(request, anonymousHttpUser.Object, RequestProvenance.Server);
+
+        @event.UserId.ShouldBe(7);
+        @event.Username.ShouldBe("alice");
+    }
+
+    [Fact]
+    public void Build_AuthenticatedUser_PrefersCurrentUserOverRequestActor()
+    {
+        var request = new RecordEventRequest
+        {
+            Category = EventCategory.UserTwoFactorEnrolled,
+            SpaceId = 0,
+            ActorUserId = 99,
+            ActorUsername = "spoofed"
+        };
+
+        var @event = EventFactory.Build(request, ActingUser(7, "alice"), RequestProvenance.Server);
+
+        @event.UserId.ShouldBe(7);
+        @event.Username.ShouldBe("alice");
+    }
+
     private static ICurrentUser ActingUser(int id, string name)
     {
         var user = new Mock<ICurrentUser>();

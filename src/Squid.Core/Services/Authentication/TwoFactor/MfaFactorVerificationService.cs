@@ -14,9 +14,6 @@ public sealed class MfaFactorVerificationService(
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
-    public Task VerifyActiveFactorForSensitiveActionAsync(int userId, string code, CancellationToken ct = default) =>
-        ExecuteWithVerifiedActiveFactorAsync(userId, code, _ => Task.CompletedTask, ct);
-
     public async Task ExecuteWithVerifiedActiveFactorAsync(
         int userId,
         string code,
@@ -68,16 +65,10 @@ public sealed class MfaFactorVerificationService(
             {
                 if (result.MatchedTimestep.HasValue)
                 {
-                    var matchedTimestep = result.MatchedTimestep.Value;
+                    var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
+                        repository, userId, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
 
-                    var rows = await repository.ExecuteUpdateAsync<UserAccountMfa>(
-                        m => m.UserAccountId == userId
-                            && m.EnabledAt != null
-                            && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
-                        s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
-                        ct).ConfigureAwait(false);
-
-                    if (rows != 1)
+                    if (!advanced)
                         throw new MfaTimestepReplayDetectedException();
                 }
 

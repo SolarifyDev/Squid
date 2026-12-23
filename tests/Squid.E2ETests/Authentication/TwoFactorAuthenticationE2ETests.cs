@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Autofac;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -164,7 +165,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var failure = new IOException("Account rate limit reset failed");
 
         var error = await Should.ThrowAsync<IOException>(() =>
-            _fixture.Run<IMfaService, MfaEnrollmentConfirmData>(
+            _fixture.Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(
                 service => service.ConfirmSelfEnrollmentAsync(_alice.Id, command),
                 builder => FailRateLimitReset(builder, failure)));
 
@@ -196,7 +197,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         tokens.GenerateMfaToken(Arg.Any<UserAccount>(), Arg.Any<VerifiedMfaSession>()).Returns(_ => throw failure);
 
         var error = await Should.ThrowAsync<InvalidOperationException>(() =>
-            _fixture.Run<IMfaService, MfaEnrollmentConfirmData>(
+            _fixture.Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(
                 service => service.ConfirmEnrollmentAsync(command),
                 builder => builder.RegisterInstance(tokens).As<IUserTokenService>()));
 
@@ -225,7 +226,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var failure = new IOException("Account rate limit reset failed");
 
         var error = await Should.ThrowAsync<IOException>(() =>
-            _fixture.Run<IMfaService, LoginResponseData>(
+            _fixture.Run<IMfaLoginChallengeService, LoginResponseData>(
                 service => service.VerifyLoginChallengeAsync(command),
                 builder => FailRateLimitReset(builder, failure)));
 
@@ -458,6 +459,14 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         var aliceRecoveryCodes = ReadStringList(aliceConfirm.Data["recoveryCodes"]);
         aliceRecoveryCodes.Count.ShouldBe(TwoFactorAuthenticationSetting.DefaultRecoveryCodeCount);
 
+        // Anonymous HTTP enrollment must still attribute the real user id and username in the audit event.
+        var enrollAudit = await _fixture.Run<IRepository, Event>(r => r
+            .QueryNoTracking<Event>(e => e.DocumentId == _alice.Id && e.Category == EventCategory.UserTwoFactorEnrolled)
+            .OrderByDescending(e => e.Id)
+            .FirstAsync());
+        enrollAudit.UserId.ShouldBe(_alice.Id);
+        enrollAudit.Username.ShouldBe(_alice.UserName);
+
         // Single-use challenge: reusing the consumed enrollment challenge fails with 401 MfaChallengeInvalid.
         var replayChallenge = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/confirm", new
         {
@@ -525,6 +534,14 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         recoveryUsed.Data["accessToken"].ShouldBeNull();
         var aliceReEnrollChallenge = recoveryUsed.Data["challengeToken"]!.GetValue<string>();
         aliceReEnrollChallenge.ShouldNotBeNullOrWhiteSpace();
+
+        // Anonymous HTTP recovery-code sign-in must attribute the real user id and username in the audit event.
+        var recoveryAudit = await _fixture.Run<IRepository, Event>(r => r
+            .QueryNoTracking<Event>(e => e.DocumentId == _alice.Id && e.Category == EventCategory.UserRecoveryCodeUsed)
+            .OrderByDescending(e => e.Id)
+            .FirstAsync());
+        recoveryAudit.UserId.ShouldBe(_alice.Id);
+        recoveryAudit.Username.ShouldBe(_alice.UserName);
 
         // Alice's previous MFA JWT is IMMEDIATELY revoked after recovery code use.
         var revokedAfterRecovery = await SendJwtAsync(aliceSessionJwt, HttpMethod.Get, "/api/v2/users/me");
@@ -744,6 +761,72 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         });
         locked.Status.ShouldBe(HttpStatusCode.TooManyRequests, locked.Raw);
         locked.ErrorKind.ShouldBe(MfaChallengeLockedException.ErrorKind);
+    }
+
+    [Fact]
+    public async Task LoginVerify_TokenGenerationFails_RollsBackChallengeAndTimestepSoRetrySucceeds()
+    {
+        await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var enrollLogin = await LoginHttpAsync(_alice.UserName, Password);
+        var (secret, _, _) = await CompleteChallengeEnrollmentAsync(enrollLogin.Data["challengeToken"]!.GetValue<string>());
+
+        AdvanceTimestep();
+        var login = await LoginHttpAsync(_alice.UserName, Password);
+        var challengeToken = login.Data["challengeToken"]!.GetValue<string>();
+        var validCode = ComputeTotp(secret);
+
+        var failingTokens = Substitute.For<IUserTokenService>();
+        var failure = new InvalidOperationException("Token signing failed");
+        failingTokens.GenerateMfaToken(Arg.Any<UserAccount>(), Arg.Any<VerifiedMfaSession>()).Returns(_ => throw failure);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() =>
+            _fixture.Run<IMfaLoginChallengeService, LoginResponseData>(
+                service => service.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand { ChallengeToken = challengeToken, Code = validCode }),
+                builder => builder.RegisterInstance(failingTokens).As<IUserTokenService>()));
+        error.ShouldBeSameAs(failure);
+
+        // Same challenge AND same TOTP code must still succeed after rollback!
+        var retry = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken,
+            code = validCode
+        });
+        retry.Status.ShouldBe(HttpStatusCode.OK, retry.Raw);
+        retry.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.Authenticated);
+        retry.Data["accessToken"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task SelfPasswordChange_AfterDisablingMfa_DoesNotReMintMfaClaims()
+    {
+        // Alice enrolls MFA while policy is OFF, gets an MFA JWT, then disables MFA.
+        var start = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        start.Status.ShouldBe(HttpStatusCode.OK, start.Raw);
+        var secret = start.Data["manualEntryKey"]!.GetValue<string>();
+
+        var confirm = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/confirm", new { code = ComputeTotp(secret) });
+        confirm.Status.ShouldBe(HttpStatusCode.OK, confirm.Raw);
+        var mfaJwt = confirm.Data["accessToken"]!.GetValue<string>();
+
+        AdvanceTimestep();
+        var disabled = await SendJwtAsync(mfaJwt, HttpMethod.Post, "/api/v2/users/me/mfa/disable", new
+        {
+            currentPassword = Password,
+            code = ComputeTotp(secret)
+        });
+        disabled.Status.ShouldBe(HttpStatusCode.OK, disabled.Raw);
+
+        // Changing password using the old mfaJwt must issue a password-only JWT (no amr=mfa).
+        var changed = await SendJwtAsync(mfaJwt, HttpMethod.Post, $"/api/v2/users/{_alice.Id}/password", new
+        {
+            currentPassword = Password,
+            newPassword = "Updated-Password-456!"
+        });
+        changed.Status.ShouldBe(HttpStatusCode.OK, changed.Raw);
+        var replacementJwt = changed.Data["accessToken"]!.GetValue<string>();
+        var parsed = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(replacementJwt);
+        parsed.Claims.Where(c => c.Type == SquidClaimTypes.AuthMethod).Select(c => c.Value).ShouldNotContain(AuthMethodValues.Mfa);
+        parsed.Claims.Any(c => c.Type == SquidClaimTypes.MfaFactor).ShouldBeFalse();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

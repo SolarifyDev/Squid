@@ -112,22 +112,22 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
         }
 
-        await Run<IMfaService>(async service =>
+        await Run<IMfaEnrollmentService, IMfaLoginChallengeService>(async (enrollment, loginChallenge) =>
         {
             await Should.ThrowAsync<MfaChallengeInvalidException>(() =>
-                service.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "bad-1" }));
+                enrollment.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "bad-1" }));
             await Should.ThrowAsync<MfaChallengeInvalidException>(() =>
-                service.ConfirmEnrollmentAsync(new ConfirmMfaEnrollmentCommand { ChallengeToken = "bad-2", Code = "123456" }));
+                enrollment.ConfirmEnrollmentAsync(new ConfirmMfaEnrollmentCommand { ChallengeToken = "bad-2", Code = "123456" }));
             await Should.ThrowAsync<MfaChallengeInvalidException>(() =>
-                service.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand { ChallengeToken = "bad-3", Code = "123456" }));
+                loginChallenge.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand { ChallengeToken = "bad-3", Code = "123456" }));
             await Should.ThrowAsync<MfaChallengeInvalidException>(() =>
-                service.CompletePasswordChangeChallengeAsync(new CompletePasswordChangeChallengeCommand { ChallengeToken = "bad-4", NewPassword = "ValidPassword123!" }));
+                loginChallenge.CompletePasswordChangeChallengeAsync(new CompletePasswordChangeChallengeCommand { ChallengeToken = "bad-4", NewPassword = "ValidPassword123!" }));
             await Should.ThrowAsync<MfaChallengeInvalidException>(() =>
-                service.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand { ChallengeToken = "bad-5", Code = "123456" }));
+                loginChallenge.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand { ChallengeToken = "bad-5", Code = "123456" }));
 
             // 6th call from the same IP is rate-limited before touching challenge lookup.
             await Should.ThrowAsync<MfaRateLimitedException>(() =>
-                service.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "bad-6" }));
+                enrollment.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "bad-6" }));
         }, Register);
     }
 
@@ -136,21 +136,21 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
     {
         var userId = await AddUserAsync("pending-ttl");
 
-        var firstSetup = await Run<IMfaService, MfaEnrollmentSetupDto>(service =>
+        var firstSetup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
             service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
 
         // Advance past pending enrollment lifetime (ChallengeLifetimeSeconds = 300s).
         Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.DefaultChallengeLifetimeSeconds + 10));
 
         await Should.ThrowAsync<MfaVerificationFailedException>(() =>
-            Run<IMfaService, MfaEnrollmentConfirmData>(service =>
+            Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(service =>
                 service.ConfirmSelfEnrollmentAsync(userId, new ConfirmSelfMfaEnrollmentCommand
                 {
                     Code = ComputeTotp(firstSetup.ManualEntryKey)
                 })));
 
         // Starting again after expiry must regenerate a fresh secret instead of reusing the stale one.
-        var secondSetup = await Run<IMfaService, MfaEnrollmentSetupDto>(service =>
+        var secondSetup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
             service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
         secondSetup.ManualEntryKey.ShouldNotBe(firstSetup.ManualEntryKey);
 
@@ -159,14 +159,14 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             m => m.UserAccountId == userId,
             s => s.SetProperty(m => m.PendingSecretCiphertext, "ENCv3:99:corrupted-payload")));
 
-        var recoveredSetup = await Run<IMfaService, MfaEnrollmentSetupDto>(service =>
+        var recoveredSetup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
             service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
         recoveredSetup.ManualEntryKey.ShouldNotBe(secondSetup.ManualEntryKey);
 
         // Advance past TTL again and verify PurgeExpiredRecordsAsync cleans up stale un-enabled pending row.
         Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.DefaultChallengeLifetimeSeconds + 10));
 
-        var purged = await Run<IMfaService, int>(service => service.PurgeExpiredRecordsAsync());
+        var purged = await Run<IMfaAccountManagementService, int>(service => service.PurgeExpiredRecordsAsync());
         purged.ShouldBeGreaterThanOrEqualTo(1);
 
         var rowExists = await Run<IRepository, bool>(repo => repo.AnyAsync<UserAccountMfa>(m => m.UserAccountId == userId));
@@ -293,14 +293,14 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         Clock.Advance(TimeSpan.FromSeconds(35));
         var selfCode = ComputeTotp(sysAdmin1Secret);
         await Should.ThrowAsync<MfaSelfResetNotAllowedException>(() =>
-            Run<IMfaService>(s => s.ResetUserMfaAsync(sysAdmin1, new ResetUserMfaCommand
+            Run<IMfaAccountManagementService>(s => s.ResetUserMfaAsync(sysAdmin1, new ResetUserMfaCommand
             {
                 UserId = sysAdmin1,
                 OperatorVerificationCode = selfCode
             })));
 
         // Because self-reset failed before consuming timestep, the same code can still reset another user.
-        await Run<IMfaService>(s => s.ResetUserMfaAsync(sysAdmin1, new ResetUserMfaCommand
+        await Run<IMfaAccountManagementService>(s => s.ResetUserMfaAsync(sysAdmin1, new ResetUserMfaCommand
         {
             UserId = regularUser,
             OperatorVerificationCode = selfCode
@@ -310,7 +310,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         Clock.Advance(TimeSpan.FromSeconds(35));
         var editorCode = ComputeTotp(editorSecret);
         var denied = await Should.ThrowAsync<PermissionDeniedException>(() =>
-            Run<IMfaService>(s => s.ResetUserMfaAsync(userEditor, new ResetUserMfaCommand
+            Run<IMfaAccountManagementService>(s => s.ResetUserMfaAsync(userEditor, new ResetUserMfaCommand
             {
                 UserId = sysAdmin2,
                 OperatorVerificationCode = editorCode
@@ -322,7 +322,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
 
         // 3. Another SystemAdministrator CAN reset sysAdmin2's MFA.
         Clock.Advance(TimeSpan.FromSeconds(35));
-        await Run<IMfaService>(s => s.ResetUserMfaAsync(sysAdmin1, new ResetUserMfaCommand
+        await Run<IMfaAccountManagementService>(s => s.ResetUserMfaAsync(sysAdmin1, new ResetUserMfaCommand
         {
             UserId = sysAdmin2,
             OperatorVerificationCode = ComputeTotp(sysAdmin1Secret)
@@ -339,9 +339,9 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
 
         var enrollChallenge = await Run<IMfaChallengeStore, IssuedMfaChallenge>(s =>
             s.CreateAsync(userId, MfaChallengePurposes.Enrollment));
-        var setup = await Run<IMfaService, MfaEnrollmentSetupDto>(s =>
+        var setup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s =>
             s.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = enrollChallenge.RawToken }));
-        var confirm = await Run<IMfaService, MfaEnrollmentConfirmData>(s =>
+        var confirm = await Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(s =>
             s.ConfirmEnrollmentAsync(new ConfirmMfaEnrollmentCommand
             {
                 ChallengeToken = enrollChallenge.RawToken,
@@ -356,7 +356,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
 
         var loginChallenge = await Run<IMfaChallengeStore, IssuedMfaChallenge>(s =>
             s.CreateAsync(userId, MfaChallengePurposes.LoginVerify));
-        await Run<IMfaService, LoginResponseData>(s =>
+        await Run<IMfaLoginChallengeService, LoginResponseData>(s =>
             s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
             {
                 ChallengeToken = loginChallenge.RawToken,
@@ -381,7 +381,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             s.CreateAsync(userId, MfaChallengePurposes.LoginVerify));
 
         await Should.ThrowAsync<MfaVerificationFailedException>(() =>
-            Run<IMfaService, LoginResponseData>(s => s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            Run<IMfaLoginChallengeService, LoginResponseData>(s => s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
             {
                 ChallengeToken = challenge.RawToken,
                 Code = null,
@@ -389,7 +389,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             })));
 
         await Should.ThrowAsync<MfaVerificationFailedException>(() =>
-            Run<IMfaService, LoginResponseData>(s => s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            Run<IMfaLoginChallengeService, LoginResponseData>(s => s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
             {
                 ChallengeToken = challenge.RawToken,
                 Code = "123456",
@@ -426,7 +426,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         await using (var cmd = new NpgsqlCommand("UPDATE authentication_settings SET require_two_factor = true, two_factor_policy_version = 1 WHERE id = 1", adminConn, adminTx))
             await cmd.ExecuteNonQueryAsync();
 
-        var disableTask = Run<IMfaService>(s => s.DisableSelfAsync(aliceId, new DisableSelfMfaCommand
+        var disableTask = Run<IMfaAccountManagementService>(s => s.DisableSelfAsync(aliceId, new DisableSelfMfaCommand
         {
             CurrentPassword = "CurrentPassword123!",
             Code = disableCode
@@ -480,9 +480,9 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
 
     private async Task<string> EnrollSelfAsync(int userId)
     {
-        var setup = await Run<IMfaService, MfaEnrollmentSetupDto>(s =>
+        var setup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s =>
             s.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
-        await Run<IMfaService, MfaEnrollmentConfirmData>(s =>
+        await Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(s =>
             s.ConfirmSelfEnrollmentAsync(userId, new ConfirmSelfMfaEnrollmentCommand
             {
                 Code = ComputeTotp(setup.ManualEntryKey)

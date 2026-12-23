@@ -166,6 +166,8 @@ public sealed class MfaLoginChallengeService(
         if (hasCode == hasRecoveryCode)
             throw new MfaVerificationFailedException("Provide either a verification code or a recovery code.");
 
+        secretProtector.EnsureMasterKeyReady();
+
         var reserved = await challengeStore.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
 
         if (!reserved)
@@ -197,21 +199,15 @@ public sealed class MfaLoginChallengeService(
             throw new MfaVerificationFailedException();
         }
 
-        var succeeded = await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
+        var response = await MfaServiceSupport.ExecuteInTransactionAsync<LoginResponseData>(repository, async () =>
         {
             if (result.MatchedTimestep.HasValue)
             {
-                var matchedTimestep = result.MatchedTimestep.Value;
+                var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
+                    repository, user.Id, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
 
-                var updated = await repository.ExecuteUpdateAsync<UserAccountMfa>(
-                    m => m.UserAccountId == user.Id
-                        && m.EnabledAt != null
-                        && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
-                    s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
-                    ct).ConfigureAwait(false);
-
-                if (updated != 1)
-                    return false;
+                if (!advanced)
+                    return null;
             }
 
             var consumed = await challengeStore.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
@@ -219,27 +215,25 @@ public sealed class MfaLoginChallengeService(
             if (!consumed)
                 throw new MfaChallengeInvalidException();
 
-            return true;
+            await rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
+
+            var token = userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(mfa.FactorType, now));
+
+            return new LoginResponseData
+            {
+                Stage = LoginStages.Authenticated,
+                AccessToken = token.AccessToken,
+                ExpiresAtUtc = token.ExpiresAtUtc,
+                UserAccount = MfaServiceSupport.ToDto(user),
+                MustChangePassword = false
+            };
         }, ct).ConfigureAwait(false);
 
-        if (!succeeded)
-        {
-            await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-            throw new MfaVerificationFailedException();
-        }
+        if (response != null)
+            return response;
 
-        await rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
-
-        var token = userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(mfa.FactorType, now));
-
-        return new LoginResponseData
-        {
-            Stage = LoginStages.Authenticated,
-            AccessToken = token.AccessToken,
-            ExpiresAtUtc = token.ExpiresAtUtc,
-            UserAccount = MfaServiceSupport.ToDto(user),
-            MustChangePassword = false
-        };
+        await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+        throw new MfaVerificationFailedException();
     }
 
     private async Task<LoginResponseData> VerifyLoginRecoveryCodeAsync(

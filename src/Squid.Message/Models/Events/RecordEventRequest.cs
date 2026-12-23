@@ -29,8 +29,8 @@ public sealed record RecordEventRequest
 
     /// <summary>
     /// Optional fallback actor user id for pre-session authentication events (such as anonymous login MFA enrollment
-    /// or recovery-code sign-in) where no ambient authenticated session exists; ignored whenever a non-internal
-    /// <c>ICurrentUser</c> is present.
+    /// or recovery-code sign-in) where no authenticated session user exists; ignored whenever a non-internal
+    /// <c>ICurrentUser</c> with a resolved <c>Id</c> is present.
     /// </summary>
     public int? ActorUserId { get; init; }
 

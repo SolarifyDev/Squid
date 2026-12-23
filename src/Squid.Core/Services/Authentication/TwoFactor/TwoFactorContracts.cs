@@ -117,8 +117,6 @@ public interface IAuthenticationSettingsService : IScopedDependency
 
 public interface IMfaFactorVerificationService : IScopedDependency
 {
-    Task VerifyActiveFactorForSensitiveActionAsync(int userId, string code, CancellationToken ct = default);
-
     Task ExecuteWithVerifiedActiveFactorAsync(int userId, string code, Func<CancellationToken, Task> action, CancellationToken ct = default);
 
     Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(int userId, string code, Func<CancellationToken, Task<T>> action, CancellationToken ct = default);
@@ -153,39 +151,6 @@ public interface IMfaAccountManagementService : IScopedDependency
     Task<RotateRecoveryCodesData> RotateRecoveryCodesAsync(int userId, RotateMfaRecoveryCodesCommand command, CancellationToken ct = default);
 
     Task ResetUserMfaAsync(int operatorUserId, ResetUserMfaCommand command, CancellationToken ct = default);
-
-    Task<int> PurgeExpiredRecordsAsync(CancellationToken ct = default);
-}
-
-public interface IMfaService : IScopedDependency
-{
-    Task<LoginResponseData> EvaluatePostPasswordLoginAsync(UserAccount user, CancellationToken ct = default);
-
-    Task<LoginResponseData> CompletePasswordChangeChallengeAsync(CompletePasswordChangeChallengeCommand command, CancellationToken ct = default);
-
-    Task<MfaEnrollmentSetupDto> StartEnrollmentAsync(StartMfaEnrollmentCommand command, CancellationToken ct = default);
-
-    Task<MfaEnrollmentConfirmData> ConfirmEnrollmentAsync(ConfirmMfaEnrollmentCommand command, CancellationToken ct = default);
-
-    Task<LoginResponseData> VerifyLoginChallengeAsync(VerifyMfaChallengeCommand command, CancellationToken ct = default);
-
-    Task<MfaStatusDto> GetMyStatusAsync(int userId, CancellationToken ct = default);
-
-    Task<MfaEnrollmentSetupDto> StartSelfEnrollmentAsync(int userId, string factorType, CancellationToken ct = default);
-
-    Task<MfaEnrollmentConfirmData> ConfirmSelfEnrollmentAsync(int userId, ConfirmSelfMfaEnrollmentCommand command, CancellationToken ct = default);
-
-    Task DisableSelfAsync(int userId, DisableSelfMfaCommand command, CancellationToken ct = default);
-
-    Task<RotateRecoveryCodesData> RotateRecoveryCodesAsync(int userId, RotateMfaRecoveryCodesCommand command, CancellationToken ct = default);
-
-    Task ResetUserMfaAsync(int operatorUserId, ResetUserMfaCommand command, CancellationToken ct = default);
-
-    Task VerifyActiveFactorForSensitiveActionAsync(int userId, string code, CancellationToken ct = default);
-
-    Task ExecuteWithVerifiedActiveFactorAsync(int userId, string code, Func<CancellationToken, Task> action, CancellationToken ct = default);
-
-    Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(int userId, string code, Func<CancellationToken, Task<T>> action, CancellationToken ct = default);
 
     Task<int> PurgeExpiredRecordsAsync(CancellationToken ct = default);
 }

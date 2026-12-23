@@ -32,7 +32,7 @@ public class AccountServiceTests
     private readonly Mock<IUserTokenService> _tokenService = new();
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
     private readonly Mock<ICacheManager> _cacheManager = new();
-    private readonly Mock<IMfaService> _mfaService = new();
+    private readonly Mock<IMfaLoginChallengeService> _mfaService = new();
     private readonly Mock<IMfaChallengeStore> _challengeStore = new();
     private readonly AccountService _sut;
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
@@ -202,6 +202,30 @@ public class AccountServiceTests
 
         signIn.AccessToken.ShouldBe("renewed");
         signIn.ExpiresAtUtc.ShouldBe(expiresAtUtc);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangePassword_SelfWithVerifiedMfa_PreservesMfaClaimsOnlyWhenFactorIsActive(bool hasActiveMfa)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        var expiresAtUtc = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+        user.SignInVersion = 4;
+        SetupFindUser(user);
+        _repository.Setup(r => r.AnyAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(hasActiveMfa);
+        _tokenService.Setup(t => t.GenerateToken(It.Is<UserAccount>(u => u.Id == user.Id && u.SignInVersion == 5)))
+            .Returns(("plain-renewed", expiresAtUtc));
+        _tokenService.Setup(t => t.GenerateMfaToken(It.Is<UserAccount>(u => u.Id == user.Id && u.SignInVersion == 5), verifiedMfa))
+            .Returns(("mfa-renewed", expiresAtUtc));
+
+        var signIn = await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true, verifiedMfa);
+
+        signIn.AccessToken.ShouldBe(hasActiveMfa ? "mfa-renewed" : "plain-renewed");
+        _tokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), verifiedMfa), hasActiveMfa ? Times.Once() : Times.Never());
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), hasActiveMfa ? Times.Never() : Times.Once());
     }
 
     [Fact]

@@ -34,7 +34,7 @@ internal static class AuthMethodClaims
 
         var factorType = principal.FindFirst(SquidClaimTypes.MfaFactor)?.Value;
         if (string.IsNullOrWhiteSpace(factorType))
-            factorType = MfaFactorTypes.Totp;
+            return null;
 
         var authTime = long.TryParse(principal.FindFirst(SquidClaimTypes.AuthTime)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var unixSeconds)
             ? DateTimeOffset.FromUnixTimeSeconds(unixSeconds)

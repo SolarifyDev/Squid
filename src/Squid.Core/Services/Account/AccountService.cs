@@ -74,7 +74,7 @@ public class AccountService : IAccountService
     private readonly IUserTokenService _userTokenService;
     private readonly ITeamDataProvider _teamDataProvider;
     private readonly ICacheManager _cacheManager;
-    private readonly IMfaService _mfaService;
+    private readonly IMfaLoginChallengeService _mfaLoginChallengeService;
     private readonly IMfaChallengeStore _challengeStore;
     /// <summary>What a service account stores as its password hash: no password verifies against it, and login refuses service accounts before trying.</summary>
     private const string UnusablePasswordHash = "";
@@ -87,7 +87,7 @@ public class AccountService : IAccountService
         IUserTokenService userTokenService,
         ITeamDataProvider teamDataProvider,
         ICacheManager cacheManager,
-        IMfaService mfaService,
+        IMfaLoginChallengeService mfaLoginChallengeService,
         IMfaChallengeStore challengeStore)
     {
         _repository = repository;
@@ -95,7 +95,7 @@ public class AccountService : IAccountService
         _userTokenService = userTokenService;
         _teamDataProvider = teamDataProvider;
         _cacheManager = cacheManager;
-        _mfaService = mfaService ?? throw new ArgumentNullException(nameof(mfaService));
+        _mfaLoginChallengeService = mfaLoginChallengeService ?? throw new ArgumentNullException(nameof(mfaLoginChallengeService));
         _challengeStore = challengeStore ?? throw new ArgumentNullException(nameof(challengeStore));
     }
 
@@ -169,7 +169,7 @@ public class AccountService : IAccountService
             await SaveChangeAsync(user, endSignIns: false, cancellationToken).ConfigureAwait(false);
         }
 
-        return await _mfaService.EvaluatePostPasswordLoginAsync(user, cancellationToken).ConfigureAwait(false);
+        return await _mfaLoginChallengeService.EvaluatePostPasswordLoginAsync(user, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<UserAccountDto>> GetAllAsync(CancellationToken cancellationToken = default)
@@ -239,7 +239,12 @@ public class AccountService : IAccountService
 
         await SaveChangeAsync(user, endSignIns: true, ct).ConfigureAwait(false);
 
-        return isSelf ? NewSignInOf(user, verifiedMfa) : null;
+        var preservedMfa = isSelf && verifiedMfa != null
+            && await _repository.AnyAsync<UserAccountMfa>(m => m.UserAccountId == userId && m.EnabledAt != null, ct).ConfigureAwait(false)
+            ? verifiedMfa
+            : null;
+
+        return isSelf ? NewSignInOf(user, preservedMfa) : null;
     }
 
     private ChangePasswordResponseData NewSignInOf(UserAccount user, VerifiedMfaSession verifiedMfa)

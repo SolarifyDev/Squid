@@ -172,14 +172,14 @@ public sealed class MfaEnrollmentService(
             throw new MfaAlreadyEnrolledException();
 
         var now = _time.GetUtcNow();
-        var pendingCutoff = MfaServiceSupport.PendingEnrollmentCutoff(setting, now);
+        var pendingReuseCutoff = MfaServiceSupport.PendingEnrollmentReuseCutoff(setting, now);
         var effectiveFactorType = provider.FactorType;
         TwoFactorEnrollmentMaterial material = null;
 
         if (existing != null
             && !string.IsNullOrWhiteSpace(existing.PendingSecretCiphertext)
             && string.Equals(existing.FactorType, provider.FactorType, StringComparison.OrdinalIgnoreCase)
-            && existing.UpdatedAt > pendingCutoff)
+            && existing.UpdatedAt > pendingReuseCutoff)
         {
             try
             {
@@ -309,14 +309,16 @@ public sealed class MfaEnrollmentService(
                     : new MfaVerificationFailedException("Two-factor enrollment state changed. Please start enrollment again.");
             }
 
+            // Generate recovery codes before staging user.SignInVersion++ so the UserAccount concurrency token
+            // flushes exclusively through SaveChangesHandlingUserConcurrencyAsync below (returning 409, not 500).
+            var generatedCodes = await recoveryCodeStore.GenerateAndReplaceAsync(user.Id, ct).ConfigureAwait(false);
+
             // Increment sign_in_version and revoke remaining challenges so any pre-enrollment password-only JWTs are invalidated immediately.
             user.SignInVersion++;
             user.LastModifiedDate = now;
             await repository.UpdateAsync(user, ct).ConfigureAwait(false);
 
             await challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
-
-            var generatedCodes = await recoveryCodeStore.GenerateAndReplaceAsync(user.Id, ct).ConfigureAwait(false);
 
             await eventService.RecordAsync(new RecordEventRequest
             {

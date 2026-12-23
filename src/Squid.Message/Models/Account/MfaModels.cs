@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Constants;
 
@@ -5,11 +6,15 @@ namespace Squid.Message.Models.Account;
 
 public class MfaEnrollmentSetupDto : IBaseModel
 {
-    public string FactorType { get; set; } = MfaFactorTypes.Totp;
+    public string FactorType { get; set; }
 
-    [SecretField] public string ManualEntryKey { get; set; }
+    [SecretField]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string ManualEntryKey { get; set; }
 
-    [SecretField] public string OtpAuthUri { get; set; }
+    [SecretField]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string OtpAuthUri { get; set; }
 
     public string Issuer { get; set; }
 
@@ -20,7 +25,7 @@ public class MfaEnrollmentConfirmData : IBaseModel
 {
     public string Stage { get; set; } = LoginStages.Authenticated;
 
-    public string FactorType { get; set; } = MfaFactorTypes.Totp;
+    public string FactorType { get; set; }
 
     [SecretField] public string AccessToken { get; set; }
 

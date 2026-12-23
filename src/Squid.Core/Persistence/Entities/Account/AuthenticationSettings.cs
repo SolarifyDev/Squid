@@ -12,6 +12,10 @@ public class AuthenticationSettings : IEntity<int>, IAuditable
 
     public bool RequireTwoFactor { get; set; }
 
+    /// <summary>
+    /// Monotonic policy-enable generation counter incremented on each <c>false -&gt; true</c> transition;
+    /// used for audit correlation and EF Core optimistic concurrency (not an active JWT enforcement claim).
+    /// </summary>
     public long TwoFactorPolicyVersion { get; set; }
 
     public DateTimeOffset? TwoFactorEnforcedAt { get; set; }

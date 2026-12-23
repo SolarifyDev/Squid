@@ -38,7 +38,7 @@ public static class EventFactory
     public static string Serialize(object references) => references is null ? "{}" : JsonSerializer.Serialize(references);
 
     private static int? ResolveUserId(ICurrentUser currentUser, RecordEventRequest request) =>
-        currentUser is { IsInternal: false } ? currentUser.Id : request.ActorUserId;
+        currentUser is { IsInternal: false, Id: not null } ? currentUser.Id : request.ActorUserId;
 
     private static string ResolveUsername(ICurrentUser currentUser, RecordEventRequest request)
     {
