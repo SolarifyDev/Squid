@@ -89,6 +89,18 @@ public class ResourceScopeRulesTests
         ResourceScopeRules.IsUnrestricted(grant with { CoversPrivateProjects = true }).ShouldBe(expected);
     }
 
+    // Group 10 holds an open project, group 20 none. A project of group 10 that is not open stays closed.
+    [Theory]
+    [InlineData(null, 10, true)]
+    [InlineData(null, 20, false)]
+    [InlineData(3, 10, false)]
+    [InlineData(2, 20, true)]
+    [InlineData(null, null, false)]
+    public void OpenProjects_ShowTheirGroupItself_AndNoOtherProjectInIt(int? project, int? group, bool expected)
+    {
+        ResourceScopeRules.Allows(RoleScopeGrant.OpenProjects, new ResourceScopeTarget(project, group), OneOfEach with { GroupsWithAnOpenProject = new HashSet<int> { 10 } }).ShouldBe(expected);
+    }
+
     // Project 1 is private, 2 open, 3 follows its space; asked about in environment 30.
     [Theory]
     [InlineData(1, "-", "-", true)]

@@ -13,9 +13,11 @@ using Squid.Core.Services.Teams;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Channel;
 using Squid.Message.Commands.Deployments.ExternalFeed;
+using Squid.Message.Commands.Deployments.ProjectGroup;
 using Squid.Message.Enums;
 using Squid.Message.Requests.Account;
 using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Requests.Deployments.ProjectGroup;
 using Squid.Message.Requests.Deployments.ServerTask;
 
 namespace Squid.IntegrationTests.Services.Authorization;
@@ -33,11 +35,11 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
 
     public enum Cache { Cold, Warm }
 
-    public enum Request { ScopedCommand, PolledRead, FilteredList, SpaceOnlyCommand, Summaries }
+    public enum Request { ScopedCommand, PolledRead, FilteredList, SpaceOnlyCommand, Summaries, GroupRead, GroupChange }
 
     private const int BaselineAuthorizationCommands = 3;
 
-    private sealed record World(int Project1, int Channel1, int Task1, int Staging, int Feed1);
+    private sealed record World(int Project1, int Channel1, int Task1, int Staging, int Feed1, int Group1);
 
     public AuthorizationQueryCostIntegrationTests() : base("AuthorizationQueryCost", "squid_it_authorization_query_cost")
     {
@@ -157,6 +159,10 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
     [InlineData(Caller.EnvironmentScoped, Request.PolledRead, 1, 1, 2)]
     [InlineData(Caller.InTwoSpaces, Request.PolledRead, 1, 1, 2)]
     [InlineData(Caller.InTwoSpaces, Request.PolledRead, 2, 0, 1)]        // what is asked about is in space 1, so nothing more is read for it
+    [InlineData(Caller.SpaceUnrestricted, Request.GroupRead, 1, 1, 1)]   // whose role reaches the group already: whether it holds an open project is not asked
+    [InlineData(Caller.SpaceUnrestricted, Request.GroupRead, 2, 0, 1)]
+    [InlineData(Caller.ProjectScoped, Request.GroupRead, 1, 1, 2)]       // who sees open projects as a member: one more, whether the group holds one
+    [InlineData(Caller.SpaceUnrestricted, Request.GroupChange, 1, 1, 1)]
     [InlineData(Caller.Unrestricted, Request.PolledRead, 2, 1, 2)]       // held in every space, so in that one too
     public async Task PrivateAndOpenProjects_CostOnlyThoseWhoMeetThem_HoweverManyThereAre(Caller caller, Request request, int spaceId, int expectedResolverCommands, int expectedAccessCommands)
     {
@@ -235,6 +241,8 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
         Request.ScopedCommand => mediator.SendAsync<DeleteChannelsCommand, DeleteChannelsResponse>(new DeleteChannelsCommand { SpaceId = 1, Ids = [world.Channel1] }),
         Request.PolledRead => mediator.RequestAsync<GetServerTaskLogsRequest, GetServerTaskLogsResponse>(new GetServerTaskLogsRequest { TaskId = world.Task1 }),
         Request.SpaceOnlyCommand => mediator.SendAsync<DeleteExternalFeedsCommand, DeleteExternalFeedsResponse>(new DeleteExternalFeedsCommand { SpaceId = 1, Ids = [world.Feed1] }),
+        Request.GroupRead => mediator.RequestAsync<GetProjectGroupRequest, GetProjectGroupResponse>(new GetProjectGroupRequest { SpaceId = 1, Id = world.Group1 }),
+        Request.GroupChange => mediator.SendAsync<DeleteProjectGroupsCommand, DeleteProjectGroupsResponse>(new DeleteProjectGroupsCommand { SpaceId = 1, Ids = [world.Group1] }),
         Request.Summaries => mediator.RequestAsync<GetProjectSummariesRequest, GetProjectSummariesResponse>(new GetProjectSummariesRequest { SpaceId = 1 }),
         _ => mediator.RequestAsync<GetProjectsRequest, GetProjectsResponse>(new GetProjectsRequest { SpaceId = 1, PageIndex = 1, PageSize = 20 })
     };
@@ -301,7 +309,7 @@ public class AuthorizationQueryCostIntegrationTests : IntegrationTestBase<Author
             task.EnvironmentId = staging.Id;
             await db.SaveChangesAsync();
 
-            world = new World(project.Id, channel.Id, task.Id, staging.Id, feed.Id);
+            world = new World(project.Id, channel.Id, task.Id, staging.Id, feed.Id, group.Id);
         });
 
         await GrantAsync(world);

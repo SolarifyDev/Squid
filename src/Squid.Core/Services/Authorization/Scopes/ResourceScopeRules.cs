@@ -14,7 +14,7 @@ public static class ResourceScopeRules
 {
     public static bool Allows(RoleScopeGrant grant, ResourceScopeTarget target, ProjectAccessLevels access)
     {
-        if (grant.OpenProjectsOnly) return access.Of(target.ProjectId) == ProjectAccess.Open;
+        if (grant.OpenProjectsOnly) return IsBound(target.ProjectId) ? access.Of(target.ProjectId) == ProjectAccess.Open : IsGroupOnly(target) && access.GroupsWithAnOpenProject.Contains(target.ProjectGroupId.Value);
 
         return !IsHiddenAsPrivate(grant, target.ProjectId, access) && AllowsProjectDimension(grant, target) && AllowsEnvironment(grant, target.EnvironmentId);
     }
@@ -66,6 +66,9 @@ public static class ResourceScopeRules
     public static bool IsProjectDimensionRestricted(RoleScopeGrant grant) => grant.LimitedToProjects || grant.ProjectIds.Count > 0 || grant.ProjectGroupIds.Count > 0;
 
     public static bool IsEnvironmentRestricted(RoleScopeGrant grant) => grant.EnvironmentIds.Count > 0;
+
+    /// <summary>A project group itself, not a project in it.</summary>
+    public static bool IsGroupOnly(ResourceScopeTarget target) => !IsBound(target.ProjectId) && IsBound(target.ProjectGroupId);
 
     public static bool IsBound(int? id) => id is > 0;
 
