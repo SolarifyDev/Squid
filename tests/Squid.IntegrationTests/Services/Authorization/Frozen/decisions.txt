@@ -118,9 +118,12 @@ CancelServerTaskCommand | a deleted project                                     
 CancelServerTaskCommand | a deleted project of the other space                   : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- ----YYY- ----Y-
 CancelServerTaskCommand | ids that do not exist                                  : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ChangePasswordCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CompletePasswordChangeChallengeCommand | in Main                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+ConfirmMfaEnrollmentCommand | in Main                                            : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ConfirmOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ConfirmOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ConfirmOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+ConfirmSelfMfaEnrollmentCommand | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ConnectOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ConnectOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ConnectOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -373,6 +376,7 @@ DeleteVariableSetCommand | a deleted project                                    
 DeleteVariableSetCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 DeleteVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DescribeOperationRequest | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+DisableSelfMfaCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 EnforceBuiltInPackageRetentionCommand | in Main                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 EnforceMachineCleanupCommand | in Main                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 EnforceOctopusImportTemporaryUploadCleanupCommand | in Main                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -428,6 +432,7 @@ GetAssistantConversationRequest | in Main                                       
 GetAssistantEngineSettingsRequest | in Main                                      : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetAssistantModelSettingsRequest | in Main                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetAssistantRunRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetAuthenticationSettingsRequest | in Main                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetBuiltInPackageVersionRequest | in Main                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetBuiltInPackageVersionRequest | in Other                                       : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
 GetBuiltInPackageVersionRequest | in no space                                    : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -581,6 +586,7 @@ GetMachinesRequest | in Main                                                    
 GetMachinesRequest | in Other                                                    : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
 GetMachinesRequest | in no space                                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetMyApiKeysRequest | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetMyMfaStatusRequest | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetMyPermissionsRequest | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetOctopusImportPreviewRequest | in Main                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 GetOctopusImportPreviewRequest | in Other                                        : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
@@ -973,6 +979,7 @@ PublishPackageCommand | Shop in Production                                      
 PublishPackageCommand | Billing in Production                                    : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
 PublishPackageCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 PublishPackageCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+PurgeExpiredMfaRecordsCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PurgeIdempotencyRecordsCommand | in Main                                         : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PurgeSecretSlotsCommand | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PushBuiltInPackageCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
@@ -1039,6 +1046,7 @@ ReplaceCertificateCommand | naming nothing                                      
 ReplaceCertificateCommand | Shop in Test                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 ReplaceCertificateCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- -----Y-x -YxxY-
 ReplaceCertificateCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
+ResetUserMfaCommand | in Main                                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 ResumeServerTaskCommand | naming nothing                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ResumeServerTaskCommand | Shop in Test                                           : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- -----Y-Y YYY-Y-
 ResumeServerTaskCommand | Shop in Production                                     : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- -----Y-Y -YY-Y-
@@ -1061,6 +1069,7 @@ RollbackDeploymentCommand | a deleted project                                   
 RollbackDeploymentCommand | a deleted project of the other space                 : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x x-xxY-
 RollbackDeploymentCommand | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y YYYYY-
 RotateBootstrapApiKeyCommand | in Main                                           : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+RotateMfaRecoveryCodesCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 RunMachineHealthCheckCommand | naming nothing                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 RunMachineHealthCheckCommand | Shop in Test                                      : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY -----Y-Y -YYYY-
 RunMachineHealthCheckCommand | Shop in Production                                : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
@@ -1103,6 +1112,8 @@ SetPackageVersionRuleCommand | naming nothing                                   
 SetPackageVersionRuleCommand | Shop in Test                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 SetPackageVersionRuleCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x -YxxY-
 SetPackageVersionRuleCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StartMfaEnrollmentCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+StartSelfMfaEnrollmentCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 SubmitInterruptionCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 SubmitInterruptionCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
 SubmitInterruptionCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
@@ -1164,6 +1175,7 @@ TestSavedDeploymentAccountCommand | the other space                             
 TestSavedDeploymentAccountCommand | ids that do not exist                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 UpdateAssistantEngineSettingsCommand | in Main                                   : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 UpdateAssistantModelSettingsCommand | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+UpdateAuthenticationSettingsCommand | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 UpdateCertificateCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 UpdateCertificateCommand | Shop in Test                                          : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 UpdateCertificateCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- -----Y-x -YxxY-
@@ -1309,6 +1321,7 @@ UploadPackageWithTicketCommand | in no space                                    
 ValidateOctopusImportCommand | in Main                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ValidateOctopusImportCommand | in Other                                          : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ValidateOctopusImportCommand | in no space                                       : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+VerifyMfaChallengeCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 WaitPackageUploadRequest | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 WaitServerTaskProgressRequest | naming nothing                                   : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- -Y--Y-
 WaitServerTaskProgressRequest | Shop in Test                                     : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-

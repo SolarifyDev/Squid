@@ -140,6 +140,9 @@ GetAssistantModelSettingsRequest | in Main | b : PermissionDeniedException
 GetAssistantRunRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
 GetAssistantRunRequest | in Main | a : AssistantConversationNotFoundException
 GetAssistantRunRequest | in Main | b : InteractiveSessionRequiredException
+GetAuthenticationSettingsRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
+GetAuthenticationSettingsRequest | in Main | a : Data(EnrolledUserCount=0 TotalInteractiveUserCount=83)
+GetAuthenticationSettingsRequest | in Main | b : PermissionDeniedException
 GetBuiltInPackageVersionRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetBuiltInPackageVersionRequest | in Main | a : BuiltInPackageNotFoundException
 GetBuiltInPackageVersionRequest | in Main | b : PermissionDeniedException
@@ -642,6 +645,9 @@ GetMachinesRequest | in no space | b : Data(Count=4 Machines[301{EnvironmentIds[
 GetMyApiKeysRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
 GetMyApiKeysRequest | in Main | a : Data(ApiKeys[])
 GetMyApiKeysRequest | in Main | b : InvalidOperationException
+GetMyMfaStatusRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
+GetMyMfaStatusRequest | in Main | a : Data(UnusedRecoveryCodeCount=0)
+GetMyMfaStatusRequest | in Main | b : InteractiveSessionRequiredException
 GetMyPermissionsRequest | in Main : abcdefghijklmnopqrstuvwx
 GetMyPermissionsRequest | in Main | a : Data(3007)
 GetMyPermissionsRequest | in Main | b : Data(3008)
