@@ -1357,6 +1357,9 @@ WaitMachineUpgradeRequest | Shop in Production                                  
 WaitMachineUpgradeRequest | Billing in Production                                : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YY-YYY YYYYY-
 WaitMachineUpgradeRequest | the other space                                      : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xx-YYx xYxxY-
 WaitMachineUpgradeRequest | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+WaitOctopusImportRequest | in Main                                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+WaitOctopusImportRequest | in Other                                              : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
+WaitOctopusImportRequest | in no space                                           : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 WaitPackageUploadRequest | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 WaitServerTaskProgressRequest | naming nothing                                   : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- -Y--Y-
 WaitServerTaskProgressRequest | Shop in Test                                     : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-

@@ -142,7 +142,8 @@ public class MessageScopeGuardTests
         "UpdateUserStatusCommand",
         "UploadOctopusImportCommand",
         "UploadPackageWithTicketCommand",
-        "ValidateOctopusImportCommand"
+        "ValidateOctopusImportCommand",
+        "WaitOctopusImportRequest"
     ];
 
     public static TheoryData<string> PermissionedMessageNames => new(PermissionedMessages().Select(t => t.Name));

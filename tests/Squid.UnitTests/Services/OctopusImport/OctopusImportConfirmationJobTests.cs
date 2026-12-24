@@ -1,6 +1,7 @@
 using System.Linq;
 using Autofac;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Message.Enums.OctopusImport;
@@ -19,6 +20,7 @@ public class OctopusImportConfirmationJobTests
 
     private readonly Mock<IOctopusImportConfirmationRunner> _runner = new();
     private readonly Mock<IOctopusImportSessionService> _sessions = new();
+    private readonly Mock<ILiveSignal> _live = new();
     private readonly List<ICurrentUser> _runnerUsers = [];
     private readonly List<ICurrentUser> _sessionUsers = [];
 
@@ -67,6 +69,7 @@ public class OctopusImportConfirmationJobTests
 
         _sessions.Verify(s => s.RecordResultAsync(sessionId, SpaceId, OctopusImportSessionState.Failed, It.Is<OctopusImportSessionResultDto>(r => r.Diagnostics.Single() == rejection), It.IsAny<CancellationToken>()), expectRecorded ? Times.Once() : Times.Never());
         _sessionUsers.ShouldAllBe(user => user.Id == OwnerUserId && !user.IsInternal);
+        _live.Verify(l => l.Changed(LiveTopic.OctopusImport(sessionId)), Times.Once, "who waits for the import learns that it will not run");
     }
 
     // The plan this run read was replaced while it built its snapshot (another tab validated again, or changed the projects): the
@@ -174,7 +177,7 @@ public class OctopusImportConfirmationJobTests
         await using var container = builder.Build();
         await using var jobScope = container.BeginLifetimeScope();
 
-        var job = new OctopusImportConfirmationJob(jobScope);
+        var job = new OctopusImportConfirmationJob(jobScope, _live.Object);
 
         if (admittedDataVersion == null) await job.RunAsOwnerAsync(sessionId, SpaceId, OwnerUserId, CancellationToken.None);
         else await job.RunAsOwnerAsync(sessionId, SpaceId, OwnerUserId, admittedDataVersion, CancellationToken.None);
