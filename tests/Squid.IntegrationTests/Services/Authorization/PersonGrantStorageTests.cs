@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Teams;
 using Squid.IntegrationTests.Helpers;
@@ -115,6 +116,20 @@ public class PersonGrantStorageTests : IntegrationTestBase<PersonGrantStorageTes
         locations.ShouldHaveSingleItem().SpaceId.ShouldBe(2);
 
         await Run<IScopedUserRoleDataProvider>(async p => { await p.DeleteAsync(mine); await p.DeleteAsync(teams); });
+
+        (await Run<SquidDbContext, List<int>>(db => db.Set<ScopedUserRole>().Select(r => r.Id).ToListAsync())).ShouldBe([mine]);
+    }
+
+    [Fact]
+    public async Task RemovingARoleFromATeam_FindsNoRoleOfAPerson_AndStillAcceptsAnIdThatIsGone()
+    {
+        var (teamId, roleId) = await SeedAsync();
+        var mine = await AddAsync(new ScopedUserRole { UserId = Person, UserRoleId = roleId, SpaceId = 1 });
+        var teams = await AddAsync(new ScopedUserRole { TeamId = teamId, UserRoleId = roleId, SpaceId = 1 });
+
+        (await Should.ThrowAsync<ScopedUserRoleNotFoundException>(() => Run<IUserRoleService>(s => s.RemoveRoleFromTeamAsync(mine)))).ScopedUserRoleId.ShouldBe(mine);
+        await Run<IUserRoleService>(s => s.RemoveRoleFromTeamAsync(teams));
+        await Run<IUserRoleService>(s => s.RemoveRoleFromTeamAsync(teams));
 
         (await Run<SquidDbContext, List<int>>(db => db.Set<ScopedUserRole>().Select(r => r.Id).ToListAsync())).ShouldBe([mine]);
     }

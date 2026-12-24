@@ -275,8 +275,12 @@ public partial class UserRoleService(
         }
     }
 
+    // An id that does not exist is still answered as removed, as this older request always did.
     public async Task RemoveRoleFromTeamAsync(int scopedUserRoleId, CancellationToken ct = default)
     {
+        if (await scopedUserRoleDataProvider.IsHeldByPersonAsync(scopedUserRoleId, ct).ConfigureAwait(false))
+            throw new ScopedUserRoleNotFoundException(scopedUserRoleId);
+
         await scopedUserRoleDataProvider.DeleteAsync(scopedUserRoleId, ct).ConfigureAwait(false);
     }
 
