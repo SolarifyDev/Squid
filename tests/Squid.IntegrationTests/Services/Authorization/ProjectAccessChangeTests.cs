@@ -132,6 +132,23 @@ public class ProjectAccessChangeTests : FrozenWorldTestBase<ProjectAccessChangeT
         (read.Data.ProjectId, read.Data.Access).ShouldBe((FrozenWorld.Shop, access));
     }
 
+    // Being open shows every member of the space the project, not who decides about it.
+    [Fact]
+    public async Task OfAnOpenProject_OnlyWhoHoldsARoleOnItReadsTheSetting()
+    {
+        await SeedAsync();
+        var readers = await ReadersOfTheSettingAsync();
+        var member = Named("Project Viewer on Billing");
+
+        await SetAsync(Named("Space Owner on Shop"), ProjectAccess.Open);
+
+        (await ReadersOfTheSettingAsync()).ShouldBe(readers);
+        readers.ShouldNotContain(member.Name);
+
+        await using var scope = ScopeOf(member);
+        (await scope.Resolve<IMediator>().RequestAsync<GetProjectRequest, GetProjectResponse>(new GetProjectRequest { SpaceId = FrozenWorld.Main, Id = FrozenWorld.Shop })).Data.Id.ShouldBe(FrozenWorld.Shop, "the member sees the open project itself");
+    }
+
     // A role that reaches every space does not reach a private project, and what stays when the space goes is still that project's.
     [Fact]
     public async Task ADeletedSpace_KeepsWhatWasPrivateHidden()
@@ -191,6 +208,27 @@ public class ProjectAccessChangeTests : FrozenWorldTestBase<ProjectAccessChangeT
         {
             return false;
         }
+    }
+
+    private async Task<List<string>> ReadersOfTheSettingAsync()
+    {
+        var readers = new List<string>();
+
+        foreach (var caller in FrozenCallers.All)
+        {
+            await using var scope = ScopeOf(caller);
+
+            try
+            {
+                await scope.Resolve<IMediator>().RequestAsync<GetProjectAccessRequest, GetProjectAccessResponse>(new GetProjectAccessRequest { SpaceId = FrozenWorld.Main, ProjectId = FrozenWorld.Shop });
+                readers.Add(caller.Name);
+            }
+            catch (Exception ex) when (ex is PermissionDeniedException or ResourceInUngrantedSpaceException)
+            {
+            }
+        }
+
+        return readers;
     }
 
     private async Task<bool> IsAllowedAsync(FrozenCaller caller, ProjectAccess access)
