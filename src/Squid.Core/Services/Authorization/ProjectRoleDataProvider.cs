@@ -21,6 +21,9 @@ public interface IProjectRoleDataProvider : IScopedDependency
     /// <summary>The names of those of the people who can be given a role: accounts that are in use.</summary>
     Task<Dictionary<int, string>> GetPeopleAsync(IReadOnlyCollection<int> userIds, CancellationToken ct);
 
+    /// <summary>Whether the account can own a project: a person who can sign in, as <see cref="HasOwnerAsync"/> counts them.</summary>
+    Task<bool> CanOwnAsync(int userId, CancellationToken ct);
+
     Task SetUserRoleAsync(int projectRoleId, int userRoleId, CancellationToken ct);
 
     Task DeleteAsync(int projectRoleId, CancellationToken ct);
@@ -46,7 +49,7 @@ public sealed class ProjectRoleDataProvider(IRepository repository) : IProjectRo
     {
         var deciding = repository.QueryNoTracking<UserRolePermission>(p => p.Permission == nameof(Permission.ProjectAccessEdit)).Select(p => p.UserRoleId);
         var environments = repository.QueryNoTracking<ScopedUserRoleEnvironment>();
-        var people = repository.QueryNoTracking<UserAccount>(u => !u.IsDisabled && !u.IsService && !u.IsSystem);
+        var people = PeopleWhoCanSignIn();
         var members = repository.QueryNoTracking<TeamMember>();
 
         return OnProjectAlone(spaceId, projectId)
@@ -55,6 +58,10 @@ public sealed class ProjectRoleDataProvider(IRepository repository) : IProjectRo
     }
 
     public Task<Dictionary<int, string>> GetPeopleAsync(IReadOnlyCollection<int> userIds, CancellationToken ct) => repository.QueryNoTracking<UserAccount>(u => userIds.Contains(u.Id) && !u.IsDisabled && !u.IsSystem).ToDictionaryAsync(u => u.Id, u => u.DisplayName ?? u.UserName, ct);
+
+    public Task<bool> CanOwnAsync(int userId, CancellationToken ct) => PeopleWhoCanSignIn().AnyAsync(u => u.Id == userId, ct);
+
+    private IQueryable<UserAccount> PeopleWhoCanSignIn() => repository.QueryNoTracking<UserAccount>(u => !u.IsDisabled && !u.IsService && !u.IsSystem);
 
     public Task SetUserRoleAsync(int projectRoleId, int userRoleId, CancellationToken ct) => repository.ExecuteUpdateAsync<ScopedUserRole>(r => r.Id == projectRoleId, set => set.SetProperty(r => r.UserRoleId, userRoleId), ct);
 
