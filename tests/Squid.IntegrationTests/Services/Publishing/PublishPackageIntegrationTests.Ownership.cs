@@ -6,7 +6,9 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Apps;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -16,11 +18,15 @@ using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Teams;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Apps;
+using Squid.Message.Commands.Deployments.Deployment;
+using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Project;
+using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Deployments.Deployment;
+using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Response;
 
@@ -80,6 +86,46 @@ public partial class PublishPackageIntegrationTests
 
         await SendAsAsync<CreateProjectCommand, CreateProjectResponse>(other, new CreateProjectCommand { Project = new CreateOrUpdateProjectModel { Name = "By hand", SpaceId = world.Space.SpaceId, ProjectGroupId = world.AppsGroupId, LifecycleId = await QueryAsync(r => r.QueryNoTracking<Lifecycle>(l => l.SpaceId == world.Space.SpaceId).Select(l => l.Id).FirstAsync()), Json = "{}" } });
         (await PersonalRolesAsync()).ShouldBe(1, "only the app's publisher holds a role in person");
+    }
+
+    // Such a role could already do each step of it by itself: change the steps, make the release, deploy it.
+    [Fact]
+    public async Task WhoMayNotMakeProjects_PublishesANewVersion_AsTheyCouldInSteps_AndNoNewApp()
+    {
+        var world = await SetUpAppsAsync();
+        var app = await PublishNewAppAsync(world, await AddPublisherAsync(world, "unrestricted"));
+        var editor = await AddPublisherAsync(world, "unrestricted", without: Permission.ProjectCreate);
+        var project = await QueryAsync(r => r.QueryNoTracking<Project>(p => p.Id == app.ProjectId).SingleAsync());
+        var channelId = await QueryAsync(r => r.QueryNoTracking<Channel>(c => c.ProjectId == app.ProjectId).Select(c => c.Id).SingleAsync());
+
+        var newVersion = await SendAsAsync<PublishAppCommand, PublishAppResponse>(editor, new PublishAppCommand { SpaceId = world.Space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.1" });
+        newVersion.Data.ProjectId.ShouldBe(app.ProjectId);
+
+        await SendAsAsync<CreateDeploymentStepCommand, CreateDeploymentStepResponse>(editor, new CreateDeploymentStepCommand { SpaceId = world.Space.SpaceId, ProcessId = project.DeploymentProcessId, Step = new CreateOrUpdateDeploymentStepModel { Name = "By hand", StepType = "Action", Actions = [new CreateOrUpdateDeploymentActionModel { Name = "By hand", ActionType = "Squid.Script", Properties = [new ActionPropertyModel { PropertyName = "Squid.Action.Script.ScriptBody", PropertyValue = "echo hello" }] }] } });
+        var release = await SendAsAsync<CreateReleaseCommand, CreateReleaseResponse>(editor, new CreateReleaseCommand { SpaceId = world.Space.SpaceId, ProjectId = app.ProjectId, ChannelId = channelId, Version = "1.0.2" });
+        await SendAsAsync<CreateDeploymentCommand, CreateDeploymentResponse>(editor, new CreateDeploymentCommand { SpaceId = world.Space.SpaceId, ReleaseId = release.Data.Id, EnvironmentId = world.Space.EnvironmentId });
+
+        foreach (var projectId in new int?[] { null, 0 })
+            (await Should.ThrowAsync<PermissionDeniedException>(() => SendAsAsync<PublishAppCommand, PublishAppResponse>(editor, new PublishAppCommand { SpaceId = world.Space.SpaceId, ProjectId = projectId, PackageId = PackageId, Version = "1.0.1" }))).Permission.ShouldBe(Permission.ProjectCreate);
+    }
+
+    [Fact]
+    public async Task ANewVersionOfAnAppDeletedMeanwhile_IsRefused_AndMakesNoProject()
+    {
+        var world = await SetUpAppsAsync();
+        var app = await PublishNewAppAsync(world, await AddPublisherAsync(world, "unrestricted"));
+        var editor = await AddPublisherAsync(world, "unrestricted", without: Permission.ProjectCreate);
+        var asItWas = new Mock<IAppPlacementDataProvider>();
+        asItWas.Setup(d => d.FindAppAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(await QueryAsync(r => r.QueryNoTracking<Project>(p => p.Id == app.ProjectId).SingleAsync()));
+        asItWas.Setup(d => d.FindLastDeploymentAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(await QueryAsync(r => r.QueryNoTracking<Deployment>(d => d.ProjectId == app.ProjectId).SingleAsync()));
+        asItWas.Setup(d => d.FindMachineAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(await QueryAsync(async r => await r.QueryNoTracking<Machine>().FirstAsync(m => m.Name != null)));
+        asItWas.Setup(d => d.GetRolesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([Role]);
+        await Run<IRepository>(repository => repository.ExecuteDeleteAsync<Project>(p => p.Id == app.ProjectId));
+        var projects = await CountAsync<Project>();
+
+        await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => SendAsAsync<PublishAppCommand, PublishAppResponse>(editor, new PublishAppCommand { SpaceId = world.Space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.1" }, builder => builder.RegisterInstance(asItWas.Object).As<IAppPlacementDataProvider>()));
+
+        (await CountAsync<Project>()).ShouldBe(projects);
     }
 
     [Fact]
@@ -164,7 +210,7 @@ public partial class PublishPackageIntegrationTests
         return response;
     }
 
-    private async Task<int> AddPublisherAsync(ScopeWorld world, string scope, bool isService = false)
+    private async Task<int> AddPublisherAsync(ScopeWorld world, string scope, bool isService = false, Permission? without = null)
     {
         var userId = await AddAccountAsync(isService);
 
@@ -176,7 +222,7 @@ public partial class PublishPackageIntegrationTests
 
             var role = new UserRole { Name = $"publishers-{userId}", IsBuiltIn = false };
             await roles.AddAsync(role);
-            await roles.SetPermissionsAsync(role.Id, [.. WhatPublishingNeeds]);
+            await roles.SetPermissionsAsync(role.Id, WhatPublishingNeeds.Where(p => p != without?.ToString()).ToList());
 
             var held = new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = world.Space.SpaceId };
             await scopedRoles.AddAsync(held);

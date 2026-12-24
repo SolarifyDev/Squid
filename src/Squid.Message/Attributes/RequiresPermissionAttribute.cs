@@ -13,6 +13,12 @@ public class RequiresPermissionAttribute(Permission permission) : Attribute
     /// </summary>
     public bool UnlessSelf { get; set; }
 
+    /// <summary>
+    /// The property that names what the message changes, on a message that makes something new when it names nothing: with an id in it the permission to make one is not asked for. The property is a
+    /// <see cref="ResourceScopeAttribute"/> id, so the other permissions are asked for on what it names, and the message must never make anything when it is set.
+    /// </summary>
+    public string UnlessNamed { get; set; }
+
     /// <summary>When true, only a role gives the permission: being a member of the space an open project is open to is not enough, because the answer tells more than the project, its releases and where they run.</summary>
     public bool ThroughRoleOnly { get; set; }
 }

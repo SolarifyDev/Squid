@@ -155,6 +155,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             PackageId = _ctx.Package.PackageId,
             PackageVersion = _ctx.Package.Version,
             RecipeKind = _ctx.Recipe.Kind,
+            ProjectId = _ctx.Placement?.ProjectId,
             ProjectName = _ctx.Command.ProjectName,
             ProjectGroupId = _ctx.Command.ProjectGroupId,
             LifecycleId = _ctx.Command.LifecycleId,

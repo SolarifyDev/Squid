@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Squid.Core.Services.Messaging;
 using Squid.Message.Attributes;
@@ -30,6 +31,14 @@ public sealed record OperationMessage(Type Type, bool Derived)
 
     /// <summary>The permissions the pipe waives when a user-scoped message is about the caller (<c>[RequiresPermission(..., UnlessSelf = true)]</c> on an <see cref="IUserScoped"/> message).</summary>
     public IReadOnlyList<Permission> WaivedForSelf => typeof(IUserScoped).IsAssignableFrom(Type) ? RequiredPermissions.Where(IsWaivedForSelf).ToList() : [];
+
+    /// <summary>The field that, when it is set, waives the permission (<c>[RequiresPermission(..., UnlessNamed = ...)]</c>), as requests spell it; null when none does.</summary>
+    public string UnlessNamed(Permission permission)
+    {
+        var declared = Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => a.Permission == permission).Select(a => a.UnlessNamed).Distinct().ToList();
+
+        return declared is [{ } property] ? JsonNamingPolicy.CamelCase.ConvertName(property) : null;
+    }
 
     // A permission declared more than once is waived only when every declaration says so.
     private bool IsWaivedForSelf(Permission permission) => Type.GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => a.Permission == permission).All(a => a.UnlessSelf);
