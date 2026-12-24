@@ -89,6 +89,25 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
         (await _api.GetAsync(_projectOwner, mine)).Data!["permissions"]!.AsArray().ShouldAllBe(p => p!["allEnvironments"]!.GetValue<bool>());
     }
 
+    // They hold no right to read the list of all roles.
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task AProjectOwner_ReadsTheRolesTheyMayGive_AndAViewerDoesNot(Credential credential)
+    {
+        var available = $"/api/v2/projects/{_world.ProjectId}/access/available-roles";
+
+        var answer = await SendAsync(_projectOwner, credential, HttpMethod.Get, available);
+
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        var roles = answer.Data!["roles"]!.AsArray();
+        roles.Select(role => role!["name"]!.GetValue<string>()).ShouldContain(BuiltInRoles.ProjectOwner.Name);
+        roles.Select(role => role!["name"]!.GetValue<string>()).ShouldNotContain(BuiltInRoles.SpaceOwner.Name);
+        roles.ShouldAllBe(role => role!["allEnvironments"]!.GetValue<bool>());
+        (await SendAsync(_viewer, credential, HttpMethod.Get, available)).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await SendAsync(_projectOwner, credential, HttpMethod.Get, "/api/v2/user-roles")).Status.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
     // A deployment itself is read only by whoever has a role for it.
     [Fact]
     public async Task AMemberWithARoleForOneEnvironment_ReadsThatTheOthersAreOpenToThemOnlyAsAMember()
