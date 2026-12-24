@@ -48,7 +48,7 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
         await EnsureProjectDefaultsAsync(ct).ConfigureAwait(false);
         await ResolveInputsAsync(ct).ConfigureAwait(false);
 
-        var published = await publishing.PublishAsync(BuildPackageCommand(), new PublishPlacement(_ctx.MachineIds), ct).ConfigureAwait(false);
+        var published = await publishing.PublishAsync(BuildPackageCommand(), new PublishPlacement(_ctx.MachineIds, _ctx.App?.Id), ct).ConfigureAwait(false);
 
         return new PublishAppResponseData { ProjectId = published.ProjectId, EnvironmentId = _ctx.EnvironmentId, ReleaseId = published.ReleaseId, DeploymentId = published.DeploymentId, TaskId = published.TaskId };
     }

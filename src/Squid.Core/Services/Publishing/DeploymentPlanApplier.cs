@@ -127,6 +127,10 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     private async Task LoadExistingProjectAsync(CancellationToken ct)
     {
         _ctx.Project = await publishedProjects.FindByPackageAsync(_ctx.Application.SpaceId, _ctx.Application.PackageId, ct).ConfigureAwait(false);
+
+        // Whoever publishes a new version was not asked whether they may make a project, so one that is gone by now is not made again.
+        if (_ctx.Application.ProjectId is { } projectId && _ctx.Project?.Id != projectId)
+            throw new DeploymentEntityNotFoundException("App", projectId);
     }
 
     // The package's project is only found here, by its marker: the caller must be allowed on it (in the target environment) before anything is written.
