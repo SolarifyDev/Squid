@@ -57,9 +57,30 @@ public sealed class MfaDisableForbiddenByPolicyException(string message = "Two-f
 }
 
 public sealed class MfaUnsupportedFactorException(string factorType)
-    : ArgumentException($"Unsupported two-factor authentication method '{factorType}'.")
+    : ArgumentException($"Unsupported two-factor authentication method '{SanitizeFactorType(factorType)}'.")
 {
     public const string ErrorKind = "MfaUnsupportedFactor";
+
+    private static string SanitizeFactorType(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return string.Empty;
+
+        var trimmed = raw.Trim();
+        var buffer = new char[Math.Min(trimmed.Length, 32)];
+        var count = 0;
+
+        foreach (var ch in trimmed)
+        {
+            if (count >= buffer.Length)
+                break;
+
+            if (!char.IsControl(ch))
+                buffer[count++] = ch;
+        }
+
+        return new string(buffer, 0, count);
+    }
 }
 
 public sealed class MfaNotSupportedForAccountException(string message = "Two-factor authentication is only available for interactive user accounts.")

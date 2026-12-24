@@ -20,8 +20,13 @@ public class MfaAuthChallengeConfiguration : IEntityTypeConfiguration<MfaAuthCha
         builder.Property(x => x.CreatedAt).IsRequired();
 
         builder.HasIndex(x => x.TokenHash).IsUnique();
-        builder.HasIndex(x => new { x.UserAccountId, x.ExpiresAt });
+        builder.HasIndex(x => x.UserAccountId)
+            .HasDatabaseName("ix_mfa_auth_challenge_user_active")
+            .HasFilter("consumed_at IS NULL");
         builder.HasIndex(x => x.ExpiresAt);
+        builder.HasIndex(x => x.ConsumedAt)
+            .HasDatabaseName("ix_mfa_auth_challenge_consumed_at")
+            .HasFilter("consumed_at IS NOT NULL");
 
         builder.HasOne<UserAccount>()
             .WithMany()

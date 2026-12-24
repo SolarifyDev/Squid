@@ -19,6 +19,10 @@ public class UserAccountMfaConfiguration : IEntityTypeConfiguration<UserAccountM
         builder.Property(x => x.LastAcceptedTimestep);
         builder.Property(x => x.UpdatedAt).IsRequired();
 
+        builder.HasIndex(x => x.UpdatedAt)
+            .HasDatabaseName("ix_user_account_mfa_stale_pending")
+            .HasFilter("enabled_at IS NULL AND secret_ciphertext IS NULL");
+
         builder.HasOne<UserAccount>()
             .WithOne()
             .HasForeignKey<UserAccountMfa>(x => x.UserAccountId)

@@ -97,6 +97,38 @@ public sealed class MfaClientIpResolverTests
         mappedUntrusted.ResolveClientIp().ShouldBe("198.51.100.12");
     }
 
+    [Fact]
+    public void ResolveClientIp_StripsPortsFromIpv4AndBracketedIpv6ForwardedEntries()
+    {
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            TrustedProxies = ["10.0.0.0/8"]
+        };
+
+        var ipv4WithPort = CreateResolver(setting, "10.0.0.4", "203.0.113.50:54321, 10.0.0.2:443");
+        ipv4WithPort.ResolveClientIp().ShouldBe("203.0.113.50");
+
+        var ipv6WithPort = CreateResolver(setting, "10.0.0.4", "[2001:db8:1:2::99]:54321");
+        ipv6WithPort.ResolveClientIp().ShouldBe("2001:db8:1:2::99");
+    }
+
+    [Fact]
+    public void RateLimiter_NormalizeIpSubject_BucketsIpv6ToSlash64AndKeepsIpv4Exact()
+    {
+        MfaRateLimiter.NormalizeIpSubject("2001:db8:1:2::1").ShouldBe("2001:db8:1:2::/64");
+        MfaRateLimiter.NormalizeIpSubject("2001:db8:1:2:ffff:ffff:ffff:ffff").ShouldBe("2001:db8:1:2::/64");
+        MfaRateLimiter.NormalizeIpSubject("::ffff:203.0.113.10").ShouldBe("203.0.113.10");
+        MfaRateLimiter.NormalizeIpSubject("203.0.113.10").ShouldBe("203.0.113.10");
+    }
+
+    [Fact]
+    public void RateLimitKeyProvider_MissingJwtKey_FailsClosedOnGetKey()
+    {
+        var provider = new MfaRateLimitKeyProvider(configuration: null);
+
+        Should.Throw<InvalidOperationException>(() => provider.GetKey());
+    }
+
     private static MfaClientIpResolver CreateResolver(
         TwoFactorAuthenticationSetting setting,
         string remoteIp,

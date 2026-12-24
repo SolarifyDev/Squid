@@ -15,6 +15,8 @@ public sealed class MfaChallengeStore(
     TimeProvider time = null) : IMfaChallengeStore
 {
     private const int TokenByteLength = 32;
+    private const int PurgeBatchSize = 5000;
+    private const int MaxPurgeBatches = 100;
 
     private readonly IRepository _repository = repository ?? throw new ArgumentNullException(nameof(repository));
     private readonly IUnitOfWork _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
@@ -30,6 +32,13 @@ public sealed class MfaChallengeStore(
         var expiresAt = now.AddSeconds(_setting.ChallengeLifetimeSeconds);
         var rawToken = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(TokenByteLength));
         var tokenHash = HashToken(rawToken);
+
+        // Supersede any existing unconsumed challenge of the same purpose so parallel login attempts
+        // cannot stockpile challenges to multiply per-challenge guess budgets.
+        await _repository.ExecuteUpdateAsync<MfaAuthChallenge>(
+            c => c.UserAccountId == userId && c.Purpose == purpose && c.ConsumedAt == null,
+            s => s.SetProperty(c => c.ConsumedAt, now),
+            ct).ConfigureAwait(false);
 
         var challenge = new MfaAuthChallenge
         {
@@ -122,13 +131,56 @@ public sealed class MfaChallengeStore(
             ct).ConfigureAwait(false);
     }
 
-    public Task<int> PurgeExpiredAsync(CancellationToken ct = default)
+    public async Task<int> PurgeExpiredAsync(CancellationToken ct = default)
     {
         var cutoff = _time.GetUtcNow();
 
-        return _repository.ExecuteDeleteAsync<MfaAuthChallenge>(
-            c => c.ExpiresAt <= cutoff || (c.ConsumedAt != null && c.ConsumedAt <= cutoff),
-            ct);
+        if (_repository.Database == null || !_repository.Database.IsRelational())
+        {
+            return await _repository.ExecuteDeleteAsync<MfaAuthChallenge>(
+                c => c.ExpiresAt <= cutoff || (c.ConsumedAt != null && c.ConsumedAt <= cutoff),
+                ct).ConfigureAwait(false);
+        }
+
+        // Run two separate indexed batched deletes instead of an OR across expires_at and consumed_at
+        // so PostgreSQL uses ix_mfa_auth_challenge_expires_at and ix_mfa_auth_challenge_consumed_at.
+        var totalDeleted = 0;
+
+        for (var batch = 0; batch < MaxPurgeBatches; batch++)
+        {
+            var deleted = await _repository.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM mfa_auth_challenge
+                WHERE ctid IN (
+                    SELECT ctid FROM mfa_auth_challenge
+                    WHERE expires_at <= {cutoff}
+                    LIMIT {PurgeBatchSize}
+                )
+                """, ct).ConfigureAwait(false);
+
+            totalDeleted += deleted;
+
+            if (deleted < PurgeBatchSize)
+                break;
+        }
+
+        for (var batch = 0; batch < MaxPurgeBatches; batch++)
+        {
+            var deleted = await _repository.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM mfa_auth_challenge
+                WHERE ctid IN (
+                    SELECT ctid FROM mfa_auth_challenge
+                    WHERE consumed_at IS NOT NULL AND consumed_at <= {cutoff}
+                    LIMIT {PurgeBatchSize}
+                )
+                """, ct).ConfigureAwait(false);
+
+            totalDeleted += deleted;
+
+            if (deleted < PurgeBatchSize)
+                break;
+        }
+
+        return totalDeleted;
     }
 
     internal static string HashToken(string rawToken)

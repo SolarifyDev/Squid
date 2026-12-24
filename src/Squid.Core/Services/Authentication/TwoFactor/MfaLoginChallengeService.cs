@@ -27,13 +27,24 @@ public sealed class MfaLoginChallengeService(
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
-    public async Task<LoginResponseData> EvaluatePostPasswordLoginAsync(UserAccount user, CancellationToken ct = default)
+    public Task<LoginResponseData> EvaluatePostPasswordLoginAsync(UserAccount user, CancellationToken ct = default)
+        => EvaluatePostPasswordLoginCoreAsync(user, checkRateLimit: true, ct);
+
+    private async Task<LoginResponseData> EvaluatePostPasswordLoginCoreAsync(UserAccount user, bool checkRateLimit, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(user);
 
         var mfa = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
         var settings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);
         var mfaApplies = mfa?.EnabledAt != null || settings?.RequireTwoFactor == true;
+
+        if (checkRateLimit && mfaApplies)
+        {
+            await rateLimiter.EnsureAllowedAsync(
+                MfaServiceSupport.AccountSubject(user.Id),
+                clientIpResolver.ResolveClientIp(),
+                ct).ConfigureAwait(false);
+        }
 
         if (user.MustChangePassword)
         {
@@ -110,6 +121,8 @@ public sealed class MfaLoginChallengeService(
 
         var challenge = await MfaServiceSupport.ValidateActiveChallengeOrRecordIpFailureAsync(
             challengeStore, rateLimiter, command.ChallengeToken, MfaChallengePurposes.PasswordChange, clientIp, ct).ConfigureAwait(false);
+        await rateLimiter.EnsureAllowedAsync(MfaServiceSupport.AccountSubject(challenge.UserAccountId), null, ct).ConfigureAwait(false);
+
         var user = await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(
             repository, challenge.UserAccountId, allowMustChangePassword: true, ct).ConfigureAwait(false);
 
@@ -117,9 +130,12 @@ public sealed class MfaLoginChallengeService(
             throw new MfaChallengeInvalidException();
 
         var now = _time.GetUtcNow();
+        var newPasswordHash = _passwordHasher.HashPassword(user, command.NewPassword);
 
-        await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
+        return await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
         {
+            await MfaServiceSupport.LockUserAccountsAsync(repository, [user.Id], ct).ConfigureAwait(false);
+
             var consumed = await challengeStore.TryConsumeAsync(challenge.Id, MfaChallengePurposes.PasswordChange, ct).ConfigureAwait(false);
 
             if (!consumed)
@@ -128,16 +144,11 @@ public sealed class MfaLoginChallengeService(
             // Revoke any other in-flight challenges (including concurrent password_change challenges) so they cannot overwrite the new password.
             await challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
 
-            user.PasswordHash = _passwordHasher.HashPassword(user, command.NewPassword);
-            user.MustChangePassword = false;
-            user.SignInVersion++;
-            user.LastModifiedDate = now;
+            await MfaServiceSupport.CompletePasswordChangeOnUserAsync(
+                repository, unitOfWork, user, newPasswordHash, now.UtcDateTime, ct).ConfigureAwait(false);
 
-            await repository.UpdateAsync(user, ct).ConfigureAwait(false);
-            await MfaServiceSupport.SaveChangesHandlingUserConcurrencyAsync(repository, unitOfWork, user.Id, ct).ConfigureAwait(false);
+            return await EvaluatePostPasswordLoginCoreAsync(user, checkRateLimit: false, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
-
-        return await EvaluatePostPasswordLoginAsync(user, ct).ConfigureAwait(false);
     }
 
     public async Task<LoginResponseData> VerifyLoginChallengeAsync(VerifyMfaChallengeCommand command, CancellationToken ct = default)
@@ -173,6 +184,8 @@ public sealed class MfaLoginChallengeService(
         if (!reserved)
             await MfaServiceSupport.ThrowReservationFailureAsync(challengeStore, challenge.Id, MfaChallengePurposes.LoginVerify, _time.GetUtcNow(), ct).ConfigureAwait(false);
 
+        await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+
         if (hasCode)
             return await VerifyLoginFactorCodeAsync(user, mfa, challenge, command.Code, accountSubject, clientIp, ct).ConfigureAwait(false);
 
@@ -194,20 +207,19 @@ public sealed class MfaLoginChallengeService(
         var result = MfaServiceSupport.VerifyCode(provider, rawSecret, code, now, mfa.LastAcceptedTimestep);
 
         if (!result.IsValid)
-        {
-            await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new MfaVerificationFailedException();
-        }
 
-        var response = await MfaServiceSupport.ExecuteInTransactionAsync<LoginResponseData>(repository, async () =>
+        return await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
         {
+            await MfaServiceSupport.LockUserAccountsAsync(repository, [user.Id], ct).ConfigureAwait(false);
+
             if (result.MatchedTimestep.HasValue)
             {
                 var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
                     repository, user.Id, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
 
                 if (!advanced)
-                    return null;
+                    throw new MfaVerificationFailedException();
             }
 
             var consumed = await challengeStore.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
@@ -215,7 +227,7 @@ public sealed class MfaLoginChallengeService(
             if (!consumed)
                 throw new MfaChallengeInvalidException();
 
-            await rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
+            await rateLimiter.ReleaseSuccessAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
             var token = userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(mfa.FactorType, now));
 
@@ -228,12 +240,6 @@ public sealed class MfaLoginChallengeService(
                 MustChangePassword = false
             };
         }, ct).ConfigureAwait(false);
-
-        if (response != null)
-            return response;
-
-        await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-        throw new MfaVerificationFailedException();
     }
 
     private async Task<LoginResponseData> VerifyLoginRecoveryCodeAsync(
@@ -246,12 +252,14 @@ public sealed class MfaLoginChallengeService(
     {
         var now = _time.GetUtcNow();
 
-        var result = await MfaServiceSupport.ExecuteInTransactionAsync<LoginResponseData>(repository, async () =>
+        return await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
         {
+            await MfaServiceSupport.LockUserAccountsAsync(repository, [user.Id], ct).ConfigureAwait(false);
+
             var consumedCode = await recoveryCodeStore.TryConsumeAsync(user.Id, recoveryCode, ct).ConfigureAwait(false);
 
             if (!consumedCode)
-                return null;
+                throw new MfaVerificationFailedException();
 
             var consumedChallenge = await challengeStore.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
 
@@ -265,9 +273,7 @@ public sealed class MfaLoginChallengeService(
                 await repository.UpdateAsync(trackedMfa, ct).ConfigureAwait(false);
             }
 
-            user.SignInVersion++;
-            user.LastModifiedDate = now;
-            await repository.UpdateAsync(user, ct).ConfigureAwait(false);
+            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, user, now.UtcDateTime, ct).ConfigureAwait(false);
 
             await recoveryCodeStore.RevokeAllAsync(user.Id, ct).ConfigureAwait(false);
             await challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
@@ -282,19 +288,13 @@ public sealed class MfaLoginChallengeService(
                 References = new { Document = user.UserName }
             }, ct).ConfigureAwait(false);
 
-            await MfaServiceSupport.SaveChangesHandlingUserConcurrencyAsync(repository, unitOfWork, user.Id, ct).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
 
             var enrollment = await CreateEnrollmentChallengeAsync(user, ct).ConfigureAwait(false);
-            await rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
+            await rateLimiter.ReleaseSuccessAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
             return enrollment;
         }, ct).ConfigureAwait(false);
-
-        if (result != null)
-            return result;
-
-        await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-        throw new MfaVerificationFailedException();
     }
 
     private async Task<LoginResponseData> CreateEnrollmentChallengeAsync(UserAccount user, CancellationToken ct)

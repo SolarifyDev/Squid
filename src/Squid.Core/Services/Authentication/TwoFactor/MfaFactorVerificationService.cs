@@ -14,24 +14,40 @@ public sealed class MfaFactorVerificationService(
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
+    public Task ExecuteWithVerifiedActiveFactorAsync(
+        int userId,
+        string code,
+        Func<CancellationToken, Task> action,
+        CancellationToken ct = default)
+        => ExecuteWithVerifiedActiveFactorAsync(userId, code, additionalLockUserIds: null, action, ct);
+
     public async Task ExecuteWithVerifiedActiveFactorAsync(
         int userId,
         string code,
+        IReadOnlyCollection<int> additionalLockUserIds,
         Func<CancellationToken, Task> action,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(action);
 
-        await ExecuteWithVerifiedActiveFactorAsync(userId, code, async token =>
+        await ExecuteWithVerifiedActiveFactorAsync(userId, code, additionalLockUserIds, async token =>
         {
             await action(token).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
     }
 
+    public Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(
+        int userId,
+        string code,
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken ct = default)
+        => ExecuteWithVerifiedActiveFactorAsync(userId, code, additionalLockUserIds: null, action, ct);
+
     public async Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(
         int userId,
         string code,
+        IReadOnlyCollection<int> additionalLockUserIds,
         Func<CancellationToken, Task<T>> action,
         CancellationToken ct = default)
     {
@@ -47,44 +63,51 @@ public sealed class MfaFactorVerificationService(
         if (mfa == null || mfa.EnabledAt == null || string.IsNullOrWhiteSpace(mfa.SecretCiphertext))
             throw new MfaNotEnrolledException();
 
+        // Atomically reserve an attempt slot before decryption/verification to prevent concurrent burst bypasses.
+        await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+
         var now = _time.GetUtcNow();
         var rawSecret = secretProtector.Unprotect(mfa.SecretCiphertext, userId);
         var provider = providerRegistry.GetRequired(mfa.FactorType);
         var result = MfaServiceSupport.VerifyCode(provider, rawSecret, code, now, mfa.LastAcceptedTimestep);
 
         if (!result.IsValid)
-        {
-            // Record failure outside any DB transaction so it is never rolled back.
-            await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new MfaVerificationFailedException();
-        }
 
-        try
+        var lockUserIds = BuildLockUserIds(userId, additionalLockUserIds);
+
+        return await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
         {
-            return await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
+            await MfaServiceSupport.LockUserAccountsAsync(repository, lockUserIds, ct).ConfigureAwait(false);
+
+            if (result.MatchedTimestep.HasValue)
             {
-                if (result.MatchedTimestep.HasValue)
-                {
-                    var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
-                        repository, userId, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
+                var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
+                    repository, userId, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
 
-                    if (!advanced)
-                        throw new MfaTimestepReplayDetectedException();
-                }
+                if (!advanced)
+                    throw new MfaVerificationFailedException();
+            }
 
-                var outcome = await action(ct).ConfigureAwait(false);
+            var outcome = await action(ct).ConfigureAwait(false);
 
-                await rateLimiter.ResetAccountAsync(accountSubject, ct).ConfigureAwait(false);
+            await rateLimiter.ReleaseSuccessAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
-                return outcome;
-            }, ct).ConfigureAwait(false);
-        }
-        catch (MfaTimestepReplayDetectedException)
-        {
-            await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-            throw new MfaVerificationFailedException();
-        }
+            return outcome;
+        }, ct).ConfigureAwait(false);
     }
 
-    private sealed class MfaTimestepReplayDetectedException : Exception;
+    private static IEnumerable<int> BuildLockUserIds(int userId, IReadOnlyCollection<int> additionalLockUserIds)
+    {
+        if (additionalLockUserIds == null || additionalLockUserIds.Count == 0)
+            return [userId];
+
+        var ids = new int[additionalLockUserIds.Count + 1];
+        ids[0] = userId;
+        var index = 1;
+        foreach (var id in additionalLockUserIds)
+            ids[index++] = id;
+
+        return ids;
+    }
 }

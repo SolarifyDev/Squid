@@ -130,7 +130,12 @@ public sealed class MfaClientIpResolver : IMfaClientIpResolver
         var trimmed = raw.Trim();
 
         if (!IPAddress.TryParse(trimmed, out var parsed))
-            return false;
+        {
+            if (!IPEndPoint.TryParse(trimmed, out var endPoint))
+                return false;
+
+            parsed = endPoint.Address;
+        }
 
         normalized = NormalizeIp(parsed);
         return normalized != null;

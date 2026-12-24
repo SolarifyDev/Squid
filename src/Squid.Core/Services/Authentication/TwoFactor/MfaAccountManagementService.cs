@@ -159,7 +159,7 @@ public sealed class MfaAccountManagementService(
 
         var now = _time.GetUtcNow();
 
-        await factorVerification.ExecuteWithVerifiedActiveFactorAsync(operatorUserId, command.OperatorVerificationCode, async token =>
+        await factorVerification.ExecuteWithVerifiedActiveFactorAsync(operatorUserId, command.OperatorVerificationCode, [target.Id], async token =>
         {
             var targetMfa = await MfaServiceSupport.FindUserMfaAsync(repository, target.Id, token).ConfigureAwait(false);
 
@@ -172,9 +172,7 @@ public sealed class MfaAccountManagementService(
             await recoveryCodeStore.RevokeAllAsync(target.Id, token).ConfigureAwait(false);
             await challengeStore.RevokeUserChallengesAsync(target.Id, token).ConfigureAwait(false);
 
-            target.SignInVersion++;
-            target.LastModifiedDate = now;
-            await repository.UpdateAsync(target, token).ConfigureAwait(false);
+            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, target, now.UtcDateTime, token).ConfigureAwait(false);
 
             await eventService.RecordAsync(new RecordEventRequest
             {
@@ -184,7 +182,7 @@ public sealed class MfaAccountManagementService(
                 References = new { Document = target.UserName, TargetUserId = target.Id }
             }, token).ConfigureAwait(false);
 
-            await MfaServiceSupport.SaveChangesHandlingUserConcurrencyAsync(repository, unitOfWork, target.Id, token).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
@@ -193,11 +191,44 @@ public sealed class MfaAccountManagementService(
         var challenges = await challengeStore.PurgeExpiredAsync(ct).ConfigureAwait(false);
         var buckets = await rateLimiter.PurgeExpiredAsync(ct).ConfigureAwait(false);
         var pendingCutoff = MfaServiceSupport.PendingEnrollmentCutoff(setting, _time.GetUtcNow());
-        var stalePending = await repository.ExecuteDeleteAsync<UserAccountMfa>(
-            m => m.EnabledAt == null && m.SecretCiphertext == null && m.UpdatedAt <= pendingCutoff,
-            ct).ConfigureAwait(false);
+        var stalePending = await PurgeStalePendingEnrollmentsAsync(pendingCutoff, ct).ConfigureAwait(false);
 
         return challenges + buckets + stalePending;
+    }
+
+    private async Task<int> PurgeStalePendingEnrollmentsAsync(DateTimeOffset pendingCutoff, CancellationToken ct)
+    {
+        const int batchSize = 5000;
+        const int maxBatches = 100;
+
+        if (repository.Database == null || !repository.Database.IsRelational())
+        {
+            return await repository.ExecuteDeleteAsync<UserAccountMfa>(
+                m => m.EnabledAt == null && m.SecretCiphertext == null && m.UpdatedAt <= pendingCutoff,
+                ct).ConfigureAwait(false);
+        }
+
+        var totalDeleted = 0;
+        for (var batch = 0; batch < maxBatches; batch++)
+        {
+            var deleted = await repository.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM user_account_mfa
+                WHERE ctid IN (
+                    SELECT ctid FROM user_account_mfa
+                    WHERE enabled_at IS NULL
+                      AND secret_ciphertext IS NULL
+                      AND updated_at <= {pendingCutoff}
+                    LIMIT {batchSize}
+                )
+                """, ct).ConfigureAwait(false);
+
+            totalDeleted += deleted;
+
+            if (deleted < batchSize)
+                break;
+        }
+
+        return totalDeleted;
     }
 
     private async Task<bool> ReadRequireTwoFactorWithShareLockAsync(CancellationToken ct)
@@ -225,13 +256,15 @@ public sealed class MfaAccountManagementService(
         var accountSubject = MfaServiceSupport.AccountSubject(user.Id);
         var clientIp = clientIpResolver.ResolveClientIp();
 
-        await rateLimiter.EnsureAllowedAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+        await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(currentPassword) ||
             _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, currentPassword) == PasswordVerificationResult.Failed)
         {
-            await rateLimiter.RecordFailureAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
             throw new UnauthorizedAccessException("Current password is incorrect");
         }
+
+        // Password matched; refund the password-check slot so the subsequent factor verification owns the single attempt.
+        await rateLimiter.RefundAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
     }
 }

@@ -7,7 +7,10 @@ using Squid.Message.Requests.Account;
 
 namespace Squid.Core.Services.Authentication.TwoFactor;
 
-public sealed record TwoFactorEnrollmentMaterial(string RawSecret, string ManualEntryKey, string OtpAuthUri);
+public sealed record TwoFactorEnrollmentMaterial(string RawSecret, string ManualEntryKey, string OtpAuthUri)
+{
+    public override string ToString() => $"{nameof(TwoFactorEnrollmentMaterial)} {{ [REDACTED] }}";
+}
 
 public sealed record TwoFactorVerificationResult(bool IsValid, long? MatchedTimestep = null)
 {
@@ -15,7 +18,10 @@ public sealed record TwoFactorVerificationResult(bool IsValid, long? MatchedTime
     public static TwoFactorVerificationResult Matched(long? timestep = null) => new(true, timestep);
 }
 
-public sealed record IssuedMfaChallenge(Guid ChallengeId, string RawToken, DateTimeOffset ExpiresAtUtc);
+public sealed record IssuedMfaChallenge(Guid ChallengeId, string RawToken, DateTimeOffset ExpiresAtUtc)
+{
+    public override string ToString() => $"{nameof(IssuedMfaChallenge)} {{ ChallengeId = {ChallengeId}, ExpiresAtUtc = {ExpiresAtUtc:O}, RawToken = [REDACTED] }}";
+}
 
 /// <summary>
 /// Proof object representing a completed second-factor verification. Only produced after
@@ -91,6 +97,22 @@ public interface IMfaRateLimiter : IScopedDependency
 {
     Task EnsureAllowedAsync(string accountSubject, string clientIp, CancellationToken ct = default);
 
+    /// <summary>
+    /// Atomically reserves a verification attempt slot for the given account and/or client IP before
+    /// secret decryption or code verification, eliminating concurrent burst bypasses.
+    /// </summary>
+    Task AcquireAttemptAsync(string accountSubject, string clientIp, CancellationToken ct = default);
+
+    /// <summary>
+    /// Refunds one previously acquired attempt slot without wiping earlier failed attempts.
+    /// </summary>
+    Task RefundAttemptAsync(string accountSubject, string clientIp, CancellationToken ct = default);
+
+    /// <summary>
+    /// Clears the account failure bucket and refunds the IP slot after a verification succeeds.
+    /// </summary>
+    Task ReleaseSuccessAsync(string accountSubject, string clientIp, CancellationToken ct = default);
+
     Task RecordFailureAsync(string accountSubject, string clientIp, CancellationToken ct = default);
 
     Task ResetAccountAsync(string accountSubject, CancellationToken ct = default);
@@ -117,9 +139,31 @@ public interface IAuthenticationSettingsService : IScopedDependency
 
 public interface IMfaFactorVerificationService : IScopedDependency
 {
-    Task ExecuteWithVerifiedActiveFactorAsync(int userId, string code, Func<CancellationToken, Task> action, CancellationToken ct = default);
+    Task ExecuteWithVerifiedActiveFactorAsync(
+        int userId,
+        string code,
+        Func<CancellationToken, Task> action,
+        CancellationToken ct = default);
 
-    Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(int userId, string code, Func<CancellationToken, Task<T>> action, CancellationToken ct = default);
+    Task ExecuteWithVerifiedActiveFactorAsync(
+        int userId,
+        string code,
+        IReadOnlyCollection<int> additionalLockUserIds,
+        Func<CancellationToken, Task> action,
+        CancellationToken ct = default);
+
+    Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(
+        int userId,
+        string code,
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken ct = default);
+
+    Task<T> ExecuteWithVerifiedActiveFactorAsync<T>(
+        int userId,
+        string code,
+        IReadOnlyCollection<int> additionalLockUserIds,
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken ct = default);
 }
 
 public interface IMfaLoginChallengeService : IScopedDependency

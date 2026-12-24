@@ -155,6 +155,122 @@ internal static class MfaServiceSupport
         }
     }
 
+    /// <summary>
+    /// Enforces a single global lock order across all MFA and account transactions by locking
+    /// <c>user_account</c> rows in ascending ID order (<c>FOR NO KEY UPDATE</c>) before touching
+    /// <c>user_account_mfa</c>, <c>mfa_recovery_code</c>, or <c>mfa_auth_challenge</c>.
+    /// </summary>
+    public static async Task LockUserAccountsAsync(IRepository repository, IEnumerable<int> userIds, CancellationToken ct)
+    {
+        if (repository.Database == null || !repository.Database.IsRelational())
+            return;
+
+        var sortedIds = userIds
+            .Where(id => id > 0)
+            .Distinct()
+            .OrderBy(id => id)
+            .ToArray();
+
+        if (sortedIds.Length == 0)
+            return;
+
+        await repository.Database
+            .SqlQuery<int>($"SELECT id AS \"Value\" FROM user_account WHERE id = ANY({sortedIds}) ORDER BY id FOR NO KEY UPDATE")
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Atomically increments <see cref="UserAccount.SignInVersion"/> without rewriting unrelated columns
+    /// (such as <see cref="UserAccount.IsDisabled"/> or <see cref="UserAccount.PasswordHash"/>) from a
+    /// pre-transaction entity snapshot.
+    /// </summary>
+    public static async Task BumpUserSignInVersionAsync(
+        IRepository repository,
+        IUnitOfWork unitOfWork,
+        UserAccount user,
+        DateTime nowUtc,
+        CancellationToken ct)
+    {
+        var expectedVersion = user.SignInVersion;
+        var nextVersion = expectedVersion + 1;
+
+        if (repository.Database != null && repository.Database.IsRelational())
+        {
+            repository.Detach(user);
+
+            var updated = await repository.ExecuteUpdateAsync<UserAccount>(
+                u => u.Id == user.Id && u.SignInVersion == expectedVersion,
+                s => s.SetProperty(u => u.SignInVersion, nextVersion)
+                    .SetProperty(u => u.LastModifiedDate, nowUtc),
+                ct).ConfigureAwait(false);
+
+            if (updated != 1)
+                throw new UserAccountConcurrentChangeException(user.Id);
+
+            user.SignInVersion = nextVersion;
+            user.LastModifiedDate = nowUtc;
+            return;
+        }
+
+        user.SignInVersion = nextVersion;
+        user.LastModifiedDate = nowUtc;
+        await repository.UpdateAsync(user, ct).ConfigureAwait(false);
+        await SaveChangesHandlingUserConcurrencyAsync(repository, unitOfWork, user.Id, ct).ConfigureAwait(false);
+    }
+
+    public static async Task CompletePasswordChangeOnUserAsync(
+        IRepository repository,
+        IUnitOfWork unitOfWork,
+        UserAccount user,
+        string newPasswordHash,
+        DateTime nowUtc,
+        CancellationToken ct)
+    {
+        var expectedVersion = user.SignInVersion;
+        var nextVersion = expectedVersion + 1;
+
+        if (repository.Database != null && repository.Database.IsRelational())
+        {
+            repository.Detach(user);
+
+            var updated = await repository.ExecuteUpdateAsync<UserAccount>(
+                u => u.Id == user.Id
+                    && u.SignInVersion == expectedVersion
+                    && u.MustChangePassword
+                    && !u.IsDisabled
+                    && !u.IsService
+                    && !u.IsSystem,
+                s => s.SetProperty(u => u.PasswordHash, newPasswordHash)
+                    .SetProperty(u => u.MustChangePassword, false)
+                    .SetProperty(u => u.SignInVersion, nextVersion)
+                    .SetProperty(u => u.LastModifiedDate, nowUtc),
+                ct).ConfigureAwait(false);
+
+            if (updated != 1)
+            {
+                var latest = await repository.QueryNoTracking<UserAccount>(u => u.Id == user.Id).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+                if (latest == null || latest.IsDisabled || latest.IsService || latest.IsSystem || !latest.MustChangePassword)
+                    throw new MfaChallengeInvalidException();
+
+                throw new UserAccountConcurrentChangeException(user.Id);
+            }
+
+            user.PasswordHash = newPasswordHash;
+            user.MustChangePassword = false;
+            user.SignInVersion = nextVersion;
+            user.LastModifiedDate = nowUtc;
+            return;
+        }
+
+        user.PasswordHash = newPasswordHash;
+        user.MustChangePassword = false;
+        user.SignInVersion = nextVersion;
+        user.LastModifiedDate = nowUtc;
+        await repository.UpdateAsync(user, ct).ConfigureAwait(false);
+        await SaveChangesHandlingUserConcurrencyAsync(repository, unitOfWork, user.Id, ct).ConfigureAwait(false);
+    }
+
     public static Task ExecuteInTransactionAsync(IRepository repository, Func<Task> action, CancellationToken ct) =>
         ExecuteInTransactionAsync(repository, async () =>
         {

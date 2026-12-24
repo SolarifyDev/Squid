@@ -1,6 +1,7 @@
 -- Two-factor authentication (generic factor-based MFA, v1 TOTP) and instance-wide enforcement settings.
 -- Relies on user_account.sign_in_version (added by 20261224_add_user_account_sign_in_version.sql) for session revocation.
 -- Additive and re-runnable.
+SET LOCAL lock_timeout = '10s';
 
 CREATE TABLE IF NOT EXISTS authentication_settings
 (
@@ -29,6 +30,10 @@ CREATE TABLE IF NOT EXISTS user_account_mfa
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS ix_user_account_mfa_stale_pending
+    ON user_account_mfa (updated_at)
+    WHERE enabled_at IS NULL AND secret_ciphertext IS NULL;
+
 CREATE TABLE IF NOT EXISTS mfa_auth_challenge
 (
     id uuid PRIMARY KEY,
@@ -44,11 +49,16 @@ CREATE TABLE IF NOT EXISTS mfa_auth_challenge
 CREATE UNIQUE INDEX IF NOT EXISTS ux_mfa_auth_challenge_token_hash
     ON mfa_auth_challenge (token_hash);
 
-CREATE INDEX IF NOT EXISTS ix_mfa_auth_challenge_user_expires
-    ON mfa_auth_challenge (user_account_id, expires_at);
+CREATE INDEX IF NOT EXISTS ix_mfa_auth_challenge_user_active
+    ON mfa_auth_challenge (user_account_id)
+    WHERE consumed_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS ix_mfa_auth_challenge_expires_at
     ON mfa_auth_challenge (expires_at);
+
+CREATE INDEX IF NOT EXISTS ix_mfa_auth_challenge_consumed_at
+    ON mfa_auth_challenge (consumed_at)
+    WHERE consumed_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS mfa_recovery_code
 (

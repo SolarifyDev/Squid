@@ -289,6 +289,9 @@ public class AccountService : IAccountService
                 ? await database.BeginTransactionAsync(ct).ConfigureAwait(false)
                 : null;
 
+            if (endSignIns)
+                await MfaServiceSupport.LockUserAccountsAsync(_repository, [user.Id], ct).ConfigureAwait(false);
+
             await _repository.UpdateAsync(user, ct).ConfigureAwait(false);
             await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
 
