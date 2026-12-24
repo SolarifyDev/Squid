@@ -133,6 +133,26 @@ public class TargetTagSpaceIsolationE2ETests : IClassFixture<ApiHostE2EFixture<T
         response.Status.ShouldBe(HttpStatusCode.Forbidden, "a space named in the body or query string is authorized like the header's");
     }
 
+    [Theory]
+    [InlineData("GET", CanonicalPath, HttpStatusCode.Forbidden, 403)]
+    [InlineData("POST", CanonicalPath, HttpStatusCode.Forbidden, 403)]
+    [InlineData("GET", "/api/target-tags/list", HttpStatusCode.OK, 500)]
+    public async Task ASpaceTheCallerIsNotIn_IsRefused_LikeOneThatDoesNotExist(string method, string path, HttpStatusCode status, int code)
+    {
+        const int missingSpace = 987654;
+        var spaceB = await SpaceIsolation.CreateSpaceAsync(_fixture);
+        var jwt = await RoutingTestUsers.CreateWithRoleAsync(_fixture, BuiltInRoles.SpaceOwner, SpaceA);
+        var body = method == "POST" ? new { name = $"iso-{Guid.NewGuid():N}" } : null;
+
+        var foreign = await SendAsync(jwt, spaceB, new HttpMethod(method), path, body);
+        var missing = await SendAsync(jwt, missingSpace, new HttpMethod(method), path, body);
+
+        foreign.Status.ShouldBe(status);
+        foreign.Body["code"]!.GetValue<int>().ShouldBe(code);
+        missing.Status.ShouldBe(status);
+        missing.Body.ToJsonString().ShouldBe(foreign.Body.ToJsonString().Replace($"SpaceId={spaceB} ", $"SpaceId={missingSpace} "), "the answer must not tell whether the space exists");
+    }
+
     private sealed record ApiResponse(HttpStatusCode Status, JsonNode Body);
 
     private Task<int> CreateTagInSpaceAsync(int spaceId) => _fixture.Run<ITargetTagDataProvider, int>(async provider =>
