@@ -7,6 +7,7 @@ using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.OctopusImport;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.Events;
 using Squid.Message.Models.OctopusImport;
@@ -141,6 +142,22 @@ public class OctopusImportWaiterTests
         (await Task.WhenAll(waits).WaitAsync(Soon)).ShouldAllBe(import => import.State == OctopusImportRunState.Finished);
     }
 
+    // Nobody confirmed the import: also the assistant's call in the server ends after what was asked. One that runs is waited for to its end.
+    [Theory]
+    [InlineData(OctopusImportSessionState.Validated, false)]
+    [InlineData(OctopusImportSessionState.Importing, true)]
+    public async Task InTheServer_OnlyAnImportThatRuns_IsWaitedForLongerThanAsked(OctopusImportSessionState state, bool waitsOn)
+    {
+        _session = new OctopusImportSessionDto { SessionId = SessionId, State = state };
+
+        var wait = WaitAsync(seconds: 1, origin: CallerOrigin.Assistant);
+
+        (await Task.WhenAny(wait, Task.Delay(TimeSpan.FromSeconds(4))) == wait).ShouldBe(!waitsOn);
+        _session = Ended(OctopusImportSessionState.Succeeded);
+        _live.Changed(LiveTopic.OctopusImport(SessionId));
+        (await wait.WaitAsync(Soon)).State.ShouldBe(waitsOn ? OctopusImportRunState.Finished : OctopusImportRunState.NotStarted);
+    }
+
     [Theory]
     [InlineData(null, SpaceId)]
     [InlineData(Owner, null)]
@@ -177,10 +194,10 @@ public class OctopusImportWaiterTests
         return sessions.Object;
     }
 
-    private Task<OctopusImportRunDto> WaitAsync(int seconds = 25, int? user = Owner, int? space = SpaceId)
+    private Task<OctopusImportRunDto> WaitAsync(int seconds = 25, int? user = Owner, int? space = SpaceId, CallerOrigin origin = CallerOrigin.None)
     {
         var provenance = new Mock<IRequestProvenanceAccessor>();
-        provenance.Setup(p => p.Current).Returns(RequestProvenance.Server);
+        provenance.Setup(p => p.Current).Returns(RequestProvenance.Server with { Origin = origin });
         var currentUser = new Mock<ICurrentUser>();
         currentUser.Setup(u => u.Id).Returns(user);
         var calls = new CallWaiter(_watcher, new LiveEventSetting { FallbackReadMilliseconds = 60_000 }, _progress, provenance.Object, new Mock<IAssistantRunAccessor>().Object);

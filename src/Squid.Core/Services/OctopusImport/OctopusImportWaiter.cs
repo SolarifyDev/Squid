@@ -24,6 +24,7 @@ public sealed class OctopusImportWaiter(IOctopusImportPulses pulses, ICallWaiter
         return waiter.WaitAsync(new CallWait<OctopusImportRunDto>(LiveTopic.OctopusImport(request.SessionId), look => LookAsync(key, request.AfterAttemptId, look), import => import.State == OctopusImportRunState.Finished)
         {
             Describe = Describe,
+            HasBegun = import => import.State != OctopusImportRunState.NotStarted,
             Asked = TimeSpan.FromSeconds(Math.Clamp(request.WaitSeconds, WaitOctopusImportRequest.MinWaitSeconds, WaitOctopusImportRequest.MaxWaitSeconds)),
             InServer = TimeSpan.FromMinutes(setting.InServerWaitMinutes)
         }, ct);
