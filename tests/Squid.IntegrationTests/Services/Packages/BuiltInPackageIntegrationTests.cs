@@ -143,6 +143,20 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
 
     private string[] BlobFiles() => Directory.Exists(_root) ? Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Where(f => !f.Contains(".squid-tmp")).ToArray() : [];
 
+    // Tests that run at the same time stage their uploads in the same folder: theirs go away by themselves, one left behind stays.
+    private static async Task<List<string>> LeftBehindAsync(IEnumerable<string> staged)
+    {
+        var left = staged.ToList();
+
+        for (var i = 0; i < 100 && left.Count > 0; i++)
+        {
+            await Task.Delay(100);
+            left.RemoveAll(path => !File.Exists(path));
+        }
+
+        return left;
+    }
+
     private static string[] StagedUploads() => Directory.GetFiles(Squid.Core.Services.Common.ServerPrivateDirectory.Resolve("squid-builtin-push"), "*.upload");
 
     // === feed provisioning ===
@@ -488,7 +502,7 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         await Should.ThrowAsync<UnsupportedPackageFormatException>(() => PushAsync(setup.SpaceId, Encoding.UTF8.GetBytes("not an archive")));
         await Should.ThrowAsync<PackageVersionAlreadyExistsException>(() => PushAsync(setup.SpaceId, Zip("other"), version: "1.0.1"));
 
-        StagedUploads().Except(before).ShouldBeEmpty();
+        (await LeftBehindAsync(StagedUploads().Except(before))).ShouldBeEmpty();
     }
 
     // === store delete guard ===

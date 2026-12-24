@@ -83,6 +83,12 @@ public class PermissionRoleResolverTests
     }
 
     [Fact]
+    public void GetBuiltInRolesGranting_NeverSuggestsProjectPublisher()
+    {
+        Enum.GetValues<Permission>().Where(p => PermissionRoleResolver.GetBuiltInRolesGranting(p).Contains("Project Publisher")).ShouldBeEmpty("a refusal keeps naming the roles it named before the role existed");
+    }
+
+    [Fact]
     public void BuildOperatorHint_MachineCreate_ListsCorrectRoles()
     {
         var hint = PermissionRoleResolver.BuildOperatorHint(Permission.MachineCreate);

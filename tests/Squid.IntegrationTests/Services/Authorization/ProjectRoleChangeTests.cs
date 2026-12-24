@@ -117,6 +117,20 @@ public class ProjectRoleChangeTests : FrozenWorldTestBase<ProjectRoleChangeTests
         (await Run<SquidDbContext, bool>(db => db.Set<ScopedUserRole>().AsNoTracking().Where(r => r.Id == ofTeam.Id).Select(r => r.LimitedToProjects).SingleAsync())).ShouldBeTrue("the older request that empties the list does not widen it");
     }
 
+    // Project Deployer sees accounts, which the owner of a project does not.
+    [Fact]
+    public async Task AProjectOwner_LetsOthersDeploy_WithProjectPublisher_NotWithProjectDeployer()
+    {
+        await SeedAsync();
+        await GiveAsync(Owner, Settings("Project Owner"), users: [NewcomerId]);
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => GiveAsync(Newcomer, Settings("Project Deployer"), users: [FrozenWorld.Colleague]));
+        var given = (await GiveAsync(Newcomer, Settings("Project Publisher", FrozenWorld.Test), users: [FrozenWorld.Colleague])).Single();
+
+        (given.UserRoleName, given.AllEnvironments).ShouldBe(("Project Publisher", false));
+        (await PersonalAsync()).ShouldBe([(NewcomerId, "Project Owner"), (FrozenWorld.Colleague, "Project Publisher")], ignoreOrder: true);
+    }
+
     // R9: whoever lists or counts the owners of a space goes by teams, so a person never holds Space Owner in person.
     [Fact]
     public async Task SpaceOwner_AndRolesOfTheWholeSystem_AreNeverGivenOnAProject()
