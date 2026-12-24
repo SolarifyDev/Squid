@@ -32,6 +32,7 @@ public partial class PublishServiceTests
     private readonly Mock<IReleaseService> _releases = new();
     private readonly Mock<IDeploymentService> _deployments = new();
     private readonly Mock<IPublishedProjectDataProvider> _data = new();
+    private readonly Mock<IPublisherOwnership> _ownership = new();
     private readonly List<PlanApplication> _applications = new();
     private readonly List<CreateReleaseCommand> _releaseCommands = new();
     private readonly List<ReleaseDraftOptions> _releaseOptions = new();
@@ -52,7 +53,7 @@ public partial class PublishServiceTests
     {
         var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe()]);
 
-        return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, Readers());
+        return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, Readers());
     }
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")
@@ -109,6 +110,21 @@ public partial class PublishServiceTests
         _data.Verify(d => d.LockPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>()), Times.Once);
         _applications.Single().InputValues.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8081", ["healthPath"] = "" });
         _applications.Single().EnvironmentId.ShouldBe(5);
+    }
+
+    [Theory]
+    [InlineData(true, true, 1)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    public async Task OnlyANewAppPublishedFromApps_BelongsToItsPublisher(bool placed, bool created, int given)
+    {
+        StoredPackage(StaticOnly());
+        _applied = new AppliedPlan { ProjectId = 7, ChannelId = 70, ProjectCreated = created, PackageActionNames = ["Deploy package"] };
+
+        await Service().PublishAsync(Command(), placed ? new PublishPlacement([41]) : null, CancellationToken.None);
+
+        _ownership.Verify(o => o.GiveAsync(7, It.IsAny<CancellationToken>()), Times.Exactly(given));
+        _ownership.VerifyNoOtherCalls();
     }
 
     [Theory]

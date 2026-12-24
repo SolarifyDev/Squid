@@ -34,6 +34,12 @@ public interface IProjectRoleService : IScopedDependency
     Task<ProjectRoleDto> UpdateAsync(UpdateProjectRoleCommand command, CancellationToken ct);
 
     Task DeleteAsync(int projectId, int projectRoleId, CancellationToken ct);
+
+    /// <summary>
+    /// Makes the person owner of a project that was just created for them, in the environments given or, with null, in every one. Not a person's decision about somebody else, so nobody's rights are
+    /// asked for, and it belongs into the transaction that creates the project. An account that is no person's, or not in use, is given nothing.
+    /// </summary>
+    Task MakeOwnerAsync(Project project, int userId, List<int> environmentIds, CancellationToken ct);
 }
 
 public sealed class ProjectRoleService(IProjectRoleDataProvider projectRoles, IScopedUserRoleDataProvider scopedUserRoles, IUserRoleDataProvider userRoles, IProjectDataProvider projects, IResourceScopeResolverRegistry resourceScopeResolvers, IRoleGivingGuard roleGiving, IRoleGivingTransaction roleGivingTransaction, IEventService events, IUnitOfWork unitOfWork) : IProjectRoleService
@@ -42,6 +48,8 @@ public sealed class ProjectRoleService(IProjectRoleDataProvider projectRoles, IS
     {
         public List<int> ProjectGroupIds => [];
     }
+
+    private sealed record Settings(int UserRoleId, bool AllEnvironments, List<int> EnvironmentIds) : IProjectRoleSettings;
 
     public async Task<PagedResult<ProjectRoleDto>> ListAsync(int projectId, PagedRequest page, CancellationToken ct)
     {
@@ -56,6 +64,19 @@ public sealed class ProjectRoleService(IProjectRoleDataProvider projectRoles, IS
     public Task<ProjectRoleDto> UpdateAsync(UpdateProjectRoleCommand command, CancellationToken ct) => roleGivingTransaction.RunAsync(() => ChangeAsync(command, ct), ct);
 
     public Task DeleteAsync(int projectId, int projectRoleId, CancellationToken ct) => roleGivingTransaction.RunAsync(() => TakeAwayAsync(projectId, projectRoleId, ct), ct);
+
+    public async Task MakeOwnerAsync(Project project, int userId, List<int> environmentIds, CancellationToken ct)
+    {
+        if (!await projectRoles.CanOwnAsync(userId, ct).ConfigureAwait(false)) return;
+
+        var owner = await userRoles.GetBuiltInAsync(BuiltInRoles.ProjectOwner, ct).ConfigureAwait(false);
+
+        await WriteAsync(new ScopedUserRole { UserId = userId }, project, new Settings(owner.Id, environmentIds == null, environmentIds), ct).ConfigureAwait(false);
+
+        var given = await projectRoles.GetHeldAsync(project.SpaceId, project.Id, owner.Id, [userId], [], ct).ConfigureAwait(false);
+
+        await RecordAsync(project, given.Select(role => ChangeOf(role, null, Describe(role))).ToList(), ct).ConfigureAwait(false);
+    }
 
     private async Task<List<ProjectRoleDto>> GiveAsync(AddProjectRolesCommand command, CancellationToken ct)
     {
