@@ -235,6 +235,15 @@ public static class BuiltInRoles
         }
     };
 
+    /// <summary>Project Deployer without the accounts, so that whoever owns a project holds all of it and can give it to others.</summary>
+    public static readonly BuiltInRoleDefinition ProjectPublisher = new()
+    {
+        Name = "Project Publisher",
+        OtherNames = ["Project Publisher (built-in)", "Project Publisher (built-in, 2)"],
+        Description = "Can deploy releases that exist and follow their deployments; creates no releases, changes nothing in the project and sees no accounts",
+        Permissions = ProjectDeployer.Permissions.Where(p => p != Permission.AccountView).ToList()
+    };
+
     public static bool IsSpaceOwner(UserRole role) => role.IsBuiltIn && role.Name == SpaceOwner.Name;
 
     public static readonly List<BuiltInRoleDefinition> All = new()
@@ -248,5 +257,6 @@ public static class BuiltInRoles
         SystemServiceAccount,
         AgentPublisher,
         ProjectOwner,
+        ProjectPublisher,
     };
 }
