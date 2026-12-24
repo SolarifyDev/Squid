@@ -137,6 +137,25 @@ public class ProjectController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "{id:int}/access/people")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListProjectPeopleResponse))]
+    public async Task<IActionResult> ListProjectPeopleAsync([FromQuery] ListProjectPeopleRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListProjectPeopleRequest, ListProjectPeopleResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    // What setting the access of the project to the given value would change, before it is set.
+    [CanonicalRoute("GET", "{id:int}/access/changes")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListProjectAccessChangesResponse))]
+    public async Task<IActionResult> ListProjectAccessChangesAsync([FromQuery] ListProjectAccessChangesRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListProjectAccessChangesRequest, ListProjectAccessChangesResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("POST", "{id:int}/access/roles")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(AddProjectRolesResponse))]
     public async Task<IActionResult> AddProjectRolesAsync([FromRoute] int id, [FromBody] AddProjectRolesCommand command, CancellationToken cancellationToken)

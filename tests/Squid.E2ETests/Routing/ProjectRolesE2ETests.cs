@@ -138,6 +138,33 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
     }
 
     [Fact]
+    public async Task AnOwner_ReadsWhoSeesTheProjectAndWhy_AndWhatAnotherSettingWouldChange()
+    {
+        var access = $"/api/v2/projects/{_world.ProjectId}/access";
+        var given = await GiveAsync(_projectOwner, await RoleAsync(BuiltInRoles.ProjectViewer.Name));
+
+        var people = await _api.GetAsync(_projectOwner, $"{access}/people?take=500");
+        people.Status.ShouldBe(HttpStatusCode.OK, people.Raw);
+        var everybody = people.Data!["items"]!.AsArray();
+        people.Data["totalCount"]!.GetValue<int>().ShouldBe(everybody.Count);
+        var role = everybody.Single(p => p!["userId"]!.GetValue<int>() == _personId)!["roles"]!.AsArray().Single()!;
+        (role["id"]!.GetValue<int>(), role["userRoleName"]!.GetValue<string>(), role["namesTheProject"]!.GetValue<bool>(), role["allEnvironments"]!.GetValue<bool>()).ShouldBe((given.Data!["roles"]!.AsArray().Single()!["id"]!.GetValue<int>(), "Project Viewer", true, true));
+        role["permissions"]!.AsArray().Select(p => p!.GetValue<string>()).ShouldContain("ProjectView");
+
+        var losing = await _api.GetAsync(_projectOwner, $"{access}/changes?access=private&take=500");
+        losing.Status.ShouldBe(HttpStatusCode.OK, losing.Raw);
+        var losers = losing.Data!["items"]!.AsArray();
+        losers.ShouldNotBeEmpty("the viewer of the space");
+        losers.ShouldAllBe(p => p!["seesItNow"]!.GetValue<bool>() && !p["wouldSeeIt"]!.GetValue<bool>() && p["lostRoles"]!.AsArray().Count > 0 && p["userId"]!.GetValue<int>() != _personId);
+        (await _api.GetAsync(_viewer, $"/api/v2/projects/{_world.ProjectId}")).Status.ShouldBe(HttpStatusCode.OK, "asking changes nothing");
+
+        (await _api.GetAsync(_projectOwner, $"{access}/changes")).Status.ShouldBe(HttpStatusCode.BadRequest);
+        (await _api.GetAsync(_projectOwner, $"{access}/people?take=501")).Status.ShouldBe(HttpStatusCode.BadRequest);
+        (await _api.GetAsync(_viewer, $"{access}/people")).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await _api.GetAsync(_viewer, $"{access}/changes?access=open")).Status.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
     public async Task AnAiAgent_IsRefused_EvenWithTheKeyOfAnOwner()
     {
         var key = await _api.PostAsync(_projectOwner, "/api/v2/users/me/api-keys", new { purpose = $"roles e2e {Guid.NewGuid():N}", kind = (int)ApiKeyKind.AiAgent });
