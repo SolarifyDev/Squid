@@ -231,6 +231,7 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
     [Theory]
     [InlineData("Agent Publisher")]
     [InlineData("Project Owner")]
+    [InlineData("Project Publisher")]
     public async Task SeedRoles_OnAnInstallationThatPredatesABuiltInRole_AddsIt_AndLeavesCustomRolesUntouched(string added)
     {
         var addedRole = BuiltInRoles.All.Single(r => r.Name == added);
@@ -282,7 +283,9 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
     [Theory]
     [InlineData(new[] { "Project Owner" }, "Project Owner (built-in)")]
     [InlineData(new[] { "Project Owner", "Project Owner (built-in)" }, "Project Owner (built-in, 2)")]
-    public async Task SeedRoles_WhereTheNameOfProjectOwnerIsTaken_AddsItUnderAnother(string[] taken, string expected)
+    [InlineData(new[] { "Project Publisher" }, "Project Publisher (built-in)")]
+    [InlineData(new[] { "Project Publisher", "Project Publisher (built-in)" }, "Project Publisher (built-in, 2)")]
+    public async Task SeedRoles_WhereTheNameOfARoleIsTaken_AddsItUnderAnother(string[] taken, string expected)
     {
         await Run<IUserRoleDataProvider>(async provider =>
         {
@@ -290,9 +293,10 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
         }).ConfigureAwait(false);
 
         await RunDataSeeders().ConfigureAwait(false);
-        var first = await ProjectOwnerAsync().ConfigureAwait(false);
+        var definition = BuiltInRoles.All.Single(r => r.Name == taken[0]);
+        var first = await BuiltInAsync(definition).ConfigureAwait(false);
         await RunDataSeeders().ConfigureAwait(false);
-        var second = await ProjectOwnerAsync().ConfigureAwait(false);
+        var second = await BuiltInAsync(definition).ConfigureAwait(false);
 
         (first.Name, first.IsBuiltIn).ShouldBe((expected, true));
         second.Id.ShouldBe(first.Id, "the second start finds what the first one added");
@@ -319,11 +323,11 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
 
         for (var start = 0; start < 3; start++) await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Run<ILifetimeScope>(scope => new BuiltInRoleSeeder().SeedAsync(scope))))).ConfigureAwait(false);
 
-        (await ProjectOwnerAsync().ConfigureAwait(false)).Name.ShouldBe(isNameTaken ? "Project Owner (built-in)" : "Project Owner");
+        (await BuiltInAsync(BuiltInRoles.ProjectOwner).ConfigureAwait(false)).Name.ShouldBe(isNameTaken ? "Project Owner (built-in)" : "Project Owner");
         await ShouldHaveEachBuiltInRoleOnceAsync().ConfigureAwait(false);
     }
 
-    private async Task<UserRole> ProjectOwnerAsync() => await Run<IUserRoleDataProvider, UserRole>(provider => provider.GetBuiltInAsync(BuiltInRoles.ProjectOwner)).ConfigureAwait(false);
+    private async Task<UserRole> BuiltInAsync(BuiltInRoleDefinition role) => await Run<IUserRoleDataProvider, UserRole>(provider => provider.GetBuiltInAsync(role)).ConfigureAwait(false);
 
     private Task ShouldHaveEachBuiltInRoleOnceAsync() => Run<IUserRoleDataProvider>(async provider =>
     {
