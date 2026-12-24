@@ -16,8 +16,9 @@ using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.LiveEvents.Relays;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Machines.Upgrade;
-using Squid.Core.Settings.Caching;
+using Squid.Core.Settings.LiveEvents;
 using Squid.IntegrationTests.Base;
+using Squid.IntegrationTests.Helpers;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Models.LiveEvents;
 using Squid.Message.Models.Machines;
@@ -36,8 +37,15 @@ public sealed class IntegrationUpgradeAcrossServers : IntegrationTestBase<Integr
 
     private readonly CancellationTokenSource _closing = new(TimeSpan.FromSeconds(30));
 
-    public IntegrationUpgradeAcrossServers() : base("UpgradeAcrossServers", "squid_it_upgrade_across_servers")
+    public IntegrationUpgradeAcrossServers() : base("UpgradeAcrossServers", "squid_it_upgrade_across_servers", Register)
     {
+    }
+
+    // The fallback read is a minute away: what is seen in time, the other server told.
+    private static void Register(ContainerBuilder builder)
+    {
+        TestRedis.Register(builder);
+        builder.RegisterInstance(new LiveEventSetting { FallbackReadMilliseconds = 60_000 });
     }
 
     [Fact]
@@ -48,6 +56,7 @@ public sealed class IntegrationUpgradeAcrossServers : IntegrationTestBase<Integr
         await using var following = CurrentScope.Resolve<IMachineUpgradeFeed>().FollowAsync(machine.Id, _closing.Token).GetAsyncEnumerator(_closing.Token);
         (await NextAsync(following)).Log.ShouldBeEmpty();
         using var other = new OtherServer(this, machine, agent);
+        await TestRedis.UntilHeardAsync(other.Signal, CurrentScope.Resolve<ILiveWatcher>());
 
         var poll = NewPoll(machine.Id);
         var shown = new List<string>();
@@ -124,11 +133,14 @@ public sealed class IntegrationUpgradeAcrossServers : IntegrationTestBase<Integr
 
             _machine = machine;
             _scope = here.CurrentScope.BeginLifetimeScope();
-            _relay = new RedisLiveRelay(_scope.Resolve<RedisCacheConnectionStringSetting>());
+            _relay = new RedisLiveRelay(TestRedis.Setting);
+            Signal = new LiveSignal(_relay);
             _healthCheck = new TentacleHealthCheckStrategy(agent, upgradeEventStore: memory, upgradeTracePersister: new UpgradeTracePersister(memory, _scope.Resolve<IUpgradeTracePersistence>(), new UpgradeTracePersistenceGate()));
             _probes.Setup(h => h.ManualHealthCheckAsync(machine.Id, It.IsAny<CancellationToken>())).Returns(async () => { await ProbeAsync(); return new ManualHealthCheckResult(); });
             _jobs.Setup(j => j.Schedule<IUpgradeProgressPoller>(It.IsAny<Expression<Func<IUpgradeProgressPoller, Task>>>(), It.IsAny<TimeSpan>(), It.IsAny<string>())).Callback<Expression<Func<IUpgradeProgressPoller, Task>>, TimeSpan, string>((call, _, _) => call.Compile()(new Scheduled(poll => _next = poll))).Returns("job");
         }
+
+        public LiveSignal Signal { get; }
 
         public Task ProbeAsync() => _healthCheck.CheckHealthAsync(_machine, null, CancellationToken.None);
 
@@ -137,7 +149,7 @@ public sealed class IntegrationUpgradeAcrossServers : IntegrationTestBase<Integr
         {
             _next = null;
 
-            await new UpgradeProgressPoller(_probes.Object, _scope.Resolve<IUpgradeTracePersistence>(), _jobs.Object, new LiveSignal(_relay)).PollAsync(poll, CancellationToken.None);
+            await new UpgradeProgressPoller(_probes.Object, _scope.Resolve<IUpgradeTracePersistence>(), _jobs.Object, Signal).PollAsync(poll, CancellationToken.None);
 
             return _next;
         }
