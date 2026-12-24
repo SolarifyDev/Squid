@@ -667,6 +667,39 @@ GetMyPermissionsRequest | in Main | u : Data(3082)
 GetMyPermissionsRequest | in Main | v : Data(3083)
 GetMyPermissionsRequest | in Main | w : Data(8888 Permissions[])
 GetMyPermissionsRequest | in Main | x : Data(0 Permissions[])
+GetMyProjectPermissionsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetMyProjectPermissionsRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | naming nothing | b : PermissionDeniedException
+GetMyProjectPermissionsRequest | Shop in Test : abbbccdbbeddfedbebgbbdad
+GetMyProjectPermissionsRequest | Shop in Test | a : Data(101 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | b : Data(101 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | c : Data(101 Permissions[{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]}] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | d : PermissionDeniedException
+GetMyProjectPermissionsRequest | Shop in Test | e : Data(101 Permissions[,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | f : Data(101 Permissions[,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | g : Data(101 Permissions[,,,,,{EnvironmentIds[201]},,,{EnvironmentIds[201]},,,,,{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]}] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production : abccdcebbfcccfcbcefcbcac
+GetMyProjectPermissionsRequest | Billing in Production | a : Data(102 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | b : Data(102 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | c : PermissionDeniedException
+GetMyProjectPermissionsRequest | Billing in Production | d : Data(102 Permissions[{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]}] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | e : Data(102 Permissions[{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]}] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | f : Data(102 Permissions[,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | the other space : abbbbbbbcbddbbdccbbdbbad
+GetMyProjectPermissionsRequest | the other space | a : Data(104 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetMyProjectPermissionsRequest | the other space | c : Data(104 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | the other space | d : PermissionDeniedException
+GetMyProjectPermissionsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetMyProjectPermissionsRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | a deleted project | b : PermissionDeniedException
+GetMyProjectPermissionsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetMyProjectPermissionsRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetMyProjectPermissionsRequest | a deleted project of the other space | c : PermissionDeniedException
+GetMyProjectPermissionsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetMyProjectPermissionsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | ids that do not exist | b : PermissionDeniedException
 GetOctopusImportPreviewRequest | in Main : aaaaaaaaabbbabbababaaaab
 GetOctopusImportPreviewRequest | in Main | a : OctopusImportSessionNotFoundException
 GetOctopusImportPreviewRequest | in Main | b : PermissionDeniedException
