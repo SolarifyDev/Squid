@@ -30,7 +30,6 @@ public sealed class FakeGoogleServer : IAsyncDisposable
 
     private readonly WebApplication _app;
     private readonly X509Certificate2 _tls = FakeEksApiServer.SelfSignedCertificate();
-    private readonly int _httpsPort;
     private readonly ConcurrentDictionary<string, (string Email, DateTimeOffset Expires, string[] Scopes)> _issued = new();
 
     /// <summary>A service account and the keys Google holds for it (a revoked key is not among them).</summary>
@@ -56,21 +55,16 @@ public sealed class FakeGoogleServer : IAsyncDisposable
     {
         Accounts = accounts;
 
-        var httpPort = FakeEksApiServer.FreePort();
-        _httpsPort = FakeEksApiServer.FreePort();
         var builder = WebApplication.CreateSlimBuilder();
 
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            kestrel.Listen(IPAddress.Loopback, httpPort);
-            kestrel.Listen(IPAddress.Loopback, _httpsPort, listen => listen.UseHttps(_tls));
+            kestrel.Listen(IPAddress.Loopback, 0);
+            kestrel.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(_tls));
         });
 
         _app = builder.Build();
         _app.Run(ServeAsync);
-
-        Url = $"http://127.0.0.1:{httpPort}/";
-        ApiServerEndpoint = $"127.0.0.1:{_httpsPort}";
     }
 
     public static async Task<FakeGoogleServer> StartAsync(params Account[] accounts)
@@ -78,6 +72,8 @@ public sealed class FakeGoogleServer : IAsyncDisposable
         var server = new FakeGoogleServer(accounts);
 
         await server._app.StartAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        server.Url = server._app.Urls.Single(url => url.StartsWith("http:")) + "/";
+        server.ApiServerEndpoint = new Uri(server._app.Urls.Single(url => url.StartsWith("https:"))).Authority;
 
         return server;
     }
@@ -85,12 +81,12 @@ public sealed class FakeGoogleServer : IAsyncDisposable
     public IReadOnlyList<Account> Accounts { get; }
 
     /// <summary>The Kubernetes Engine API endpoint (and the host of the token endpoint).</summary>
-    public string Url { get; }
+    public string Url { get; private set; }
 
     public string TokenUri => Url + "token";
 
     /// <summary>The API server's address as GKE reports it: host:port, no scheme.</summary>
-    public string ApiServerEndpoint { get; }
+    public string ApiServerEndpoint { get; private set; }
 
     public string ApiServerUrl => "https://" + ApiServerEndpoint;
 
@@ -128,7 +124,7 @@ public sealed class FakeGoogleServer : IAsyncDisposable
 
     private Task ServeAsync(HttpContext context)
     {
-        if (context.Connection.LocalPort == _httpsPort) return ApiServerAsync(context);
+        if (context.Request.IsHttps) return ApiServerAsync(context);
 
         if (context.Request.Path.StartsWithSegments("/v1")) return ClustersGetAsync(context);
 
