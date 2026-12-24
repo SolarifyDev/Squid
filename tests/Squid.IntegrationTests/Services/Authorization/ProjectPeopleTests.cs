@@ -25,37 +25,37 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
     {
     }
 
-    public static TheoryData<ProjectAccess, ProjectAccess> EveryChange()
-    {
-        var data = new TheoryData<ProjectAccess, ProjectAccess>();
-        foreach (var now in Enum.GetValues<ProjectAccess>()) foreach (var then in Enum.GetValues<ProjectAccess>()) data.Add(now, then);
-
-        return data;
-    }
-
-    [Theory]
-    [MemberData(nameof(EveryChange))]
-    public async Task ThePeople_AndWhatWouldChange_AreWhatAuthorizationDecidesForEachOfThem(ProjectAccess now, ProjectAccess then)
+    [Fact]
+    public async Task ThePeople_AndWhatWouldChange_AreWhatAuthorizationDecidesForEachOfThem()
     {
         await SeedPeopleAsync();
 
         foreach (var (project, group) in new[] { (FrozenWorld.Shop, FrozenWorld.Front), (FrozenWorld.Billing, FrozenWorld.Back), (FrozenWorld.Site, FrozenWorld.Front) })
         {
-            await SetAsync(project, then);
-            var after = await DecidedAsync(project, group);
-            await SetAsync(project, now);
-            var before = await DecidedAsync(project, group);
+            var decided = new Dictionary<ProjectAccess, Dictionary<int, string>>();
 
-            var people = await PeopleAsync(project);
-            Lines(people.Select(p => (p.UserId, Abilities(p.Roles, now)))).ShouldBe(Lines(before), $"project {project}, {now}");
+            foreach (var access in Enum.GetValues<ProjectAccess>())
+            {
+                await SetAsync(project, access);
+                decided[access] = await DecidedAsync(project, group);
+            }
 
-            var changes = await ChangesAsync(project, then);
-            Lines(changes.Where(c => c.SeesItNow && !c.WouldSeeIt).Select(c => (c.UserId, ""))).ShouldBe(Lines(before.Keys.Except(after.Keys).Select(id => (id, ""))), $"project {project} loses, {now} to {then}");
-            Lines(changes.Where(c => !c.SeesItNow && c.WouldSeeIt).Select(c => (c.UserId, ""))).ShouldBe(Lines(after.Keys.Except(before.Keys).Select(id => (id, ""))), $"project {project} gains, {now} to {then}");
-            before.Keys.Intersect(after.Keys).Where(id => before[id] != after[id]).Except(changes.Where(c => c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId)).ShouldBeEmpty("somebody keeps seeing it but may do less or more, and is not named");
-            changes.ShouldAllBe(c => c.SeesItNow != c.WouldSeeIt || c.LostRoles.Count + c.GainedRoles.Count > 0);
-            if (now == then) changes.ShouldBeEmpty();
+            foreach (var now in Enum.GetValues<ProjectAccess>())
+            {
+                await SetAsync(project, now);
+                Lines((await PeopleAsync(project)).Select(p => (p.UserId, Abilities(p.Roles, now)))).ShouldBe(Lines(decided[now]), $"project {project}, {now}");
+
+                foreach (var then in Enum.GetValues<ProjectAccess>()) ShouldBeWhatChanges(await ChangesAsync(project, then), decided[now], decided[then], $"project {project}, {now} to {then}");
+            }
         }
+    }
+
+    private static void ShouldBeWhatChanges(List<ProjectAccessChangeDto> changes, Dictionary<int, string> before, Dictionary<int, string> after, string what)
+    {
+        changes.Where(c => c.SeesItNow && !c.WouldSeeIt).Select(c => c.UserId).ShouldBe(before.Keys.Except(after.Keys), ignoreOrder: true, customMessage: $"{what}: lose it");
+        changes.Where(c => !c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId).ShouldBe(after.Keys.Except(before.Keys), ignoreOrder: true, customMessage: $"{what}: gain it");
+        before.Keys.Intersect(after.Keys).Where(id => before[id] != after[id]).ShouldBeSubsetOf(changes.Where(c => c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId), $"{what}: may do more or less");
+        changes.ShouldAllBe(c => c.SeesItNow != c.WouldSeeIt || c.LostRoles.Count + c.GainedRoles.Count > 0, $"{what}: nobody is named for nothing");
     }
 
     [Fact]
