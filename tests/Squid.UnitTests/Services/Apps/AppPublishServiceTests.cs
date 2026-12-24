@@ -65,7 +65,7 @@ public class AppPublishServiceTests
         var result = await PublishAsync(NewApp());
 
         _published.ShouldSatisfyAllConditions(c => c.SpaceId.ShouldBe(SpaceId), c => c.PackageId.ShouldBe("acme.shop"), c => c.Version.ShouldBe("1.0.0"), c => c.ProjectName.ShouldBe("Shop"), c => c.EnvironmentId.ShouldBe(5), c => c.LifecycleId.ShouldBe(60), c => c.TargetRoles.ShouldBe(["web"]), c => c.Inputs.ShouldBeEmpty());
-        _placement.MachineIds.ShouldBe([ServerId]);
+        (_placement.MachineIds.Single(), _placement.ProjectId).ShouldBe((ServerId, null));
         result.ShouldSatisfyAllConditions(r => r.ProjectId.ShouldBe(AppId), r => r.EnvironmentId.ShouldBe(5), r => r.DeploymentId.ShouldBe(800), r => r.TaskId.ShouldBe(900));
         _mediator.VerifyNoOtherCalls();
     }
@@ -103,7 +103,7 @@ public class AppPublishServiceTests
         await PublishAsync(NewVersion());
 
         _published.ShouldSatisfyAllConditions(c => c.EnvironmentId.ShouldBe(6), c => c.TargetRoles.ShouldBe(["frontend"]), c => c.Inputs.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8080", ["healthPath"] = "/up" }, ignoreOrder: true));
-        _placement.MachineIds.ShouldBe([ServerId]);
+        (_placement.MachineIds.Single(), _placement.ProjectId).ShouldBe((ServerId, AppId), "it goes to this app or nowhere");
     }
 
     [Fact]

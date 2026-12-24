@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Process.Step;
@@ -304,6 +305,23 @@ public partial class DeploymentPlanApplierTests
 
         _scopeGuard.Verify(g => g.EnsureAsync(SpaceId, It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Single() == new ResourceScopeTarget(ProjectId, 0, EnvironmentId)), It.IsAny<CancellationToken>()), Times.Once);
         _steps.VerifyNoOtherCalls();
+        _published.Verify(p => p.UpsertEnvironmentVariableAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // Whoever publishes a new version was not asked whether they may make a project.
+    [Theory]
+    [InlineData(false)]   // the app was deleted meanwhile
+    [InlineData(true)]    // and its package belongs to another project now
+    public async Task ANewVersionOfAProjectThatIsGone_IsRefused_AndMakesNone(bool anotherHasThePackage)
+    {
+        if (anotherHasThePackage) ProjectExistsWithMarker("hash");
+        var application = Application(Plan());
+        application.ProjectId = ProjectId + 1;
+
+        await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => Applier().ApplyAsync(application, CancellationToken.None));
+
+        _createdProjects.ShouldBeEmpty();
+        _createdSteps.ShouldBeEmpty();
         _published.Verify(p => p.UpsertEnvironmentVariableAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

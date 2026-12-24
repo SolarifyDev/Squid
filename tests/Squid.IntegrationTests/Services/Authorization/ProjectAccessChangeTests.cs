@@ -1,6 +1,9 @@
 using System.Reflection;
 using Mediator.Net;
+using Mediator.Net.Context;
+using Mediator.Net.Contracts;
 using Microsoft.EntityFrameworkCore;
+using Squid.Core.Middlewares.Authorization;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
@@ -9,6 +12,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DataSeeding;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
 using Squid.Message.Attributes;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Spaces;
 using Squid.Message.Enums;
@@ -165,7 +169,7 @@ public class ProjectAccessChangeTests : FrozenWorldTestBase<ProjectAccessChangeT
         (await SeesReleaseOfTheOtherSpaceAsync()).ShouldBeTrue("the release is still there, and only the setting hides it");
     }
 
-    // Of what a space owner may send, limited in the same way, a project owner may send exactly the messages whose permissions the role holds.
+    // Of what a space owner may send, limited in the same way, a project owner may send exactly the messages whose permissions the role holds, apart from one the message itself makes unnecessary.
     [Fact]
     public async Task AProjectOwner_MaySendWhatTheRoleHolds_WhereASpaceOwnerMay()
     {
@@ -182,7 +186,14 @@ public class ProjectAccessChangeTests : FrozenWorldTestBase<ProjectAccessChangeT
         different.ShouldBeEmpty();
         asProjectOwner["Space Owner on Shop"].ShouldContain('Y');
 
-        static bool IsHeld(FrozenMessage message) => message.Type.GetCustomAttributes<RequiresPermissionAttribute>(true).All(needed => BuiltInRoles.ProjectOwner.Permissions.Contains(needed.Permission));
+        // A new version of an app, but no new app.
+        string PublishingAnApp(string what) => string.Concat(callers.Select(caller => $"{asSpaceOwner[caller.Name][RowOf(what)]}{asProjectOwner[caller.Name][RowOf(what)]} ")).Trim();
+        int RowOf(string what) => messages.FindIndex(message => message.Name == $"{nameof(PublishAppCommand)} | {what}");
+
+        PublishingAnApp("naming nothing").Split(' ').ShouldAllBe(decisions => decisions == "Y-");
+        PublishingAnApp("Shop in Test").Split(' ').ShouldContain("YY");
+
+        static bool IsHeld(FrozenMessage message) => message.Type.GetCustomAttributes<RequiresPermissionAttribute>(true).All(needed => BuiltInRoles.ProjectOwner.Permissions.Contains(needed.Permission) || AuthorizationSpecification<IContext<IMessage>>.IsWaivedForNamed(needed, message.Create()));
     }
 
     private async Task<Dictionary<string, string>> DecideAsync(List<FrozenCaller> callers, List<FrozenMessage> messages)

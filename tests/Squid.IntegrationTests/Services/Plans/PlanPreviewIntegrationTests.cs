@@ -21,6 +21,7 @@ using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Authentication;
 using Squid.IntegrationTests.Helpers;
 using Squid.IntegrationTests.Services.Account;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Environment;
@@ -101,6 +102,16 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         deploy.Targets.Select(t => (t.Kind, t.Id, t.Found)).ShouldBe([(ResourceKind.Release, world.Release, true), (ResourceKind.Environment, world.Environment, true)]);
         plan.Operations.SelectMany(o => o.Permissions).ShouldAllBe(p => p.Granted);
         deploy.Permissions.Select(p => p.Permission).ShouldBe(["DeploymentCreate"]);
+    }
+
+    [Fact]
+    public async Task Preview_AsksForMakingAProject_OnlyOfANewApp()
+    {
+        var plan = await PreviewAsync(Allowed, Binder(await SeedAsync()), null, "publish-new-app", "publish-new-version");
+        var (newApp, newVersion) = (plan.Operations[0].Permissions.Select(p => p.Permission).ToList(), plan.Operations[1].Permissions.Select(p => p.Permission).ToList());
+
+        newApp.ShouldBe(["FeedView", "MachineView", "ProjectCreate", "ProcessEdit", "ReleaseCreate", "ReleaseEdit", "DeploymentCreate"]);
+        newVersion.ShouldBe(newApp.Where(p => p != "ProjectCreate"));
     }
 
     [Fact]
@@ -636,6 +647,8 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         ["update"] = () => new BoundOperation(new UpdateEnvironmentCommand { Id = world.Environment, Name = "Renamed", Slug = "staging" }, "PUT", typeof(UpdateEnvironmentResponse), ["Id"], [], Read(world.Environment)),
         ["delete"] = () => new BoundOperation(new DeleteEnvironmentsCommand { Ids = [world.Doomed] }, "DELETE", typeof(DeleteEnvironmentsResponse), ["Ids"], [], Read(world.Doomed)),
         ["deploy"] = () => new BoundOperation(new CreateDeploymentCommand { ReleaseId = world.Release, EnvironmentId = world.Environment }, "POST", typeof(CreateDeploymentResponse), [], []),
+        ["publish-new-app"] = () => new BoundOperation(new PublishAppCommand { PackageId = "shop", Version = "1.0.0" }, "POST", typeof(PublishAppResponse), [], []),
+        ["publish-new-version"] = () => new BoundOperation(new PublishAppCommand { ProjectId = world.Project, PackageId = "shop", Version = "1.0.0" }, "POST", typeof(PublishAppResponse), [], []),
         ["deploy-version-matching"] = () => Deploy(world, "1.0.0"),
         ["deploy-version-padded"] = () => Deploy(world, "  1.0.0 "),
         ["deploy-version-blank"] = () => Deploy(world, "  "),
