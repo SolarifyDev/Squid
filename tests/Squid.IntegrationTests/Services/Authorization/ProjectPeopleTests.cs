@@ -133,7 +133,7 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
             INSERT INTO team (id, name, space_id) VALUES (2810, 'Of no space', 0);
             INSERT INTO team_member (team_id, user_id) VALUES (2810, {ManagesServersThroughATeam}), ({OrdinaryTeam}, {OnlySeesShop}), ({OrdinaryTeam}, {OnlyAdministers});
             INSERT INTO scoped_user_role (id, team_id, user_role_id, space_id) SELECT 2910, 2810, id, 1 FROM user_role WHERE name = 'Environment Manager';
-            INSERT INTO scoped_user_role_environment (scoped_user_role_id, environment_id) VALUES (2901, {FrozenWorld.Test}), (2905, {FrozenWorld.Test}), (2914, {FrozenWorld.Test}), (2915, {FrozenWorld.Production});
+            INSERT INTO scoped_user_role_environment (scoped_user_role_id, environment_id) VALUES (2901, {FrozenWorld.Test}), (2905, {FrozenWorld.Test}), (2913, {FrozenWorld.Test}), (2914, {FrozenWorld.Test}), (2915, {FrozenWorld.Production});
             """);
     }
 
