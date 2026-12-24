@@ -75,13 +75,18 @@ internal static class MfaServiceSupport
     public static Task<AuthenticationSettings> ReadAuthenticationSettingsAsync(IRepository repository, CancellationToken ct) =>
         repository.QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId).FirstOrDefaultAsync(ct);
 
+    // Version changes use a targeted update. Detaching a tracked user after staging a reset
+    // would also detach its dependent UserAccountMfa and discard the pending changes.
+    public static Task<UserAccount> ReadUserSnapshotAsync(IRepository repository, int userId, CancellationToken ct) =>
+        repository.QueryNoTracking<UserAccount>(u => u.Id == userId).FirstOrDefaultAsync(ct);
+
     public static async Task<UserAccount> LoadInteractiveUserForChallengeAsync(
         IRepository repository,
         int userId,
         bool allowMustChangePassword,
         CancellationToken ct)
     {
-        var user = await repository.FirstOrDefaultAsync<UserAccount>(u => u.Id == userId, ct).ConfigureAwait(false);
+        var user = await ReadUserSnapshotAsync(repository, userId, ct).ConfigureAwait(false);
 
         if (user == null || user.IsDisabled || user.IsService || user.IsSystem || (!allowMustChangePassword && user.MustChangePassword))
             throw new MfaChallengeInvalidException();
@@ -91,7 +96,7 @@ internal static class MfaServiceSupport
 
     public static async Task<UserAccount> LoadInteractiveUserForSelfAsync(IRepository repository, int userId, CancellationToken ct)
     {
-        var user = await repository.FirstOrDefaultAsync<UserAccount>(u => u.Id == userId, ct).ConfigureAwait(false);
+        var user = await ReadUserSnapshotAsync(repository, userId, ct).ConfigureAwait(false);
 
         if (user == null)
             throw new UserNotFoundException(userId);
@@ -190,6 +195,7 @@ internal static class MfaServiceSupport
         IRepository repository,
         IUnitOfWork unitOfWork,
         UserAccount user,
+        int actorUserId,
         DateTime nowUtc,
         CancellationToken ct)
     {
@@ -198,12 +204,11 @@ internal static class MfaServiceSupport
 
         if (repository.Database != null && repository.Database.IsRelational())
         {
-            repository.Detach(user);
-
             var updated = await repository.ExecuteUpdateAsync<UserAccount>(
                 u => u.Id == user.Id && u.SignInVersion == expectedVersion,
                 s => s.SetProperty(u => u.SignInVersion, nextVersion)
-                    .SetProperty(u => u.LastModifiedDate, nowUtc),
+                    .SetProperty(u => u.LastModifiedDate, nowUtc)
+                    .SetProperty(u => u.LastModifiedBy, actorUserId),
                 ct).ConfigureAwait(false);
 
             if (updated != 1)
@@ -233,8 +238,6 @@ internal static class MfaServiceSupport
 
         if (repository.Database != null && repository.Database.IsRelational())
         {
-            repository.Detach(user);
-
             var updated = await repository.ExecuteUpdateAsync<UserAccount>(
                 u => u.Id == user.Id
                     && u.SignInVersion == expectedVersion
@@ -245,7 +248,8 @@ internal static class MfaServiceSupport
                 s => s.SetProperty(u => u.PasswordHash, newPasswordHash)
                     .SetProperty(u => u.MustChangePassword, false)
                     .SetProperty(u => u.SignInVersion, nextVersion)
-                    .SetProperty(u => u.LastModifiedDate, nowUtc),
+                    .SetProperty(u => u.LastModifiedDate, nowUtc)
+                    .SetProperty(u => u.LastModifiedBy, user.Id),
                 ct).ConfigureAwait(false);
 
             if (updated != 1)

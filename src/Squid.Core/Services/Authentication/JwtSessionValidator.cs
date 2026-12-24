@@ -30,7 +30,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
         }
 
         var settingsQuery = _repository.QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId);
-        var mfaQuery = _repository.QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId && m.EnabledAt != null);
+        var mfaQuery = _repository.QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId);
 
         var session = await _repository.QueryNoTracking<UserAccount>(u => u.Id == userId)
             .Select(u => new
@@ -41,7 +41,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
                 u.MustChangePassword,
                 u.SignInVersion,
                 RequireTwoFactor = settingsQuery.Select(s => s.RequireTwoFactor).FirstOrDefault(),
-                HasActiveEnrollment = mfaQuery.Any()
+                Factor = mfaQuery.Select(m => new { Enabled = m.EnabledAt != null, m.ReenrollmentRequired }).FirstOrDefault()
             })
             .FirstOrDefaultAsync(ct)
             .ConfigureAwait(false);
@@ -49,8 +49,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
         if (session == null || session.IsDisabled || session.IsService || session.IsSystem)
             return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
 
-        var requireTwoFactor = session.RequireTwoFactor;
-        var mfaMustBeVerified = requireTwoFactor || session.HasActiveEnrollment;
+        var mfaMustBeVerified = session.RequireTwoFactor || session.Factor?.Enabled == true || session.Factor?.ReenrollmentRequired == true;
 
         var signInVersionClaim = principal.FindFirst(SquidClaimTypes.SignInVersion);
         if (signInVersionClaim != null)
@@ -78,7 +77,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
             if (!AuthMethodClaims.HasAuthMethod(principal, AuthMethodValues.Mfa))
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
 
-            if (requireTwoFactor && !session.HasActiveEnrollment)
+            if (session.Factor?.Enabled != true || session.Factor.ReenrollmentRequired)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
         }
 

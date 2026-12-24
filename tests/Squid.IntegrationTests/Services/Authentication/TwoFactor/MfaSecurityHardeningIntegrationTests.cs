@@ -53,6 +53,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             .Build();
 
         builder.RegisterInstance(new UserTokenService(configuration)).As<IUserTokenService>();
+        builder.RegisterInstance(new MfaRateLimitKeyProvider(configuration)).As<IMfaRateLimitKeyProvider>().SingleInstance();
         builder.RegisterInstance<TimeProvider>(Clock).SingleInstance();
     }
 
@@ -142,7 +143,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         // Advance past pending enrollment lifetime (ChallengeLifetimeSeconds = 300s).
         Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.DefaultChallengeLifetimeSeconds + 10));
 
-        await Should.ThrowAsync<MfaVerificationFailedException>(() =>
+        await Should.ThrowAsync<MfaChallengeExpiredException>(() =>
             Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(service =>
                 service.ConfirmSelfEnrollmentAsync(userId, new ConfirmSelfMfaEnrollmentCommand
                 {
@@ -154,10 +155,24 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
         secondSetup.ManualEntryKey.ShouldNotBe(firstSetup.ManualEntryKey);
 
-        // Simulate a retired/unreadable ciphertext in PendingSecretCiphertext -> StartSelfEnrollment recovers instead of 500.
+        // Simulate a real V3 ciphertext encrypted under a retired/unavailable key -> exercises Decrypt failure recovery.
+        var retiredKeyConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Security:VariableEncryption:WriteFormat"] = "V3",
+                ["Security:VariableEncryption:ActiveKeyId"] = "99",
+                ["Security:VariableEncryption:Keys:99"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            })
+            .Build();
+        var retiredV3Ciphertext = new Squid.Core.Services.Security.VariableEncryptionService(
+                new Squid.Core.Settings.Security.SecuritySetting(retiredKeyConfig))
+            .EncryptV3("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", new Squid.Core.Services.Security.EncryptionContext(
+                Squid.Core.Services.Security.EncryptionPurposes.TwoFactorSecret, userId));
+        retiredV3Ciphertext.ShouldStartWith(Squid.Core.Services.Security.VariableEncryptionService.EncryptionPrefixV3);
+
         await Run<IRepository>(repo => repo.ExecuteUpdateAsync<UserAccountMfa>(
             m => m.UserAccountId == userId,
-            s => s.SetProperty(m => m.PendingSecretCiphertext, "ENCv3:99:corrupted-payload")));
+            s => s.SetProperty(m => m.PendingSecretCiphertext, retiredV3Ciphertext)));
 
         var recoveredSetup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
             service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
@@ -268,8 +283,12 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             .OrderBy(e => e.Id)
             .ToListAsync());
         events.Count.ShouldBe(2);
-        using var disableRefs = JsonDocument.Parse(events[1].ReferencesJson);
-        disableRefs.RootElement.GetProperty("Action").GetString().ShouldBe("disabled");
+        var disableRefs = JsonSerializer.Deserialize<DocumentEventReferences>(events[1].ReferencesJson);
+        disableRefs.DocumentType.ShouldBe(nameof(AuthenticationSettings));
+        disableRefs.DocumentId.ShouldBe(AuthenticationSettings.SingletonId);
+        var change = disableRefs.Changes.Single(c => c.Field == nameof(AuthenticationSettingsDto.RequireTwoFactor));
+        change.OldValue.ShouldBe(bool.TrueString);
+        change.NewValue.ShouldBe(bool.FalseString);
     }
 
     [Fact]
@@ -419,9 +438,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         Clock.Advance(TimeSpan.FromSeconds(35));
         var disableCode = ComputeTotp(aliceSecret);
 
-        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
-        await using var adminConn = new NpgsqlConnection(connectionString);
-        await adminConn.OpenAsync();
+        await using var adminConn = await OpenConnectionAsync();
         await using var adminTx = await adminConn.BeginTransactionAsync();
         await using (var cmd = new NpgsqlCommand("UPDATE authentication_settings SET require_two_factor = true, two_factor_policy_version = 1 WHERE id = 1", adminConn, adminTx))
             await cmd.ExecuteNonQueryAsync();
@@ -432,8 +449,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             Code = disableCode
         }));
 
-        // DisableSelf must block on SELECT ... FOR SHARE until the admin transaction commits.
-        await Task.Delay(250);
+        await WaitForBlockedQueriesAsync(adminConn, adminTx, "%authentication_settings%FOR SHARE%");
         disableTask.IsCompleted.ShouldBeFalse();
 
         await adminTx.CommitAsync();
@@ -447,7 +463,148 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         mfaAfter.LastAcceptedTimestep.ShouldBe(timestepBefore);
     }
 
+    [Fact]
+    public async Task ResetUserMfa_DoesNotClobberConcurrentUserReEnable()
+    {
+        var adminId = await AddUserAsync("reset-admin-nocl");
+        var adminSecret = await EnrollSelfAsync(adminId);
+        var targetId = await AddUserAsync("reset-target-nocl");
+        await EnrollSelfAsync(targetId);
+
+        await Run<IRepository>(r => r.ExecuteUpdateAsync<UserAccount>(u => u.Id == targetId,
+            s => s.SetProperty(u => u.IsDisabled, true).SetProperty(u => u.SignInVersion, 2)));
+
+        // The reset reads the disabled snapshot, then waits for the concurrent re-enable to commit.
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var cmd = new NpgsqlCommand("UPDATE user_account SET is_disabled = false WHERE id = @id", connection, transaction))
+        {
+            cmd.Parameters.AddWithValue("id", targetId);
+            (await cmd.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var reset = Run<IMfaAccountManagementService>(s => s.ResetUserMfaAsync(adminId, new ResetUserMfaCommand
+        {
+            UserId = targetId,
+            OperatorVerificationCode = ComputeTotp(adminSecret)
+        }));
+        await WaitForBlockedQueriesAsync(connection, transaction, "%user_account%FOR NO KEY UPDATE%");
+        await transaction.CommitAsync();
+        await reset;
+
+        var reloaded = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == targetId).SingleAsync());
+        reloaded.IsDisabled.ShouldBeFalse();
+        reloaded.SignInVersion.ShouldBe(3);
+        reloaded.LastModifiedBy.ShouldBe(adminId);
+        (await Run<IRepository, bool>(r => r.AnyAsync<UserAccountMfa>(m => m.UserAccountId == targetId && m.EnabledAt != null))).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task StartEnrollment_ConcurrentFirstInserts_ReturnTheSameUsableSetup()
+    {
+        var userId = await AddUserAsync("parallel-start");
+        var challenge = await Run<IMfaChallengeStore, IssuedMfaChallenge>(s => s.CreateAsync(userId, MfaChallengePurposes.Enrollment));
+        Task<MfaEnrollmentSetupDto> StartAsync() => Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s =>
+            s.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = challenge.RawToken }));
+
+        // Allow both reads to observe a missing row, then release the two competing inserts.
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var cmd = new NpgsqlCommand("LOCK TABLE user_account_mfa IN SHARE MODE", connection, transaction))
+            await cmd.ExecuteNonQueryAsync();
+
+        var starts = Task.WhenAll(StartAsync(), StartAsync());
+        await WaitForBlockedQueriesAsync(connection, transaction, "%INSERT INTO user_account_mfa%", expected: 2);
+        await transaction.CommitAsync();
+
+        var results = await starts;
+        results[0].ManualEntryKey.ShouldNotBeNullOrEmpty();
+        results[1].ManualEntryKey.ShouldBe(results[0].ManualEntryKey);
+        results[1].OtpAuthUri.ShouldBe(results[0].OtpAuthUri);
+        var confirmed = await Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(s =>
+            s.ConfirmEnrollmentAsync(new ConfirmMfaEnrollmentCommand
+            {
+                ChallengeToken = challenge.RawToken,
+                Code = ComputeTotp(results[0].ManualEntryKey)
+            }));
+        confirmed.Stage.ShouldBe(LoginStages.Authenticated);
+    }
+
+    [Fact]
+    public async Task AcquireAttempt_ConcurrentBurst_StrictlyCapsAtMaxAttempts()
+    {
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            RateLimitWindowSeconds = 120,
+            RateLimitBlockSeconds = 60,
+            RateLimitMaxAccountAttempts = 5,
+            RateLimitMaxIpAttempts = 50
+        };
+        var account = $"user:burst-{Guid.NewGuid():N}";
+        var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var tasks = Enumerable.Range(0, 20).Select(async _ =>
+        {
+            await startGate.Task;
+            try
+            {
+                await Run<IMfaRateLimiter>(l => l.AcquireAttemptAsync(account, null), b => b.RegisterInstance(setting));
+                return true;
+            }
+            catch (MfaRateLimitedException)
+            {
+                return false;
+            }
+        }).ToArray();
+
+        startGate.SetResult();
+        var outcomes = await Task.WhenAll(tasks);
+
+        outcomes.Count(allowed => allowed).ShouldBe(5);
+        outcomes.Count(allowed => !allowed).ShouldBe(15);
+
+        // Rejected requests must not consume slots. Refunding one reservation admits exactly one more.
+        await Run<IMfaRateLimiter>(async limiter =>
+        {
+            await limiter.RefundAttemptAsync(account, null);
+            await limiter.AcquireAttemptAsync(account, null);
+            var blocked = await Should.ThrowAsync<MfaRateLimitedException>(() => limiter.AcquireAttemptAsync(account, null));
+            blocked.RetryAfterSeconds.ShouldBe(setting.RateLimitBlockSeconds);
+        }, b => b.RegisterInstance(setting));
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private async Task<NpgsqlConnection> OpenConnectionAsync()
+    {
+        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
+        var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
+
+    private static async Task WaitForBlockedQueriesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string pattern, int expected = 1)
+    {
+        // PostgreSQL row lock waiters normally wait on a transaction ID, not on the table itself.
+        await using var probe = new NpgsqlCommand("""
+            SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND query ILIKE @pattern
+              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            """, connection, transaction);
+        probe.Parameters.AddWithValue("pattern", pattern);
+        await using var refresh = new NpgsqlCommand("SELECT pg_stat_clear_snapshot()", connection, transaction);
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await refresh.ExecuteNonQueryAsync();
+            if (Convert.ToInt32(await probe.ExecuteScalarAsync()) == expected)
+                return;
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException($"Expected {expected} blocked queries matching {pattern}.");
+    }
 
     private async Task ResetGlobalSettingsAsync()
     {

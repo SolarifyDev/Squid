@@ -184,7 +184,7 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
 
         if (!string.IsNullOrWhiteSpace(accountSubject))
         {
-            await UpsertFailureAsync(
+            await IncrementBucketAsync(
                 MfaRateLimitScopes.Account,
                 accountSubject,
                 _setting.RateLimitMaxAccountAttempts,
@@ -196,7 +196,7 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
 
         if (!string.IsNullOrWhiteSpace(clientIp))
         {
-            await UpsertFailureAsync(
+            await IncrementBucketAsync(
                 MfaRateLimitScopes.Ip,
                 clientIp,
                 _setting.RateLimitMaxIpAttempts,
@@ -293,48 +293,18 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         DateTimeOffset blockUntil,
         CancellationToken ct)
     {
+        var affected = await IncrementBucketAsync(scope, subject, maxAttempts, now, windowCutoff, blockUntil, ct).ConfigureAwait(false);
+        if (affected == 1)
+            return;
+
+        // Admission is decided by the write. This read only sets Retry-After, and a simultaneous
+        // refund or account reset can make the bucket available again before we read it.
         var subjectHash = ComputeSubjectHash(scope, subject);
+        var blockedUntil = await _repository.QueryNoTracking<MfaRateLimit>(r => r.Scope == scope && r.SubjectHash == subjectHash)
+            .Select(r => r.BlockedUntil)
+            .FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
-        var snapshot = await _repository.Database.SqlQuery<AttemptSnapshot>($"""
-            WITH attempt AS (
-                INSERT INTO mfa_rate_limit (scope, subject_hash, window_started_at, attempts, blocked_until)
-                VALUES ({scope}, {subjectHash}, {now}, 1, CASE WHEN 1 >= {maxAttempts} THEN {blockUntil} ELSE NULL END)
-                ON CONFLICT (scope, subject_hash) DO UPDATE SET
-                    window_started_at = CASE
-                        WHEN mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until > {now} THEN mfa_rate_limit.window_started_at
-                        WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
-                          OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
-                        THEN {now}
-                        ELSE mfa_rate_limit.window_started_at
-                    END,
-                    attempts = CASE
-                        WHEN mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until > {now} THEN mfa_rate_limit.attempts + 1
-                        WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
-                          OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
-                        THEN 1
-                        ELSE mfa_rate_limit.attempts + 1
-                    END,
-                    blocked_until = CASE
-                        WHEN mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until > {now} THEN mfa_rate_limit.blocked_until
-                        WHEN (CASE
-                                WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
-                                  OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
-                                THEN 1
-                                ELSE mfa_rate_limit.attempts + 1
-                              END) >= {maxAttempts} THEN {blockUntil}
-                        ELSE NULL
-                    END
-                RETURNING attempts, blocked_until
-            )
-            SELECT attempts AS "Attempts", blocked_until AS "BlockedUntil" FROM attempt
-            """).FirstAsync(ct).ConfigureAwait(false);
-
-        if (snapshot.Attempts > maxAttempts)
-        {
-            var until = snapshot.BlockedUntil ?? blockUntil;
-            var retryAfter = Math.Max(1, (int)Math.Ceiling((until - now).TotalSeconds));
-            throw new MfaRateLimitedException(retryAfter);
-        }
+        throw new MfaRateLimitedException(Math.Max(1, (int)Math.Ceiling(((blockedUntil ?? now) - now).TotalSeconds)));
     }
 
     private async Task RefundBucketAsync(
@@ -359,7 +329,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
             """, ct).ConfigureAwait(false);
     }
 
-    private async Task UpsertFailureAsync(
+    // A blocked bucket affects zero rows. A rejected request must never consume another
+    // reservation, otherwise a successful verification cannot release its slot.
+    private Task<int> IncrementBucketAsync(
         string scope,
         string subject,
         int maxAttempts,
@@ -370,39 +342,24 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
     {
         var subjectHash = ComputeSubjectHash(scope, subject);
 
-        await _repository.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO mfa_rate_limit (scope, subject_hash, window_started_at, attempts, blocked_until)
+        return _repository.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO mfa_rate_limit AS bucket (scope, subject_hash, window_started_at, attempts, blocked_until)
             VALUES ({scope}, {subjectHash}, {now}, 1, CASE WHEN 1 >= {maxAttempts} THEN {blockUntil} ELSE NULL END)
             ON CONFLICT (scope, subject_hash) DO UPDATE SET
                 window_started_at = CASE
-                    WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
-                      OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
-                    THEN {now}
-                    ELSE mfa_rate_limit.window_started_at
+                    WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN {now}
+                    ELSE bucket.window_started_at
                 END,
                 attempts = CASE
-                    WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
-                      OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
-                    THEN 1
-                    ELSE mfa_rate_limit.attempts + 1
+                    WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN 1
+                    ELSE bucket.attempts + 1
                 END,
                 blocked_until = CASE
-                    WHEN mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until > {now} THEN mfa_rate_limit.blocked_until
-                    WHEN (CASE
-                            WHEN mfa_rate_limit.window_started_at <= {windowCutoff}
-                              OR (mfa_rate_limit.blocked_until IS NOT NULL AND mfa_rate_limit.blocked_until <= {now})
-                            THEN 1
-                            ELSE mfa_rate_limit.attempts + 1
-                          END) >= {maxAttempts} THEN {blockUntil}
+                    WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN EXCLUDED.blocked_until
+                    WHEN bucket.attempts + 1 >= {maxAttempts} THEN {blockUntil}
                     ELSE NULL
                 END
-            """, ct).ConfigureAwait(false);
-    }
-
-    private sealed class AttemptSnapshot
-    {
-        public int Attempts { get; set; }
-
-        public DateTimeOffset? BlockedUntil { get; set; }
+            WHERE bucket.blocked_until IS NULL OR bucket.blocked_until <= {now}
+            """, ct);
     }
 }

@@ -71,9 +71,16 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
         disabledMfa.EnabledAt.ShouldBeNull();
         disabledMfa.SecretCiphertext.ShouldBeNull();
         disabledMfa.PendingSecretCiphertext.ShouldBeNull();
+        disabledMfa.ReenrollmentRequired.ShouldBeTrue();
         (await ReadSignInVersionAsync(userId)).ShouldBe(2);
         (await CountUnusedRecoveryCodesAsync(userId)).ShouldBe(0);
         (await CountEventsAsync(userId, EventCategory.UserRecoveryCodeUsed)).ShouldBe(1);
+
+        // Re-logging in after recovery-code use must STILL require re-enrollment even when global policy is OFF.
+        var reLoginAfterRecovery = await Run<IMfaLoginChallengeService, LoginResponseData>(service =>
+            service.EvaluatePostPasswordLoginAsync(user));
+        reLoginAfterRecovery.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        reLoginAfterRecovery.AccessToken.ShouldBeNull();
 
         var oldChallenge = await Run<IRepository, MfaAuthChallenge>(repository => repository
             .QueryNoTracking<MfaAuthChallenge>(c => c.UserAccountId == userId
@@ -88,6 +95,23 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
                 && c.ConsumedAt == null)
             .SingleAsync());
         reEnrollment.ExpiresAt.ShouldBeGreaterThan(DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task ConcurrentChallengeIssuance_LeavesOnlyOneActiveChallengePerPurpose()
+    {
+        var userId = await AddUserAsync();
+        Task<IssuedMfaChallenge> IssueAsync(string purpose) =>
+            Run<IMfaChallengeStore, IssuedMfaChallenge>(store => store.CreateAsync(userId, purpose));
+
+        var other = await IssueAsync(MfaChallengePurposes.Enrollment);
+        var issued = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => IssueAsync(MfaChallengePurposes.LoginVerify)));
+        var active = await Run<IRepository, List<Guid>>(r => r.QueryNoTracking<MfaAuthChallenge>(
+            c => c.UserAccountId == userId && c.ConsumedAt == null).Select(c => c.Id).ToListAsync());
+
+        active.Count.ShouldBe(2);
+        active.ShouldContain(other.ChallengeId);
+        issued.Count(c => active.Contains(c.ChallengeId)).ShouldBe(1);
     }
 
     [Fact]
@@ -219,5 +243,6 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
             .Build();
 
         builder.RegisterInstance(new UserTokenService(configuration)).As<IUserTokenService>();
+        builder.RegisterInstance(new MfaRateLimitKeyProvider(configuration)).As<IMfaRateLimitKeyProvider>().SingleInstance();
     }
 }

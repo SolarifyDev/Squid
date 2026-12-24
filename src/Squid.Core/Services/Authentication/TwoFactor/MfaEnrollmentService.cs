@@ -351,7 +351,7 @@ public sealed class MfaEnrollmentService(
 
             // Increment sign_in_version without full-row overwrite and revoke remaining challenges so any
             // pre-enrollment password-only JWTs are invalidated immediately.
-            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, user, now.UtcDateTime, ct).ConfigureAwait(false);
+            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, user, user.Id, now.UtcDateTime, ct).ConfigureAwait(false);
             await challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
 
             await eventService.RecordAsync(new RecordEventRequest

@@ -276,7 +276,7 @@ public sealed class MfaLoginChallengeService(
                 await repository.UpdateAsync(trackedMfa, ct).ConfigureAwait(false);
             }
 
-            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, user, now.UtcDateTime, ct).ConfigureAwait(false);
+            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, user, user.Id, now.UtcDateTime, ct).ConfigureAwait(false);
 
             await recoveryCodeStore.RevokeAllAsync(user.Id, ct).ConfigureAwait(false);
             await challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);

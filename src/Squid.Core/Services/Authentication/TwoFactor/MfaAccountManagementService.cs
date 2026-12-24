@@ -141,7 +141,7 @@ public sealed class MfaAccountManagementService(
         ArgumentNullException.ThrowIfNull(command);
 
         // Validate target eligibility and privilege boundaries before consuming the operator's verification code.
-        var target = await repository.FirstOrDefaultAsync<UserAccount>(u => u.Id == command.UserId, ct).ConfigureAwait(false);
+        var target = await MfaServiceSupport.ReadUserSnapshotAsync(repository, command.UserId, ct).ConfigureAwait(false);
 
         if (target == null)
             throw new UserNotFoundException(command.UserId);
@@ -182,7 +182,7 @@ public sealed class MfaAccountManagementService(
             await recoveryCodeStore.RevokeAllAsync(target.Id, token).ConfigureAwait(false);
             await challengeStore.RevokeUserChallengesAsync(target.Id, token).ConfigureAwait(false);
 
-            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, target, now.UtcDateTime, token).ConfigureAwait(false);
+            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, target, operatorUserId, now.UtcDateTime, token).ConfigureAwait(false);
 
             await eventService.RecordAsync(new RecordEventRequest
             {
@@ -251,16 +251,22 @@ public sealed class MfaAccountManagementService(
     {
         if (repository.Database != null && repository.Database.IsRelational())
         {
+            // The migration seeds the singleton. Lock it directly, since even an INSERT that
+            // would do nothing can wait on a concurrent update before we reach FOR SHARE.
+            var policy = repository.Database.SqlQueryRaw<bool>(
+                "SELECT require_two_factor AS \"Value\" FROM authentication_settings WHERE id = {0} FOR SHARE",
+                AuthenticationSettings.SingletonId);
+            var existing = await policy.ToListAsync(ct).ConfigureAwait(false);
+            if (existing.Count != 0)
+                return existing.Single();
+
             await repository.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO authentication_settings (id, require_two_factor, two_factor_policy_version)
                 VALUES ({AuthenticationSettings.SingletonId}, false, 0)
                 ON CONFLICT (id) DO NOTHING
                 """, ct).ConfigureAwait(false);
 
-            return await repository.Database
-                .SqlQueryRaw<bool>("SELECT require_two_factor AS \"Value\" FROM authentication_settings WHERE id = {0} FOR SHARE", AuthenticationSettings.SingletonId)
-                .FirstOrDefaultAsync(ct)
-                .ConfigureAwait(false);
+            return (await policy.ToListAsync(ct).ConfigureAwait(false)).Single();
         }
 
         var latestSettings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);

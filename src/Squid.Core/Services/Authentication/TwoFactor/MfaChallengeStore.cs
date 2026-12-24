@@ -23,11 +23,21 @@ public sealed class MfaChallengeStore(
     private readonly TwoFactorAuthenticationSetting _setting = setting ?? throw new ArgumentNullException(nameof(setting));
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
-    public async Task<IssuedMfaChallenge> CreateAsync(int userId, string purpose, CancellationToken ct = default)
+    public Task<IssuedMfaChallenge> CreateAsync(int userId, string purpose, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(purpose))
             throw new ArgumentException("Challenge purpose is required.", nameof(purpose));
 
+        return MfaServiceSupport.ExecuteInTransactionAsync(_repository, async () =>
+        {
+            // Even when no challenge exists yet, two sign-ins must agree on a single successor.
+            await MfaServiceSupport.LockUserAccountsAsync(_repository, [userId], ct).ConfigureAwait(false);
+            return await ReplaceChallengeAsync(userId, purpose, ct).ConfigureAwait(false);
+        }, ct);
+    }
+
+    private async Task<IssuedMfaChallenge> ReplaceChallengeAsync(int userId, string purpose, CancellationToken ct)
+    {
         var now = _time.GetUtcNow();
         var expiresAt = now.AddSeconds(_setting.ChallengeLifetimeSeconds);
         var rawToken = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(TokenByteLength));

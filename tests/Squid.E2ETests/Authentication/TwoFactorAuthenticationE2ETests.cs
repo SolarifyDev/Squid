@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -281,6 +282,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         initialSettings.Data["twoFactorEnforcedAt"].ShouldBeNull();
         initialSettings.Data["masterKeyReady"]!.GetValue<bool>().ShouldBeTrue();
         initialSettings.Data["callerMfaEnabled"]!.GetValue<bool>().ShouldBeFalse();
+        ReadStringList(initialSettings.Data["supportedFactorTypes"]).ShouldContain(MfaFactorTypes.Totp);
 
         // Regular user signs in directly with password and receives a working JWT.
         var aliceLogin = await LoginHttpAsync(_alice.UserName, Password);
@@ -329,6 +331,128 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         });
         apiKeyEnable.Status.ShouldBe(HttpStatusCode.Forbidden, apiKeyEnable.Raw);
         apiKeyEnable.ErrorKind.ShouldBe(InteractiveSessionRequiredException.ErrorKind);
+    }
+
+    [Theory]
+    [InlineData("br")]
+    [InlineData("gzip")]
+    public async Task MultiSchemeChallenge_CompressedResponseContainsOneSessionError(string encoding)
+    {
+        await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _alice.Jwt);
+        request.Headers.AcceptEncoding.ParseAdd(encoding);
+        using var response = await _fixture.Client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ShouldHaveSingleItem().Scheme.ShouldBe("Bearer");
+        response.Content.Headers.ContentEncoding.ShouldHaveSingleItem().ShouldBe(encoding);
+        await using var compressed = await response.Content.ReadAsStreamAsync();
+        await using Stream body = encoding == "br"
+            ? new BrotliStream(compressed, CompressionMode.Decompress)
+            : new GZipStream(compressed, CompressionMode.Decompress);
+        using var json = await JsonDocument.ParseAsync(body);
+        json.RootElement.GetProperty("errorKind").GetString().ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+    }
+
+    [Fact]
+    public async Task RateLimited_ExposesRetryAfterToAllowedOrigin_AndHonorsLegacyLoginEnvelope()
+    {
+        await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var login = await LoginHttpAsync(_alice.UserName, Password);
+        var challengeToken = login.Data["challengeToken"]!.GetValue<string>();
+        await _fixture.Run<IMfaRateLimiter>(async limiter =>
+        {
+            for (var i = 0; i < TwoFactorAuthenticationSetting.DefaultRateLimitMaxAccountAttempts; i++)
+                await limiter.RecordFailureAsync($"user:{_alice.Id}", null);
+        });
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v2/mfa-challenges/enrollment/start");
+        request.Headers.Add("Origin", TwoFactorApiHostE2EFixture.AllowedOrigin);
+        request.Content = new StringContent(JsonSerializer.Serialize(new { challengeToken }), Encoding.UTF8, "application/json");
+        using var response = await _fixture.Client.SendAsync(request);
+        response.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.DefaultRateLimitBlockSeconds));
+        response.Headers.GetValues("Access-Control-Allow-Origin").Single().ShouldBe(TwoFactorApiHostE2EFixture.AllowedOrigin);
+        response.Headers.GetValues("Access-Control-Expose-Headers").ShouldContain("Retry-After");
+        var error = JsonNode.Parse(await response.Content.ReadAsStringAsync());
+        error["errorKind"]!.GetValue<string>().ShouldBe(TwoFactorErrorKinds.MfaRateLimited);
+
+        var blocked = await LoginHttpAsync(_alice.UserName, Password);
+        blocked.Status.ShouldBe(HttpStatusCode.OK);
+        blocked.Body["code"]!.GetValue<int>().ShouldBe(429);
+        blocked.ErrorKind.ShouldBe(TwoFactorErrorKinds.MfaRateLimited);
+        blocked.Data.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SelfEnrollment_DistinguishesMissingAndExpiredSetup_AndNeverReplaysRedactedFields()
+    {
+        const string path = "/api/v2/users/me/mfa/enrollment";
+        var missing = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, $"{path}/confirm", new { code = "123456" });
+        missing.Status.ShouldBe(HttpStatusCode.Unauthorized);
+        missing.ErrorKind.ShouldBe(TwoFactorErrorKinds.MfaChallengeInvalid);
+
+        var key = Guid.NewGuid().ToString("N");
+        Task<ApiAnswer> StartAsync() => SendCoreAsync(request =>
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _alice.Jwt);
+            request.Headers.Add("Idempotency-Key", key);
+        }, HttpMethod.Post, $"{path}/start", new { });
+        var initial = await StartAsync();
+        initial.Status.ShouldBe(HttpStatusCode.OK, initial.Raw);
+        var secret = initial.Data["manualEntryKey"]!.GetValue<string>();
+        secret.ShouldNotBeNullOrWhiteSpace();
+        _fixture.Clock.Advance(TimeSpan.FromSeconds(120));
+        var retry = await StartAsync();
+        retry.Status.ShouldBe(HttpStatusCode.OK, retry.Raw);
+        retry.Data["manualEntryKey"]!.GetValue<string>().ShouldBe(secret);
+        retry.Data["otpAuthUri"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+
+        _fixture.Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.DefaultChallengeLifetimeSeconds));
+        var expired = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, $"{path}/confirm", new { code = ComputeTotp(secret) });
+        expired.Status.ShouldBe(HttpStatusCode.Gone);
+        expired.ErrorKind.ShouldBe(TwoFactorErrorKinds.MfaChallengeExpired);
+        var fresh = await StartAsync();
+        fresh.Data["manualEntryKey"]!.GetValue<string>().ShouldNotBe(secret);
+    }
+
+    [Fact]
+    public async Task ResetMfa_RejectsIneligibleCallersAndTargetsBeforeUsingTheOperatorCode()
+    {
+        var path = $"/api/v2/users/{_bob.Id}/mfa/reset";
+        var body = new { operatorVerificationCode = "123456" };
+        (await SendAnonymousAsync(HttpMethod.Post, path, body)).Status.ShouldBe(HttpStatusCode.Unauthorized);
+        var denied = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, path, body);
+        denied.Status.ShouldBe(HttpStatusCode.Forbidden, denied.Raw);
+        denied.ErrorKind.ShouldBeNull();
+        denied.Body["missingPermission"]!.GetValue<string>().ShouldBe("UserEdit");
+        var apiKey = await CreateMyApiKeyAsync(_admin.Jwt, "reset-test");
+        var automation = await SendApiKeyAsync(apiKey, HttpMethod.Post, path, body);
+        automation.Status.ShouldBe(HttpStatusCode.Forbidden);
+        automation.ErrorKind.ShouldBe(InteractiveSessionRequiredException.ErrorKind);
+        var unenrolled = await SendJwtAsync(_admin.Jwt, HttpMethod.Post, path, body);
+        unenrolled.Status.ShouldBe(HttpStatusCode.Conflict);
+        unenrolled.ErrorKind.ShouldBe(TwoFactorErrorKinds.MfaNotEnrolled);
+
+        var (secret, jwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        AdvanceTimestep();
+        var code = ComputeTotp(secret);
+        Task<ApiAnswer> ResetAsync(int id) => SendJwtAsync(jwt, HttpMethod.Post, $"/api/v2/users/{id}/mfa/reset",
+            new { operatorVerificationCode = code });
+        (await SendJwtAsync(jwt, HttpMethod.Post, path, new { })).Status.ShouldBe(HttpStatusCode.BadRequest);
+        (await ResetAsync(int.MaxValue)).Status.ShouldBe(HttpStatusCode.NotFound);
+        var self = await ResetAsync(_admin.Id);
+        self.Status.ShouldBe(HttpStatusCode.Conflict);
+        self.ErrorKind.ShouldBe(TwoFactorErrorKinds.MfaSelfResetNotAllowed);
+        await _fixture.Run<IRepository>(r => r.ExecuteUpdateAsync<UserAccount>(u => u.Id == _alice.Id, s => s.SetProperty(u => u.IsService, true)));
+        var service = await ResetAsync(_alice.Id);
+        service.Status.ShouldBe(HttpStatusCode.BadRequest);
+        service.ErrorKind.ShouldBe(TwoFactorErrorKinds.MfaNotSupportedForAccount);
+        var wrong = await SendJwtAsync(jwt, HttpMethod.Post, path, new { operatorVerificationCode = ComputeWrongTotp(secret) });
+        wrong.Status.ShouldBe(HttpStatusCode.Unauthorized);
+        wrong.ErrorKind.ShouldBe(TwoFactorErrorKinds.MfaVerificationFailed);
+        (await ResetAsync(_bob.Id)).Status.ShouldBe(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -628,6 +752,36 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     }
 
     [Fact]
+    public async Task MustChangePassword_EnrolledUserVerifiesExistingFactorBeforeGettingToken()
+    {
+        var (_, adminJwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var first = await LoginHttpAsync(_bob.UserName, Password);
+        var (secret, _, _) = await CompleteChallengeEnrollmentAsync(first.Data["challengeToken"]!.GetValue<string>());
+        var reset = await SendJwtAsync(adminJwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/password", new { newPassword = "TempPassword123!" });
+        reset.Status.ShouldBe(HttpStatusCode.OK, reset.Raw);
+        var login = await LoginHttpAsync(_bob.UserName, "TempPassword123!");
+        login.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.PasswordChangeRequired);
+        login.Data["accessToken"].ShouldBeNull();
+        var changed = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/password/complete", new
+        {
+            challengeToken = login.Data["challengeToken"]!.GetValue<string>(),
+            newPassword = "FinalPassword123!"
+        });
+        changed.Status.ShouldBe(HttpStatusCode.OK, changed.Raw);
+        changed.Data["stage"]!.GetValue<string>().ShouldBe(LoginStages.MfaRequired);
+        changed.Data["accessToken"].ShouldBeNull();
+        AdvanceTimestep();
+        var verified = await SendAnonymousAsync(HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = changed.Data["challengeToken"]!.GetValue<string>(),
+            code = ComputeTotp(secret)
+        });
+        verified.Status.ShouldBe(HttpStatusCode.OK, verified.Raw);
+        var me = await SendJwtAsync(verified.Data["accessToken"]!.GetValue<string>(), HttpMethod.Get, "/api/v2/users/me");
+        me.Data["userName"]!.GetValue<string>().ShouldBe(_bob.UserName);
+    }
+
+    [Fact]
     public async Task MustChangePassword_OrderingEnforcement_RequiresPasswordChangeBeforeMfaEnrollment()
     {
         var (_, adminMfaJwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
@@ -834,7 +988,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     private static void FailRateLimitReset(ContainerBuilder builder, Exception failure)
     {
         var limiter = Substitute.For<IMfaRateLimiter>();
-        limiter.ResetAccountAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(failure));
+        limiter.ReleaseSuccessAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(failure));
         builder.RegisterInstance(limiter).As<IMfaRateLimiter>();
     }
 
@@ -1112,6 +1266,7 @@ public class MfaMissingMasterKeyE2ETests : IClassFixture<MissingMasterKeyApiHost
 
 public sealed class TwoFactorApiHostE2EFixture : ApiHostE2EFixture<TwoFactorAuthenticationE2ETests>
 {
+    public const string AllowedOrigin = "https://mfa-ui.example.test";
     private static readonly string StrongMasterKey =
         Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
 
@@ -1131,7 +1286,8 @@ public sealed class TwoFactorApiHostE2EFixture : ApiHostE2EFixture<TwoFactorAuth
 
         configuration.AddInMemoryCollection(new Dictionary<string, string>
         {
-            ["Security:VariableEncryption:MasterKey"] = StrongMasterKey
+            ["Security:VariableEncryption:MasterKey"] = StrongMasterKey,
+            ["AllowableCorsOrigins"] = AllowedOrigin
         });
     }
 

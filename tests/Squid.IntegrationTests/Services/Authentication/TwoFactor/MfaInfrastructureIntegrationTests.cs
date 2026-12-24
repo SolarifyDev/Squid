@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Squid.Core.Jobs.RecurringJobs;
 using Squid.Core.Persistence.Db;
@@ -127,6 +129,13 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
 
         rows[user3].SecretCiphertext.ShouldBe("plaintext-must-be-refused");
         v3Service.Decrypt(rows[user4].SecretCiphertext, new EncryptionContext(EncryptionPurposes.TwoFactorSecret, user4)).ShouldBe(secret4);
+
+        // Even when global WriteFormat defaults to V2, rewrap must NEVER downgrade V3 MFA rows back to V2.
+        var defaultV2WriteService = BuildEncryptionService(writeFormat: "V2", activeKeyId: 1, new Dictionary<string, string> { ["0"] = key0, ["1"] = key1 });
+        var noDowngradeRun = await Run<IRepository, AtRestRewrapTargetResult>(repo =>
+            new UserAccountMfaRewrapTarget(repo, defaultV2WriteService).RewrapAsync(maxBatches: 10, batchDelay: TimeSpan.Zero));
+        noDowngradeRun.RewrappedCount.ShouldBe(0);
+        noDowngradeRun.FailedCount.ShouldBe(1);
     }
 
     [Fact]
@@ -139,6 +148,19 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
             RateLimitMaxAccountAttempts = 3,
             RateLimitMaxIpAttempts = 5
         };
+        var keyConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Authentication:Jwt:SymmetricKey"] = "squid-integration-mfa-infrastructure-rate-limit-key"
+            })
+            .Build();
+        var keyProvider = new MfaRateLimitKeyProvider(keyConfig);
+        void RegisterRateLimitDeps(ContainerBuilder b)
+        {
+            b.RegisterInstance(setting);
+            b.RegisterInstance<IMfaRateLimitKeyProvider>(keyProvider);
+        }
+
         var account = $"user:rl-{Guid.NewGuid():N}";
         var ip = $"198.51.100.{Random.Shared.Next(1, 250)}";
 
@@ -160,11 +182,11 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
             await limiter.RecordFailureAsync(null, ip);
             await limiter.RecordFailureAsync(null, ip);
             await Should.ThrowAsync<MfaRateLimitedException>(() => limiter.EnsureAllowedAsync(account, ip));
-        }, b => b.RegisterInstance(setting));
+        }, RegisterRateLimitDeps);
 
         // Create an expired non-blocked row and an active blocked row, then verify PurgeExpiredAsync only deletes expired rows.
         var staleAccount = $"user:stale-{Guid.NewGuid():N}";
-        await Run<IMfaRateLimiter>(limiter => limiter.RecordFailureAsync(staleAccount, null), b => b.RegisterInstance(setting));
+        await Run<IMfaRateLimiter>(limiter => limiter.RecordFailureAsync(staleAccount, null), RegisterRateLimitDeps);
 
         Clock.Advance(TimeSpan.FromSeconds(130)); // Past 120s window and 60s block.
 
@@ -179,7 +201,7 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
             purged.ShouldBeGreaterThanOrEqualTo(2); // staleAccount + expired ip bucket
 
             await Should.ThrowAsync<MfaRateLimitedException>(() => limiter.EnsureAllowedAsync(activeBlockedAccount, null));
-        }, b => b.RegisterInstance(setting));
+        }, RegisterRateLimitDeps);
     }
 
     [Fact]
@@ -187,11 +209,15 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
     {
         var activeUser = await AddUserAsync("cleanup-active");
         var stalePendingUser = await AddUserAsync("cleanup-stale-pending");
+        var freshPendingUser = await AddUserAsync("cleanup-fresh-pending");
+        var reenrollRequiredUser = await AddUserAsync("cleanup-reenroll");
         var now = Clock.GetUtcNow();
 
         Guid expiredChallengeId = Guid.Empty;
         Guid consumedChallengeId = Guid.Empty;
         Guid activeChallengeId = Guid.Empty;
+        var expiredBucketHash = new string('a', 64);
+        var activeBucketHash = new string('b', 64);
 
         await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
         {
@@ -232,6 +258,23 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
             await repo.InsertAsync(consumedChallenge);
             await repo.InsertAsync(activeChallenge);
 
+            await repo.InsertAsync(new MfaRateLimit
+            {
+                Scope = MfaRateLimitScopes.Account,
+                SubjectHash = expiredBucketHash,
+                WindowStartedAt = now.AddMinutes(-30),
+                Attempts = 2,
+                BlockedUntil = null
+            });
+            await repo.InsertAsync(new MfaRateLimit
+            {
+                Scope = MfaRateLimitScopes.Account,
+                SubjectHash = activeBucketHash,
+                WindowStartedAt = now.AddSeconds(-10),
+                Attempts = 10,
+                BlockedUntil = now.AddMinutes(4)
+            });
+
             await repo.InsertAsync(new UserAccountMfa
             {
                 UserAccountId = activeUser,
@@ -248,6 +291,22 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
                 EnabledAt = null,
                 UpdatedAt = now.AddSeconds(-(TwoFactorAuthenticationSetting.DefaultChallengeLifetimeSeconds + 30))
             });
+            await repo.InsertAsync(new UserAccountMfa
+            {
+                UserAccountId = freshPendingUser,
+                FactorType = MfaFactorTypes.Totp,
+                PendingSecretCiphertext = "SQUID_ENCRYPTED_V3:fresh-pending",
+                EnabledAt = null,
+                UpdatedAt = now.AddSeconds(-30)
+            });
+            await repo.InsertAsync(new UserAccountMfa
+            {
+                UserAccountId = reenrollRequiredUser,
+                FactorType = MfaFactorTypes.Totp,
+                EnabledAt = null,
+                ReenrollmentRequired = true,
+                UpdatedAt = now.AddDays(-2)
+            });
 
             await uow.SaveChangesAsync();
         });
@@ -260,8 +319,13 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
             (await repo.AnyAsync<MfaAuthChallenge>(c => c.Id == consumedChallengeId)).ShouldBeFalse();
             (await repo.AnyAsync<MfaAuthChallenge>(c => c.Id == activeChallengeId)).ShouldBeTrue();
 
+            (await repo.AnyAsync<MfaRateLimit>(r => r.SubjectHash == expiredBucketHash)).ShouldBeFalse();
+            (await repo.AnyAsync<MfaRateLimit>(r => r.SubjectHash == activeBucketHash)).ShouldBeTrue();
+
             (await repo.AnyAsync<UserAccountMfa>(m => m.UserAccountId == activeUser)).ShouldBeTrue();
             (await repo.AnyAsync<UserAccountMfa>(m => m.UserAccountId == stalePendingUser)).ShouldBeFalse();
+            (await repo.AnyAsync<UserAccountMfa>(m => m.UserAccountId == freshPendingUser)).ShouldBeTrue();
+            (await repo.AnyAsync<UserAccountMfa>(m => m.UserAccountId == reenrollRequiredUser)).ShouldBeTrue();
         });
     }
 
@@ -312,6 +376,34 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
         var revoked = await Run<IJwtSessionValidator, JwtSessionValidationResult>(v => v.ValidateAsync(staleVersionPrincipal));
         revoked.IsValid.ShouldBeFalse();
         revoked.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
+
+        // Verify ValidateAsync executes strictly 1 SQL query on PostgreSQL AND rejects password-only JWT
+        // for an enrolled user even after global policy is turned OFF.
+        await Run<IRepository>(r => r.ExecuteDeleteAsync<AuthenticationSettings>(_ => true));
+
+        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()));
+        var counter = new CountingDbCommandInterceptor();
+        var options = new DbContextOptionsBuilder<SquidDbContext>()
+            .UseNpgsql(connectionString)
+            .UseSnakeCaseNamingConvention()
+            .AddInterceptors(counter)
+            .Options;
+
+        await using var countedDb = new SquidDbContext(options);
+        var countedValidator = new JwtSessionValidator(new EfRepository(countedDb));
+        var pwdWhenEnrolledPolicyOff = await countedValidator.ValidateAsync(pwdPrincipal);
+
+        counter.ExecutedCommands.ShouldBe(1);
+        pwdWhenEnrolledPolicyOff.IsValid.ShouldBeFalse();
+        pwdWhenEnrolledPolicyOff.ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+
+        await Run<IRepository>(r => r.ExecuteUpdateAsync<UserAccountMfa>(m => m.UserAccountId == userId,
+            s => s.SetProperty(m => m.EnabledAt, (DateTimeOffset?)null)
+                .SetProperty(m => m.SecretCiphertext, (string)null)
+                .SetProperty(m => m.ReenrollmentRequired, true)));
+        (await countedValidator.ValidateAsync(pwdPrincipal)).ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+        (await countedValidator.ValidateAsync(mfaPrincipal)).ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+        counter.ExecutedCommands.ShouldBe(3);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -381,5 +473,20 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
         public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _utcTicks), TimeSpan.Zero);
 
         public void Advance(TimeSpan delta) => Interlocked.Add(ref _utcTicks, delta.Ticks);
+    }
+
+    private sealed class CountingDbCommandInterceptor : DbCommandInterceptor
+    {
+        public int ExecutedCommands { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            ExecutedCommands++;
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 }
