@@ -17,11 +17,12 @@ public class UserAccountMfaConfiguration : IEntityTypeConfiguration<UserAccountM
         builder.Property(x => x.PendingSecretCiphertext);
         builder.Property(x => x.EnabledAt);
         builder.Property(x => x.LastAcceptedTimestep);
+        builder.Property(x => x.ReenrollmentRequired).HasDefaultValue(false).IsRequired();
         builder.Property(x => x.UpdatedAt).IsRequired();
 
         builder.HasIndex(x => x.UpdatedAt)
             .HasDatabaseName("ix_user_account_mfa_stale_pending")
-            .HasFilter("enabled_at IS NULL AND secret_ciphertext IS NULL");
+            .HasFilter("enabled_at IS NULL AND secret_ciphertext IS NULL AND reenrollment_required = false");
 
         builder.HasOne<UserAccount>()
             .WithOne()

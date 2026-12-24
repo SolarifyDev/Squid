@@ -5,6 +5,7 @@ using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Events;
 using Squid.Message.Commands.Authentication;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
 using Squid.Message.Models.Events;
@@ -24,6 +25,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
     private readonly IMfaSecretProtector _secretProtector;
     private readonly IMfaFactorVerificationService _factorVerification;
     private readonly IEventService _eventService;
+    private readonly ITwoFactorFactorProviderRegistry _providerRegistry;
     private readonly TimeProvider _time;
 
     public AuthenticationSettingsService(
@@ -32,13 +34,15 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         IMfaSecretProtector secretProtector,
         IMfaFactorVerificationService factorVerification,
         IEventService eventService,
-        TimeProvider time = null)
+        TimeProvider time = null,
+        ITwoFactorFactorProviderRegistry providerRegistry = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
         _secretProtector = secretProtector;
         _factorVerification = factorVerification;
         _eventService = eventService;
+        _providerRegistry = providerRegistry;
         _time = time ?? TimeProvider.System;
     }
 
@@ -72,7 +76,8 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
             MasterKeyReady = masterKeyReady,
             CallerMfaEnabled = callerMfaEnabled,
             EnrolledUserCount = enrolledUserCount,
-            TotalInteractiveUserCount = totalInteractiveUserCount
+            TotalInteractiveUserCount = totalInteractiveUserCount,
+            SupportedFactorTypes = _providerRegistry?.SupportedFactorTypes?.ToList() ?? [MfaFactorTypes.Totp]
         };
     }
 
@@ -92,6 +97,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
 
                 var row = await LoadTrackedOrCreateAsync(token).ConfigureAwait(false);
                 var previousRequireTwoFactor = row.RequireTwoFactor;
+                var previousPolicyVersion = row.TwoFactorPolicyVersion;
 
                 if (previousRequireTwoFactor == command.RequireTwoFactor)
                     return;
@@ -114,12 +120,25 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
                     Category = EventCategory.TwoFactorPolicyChanged,
                     SpaceId = 0,
                     DocumentId = AuthenticationSettings.SingletonId,
-                    References = new
+                    References = new DocumentEventReferences
                     {
-                        Action = row.RequireTwoFactor ? "enabled" : "disabled",
-                        PreviousRequireTwoFactor = previousRequireTwoFactor,
-                        RequireTwoFactor = row.RequireTwoFactor,
-                        TwoFactorPolicyVersion = row.TwoFactorPolicyVersion
+                        DocumentType = nameof(AuthenticationSettings),
+                        DocumentId = AuthenticationSettings.SingletonId,
+                        Changes =
+                        [
+                            new DocumentFieldChange
+                            {
+                                Field = nameof(AuthenticationSettingsDto.RequireTwoFactor),
+                                OldValue = previousRequireTwoFactor.ToString(),
+                                NewValue = row.RequireTwoFactor.ToString()
+                            },
+                            new DocumentFieldChange
+                            {
+                                Field = nameof(AuthenticationSettingsDto.TwoFactorPolicyVersion),
+                                OldValue = previousPolicyVersion.ToString(),
+                                NewValue = row.TwoFactorPolicyVersion.ToString()
+                            }
+                        ]
                     }
                 }, token).ConfigureAwait(false);
 

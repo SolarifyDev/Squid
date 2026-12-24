@@ -96,6 +96,42 @@ public sealed class EventFactoryTests
         @event.Username.ShouldBe("alice");
     }
 
+    [Fact]
+    public void Build_PreferRequestActor_OverridesAmbientAuthenticatedUser()
+    {
+        var request = new RecordEventRequest
+        {
+            Category = EventCategory.UserTwoFactorEnrolled,
+            SpaceId = 0,
+            DocumentId = 42,
+            ActorUserId = 42,
+            ActorUsername = "bob",
+            PreferRequestActor = true
+        };
+
+        var @event = EventFactory.Build(request, ActingUser(7, "alice"), RequestProvenance.Server);
+
+        @event.UserId.ShouldBe(42);
+        @event.Username.ShouldBe("bob");
+    }
+
+    [Fact]
+    public void Build_AuthenticatedUserWithBlankName_DoesNotMixCurrentUserIdWithRequestActorName()
+    {
+        var request = new RecordEventRequest
+        {
+            Category = EventCategory.UserTwoFactorEnrolled,
+            SpaceId = 0,
+            ActorUserId = 99,
+            ActorUsername = "other-user"
+        };
+
+        var @event = EventFactory.Build(request, ActingUser(7, ""), RequestProvenance.Server);
+
+        @event.UserId.ShouldBe(7);
+        @event.Username.ShouldBe("system");
+    }
+
     private static ICurrentUser ActingUser(int id, string name)
     {
         var user = new Mock<ICurrentUser>();

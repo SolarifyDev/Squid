@@ -14,37 +14,42 @@ namespace Squid.Core.Services.Events;
 /// </summary>
 public static class EventFactory
 {
-    public static Event Build(RecordEventRequest request, ICurrentUser currentUser, RequestProvenance provenance) => new()
+    public static Event Build(RecordEventRequest request, ICurrentUser currentUser, RequestProvenance provenance)
     {
-        Category = request.Category,
-        ReferencesJson = Serialize(request.References),
-        SpaceId = request.SpaceId,
-        ProjectId = request.ProjectId,
-        ReleaseId = request.ReleaseId,
-        DeploymentId = request.DeploymentId,
-        EnvironmentId = request.EnvironmentId,
-        MachineId = request.MachineId,
-        ServerTaskId = request.ServerTaskId,
-        DocumentId = request.DocumentId,
-        UserId = ResolveUserId(currentUser, request),
-        Username = ResolveUsername(currentUser, request),
-        EstablishedWith = provenance.EstablishedWith,
-        ApiKeyId = provenance.ApiKeyId,
-        UserAgent = provenance.UserAgent,
-        Origin = provenance.Origin,
-        Occurred = DateTimeOffset.UtcNow
-    };
+        var (userId, username) = ResolveActor(currentUser, request);
+
+        return new Event
+        {
+            Category = request.Category,
+            ReferencesJson = Serialize(request.References),
+            SpaceId = request.SpaceId,
+            ProjectId = request.ProjectId,
+            ReleaseId = request.ReleaseId,
+            DeploymentId = request.DeploymentId,
+            EnvironmentId = request.EnvironmentId,
+            MachineId = request.MachineId,
+            ServerTaskId = request.ServerTaskId,
+            DocumentId = request.DocumentId,
+            UserId = userId,
+            Username = username,
+            EstablishedWith = provenance.EstablishedWith,
+            ApiKeyId = provenance.ApiKeyId,
+            UserAgent = provenance.UserAgent,
+            Origin = provenance.Origin,
+            Occurred = DateTimeOffset.UtcNow
+        };
+    }
 
     public static string Serialize(object references) => references is null ? "{}" : JsonSerializer.Serialize(references);
 
-    private static int? ResolveUserId(ICurrentUser currentUser, RecordEventRequest request) =>
-        currentUser is { IsInternal: false, Id: not null } ? currentUser.Id : request.ActorUserId;
-
-    private static string ResolveUsername(ICurrentUser currentUser, RecordEventRequest request)
+    private static (int? UserId, string Username) ResolveActor(ICurrentUser currentUser, RecordEventRequest request)
     {
-        if (currentUser is { IsInternal: false } && !string.IsNullOrWhiteSpace(currentUser.Name))
-            return currentUser.Name;
+        if (request.PreferRequestActor && request.ActorUserId.HasValue)
+            return (request.ActorUserId, !string.IsNullOrWhiteSpace(request.ActorUsername) ? request.ActorUsername : "system");
 
-        return !string.IsNullOrWhiteSpace(request.ActorUsername) ? request.ActorUsername : "system";
+        if (currentUser is { IsInternal: false, Id: not null })
+            return (currentUser.Id, !string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Name : "system");
+
+        return (request.ActorUserId, !string.IsNullOrWhiteSpace(request.ActorUsername) ? request.ActorUsername : "system");
     }
 }

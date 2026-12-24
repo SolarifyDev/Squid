@@ -14,6 +14,7 @@ using Squid.Core.Services.Events;
 using Squid.Message.Commands.Authentication;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Events;
+using Squid.Message.Models.Account;
 using Squid.Message.Models.Events;
 
 namespace Squid.UnitTests.Services.Authentication.Settings;
@@ -81,6 +82,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         dto.CallerMfaEnabled.ShouldBeTrue();
         dto.TotalInteractiveUserCount.ShouldBe(4);
         dto.EnrolledUserCount.ShouldBe(2);
+        dto.SupportedFactorTypes.ShouldContain(MfaFactorTypes.Totp);
     }
 
     [Theory]
@@ -217,6 +219,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         dto.CallerMfaEnabled.ShouldBeTrue();
         dto.TotalInteractiveUserCount.ShouldBe(4);
         dto.EnrolledUserCount.ShouldBe(2);
+        dto.SupportedFactorTypes.ShouldContain(MfaFactorTypes.Totp);
 
         var persisted = await _db.Set<AuthenticationSettings>().SingleAsync(s => s.Id == AuthenticationSettings.SingletonId);
         persisted.RequireTwoFactor.ShouldBeTrue();
@@ -234,11 +237,11 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
 
         var refsJson = JsonSerializer.Serialize(audit.References);
         refsJson.ShouldNotContain(operatorCode);
-        using var doc = JsonDocument.Parse(refsJson);
-        doc.RootElement.GetProperty("Action").GetString().ShouldBe("enabled");
-        doc.RootElement.GetProperty("PreviousRequireTwoFactor").GetBoolean().ShouldBeFalse();
-        doc.RootElement.GetProperty("RequireTwoFactor").GetBoolean().ShouldBeTrue();
-        doc.RootElement.GetProperty("TwoFactorPolicyVersion").GetInt64().ShouldBe(1);
+        var refs = audit.References.ShouldBeOfType<DocumentEventReferences>();
+        refs.DocumentType.ShouldBe(nameof(AuthenticationSettings));
+        refs.DocumentId.ShouldBe(AuthenticationSettings.SingletonId);
+        refs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.RequireTwoFactor) && c.OldValue == "False" && c.NewValue == "True");
+        refs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.TwoFactorPolicyVersion) && c.OldValue == "0" && c.NewValue == "1");
     }
 
     [Fact]
@@ -326,11 +329,11 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
 
         var refsJson = JsonSerializer.Serialize(audit.References);
         refsJson.ShouldNotContain(disableCode);
-        using var doc = JsonDocument.Parse(refsJson);
-        doc.RootElement.GetProperty("Action").GetString().ShouldBe("disabled");
-        doc.RootElement.GetProperty("PreviousRequireTwoFactor").GetBoolean().ShouldBeTrue();
-        doc.RootElement.GetProperty("RequireTwoFactor").GetBoolean().ShouldBeFalse();
-        doc.RootElement.GetProperty("TwoFactorPolicyVersion").GetInt64().ShouldBe(1);
+        var refs = audit.References.ShouldBeOfType<DocumentEventReferences>();
+        refs.DocumentType.ShouldBe(nameof(AuthenticationSettings));
+        refs.DocumentId.ShouldBe(AuthenticationSettings.SingletonId);
+        refs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.RequireTwoFactor) && c.OldValue == "True" && c.NewValue == "False");
+        refs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.TwoFactorPolicyVersion) && c.OldValue == "1" && c.NewValue == "1");
     }
 
     [Fact]

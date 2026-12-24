@@ -6,6 +6,8 @@ namespace Squid.Core.Services.Authentication.TwoFactor;
 public sealed class TwoFactorFactorProviderRegistry : ITwoFactorFactorProviderRegistry
 {
     private readonly Dictionary<string, ITwoFactorFactorProvider> _providers;
+    private readonly IReadOnlyList<string> _supportedFactorTypes;
+    private readonly string _defaultFactorType;
 
     public TwoFactorFactorProviderRegistry(IEnumerable<ITwoFactorFactorProvider> providers)
     {
@@ -21,12 +23,25 @@ public sealed class TwoFactorFactorProviderRegistry : ITwoFactorFactorProviderRe
                 _providers[provider.FactorType.Trim()] = provider;
             }
         }
+
+        _supportedFactorTypes = _providers.Values
+            .Select(p => p.FactorType.Trim())
+            .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        _defaultFactorType = _providers.TryGetValue(MfaFactorTypes.Totp, out var totp)
+            ? totp.FactorType.Trim()
+            : _supportedFactorTypes.FirstOrDefault() ?? MfaFactorTypes.Totp;
     }
+
+    public IReadOnlyList<string> SupportedFactorTypes => _supportedFactorTypes;
+
+    public string DefaultFactorType => _defaultFactorType;
 
     public ITwoFactorFactorProvider GetRequired(string factorType)
     {
         var normalized = string.IsNullOrWhiteSpace(factorType)
-            ? MfaFactorTypes.Totp
+            ? _defaultFactorType
             : factorType.Trim();
 
         if (_providers.TryGetValue(normalized, out var provider))

@@ -28,12 +28,19 @@ public sealed record RecordEventRequest
     public object? References { get; init; }
 
     /// <summary>
-    /// Optional fallback actor user id for pre-session authentication events (such as anonymous login MFA enrollment
-    /// or recovery-code sign-in) where no authenticated session user exists; ignored whenever a non-internal
-    /// <c>ICurrentUser</c> with a resolved <c>Id</c> is present.
+    /// Optional actor user id for pre-session authentication events (such as anonymous login MFA enrollment
+    /// or recovery-code sign-in). When <see cref="PreferRequestActor"/> is <c>false</c>, used only as a fallback
+    /// when no non-internal <c>ICurrentUser</c> with a resolved <c>Id</c> is present; when <c>true</c>, used as
+    /// the authoritative actor regardless of any unrelated ambient bearer token.
     /// </summary>
     public int? ActorUserId { get; init; }
 
-    /// <summary>Optional fallback actor username paired with <see cref="ActorUserId"/>.</summary>
+    /// <summary>Optional actor username paired with <see cref="ActorUserId"/>.</summary>
     public string? ActorUsername { get; init; }
+
+    /// <summary>
+    /// When <c>true</c> and <see cref="ActorUserId"/> is set, attributes the event to <see cref="ActorUserId"/>
+    /// and <see cref="ActorUsername"/> even if an ambient HTTP bearer identity is attached to an anonymous route.
+    /// </summary>
+    public bool PreferRequestActor { get; init; }
 }

@@ -16,8 +16,10 @@ public class MfaEnrollmentSetupDto : IBaseModel
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string OtpAuthUri { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Issuer { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string AccountName { get; set; }
 }
 
@@ -69,4 +71,6 @@ public class AuthenticationSettingsDto : IBaseModel
     public int EnrolledUserCount { get; set; }
 
     public int TotalInteractiveUserCount { get; set; }
+
+    public List<string> SupportedFactorTypes { get; set; } = [];
 }

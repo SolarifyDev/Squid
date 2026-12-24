@@ -56,7 +56,10 @@ public class MfaServiceTests
     public MfaServiceTests()
     {
         _totpProvider.SetupGet(p => p.FactorType).Returns(MfaFactorTypes.Totp);
-        _providerRegistry.Setup(r => r.GetRequired(MfaFactorTypes.Totp)).Returns(_totpProvider.Object);
+        _providerRegistry.SetupGet(r => r.DefaultFactorType).Returns(MfaFactorTypes.Totp);
+        _providerRegistry.SetupGet(r => r.SupportedFactorTypes).Returns([MfaFactorTypes.Totp]);
+        _providerRegistry.Setup(r => r.GetRequired(It.Is<string>(s => string.IsNullOrWhiteSpace(s) || string.Equals(s.Trim(), MfaFactorTypes.Totp, StringComparison.OrdinalIgnoreCase))))
+            .Returns(_totpProvider.Object);
         _clientIpResolver.Setup(r => r.ResolveClientIp()).Returns("198.51.100.10");
         _authorizationService
             .Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>()))
@@ -376,6 +379,7 @@ public class MfaServiceTests
         var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment };
         SetupUsers(user);
         SetupUserMfas(existingPending);
+        SetupMfaExecuteUpdate(rowsAffected: 1);
 
         _challengeStore.Setup(s => s.ValidateActiveAsync("enroll-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
             .ReturnsAsync(challenge);
@@ -389,6 +393,7 @@ public class MfaServiceTests
         _totpProvider.Verify(p => p.CreateEnrollment(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
         _repository.Verify(r => r.InsertAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()), Times.Never);
         _repository.Verify(r => r.UpdateAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()), Times.Never);
+        VerifyMfaExecuteUpdateCalled(Times.Once());
     }
 
     [Fact]
@@ -923,6 +928,7 @@ public class MfaServiceTests
         mfa.PendingSecretCiphertext.ShouldBeNull();
         mfa.EnabledAt.ShouldBeNull();
         mfa.LastAcceptedTimestep.ShouldBeNull();
+        mfa.ReenrollmentRequired.ShouldBeTrue();
         user.SignInVersion.ShouldBe(6);
 
         callOrder.ShouldBe(new[] { "revoke", "create" });
@@ -1033,6 +1039,81 @@ public class MfaServiceTests
         }, "Bearer"));
 
         AuthMethodClaims.TryExtractVerifiedMfa(principal).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task EvaluatePostPasswordLogin_WhenReenrollmentRequiredAndGlobalPolicyOff_StillForcesEnrollment()
+    {
+        var user = CreateUser(1, "alice");
+        SetupUsers(user);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false });
+        SetupUserMfas(new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = MfaFactorTypes.Totp,
+            EnabledAt = null,
+            ReenrollmentRequired = true,
+            UpdatedAt = FixedNow
+        });
+
+        var enrollChallenge = new IssuedMfaChallenge(Guid.NewGuid(), "re-enroll-tok", FixedNow.AddMinutes(5));
+        _challengeStore.Setup(s => s.CreateAsync(1, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(enrollChallenge);
+
+        var response = await _loginChallenge.EvaluatePostPasswordLoginAsync(user);
+
+        response.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        response.ChallengeToken.ShouldBe("re-enroll-tok");
+        response.AccessToken.ShouldBeNull();
+        _userTokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmSelfEnrollment_NotStartedOrExpired_ThrowsDistinctChallengeExceptions()
+    {
+        var user = CreateUser(1, "alice");
+        SetupUsers(user);
+        SetupUserMfas();
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _enrollment.ConfirmSelfEnrollmentAsync(
+            1, new ConfirmSelfMfaEnrollmentCommand { Code = "123456" }));
+
+        SetupUserMfas(new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = MfaFactorTypes.Totp,
+            PendingSecretCiphertext = "ENC:EXPIRED",
+            UpdatedAt = FixedNow.AddSeconds(-_setting.ChallengeLifetimeSeconds - 5)
+        });
+
+        await Should.ThrowAsync<MfaChallengeExpiredException>(() => _enrollment.ConfirmSelfEnrollmentAsync(
+            1, new ConfirmSelfMfaEnrollmentCommand { Code = "123456" }));
+    }
+
+    [Fact]
+    public async Task StartEnrollment_InvalidChallengeWhenMasterKeyMissing_ThrowsChallengeInvalidNotMasterKeyOracle()
+    {
+        _challengeStore.Setup(s => s.ValidateActiveAsync("bad-tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MfaChallengeInvalidException());
+        _secretProtector.Setup(p => p.EnsureMasterKeyReady()).Throws(new MfaMasterKeyRequiredException());
+
+        await Should.ThrowAsync<MfaChallengeInvalidException>(() => _enrollment.StartEnrollmentAsync(
+            new StartMfaEnrollmentCommand { ChallengeToken = "bad-tok" }));
+
+        _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Never);
+        _rateLimiter.Verify(r => r.RecordFailureAsync(null, "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void TwoFactorFactorProviderRegistry_ExposesSupportedFactorsAndThrowsUnsupported()
+    {
+        var registry = new TwoFactorFactorProviderRegistry([_totpProvider.Object]);
+
+        registry.SupportedFactorTypes.ShouldBe([MfaFactorTypes.Totp]);
+        registry.DefaultFactorType.ShouldBe(MfaFactorTypes.Totp);
+        registry.GetRequired(null).ShouldBeSameAs(_totpProvider.Object);
+        registry.GetRequired("TOTP").ShouldBeSameAs(_totpProvider.Object);
+        Should.Throw<MfaUnsupportedFactorException>(() => registry.GetRequired("webauthn"));
     }
 
     [Fact]

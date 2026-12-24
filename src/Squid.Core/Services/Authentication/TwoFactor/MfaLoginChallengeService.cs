@@ -36,7 +36,8 @@ public sealed class MfaLoginChallengeService(
 
         var mfa = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
         var settings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);
-        var mfaApplies = mfa?.EnabledAt != null || settings?.RequireTwoFactor == true;
+        var reenrollmentRequired = mfa?.ReenrollmentRequired == true;
+        var mfaApplies = mfa?.EnabledAt != null || reenrollmentRequired || settings?.RequireTwoFactor == true;
 
         if (checkRateLimit && mfaApplies)
         {
@@ -90,7 +91,7 @@ public sealed class MfaLoginChallengeService(
             };
         }
 
-        if (settings?.RequireTwoFactor == true)
+        if (reenrollmentRequired || settings?.RequireTwoFactor == true)
         {
             secretProtector.EnsureMasterKeyReady();
             return await CreateEnrollmentChallengeAsync(user, ct).ConfigureAwait(false);
@@ -269,7 +270,9 @@ public sealed class MfaLoginChallengeService(
             var trackedMfa = await MfaServiceSupport.FindUserMfaAsync(repository, user.Id, ct).ConfigureAwait(false);
             if (trackedMfa != null)
             {
-                MfaServiceSupport.ClearMfaEnrollment(trackedMfa, now);
+                // Keep re-enrollment mandatory even when global RequireTwoFactor is false so recovery-code login
+                // cannot silently downgrade an enrolled account back to password-only authentication.
+                MfaServiceSupport.ClearMfaEnrollment(trackedMfa, now, reenrollmentRequired: true);
                 await repository.UpdateAsync(trackedMfa, ct).ConfigureAwait(false);
             }
 
@@ -285,7 +288,13 @@ public sealed class MfaLoginChallengeService(
                 DocumentId = user.Id,
                 ActorUserId = user.Id,
                 ActorUsername = user.UserName,
-                References = new { Document = user.UserName }
+                PreferRequestActor = true,
+                References = new DocumentEventReferences
+                {
+                    DocumentType = nameof(UserAccount),
+                    Name = user.UserName,
+                    DocumentId = user.Id
+                }
             }, ct).ConfigureAwait(false);
 
             await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);

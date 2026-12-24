@@ -27,12 +27,13 @@ CREATE TABLE IF NOT EXISTS user_account_mfa
     pending_secret_ciphertext text NULL,
     enabled_at timestamptz NULL,
     last_accepted_timestep bigint NULL,
+    reenrollment_required boolean NOT NULL DEFAULT false,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS ix_user_account_mfa_stale_pending
     ON user_account_mfa (updated_at)
-    WHERE enabled_at IS NULL AND secret_ciphertext IS NULL;
+    WHERE enabled_at IS NULL AND secret_ciphertext IS NULL AND reenrollment_required = false;
 
 CREATE TABLE IF NOT EXISTS mfa_auth_challenge
 (

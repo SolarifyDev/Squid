@@ -16,5 +16,7 @@ public class UserAccountMfa : IEntity
 
     public long? LastAcceptedTimestep { get; set; }
 
+    public bool ReenrollmentRequired { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; }
 }

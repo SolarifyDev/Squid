@@ -13,19 +13,6 @@ public static class MfaFactorTypes
     public const string Totp = "totp";
 }
 
-public static class MfaChallengePurposes
-{
-    public const string PasswordChange = "password_change";
-    public const string Enrollment = "enrollment";
-    public const string LoginVerify = "login_verify";
-}
-
-public static class MfaRateLimitScopes
-{
-    public const string Account = "account";
-    public const string Ip = "ip";
-}
-
 public static class AuthMethodValues
 {
     public const string Password = "pwd";
@@ -36,4 +23,17 @@ public static class TwoFactorErrorKinds
 {
     public const string TwoFactorRequired = "TwoFactorRequired";
     public const string SessionRevoked = "SessionRevoked";
+    public const string MfaChallengeInvalid = "MfaChallengeInvalid";
+    public const string MfaChallengeExpired = "MfaChallengeExpired";
+    public const string MfaChallengeLocked = "MfaChallengeLocked";
+    public const string MfaVerificationFailed = "MfaVerificationFailed";
+    public const string MfaRateLimited = "MfaRateLimited";
+    public const string MfaMasterKeyRequired = "MfaMasterKeyRequired";
+    public const string MfaNotEnrolled = "MfaNotEnrolled";
+    public const string MfaAlreadyEnrolled = "MfaAlreadyEnrolled";
+    public const string MfaDisableForbiddenByPolicy = "MfaDisableForbiddenByPolicy";
+    public const string MfaUnsupportedFactor = "MfaUnsupportedFactor";
+    public const string MfaNotSupportedForAccount = "MfaNotSupportedForAccount";
+    public const string MfaSelfResetNotAllowed = "MfaSelfResetNotAllowed";
+    public const string AuthenticationSettingsConcurrentChange = "AuthenticationSettingsConcurrentChange";
 }

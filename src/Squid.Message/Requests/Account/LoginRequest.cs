@@ -22,8 +22,10 @@ public class LoginResponseData
 {
     public string Stage { get; set; } = LoginStages.Authenticated;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [SecretField] public string AccessToken { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? ExpiresAtUtc { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

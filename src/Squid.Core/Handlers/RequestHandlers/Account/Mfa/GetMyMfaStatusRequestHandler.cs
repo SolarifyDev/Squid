@@ -1,4 +1,3 @@
-using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Identity;
 using Squid.Message.Requests.Account;
@@ -10,7 +9,7 @@ public class GetMyMfaStatusRequestHandler(IMfaAccountManagementService accountMa
 {
     public async Task<GetMyMfaStatusResponse> Handle(IReceiveContext<GetMyMfaStatusRequest> context, CancellationToken cancellationToken)
     {
-        var userId = currentUser.Id ?? throw new InteractiveSessionRequiredException(nameof(GetMyMfaStatusRequest));
+        var userId = currentUser.Id ?? throw new UnauthorizedAccessException("Invalid authentication token.");
         var data = await accountManagementService.GetMyStatusAsync(userId, cancellationToken).ConfigureAwait(false);
 
         return new GetMyMfaStatusResponse { Data = data };

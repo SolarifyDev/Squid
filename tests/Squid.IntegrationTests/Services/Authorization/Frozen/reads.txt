@@ -647,7 +647,7 @@ GetMyApiKeysRequest | in Main | a : Data(ApiKeys[])
 GetMyApiKeysRequest | in Main | b : InvalidOperationException
 GetMyMfaStatusRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
 GetMyMfaStatusRequest | in Main | a : Data(UnusedRecoveryCodeCount=0)
-GetMyMfaStatusRequest | in Main | b : InteractiveSessionRequiredException
+GetMyMfaStatusRequest | in Main | b : UnauthorizedAccessException
 GetMyPermissionsRequest | in Main : abcdefghijklmnopqrstuvwx
 GetMyPermissionsRequest | in Main | a : Data(3007)
 GetMyPermissionsRequest | in Main | b : Data(3008)

@@ -45,12 +45,13 @@ internal static class MfaServiceSupport
             ? TwoFactorVerificationResult.Invalid
             : provider.Verify(rawSecret, code, utcNow, lastAcceptedTimestep);
 
-    public static void ClearMfaEnrollment(UserAccountMfa mfa, DateTimeOffset now)
+    public static void ClearMfaEnrollment(UserAccountMfa mfa, DateTimeOffset now, bool reenrollmentRequired = false)
     {
         mfa.SecretCiphertext = null;
         mfa.PendingSecretCiphertext = null;
         mfa.EnabledAt = null;
         mfa.LastAcceptedTimestep = null;
+        mfa.ReenrollmentRequired = reenrollmentRequired;
         mfa.UpdatedAt = now;
     }
 

@@ -93,7 +93,12 @@ public sealed class MfaAccountManagementService(
                 Category = EventCategory.UserTwoFactorDisabled,
                 SpaceId = 0,
                 DocumentId = user.Id,
-                References = new { Document = user.UserName }
+                References = new DocumentEventReferences
+                {
+                    DocumentType = nameof(UserAccount),
+                    Name = user.UserName,
+                    DocumentId = user.Id
+                }
             }, token).ConfigureAwait(false);
 
             await unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
@@ -117,7 +122,12 @@ public sealed class MfaAccountManagementService(
                 Category = EventCategory.UserRecoveryCodesRotated,
                 SpaceId = 0,
                 DocumentId = user.Id,
-                References = new { Document = user.UserName }
+                References = new DocumentEventReferences
+                {
+                    DocumentType = nameof(UserAccount),
+                    Name = user.UserName,
+                    DocumentId = user.Id
+                }
             }, token).ConfigureAwait(false);
 
             await unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
@@ -179,7 +189,12 @@ public sealed class MfaAccountManagementService(
                 Category = EventCategory.UserTwoFactorReset,
                 SpaceId = 0,
                 DocumentId = target.Id,
-                References = new { Document = target.UserName, TargetUserId = target.Id }
+                References = new DocumentEventReferences
+                {
+                    DocumentType = nameof(UserAccount),
+                    Name = target.UserName,
+                    DocumentId = target.Id
+                }
             }, token).ConfigureAwait(false);
 
             await unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
@@ -204,7 +219,7 @@ public sealed class MfaAccountManagementService(
         if (repository.Database == null || !repository.Database.IsRelational())
         {
             return await repository.ExecuteDeleteAsync<UserAccountMfa>(
-                m => m.EnabledAt == null && m.SecretCiphertext == null && m.UpdatedAt <= pendingCutoff,
+                m => m.EnabledAt == null && m.SecretCiphertext == null && !m.ReenrollmentRequired && m.UpdatedAt <= pendingCutoff,
                 ct).ConfigureAwait(false);
         }
 
@@ -217,6 +232,7 @@ public sealed class MfaAccountManagementService(
                     SELECT ctid FROM user_account_mfa
                     WHERE enabled_at IS NULL
                       AND secret_ciphertext IS NULL
+                      AND reenrollment_required = false
                       AND updated_at <= {pendingCutoff}
                     LIMIT {batchSize}
                 )

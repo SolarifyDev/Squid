@@ -7,6 +7,19 @@ using Squid.Message.Requests.Account;
 
 namespace Squid.Core.Services.Authentication.TwoFactor;
 
+internal static class MfaChallengePurposes
+{
+    public const string PasswordChange = "password_change";
+    public const string Enrollment = "enrollment";
+    public const string LoginVerify = "login_verify";
+}
+
+internal static class MfaRateLimitScopes
+{
+    public const string Account = "account";
+    public const string Ip = "ip";
+}
+
 public sealed record TwoFactorEnrollmentMaterial(string RawSecret, string ManualEntryKey, string OtpAuthUri)
 {
     public override string ToString() => $"{nameof(TwoFactorEnrollmentMaterial)} {{ [REDACTED] }}";
@@ -51,6 +64,10 @@ public interface ITwoFactorFactorProvider : ISingletonDependency
 
 public interface ITwoFactorFactorProviderRegistry : ISingletonDependency
 {
+    IReadOnlyList<string> SupportedFactorTypes { get; }
+
+    string DefaultFactorType { get; }
+
     ITwoFactorFactorProvider GetRequired(string factorType);
 }
 
