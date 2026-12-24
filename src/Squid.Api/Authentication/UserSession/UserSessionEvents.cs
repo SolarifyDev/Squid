@@ -14,6 +14,7 @@ namespace Squid.Api.Authentication.UserSession;
 public static class UserSessionEvents
 {
     internal const string JwtSessionValidationItemKey = "Squid.JwtSessionValidationFailure";
+    internal const string JwtSessionChallengeHandledItemKey = "Squid.JwtSessionChallengeHandled";
 
     private static readonly JsonSerializerOptions ChallengeJsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -49,11 +50,13 @@ public static class UserSessionEvents
             || value is not JwtSessionValidationResult failed
             || failed.IsValid
             || context.Response.HasStarted
+            || context.HttpContext.Items.ContainsKey(JwtSessionChallengeHandledItemKey)
             || context.HttpContext.User?.Identity?.IsAuthenticated == true)
         {
             return;
         }
 
+        context.HttpContext.Items[JwtSessionChallengeHandledItemKey] = true;
         context.HandleResponse();
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         context.Response.Headers.WWWAuthenticate = JwtBearerDefaults.AuthenticationScheme;

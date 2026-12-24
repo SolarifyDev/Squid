@@ -22,14 +22,19 @@ public sealed class UserAccountMfaRewrapTarget(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var staleQuery = BuildStaleQuery();
+        var currentPrefixes = encryptionService.GetCurrentV3EnvelopeSqlPrefixes();
+        if (currentPrefixes is not { Count: > 0 })
+            return new AtRestRewrapTargetResult(Name, 0, 0, 0);
+
+        var staleQuery = BuildStaleQuery(currentPrefixes);
         var pageSize = Math.Max(1, maxBatches);
+        var maxFailures = Math.Max(maxBatches * 4, 200);
         var lastUserAccountId = int.MinValue;
         var rewrapped = 0;
         var failed = 0;
-        var attempted = 0;
+        var rewrapWork = 0;
 
-        while (attempted < maxBatches)
+        while (rewrapWork < maxBatches && failed < maxFailures)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -50,7 +55,7 @@ public sealed class UserAccountMfaRewrapTarget(
                 cancellationToken.ThrowIfCancellationRequested();
                 lastUserAccountId = row.UserAccountId;
 
-                if (attempted >= maxBatches)
+                if (rewrapWork >= maxBatches || failed >= maxFailures)
                     break;
 
                 var context = new EncryptionContext(EncryptionPurposes.TwoFactorSecret, row.UserAccountId);
@@ -70,13 +75,14 @@ public sealed class UserAccountMfaRewrapTarget(
                 {
                     rewrapped += secretOutcome.Rewrapped;
                     failed += secretOutcome.Failed;
-                    attempted++;
+                    if (secretOutcome.Failed == 0)
+                        rewrapWork++;
 
-                    if (batchDelay > TimeSpan.Zero && attempted < maxBatches)
+                    if (batchDelay > TimeSpan.Zero && secretOutcome.Failed == 0 && rewrapWork < maxBatches)
                         await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
                 }
 
-                if (attempted >= maxBatches)
+                if (rewrapWork >= maxBatches || failed >= maxFailures)
                     break;
 
                 var pendingOutcome = await RewrapColumnAsync(
@@ -94,9 +100,10 @@ public sealed class UserAccountMfaRewrapTarget(
                 {
                     rewrapped += pendingOutcome.Rewrapped;
                     failed += pendingOutcome.Failed;
-                    attempted++;
+                    if (pendingOutcome.Failed == 0)
+                        rewrapWork++;
 
-                    if (batchDelay > TimeSpan.Zero && attempted < maxBatches)
+                    if (batchDelay > TimeSpan.Zero && pendingOutcome.Failed == 0 && rewrapWork < maxBatches)
                         await Task.Delay(batchDelay, cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -117,10 +124,10 @@ public sealed class UserAccountMfaRewrapTarget(
         Func<int, string, string, CancellationToken, Task<int>> compareAndSetAsync,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(currentValue) || encryptionService.IsCurrentFormatAndKey(currentValue))
+        if (string.IsNullOrEmpty(currentValue) || encryptionService.IsCurrentV3Key(currentValue))
             return (0, 0, false);
 
-        if (!encryptionService.IsValidEncryptedValue(currentValue))
+        if (!VariableEncryptionService.IsModernEnvelope(currentValue))
         {
             Log.Warning(
                 "At-rest rewrap refused unencrypted or malformed value in {TargetName}.{ColumnName} (UserAccountId={UserAccountId})",
@@ -131,7 +138,7 @@ public sealed class UserAccountMfaRewrapTarget(
         try
         {
             var plain = encryptionService.Decrypt(currentValue, context);
-            var nextValue = encryptionService.Encrypt(plain, context);
+            var nextValue = encryptionService.EncryptV3(plain, context);
 
             if (string.Equals(currentValue, nextValue, StringComparison.Ordinal))
                 return (0, 0, false);
@@ -152,9 +159,8 @@ public sealed class UserAccountMfaRewrapTarget(
         }
     }
 
-    private IQueryable<UserAccountMfa> BuildStaleQuery()
+    private IQueryable<UserAccountMfa> BuildStaleQuery(IReadOnlyList<string> currentPrefixes)
     {
-        var currentPrefixes = encryptionService.GetCurrentEnvelopeSqlPrefixes();
         var parameter = Expression.Parameter(typeof(UserAccountMfa), "m");
 
         var secretStale = BuildColumnStaleExpression(parameter, nameof(UserAccountMfa.SecretCiphertext), currentPrefixes);

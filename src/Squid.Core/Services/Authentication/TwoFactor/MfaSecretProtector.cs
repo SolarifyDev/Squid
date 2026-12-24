@@ -36,9 +36,9 @@ public sealed class MfaSecretProtector(
         EnsureMasterKeyReady();
 
         var service = _encryption.Value;
-        var ciphertext = service.Encrypt(rawSecret, new EncryptionContext(EncryptionPurposes.TwoFactorSecret, userId));
+        var ciphertext = service.EncryptV3(rawSecret, new EncryptionContext(EncryptionPurposes.TwoFactorSecret, userId));
 
-        if (string.IsNullOrWhiteSpace(ciphertext) || !service.IsValidEncryptedValue(ciphertext))
+        if (string.IsNullOrWhiteSpace(ciphertext) || !ciphertext.StartsWith(VariableEncryptionService.EncryptionPrefixV3, StringComparison.Ordinal))
             throw new MfaMasterKeyRequiredException();
 
         return ciphertext;
@@ -50,8 +50,8 @@ public sealed class MfaSecretProtector(
 
         var service = _encryption.Value;
 
-        if (string.IsNullOrWhiteSpace(ciphertext) || !service.IsValidEncryptedValue(ciphertext))
-            throw new InvalidOperationException("Stored two-factor secret is not in a valid encrypted envelope.");
+        if (string.IsNullOrWhiteSpace(ciphertext) || !VariableEncryptionService.IsModernEnvelope(ciphertext))
+            throw new InvalidOperationException("Stored two-factor secret is not in a valid V2/V3 encrypted envelope.");
 
         var plaintext = service.Decrypt(ciphertext, new EncryptionContext(EncryptionPurposes.TwoFactorSecret, userId));
 

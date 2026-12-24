@@ -80,8 +80,11 @@ public static class AuthenticationExtension
             {
                 foreach (var scheme in policy.AuthenticationSchemes)
                 {
-                    if (context.Response.HasStarted)
+                    if (context.Response.HasStarted
+                        || context.Items.ContainsKey(UserSessionEvents.JwtSessionChallengeHandledItemKey))
+                    {
                         break;
+                    }
 
                     await context.ChallengeAsync(scheme).ConfigureAwait(false);
                 }

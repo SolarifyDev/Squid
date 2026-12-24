@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Account;
@@ -9,6 +10,7 @@ namespace Squid.Message.Commands.Account;
 [MessageSummary("Complete a forced password change during interactive sign-in using a password-change challenge.")]
 [ChangeRisk(ChangeRisk.High)]
 [HumanOnly]
+[NoIdempotency]
 public class CompletePasswordChangeChallengeCommand : ICommand
 {
     [SecretField] public string ChallengeToken { get; set; }
@@ -23,6 +25,7 @@ public class CompletePasswordChangeChallengeResponse : SquidResponse<LoginRespon
 [MessageSummary("Start or resume two-factor enrollment during sign-in using an enrollment challenge.")]
 [ChangeRisk(ChangeRisk.Low)]
 [HumanOnly]
+[NoIdempotency]
 public class StartMfaEnrollmentCommand : ICommand
 {
     [SecretField] public string ChallengeToken { get; set; }
@@ -37,6 +40,7 @@ public class StartMfaEnrollmentResponse : SquidResponse<MfaEnrollmentSetupDto>
 [MessageSummary("Confirm two-factor enrollment during sign-in using an enrollment challenge and verification code.")]
 [ChangeRisk(ChangeRisk.High)]
 [HumanOnly]
+[NoIdempotency]
 public class ConfirmMfaEnrollmentCommand : ICommand
 {
     [SecretField] public string ChallengeToken { get; set; }
@@ -51,6 +55,7 @@ public class ConfirmMfaEnrollmentResponse : SquidResponse<MfaEnrollmentConfirmDa
 [MessageSummary("Verify a sign-in second-factor challenge with a verification code or recovery code.")]
 [ChangeRisk(ChangeRisk.Medium)]
 [HumanOnly]
+[NoIdempotency]
 public class VerifyMfaChallengeCommand : ICommand
 {
     [SecretField] public string ChallengeToken { get; set; }
@@ -68,6 +73,7 @@ public class VerifyMfaChallengeResponse : SquidResponse<LoginResponseData>
 [ChangeRisk(ChangeRisk.Low)]
 [InteractiveSessionOnly]
 [HumanOnly]
+[NoIdempotency]
 public class StartSelfMfaEnrollmentCommand : ICommand
 {
     public string FactorType { get; set; }
@@ -81,6 +87,7 @@ public class StartSelfMfaEnrollmentResponse : SquidResponse<MfaEnrollmentSetupDt
 [ChangeRisk(ChangeRisk.High)]
 [InteractiveSessionOnly]
 [HumanOnly]
+[NoIdempotency]
 public class ConfirmSelfMfaEnrollmentCommand : ICommand
 {
     [SecretField] public string Code { get; set; }
@@ -109,6 +116,7 @@ public class DisableSelfMfaResponse : SquidResponse
 [ChangeRisk(ChangeRisk.High)]
 [InteractiveSessionOnly]
 [HumanOnly]
+[NoIdempotency]
 public class RotateMfaRecoveryCodesCommand : ICommand
 {
     [SecretField] public string CurrentPassword { get; set; }
@@ -128,7 +136,7 @@ public class RotateMfaRecoveryCodesResponse : SquidResponse<RotateRecoveryCodesD
 [HumanOnly]
 public class ResetUserMfaCommand : ICommand
 {
-    public int UserId { get; set; }
+    [JsonIgnore] public int UserId { get; set; }
 
     [SecretField] public string OperatorVerificationCode { get; set; }
 }

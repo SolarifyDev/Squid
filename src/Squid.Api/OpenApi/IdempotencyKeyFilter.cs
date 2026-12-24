@@ -1,6 +1,7 @@
 using Mediator.Net.Contracts;
 using Microsoft.OpenApi.Models;
 using Squid.Core.Services.Idempotency;
+using Squid.Message.Attributes;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace Squid.Api.OpenApi;
@@ -13,7 +14,12 @@ public sealed class IdempotencyKeyFilter(OperationMessages messages) : IOperatio
 {
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
-        if (messages.Resolve(context.ApiDescription) is not { } message || !typeof(ICommand).IsAssignableFrom(message.Type)) return;
+        if (messages.Resolve(context.ApiDescription) is not { } message
+            || !typeof(ICommand).IsAssignableFrom(message.Type)
+            || message.Type.IsDefined(typeof(NoIdempotencyAttribute), inherit: false))
+        {
+            return;
+        }
 
         operation.Parameters.Add(HeaderParameter());
     }

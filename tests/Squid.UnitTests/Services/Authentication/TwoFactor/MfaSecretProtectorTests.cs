@@ -25,6 +25,7 @@ public sealed class MfaSecretProtectorTests
         var ciphertext = protector.Protect(SampleTotpSecret, userId: 42);
 
         ciphertext.ShouldNotBeNullOrWhiteSpace();
+        ciphertext.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV3);
         ciphertext.ShouldNotBe(SampleTotpSecret);
         ciphertext.ShouldNotContain(SampleTotpSecret);
 
@@ -32,15 +33,31 @@ public sealed class MfaSecretProtectorTests
         plaintext.ShouldBe(SampleTotpSecret);
     }
 
-    [Fact]
-    public void Unprotect_V3CiphertextWithDifferentUserId_Throws()
+    [Theory]
+    [InlineData("V2")]
+    [InlineData("V3")]
+    public void Unprotect_CiphertextWithDifferentUserId_ThrowsEvenUnderDefaultV2WriteFormat(string writeFormat)
     {
-        var setting = BuildSecuritySetting(GenerateStrongMasterKey(), writeFormat: "V3");
+        var setting = BuildSecuritySetting(GenerateStrongMasterKey(), writeFormat);
         var protector = CreateProtector(setting);
 
         var ciphertext = protector.Protect(SampleTotpSecret, userId: 42);
 
         Should.Throw<InvalidOperationException>(() => protector.Unprotect(ciphertext, userId: 99));
+    }
+
+    [Fact]
+    public void Unprotect_SupportsPersistedV2Ciphertext_AndRejectsLegacyV1Ciphertext()
+    {
+        var setting = BuildSecuritySetting(GenerateStrongMasterKey(), writeFormat: "V2");
+        var encryption = new VariableEncryptionService(setting);
+        var protector = CreateProtector(setting);
+
+        var v2Ciphertext = encryption.Encrypt(SampleTotpSecret, new EncryptionContext(EncryptionPurposes.TwoFactorSecret, 42));
+        v2Ciphertext.ShouldStartWith(VariableEncryptionService.EncryptionPrefixV2);
+        protector.Unprotect(v2Ciphertext, userId: 42).ShouldBe(SampleTotpSecret);
+
+        Should.Throw<InvalidOperationException>(() => protector.Unprotect("SQUID_ENCRYPTED:AAAA", userId: 42));
     }
 
     [Theory]

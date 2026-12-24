@@ -4,6 +4,7 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Plans;
+using Squid.Message.Commands.Account;
 using Squid.Message.Models.Idempotency;
 
 namespace Squid.UnitTests.Middlewares;
@@ -84,6 +85,18 @@ public class IdempotencySpecificationTests
         await _step.AfterExecute(context, CancellationToken.None);
 
         _service.Verify(s => s.BeginAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CommandWithNoIdempotencyAttribute_NeverTouchesTheKey()
+    {
+        var context = Context(new ConfirmSelfMfaEnrollmentCommand { Code = "123456" });
+
+        await _step.BeforeExecute(context, CancellationToken.None);
+        await _step.AfterExecute(context, CancellationToken.None);
+
+        _service.Verify(s => s.BeginAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+        _service.Verify(s => s.CompleteAsync(It.IsAny<IdempotencyTicket>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

@@ -11,7 +11,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
 {
     private const string InvalidTokenMessage = "Invalid authentication token.";
     private const string SessionRevokedMessage = "Your session is no longer valid. Please sign in again.";
-    private const string TwoFactorRequiredMessage = "Two-factor authentication is required by instance policy. Please sign in again to enroll or verify your authenticator.";
+    private const string TwoFactorRequiredMessage = "Two-factor authentication is required. Please sign in again to enroll or verify your second factor.";
 
     private readonly IRepository _repository;
 
@@ -50,6 +50,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
             return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
 
         var requireTwoFactor = session.RequireTwoFactor;
+        var mfaMustBeVerified = requireTwoFactor || session.HasActiveEnrollment;
 
         var signInVersionClaim = principal.FindFirst(SquidClaimTypes.SignInVersion);
         if (signInVersionClaim != null)
@@ -62,14 +63,14 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
         }
         else
         {
-            if (requireTwoFactor)
+            if (mfaMustBeVerified)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
 
             if (session.SignInVersion != 0)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
         }
 
-        if (requireTwoFactor)
+        if (mfaMustBeVerified)
         {
             if (session.MustChangePassword)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
@@ -77,7 +78,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
             if (!AuthMethodClaims.HasAuthMethod(principal, AuthMethodValues.Mfa))
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
 
-            if (!session.HasActiveEnrollment)
+            if (requireTwoFactor && !session.HasActiveEnrollment)
                 return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.TwoFactorRequired, TwoFactorRequiredMessage);
         }
 

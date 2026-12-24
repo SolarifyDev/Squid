@@ -264,6 +264,61 @@ public sealed class JwtSessionValidatorTests
         result.ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
     }
 
+    [Fact]
+    public async Task ValidateAsync_PasswordToken_WhenPolicyOffButUserEnrolled_RejectsWithTwoFactorRequired()
+    {
+        var user = CreateUser(id: 1, authVersion: 2);
+        var validator = BuildValidator(
+            [user],
+            [new AuthenticationSettings { RequireTwoFactor = false, TwoFactorPolicyVersion = 0 }],
+            [new UserAccountMfa { UserAccountId = 1, EnabledAt = DateTimeOffset.UtcNow }]);
+        var principal = CreatePrincipal(userId: "1", authVersion: "2", authMethods: [AuthMethodValues.Password]);
+
+        var result = await validator.ValidateAsync(principal);
+
+        result.IsValid.ShouldBeFalse();
+        result.ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_SystemAccount_RejectsWithSessionRevoked()
+    {
+        var user = CreateUser(id: 1, authVersion: 0);
+        user.IsSystem = true;
+        var validator = BuildValidator([user], [new AuthenticationSettings { RequireTwoFactor = false }]);
+        var principal = CreatePrincipal(userId: "1", authVersion: "0", authMethods: [AuthMethodValues.Password]);
+
+        var result = await validator.ValidateAsync(principal);
+
+        result.IsValid.ShouldBeFalse();
+        result.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ValidateAsync_MustChangePassword_WhenPolicyOnOrUserEnrolled_RejectsWithSessionRevoked(bool requireTwoFactor, bool hasEnrollment)
+    {
+        var user = CreateUser(id: 7, authVersion: 3);
+        user.MustChangePassword = true;
+        var mfaRows = hasEnrollment
+            ? new List<UserAccountMfa> { new() { UserAccountId = 7, EnabledAt = DateTimeOffset.UtcNow } }
+            : new List<UserAccountMfa>();
+        var validator = BuildValidator(
+            [user],
+            [new AuthenticationSettings { RequireTwoFactor = requireTwoFactor }],
+            mfaRows);
+        var principal = CreatePrincipal(
+            userId: "7",
+            authVersion: "3",
+            authMethods: [AuthMethodValues.Password, AuthMethodValues.Mfa, MfaFactorTypes.Totp]);
+
+        var result = await validator.ValidateAsync(principal);
+
+        result.IsValid.ShouldBeFalse();
+        result.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
+    }
+
     private static JwtSessionValidator BuildValidator(
         List<UserAccount> users,
         List<AuthenticationSettings> settings,
