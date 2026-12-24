@@ -1,0 +1,180 @@
+using System.Linq;
+using Mediator.Net;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Scopes;
+using Squid.IntegrationTests.Services.Authorization.Frozen;
+using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
+using Squid.Message.Models.Deployments.Project;
+using Squid.Message.Requests.Deployments.Project;
+
+namespace Squid.IntegrationTests.Services.Authorization;
+
+/// <summary>
+/// Who can see a project, asked from its side, against what authorization decides person by person: every caller of <see cref="FrozenWorld"/>, and people with roles of their own, on every project
+/// and with every setting. The two are written separately, so this is what keeps them the same.
+/// </summary>
+public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
+{
+    private const int Guest = 2801, InPerson = 2802, Disabled = 2803, LostTheirProject = 2804, Administrator = 2805, System = 2806;
+
+    private static readonly FrozenCaller Owner = Named("Space Owner on the space");
+    private static readonly FrozenCaller Viewer = Named("Project Viewer on the space");
+
+    public ProjectPeopleTests() : base("ProjectPeople", "squid_it_project_people")
+    {
+    }
+
+    public static TheoryData<ProjectAccess, ProjectAccess> EveryChange()
+    {
+        var data = new TheoryData<ProjectAccess, ProjectAccess>();
+        foreach (var now in Enum.GetValues<ProjectAccess>()) foreach (var then in Enum.GetValues<ProjectAccess>()) data.Add(now, then);
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryChange))]
+    public async Task ThePeople_AndWhatWouldChange_AreWhatAuthorizationDecidesForEachOfThem(ProjectAccess now, ProjectAccess then)
+    {
+        await SeedPeopleAsync();
+
+        foreach (var (project, group) in new[] { (FrozenWorld.Shop, FrozenWorld.Front), (FrozenWorld.Billing, FrozenWorld.Back), (FrozenWorld.Site, FrozenWorld.Front) })
+        {
+            await SetAsync(project, then);
+            var after = await DecidedAsync(project, group);
+            await SetAsync(project, now);
+            var before = await DecidedAsync(project, group);
+
+            var people = await PeopleAsync(project);
+            Lines(people.Select(p => (p.UserId, Abilities(p.Roles, now)))).ShouldBe(Lines(before), $"project {project}, {now}");
+
+            var changes = await ChangesAsync(project, then);
+            Lines(changes.Where(c => c.SeesItNow && !c.WouldSeeIt).Select(c => (c.UserId, ""))).ShouldBe(Lines(before.Keys.Except(after.Keys).Select(id => (id, ""))), $"project {project} loses, {now} to {then}");
+            Lines(changes.Where(c => !c.SeesItNow && c.WouldSeeIt).Select(c => (c.UserId, ""))).ShouldBe(Lines(after.Keys.Except(before.Keys).Select(id => (id, ""))), $"project {project} gains, {now} to {then}");
+            before.Keys.Intersect(after.Keys).Where(id => before[id] != after[id]).Except(changes.Where(c => c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId)).ShouldBeEmpty("somebody keeps seeing it but may do less or more, and is not named");
+            changes.ShouldAllBe(c => c.SeesItNow != c.WouldSeeIt || c.LostRoles.Count + c.GainedRoles.Count > 0);
+            if (now == then) changes.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task EachPerson_ComesWithTheRolesThatCount_AndWhereTheyComeFrom()
+    {
+        await SeedPeopleAsync();
+
+        var guest = (await PeopleAsync(FrozenWorld.Shop)).Single(p => p.UserId == Guest);
+        guest.Roles.Single().ShouldSatisfyAllConditions(r => r.UserRoleName.ShouldBe("Project Deployer"), r => r.TeamId.ShouldBeNull(), r => r.NamesTheProject.ShouldBeTrue(), r => r.AllEnvironments.ShouldBeFalse(), r => r.EnvironmentIds.ShouldBe([FrozenWorld.Test]), r => r.Permissions.ShouldContain(nameof(Permission.DeploymentCreate)));
+
+        var viewer = (await PeopleAsync(FrozenWorld.Shop)).Single(p => p.UserId == FrozenWorld.UserIdOf(Viewer));
+        viewer.Roles.Single().ShouldSatisfyAllConditions(r => r.UserRoleName.ShouldBe("Project Viewer"), r => r.TeamName.ShouldBe($"Team {r.TeamId}"), r => r.NamesTheProject.ShouldBeFalse(), r => r.AllEnvironments.ShouldBeTrue());
+        (await ChangesAsync(FrozenWorld.Shop, ProjectAccess.Private)).Single(c => c.UserId == viewer.UserId).LostRoles.Select(r => r.Id).ShouldBe(viewer.Roles.Select(r => r.Id));
+
+        var administrator = (await PeopleAsync(FrozenWorld.Shop)).Single(p => p.UserId == Administrator);
+        administrator.Roles.Single().ShouldSatisfyAllConditions(r => r.Permissions.ShouldContain(nameof(Permission.AdministerSystem)), r => r.AllEnvironments.ShouldBeTrue("nothing limits an administrator"), r => r.NamesTheProject.ShouldBeFalse());
+
+        await SetAsync(FrozenWorld.Billing, ProjectAccess.Open);
+        (await PeopleAsync(FrozenWorld.Billing)).Single(p => p.UserId == InMemberOnly).Roles.ShouldBeEmpty("they see it as a member, through no role");
+    }
+
+    [Fact]
+    public async Task APage_ComesByName_AndCountsEverybody()
+    {
+        await SeedPeopleAsync();
+        var all = await PeopleAsync(FrozenWorld.Shop);
+        var changes = await ChangesAsync(FrozenWorld.Shop, ProjectAccess.Private);
+
+        var page = await AskPeopleAsync(FrozenWorld.Shop, 2, 3);
+        page.TotalCount.ShouldBe(all.Count);
+        page.Items.Select(p => p.UserId).ShouldBe(all.Skip(2).Take(3).Select(p => p.UserId));
+
+        var changed = await AskChangesAsync(FrozenWorld.Shop, ProjectAccess.Private, 1, 2);
+        changed.TotalCount.ShouldBe(changes.Count);
+        changed.Items.Select(p => p.UserId).ShouldBe(changes.Skip(1).Take(2).Select(p => p.UserId));
+    }
+
+    private static int InMemberOnly => FrozenWorld.UserIdOf(FrozenCallers.All.Single(caller => caller.HasTeamWithoutRole));
+
+    private async Task SeedPeopleAsync()
+    {
+        await SeedAsync();
+        await RunSqlAsync($"""
+            INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, is_disabled, is_system, is_service, created_date, last_modified_date)
+              SELECT id, 'person' || id, 'PERSON' || id, 'Person ' || id, 'none', id = {Disabled}, id = {System}, false, now(), now() FROM generate_series({Guest}, {System}) id;
+            INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id, limited_to_projects) SELECT v.id, v.user_id, role.id, 1, v.limited FROM (VALUES
+              (2901, {Guest}, 'Project Deployer', true), (2902, {InPerson}, 'Project Contributor', false), (2903, {Disabled}, 'Project Viewer', false), (2904, {LostTheirProject}, 'Project Viewer', true), (2906, {System}, 'Project Viewer', false)) v (id, user_id, name, limited) JOIN user_role role ON role.name = v.name;
+            INSERT INTO scoped_user_role (id, user_id, user_role_id) SELECT 2905, {Administrator}, id FROM user_role WHERE name = 'System Administrator';
+            INSERT INTO scoped_user_role_project (scoped_user_role_id, project_id) VALUES (2901, {FrozenWorld.Shop}), (2905, {FrozenWorld.Billing});
+            INSERT INTO scoped_user_role_environment (scoped_user_role_id, environment_id) VALUES (2901, {FrozenWorld.Test}), (2905, {FrozenWorld.Test});
+            """);
+    }
+
+    private Task SetAsync(int project, ProjectAccess access) => RunSqlAsync($"DELETE FROM project_access WHERE project_id = {project};" + (access == ProjectAccess.FollowsSpace ? "" : FrozenWorld.AccessSql(project, access)));
+
+    // Everybody who sees the project, with every permission they hold on it.
+    private async Task<Dictionary<int, string>> DecidedAsync(int project, int group)
+    {
+        var decided = new Dictionary<int, string>();
+
+        foreach (var userId in FrozenCallers.All.Where(caller => !caller.IsInternal && !caller.IsUnidentified).Select(FrozenWorld.UserIdOf).Concat([FrozenWorld.Colleague, Guest, InPerson, LostTheirProject, Administrator]))
+        {
+            var held = await HeldAsync(userId, project, group);
+
+            if (held.Contains(Permission.ProjectView)) decided[userId] = string.Join(" ", held);
+        }
+
+        return decided;
+    }
+
+    private Task<List<Permission>> HeldAsync(int userId, int project, int group) => Run<ILifetimeScope, List<Permission>>(async scope =>
+    {
+        var (authorization, access) = (scope.Resolve<IAuthorizationService>(), scope.Resolve<IProjectAccessReader>());
+        ResourceScopeTarget[] target = [new(project, group)];
+        var held = new List<Permission>();
+
+        foreach (var permission in OnProjects)
+        {
+            var grants = new PermissionGrants(permission, await authorization.GetScopeGrantsAsync(new ResourceScopeRequest { UserId = userId, SpaceId = FrozenWorld.Main, Permission = permission }));
+
+            if (ResourceScopeRules.Covers(grants.Grants, target, await access.GetLevelsAsync([grants], target, CancellationToken.None))) held.Add(permission);
+        }
+
+        return held;
+    });
+
+    private static readonly Permission[] OnProjects = [Permission.ProjectView, Permission.ProjectEdit, Permission.ProjectDelete, Permission.ProjectAccessEdit, Permission.ProcessEdit, Permission.VariableView, Permission.VariableEdit, Permission.ReleaseView, Permission.ReleaseCreate, Permission.DeploymentView, Permission.DeploymentCreate];
+
+    private static string Abilities(List<ProjectAccessSourceDto> roles, ProjectAccess access)
+    {
+        var named = roles.SelectMany(role => role.Permissions).ToHashSet();
+        var administrator = named.Contains(nameof(Permission.AdministerSystem));
+
+        return string.Join(" ", OnProjects.Where(p => administrator || named.Contains(p.ToString()) || (access == ProjectAccess.Open && AuthorizationService.OpenProjectPermissions.Contains(p))));
+    }
+
+    private static string Lines(Dictionary<int, string> people) => Lines(people.Select(p => (p.Key, p.Value)));
+
+    private static string Lines(IEnumerable<(int UserId, string What)> people) => string.Join("\n", people.OrderBy(p => p.UserId).Select(p => $"{NameOf(p.UserId)}: {p.What}"));
+
+    private static string NameOf(int userId) => FrozenCallers.All.FirstOrDefault(caller => FrozenWorld.UserIdOf(caller) == userId)?.Name ?? $"person {userId}";
+
+    private async Task<List<ProjectPersonDto>> PeopleAsync(int project) => (await AskPeopleAsync(project, 0, 500)).Items;
+
+    private async Task<List<ProjectAccessChangeDto>> ChangesAsync(int project, ProjectAccess access) => (await AskChangesAsync(project, access, 0, 500)).Items;
+
+    private async Task<Squid.Message.Response.PagedResult<ProjectPersonDto>> AskPeopleAsync(int project, int skip, int take)
+    {
+        await using var scope = ScopeOf(Owner);
+
+        return (await scope.Resolve<IMediator>().RequestAsync<ListProjectPeopleRequest, ListProjectPeopleResponse>(new ListProjectPeopleRequest { SpaceId = FrozenWorld.Main, ProjectId = project, Skip = skip, Take = take })).Data;
+    }
+
+    private async Task<Squid.Message.Response.PagedResult<ProjectAccessChangeDto>> AskChangesAsync(int project, ProjectAccess access, int skip, int take)
+    {
+        await using var scope = ScopeOf(Owner);
+
+        return (await scope.Resolve<IMediator>().RequestAsync<ListProjectAccessChangesRequest, ListProjectAccessChangesResponse>(new ListProjectAccessChangesRequest { SpaceId = FrozenWorld.Main, ProjectId = project, Access = access, Skip = skip, Take = take })).Data;
+    }
+
+    private static FrozenCaller Named(string name) => FrozenCallers.All.Single(caller => caller.Name == name);
+}
