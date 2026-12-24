@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Moq;
+using Squid.Core.Jobs.RecurringJobs;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
@@ -35,20 +36,18 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
     public async Task BaselineThenNewVersionCreatesRealReleaseAndRepeatedPollDoesNotDuplicate(bool helm)
     {
         var seed = await SeedAsync(helm);
-        (await ScanAsync()).ShouldBe(1);
+        await RunTriggerTickAsync();
         await AssertEmptyAsync();
         var baseline = await StateAsync();
         baseline.Cursor.ShouldContain("1.0.0");
 
         _available = ["1.0.0", "1.2.0", "1.1.0"];
         _clock.Advance();
-        (await ScanAsync()).ShouldBe(1);
-        (await ExecuteAsync()).ShouldBe(1);
+        await RunTriggerTickAsync();
         await AssertReleaseAsync(seed, "1.2.0");
 
         _clock.Advance();
-        (await ScanAsync()).ShouldBe(1);
-        (await ExecuteAsync()).ShouldBe(0);
+        await RunTriggerTickAsync();
         await AssertReleaseAsync(seed, "1.2.0");
         (await StateAsync()).Cursor.ShouldContain("1.2.0");
     }
@@ -225,6 +224,12 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
     {
         await using var scope = OpenScope();
         return await scope.Resolve<IProjectTriggerDueScanner>().ScanDueAsync(10);
+    }
+
+    private async Task RunTriggerTickAsync()
+    {
+        await using var scope = OpenScope();
+        await scope.Resolve<ProjectTriggerRecurringJob>().Execute();
     }
 
     private async Task<int> ExecuteAsync()

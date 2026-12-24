@@ -14,10 +14,14 @@ using Squid.Api.Mcp;
 using ModelContextProtocol;
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Core.Services.Plans;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
+using Squid.IntegrationTests.Helpers;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Plans;
 using Xunit;
@@ -337,6 +341,69 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
         ticket["installCommands"]!.AsArray().ShouldContain(c => c!["content"]!.GetValue<string>().Contains($"tentacle.apiKey=\"{ticket["ticket"]!.GetValue<string>()}\""));
         Structured(applied)["nextStep"]!.GetValue<string>().ShouldContain(McpTools.ListTargets);
         (await ScalarAsync($"SELECT count(*)::text FROM event WHERE category = 27 AND references_json->>'TicketId' = '{ticket["ticketId"]!.GetValue<string>()}'")).ShouldBe("1");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExternalFeedTrigger_CanBeDiscovered_Planned_ConfirmedAndReadOverMcp(bool helm)
+    {
+        const string actionName = "Deploy";
+        const string packageReferenceName = "web";
+        var (projectId, channelId) = (_world.ProjectId, _world.ChannelId);
+        var feedName = $"mcp-trigger-{Guid.NewGuid():N}";
+
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var processId = await repository.Query<Project>(p => p.Id == projectId).Select(p => p.DeploymentProcessId).SingleAsync();
+            var feed = new ExternalFeed { SpaceId = _world.SpaceId, Name = feedName, Slug = feedName, FeedType = helm ? "Helm" : "Docker", FeedUri = "https://example.invalid/packages" };
+            await repository.InsertAsync(feed);
+            await unitOfWork.SaveChangesAsync();
+
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var step = await builder.CreateDeploymentStepAsync(processId, 1, actionName);
+            var action = await builder.CreateDeploymentActionAsync(step.Id, 1, actionName);
+
+            if (helm)
+                await builder.CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.PackageFeedId, feed.Id.ToString()), (SpecialVariables.Action.PackageId, packageReferenceName));
+            else
+                await builder.CreateActionPropertiesAsync(action.Id, (KubernetesProperties.Containers,
+                    JsonSerializer.Serialize(new[] { new { Name = packageReferenceName, PackageId = "team/web", FeedId = feed.Id.ToString() } })));
+        });
+
+        await using var client = await ConnectAsync(_agentKey);
+        var types = Data(await CallAsync(client, McpTools.CallRead, new { operationId = "ProjectTrigger_GetProjectTriggerTypes", query = new { projectId } }));
+        types["items"]!.AsArray().ShouldContain(item => item!["triggerType"]!.GetValue<string>() == "ExternalFeed" && item["actionType"]!.GetValue<string>() == "CreateRelease");
+
+        var references = Data(await CallAsync(client, McpTools.CallRead, new { operationId = "DeploymentProcess_GetPackageReferences", routeValues = new { projectId }, query = new { channelId } }));
+        var reference = references["packageReferences"]!.AsArray().ShouldHaveSingleItem()!;
+        (reference["actionName"]!.GetValue<string>(), reference["packageReferenceName"]!.GetValue<string>()).ShouldBe((actionName, packageReferenceName));
+
+        var invalid = await CallAsync(client, McpTools.PlanCreateTrigger, TriggerArguments("missing"));
+        Data(invalid)["operations"]![0]!["blockers"]!.AsArray().ShouldContain(issue => issue!["code"]!.GetValue<string>() == PlanIssueCodes.ValidationFailed);
+        Structured(invalid)["applyWith"].ShouldBeNull();
+
+        var plan = await PreviewAsync(client, McpTools.PlanCreateTrigger, TriggerArguments(packageReferenceName));
+        Data(plan.Result)["requiresConfirmation"]!.GetValue<bool>().ShouldBeTrue();
+        Text(plan.Result).ShouldContain("The first poll establishes a baseline");
+        var unconfirmed = await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan), expectError: true);
+        var planId = Data(unconfirmed)["planId"]!.GetValue<string>();
+        var before = Data(await CallAsync(client, McpTools.ListTriggers, new { projectId }));
+        before["items"]!.AsArray().ShouldBeEmpty();
+
+        var applied = Data(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan, confirmedPlanId: planId)));
+        applied["status"]!.GetValue<string>().ShouldBe("Applied", applied.ToJsonString());
+        var id = applied["operations"]![0]!["data"]!["id"]!.GetValue<int>();
+        var list = Data(await CallAsync(client, McpTools.ListTriggers, new { projectId }));
+        list["items"]!.AsArray().ShouldHaveSingleItem()!["id"]!.GetValue<int>().ShouldBe(id);
+
+        var detail = Data(await CallAsync(client, McpTools.CallRead, new { operationId = "ProjectTrigger_GetProjectTrigger", routeValues = new { id }, query = new { projectId } }));
+        detail["configuration"]!["channelId"]!.GetValue<int>().ShouldBe(channelId);
+        detail["configuration"]!["sources"]![0]!["packageReferenceName"]!.GetValue<string>().ShouldBe(packageReferenceName);
+        var history = Data(await CallAsync(client, McpTools.CallRead, new { operationId = "ProjectTrigger_GetProjectTriggerHistory", routeValues = new { id }, query = new { projectId } }));
+        history["items"]!.AsArray().ShouldBeEmpty();
+
+        object TriggerArguments(string package) => new { projectId, name = "Watch web", triggerType = "ExternalFeed", actionType = "CreateRelease", configuration = new { schemaVersion = 1, channelId, sources = new[] { new { actionName, packageReferenceName = package } } } };
     }
 
     // ── Calls ───────────────────────────────────────────────────────────────

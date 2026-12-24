@@ -26,7 +26,8 @@ public class NoOpBackgroundJobClient : ISquidBackgroundJobClient
 
     public string ContinueJobWith<T>(string parentJobId, Expression<Func<T, Task>> methodCall, string queue = "default") => null;
 
-    public void AddOrUpdateRecurringJob<T>(string recurringJobId, Expression<Func<T, Task>> methodCall, string cronExpression, TimeZoneInfo timeZone = null, string queue = "default") { }
+    public void AddOrUpdateRecurringJob<T>(string recurringJobId, Expression<Func<T, Task>> methodCall, string cronExpression,
+        TimeZoneInfo timeZone = null, string queue = "default", bool recoverUnscheduled = false) { }
 
     public bool DeleteJob(string jobId) => false;
 

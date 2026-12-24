@@ -48,6 +48,7 @@ public class DeploymentProcessController : ControllerBase
     // The references are read through the project (its deployment process and its releases' package versions), so they live under it.
     [HttpGet("{projectId:int}/package-references")]
     [CanonicalRoute("GET", "/api/v2/projects/{projectId:int}/package-references")]
+    [BindsAsMessage]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetPackageReferencesResponse))]
     public async Task<IActionResult> GetPackageReferencesAsync(int projectId, [FromQuery] int? channelId = null)
     {
