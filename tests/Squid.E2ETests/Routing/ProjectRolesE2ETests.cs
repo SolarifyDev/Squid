@@ -7,6 +7,7 @@ using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Teams;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Enums.Account;
 using Xunit;
@@ -71,6 +72,47 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
 
         (await SeesProjectAsync()).ShouldBeFalse();
         (await SendAsync(_projectOwner, credential, HttpMethod.Delete, path)).Status.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task EachCaller_ReadsWhatTheyMayDoWithTheProject()
+    {
+        var mine = $"/api/v2/projects/{_world.ProjectId}/my-permissions";
+        (await SendAsync(_projectOwner, Credential.Jwt, HttpMethod.Post, Roles, new { userIds = new[] { _personId }, userRoleId = await RoleAsync(BuiltInRoles.ProjectOwner.Name), environmentIds = new[] { _world.EnvironmentId } })).Status.ShouldBe(HttpStatusCode.OK);
+
+        var answer = await _api.GetAsync(_person, mine);
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        var permissions = answer.Data!["permissions"]!.AsArray();
+        permissions.Select(p => p!["permission"]!.GetValue<string>()).ShouldBe(BuiltInRoles.ProjectOwner.Permissions.Select(p => p.ToString()), ignoreOrder: true);
+        permissions.ShouldAllBe(p => !p!["allEnvironments"]!.GetValue<bool>() && p["environmentIds"]!.AsArray().Single()!.GetValue<int>() == _world.EnvironmentId);
+
+        (await _api.GetAsync(_projectOwner, mine)).Data!["permissions"]!.AsArray().ShouldAllBe(p => p!["allEnvironments"]!.GetValue<bool>());
+    }
+
+    // A deployment itself is read only by whoever has a role for it.
+    [Fact]
+    public async Task AMemberWithARoleForOneEnvironment_ReadsThatTheOthersAreOpenToThemOnlyAsAMember()
+    {
+        var elsewhere = await DeliverySeed.CreateAsync(fixture, $"other-{Guid.NewGuid():N}"[..20]);
+        await fixture.Run<ITeamDataProvider>(async teams =>
+        {
+            var team = new Team { Name = $"members-{_personId}", SpaceId = 1 };
+            await teams.AddAsync(team);
+            await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = _personId });
+        });
+        (await SendAsync(_projectOwner, Credential.Jwt, HttpMethod.Post, Roles, new { userIds = new[] { _personId }, userRoleId = await RoleAsync(BuiltInRoles.ProjectViewer.Name), environmentIds = new[] { elsewhere.EnvironmentId } })).Status.ShouldBe(HttpStatusCode.OK);
+        (await SendAsync(_projectOwner, Credential.Jwt, HttpMethod.Put, $"/api/v2/projects/{_world.ProjectId}/access", new { access = "Open" })).Status.ShouldBe(HttpStatusCode.OK);
+        var release = await _api.PostAsync(_projectOwner, "/api/v2/releases", new { version = "1.0.0", projectId = _world.ProjectId, channelId = _world.ChannelId });
+        var deployed = await _api.PostAsync(_projectOwner, "/api/v2/deployments", new { releaseId = release.Data!["id"]!.GetValue<int>(), environmentId = _world.EnvironmentId });
+        deployed.Status.ShouldBe(HttpStatusCode.Created, deployed.Raw);
+
+        var mine = (await _api.GetAsync(_person, $"/api/v2/projects/{_world.ProjectId}/my-permissions")).Data!;
+
+        var viewed = mine["permissions"]!.AsArray().Single(p => p!["permission"]!.GetValue<string>() == "DeploymentView")!;
+        (viewed["allEnvironments"]!.GetValue<bool>(), viewed["environmentIds"]!.AsArray().Single()!.GetValue<int>()).ShouldBe((false, elsewhere.EnvironmentId));
+        mine["asMember"]!.AsArray().Select(p => p!.GetValue<string>()).ShouldContain("DeploymentView");
+        (await _api.GetAsync(_person, deployed.Header("Location"))).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await _api.GetAsync(_projectOwner, deployed.Header("Location"))).Status.ShouldBe(HttpStatusCode.OK);
     }
 
     [Fact]

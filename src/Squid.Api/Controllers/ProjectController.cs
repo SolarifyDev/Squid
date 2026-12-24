@@ -98,6 +98,16 @@ public class ProjectController : ControllerBase
         return Ok(response);
     }
 
+    // For a page to leave out what the caller may not do here.
+    [CanonicalRoute("GET", "{id:int}/my-permissions")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetMyProjectPermissionsResponse))]
+    public async Task<IActionResult> GetMyProjectPermissionsAsync([FromRoute] int id, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetMyProjectPermissionsRequest, GetMyProjectPermissionsResponse>(new GetMyProjectPermissionsRequest { ProjectId = id }, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("GET", "{id:int}/access")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectAccessResponse))]
     public async Task<IActionResult> GetProjectAccessAsync([FromRoute] int id, CancellationToken cancellationToken)
