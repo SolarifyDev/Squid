@@ -348,14 +348,14 @@ public class AgentContractE2ETests : IClassFixture<ApiHostE2EFixture<AgentContra
         }
 
         var agent = (OpenApiObject)operation.Extensions[AiAgentFilter.Extension];
-        var permissions = ((OpenApiArray)operation.Extensions[PermissionsFilter.Extension]).Cast<OpenApiObject>().Select(p => $"{((OpenApiString)p["name"]).Value}:{((OpenApiString)p["scope"]).Value}:{p.ContainsKey("unlessSelf")}");
+        var permissions = ((OpenApiArray)operation.Extensions[PermissionsFilter.Extension]).Cast<OpenApiObject>().Select(p => $"{((OpenApiString)p["name"]).Value}:{((OpenApiString)p["scope"]).Value}:{p.ContainsKey("unlessSelf")}:{Text(p.TryGetValue("unlessNamed", out var named) ? named : null)}");
         var space = (OpenApiObject)operation.Extensions[SpaceScopeFilter.Extension];
 
         if (operation.OperationId != hit.OperationId) yield return $"{hit.OperationId}: document id {operation.OperationId}";
         if (operation.Summary != hit.Summary) yield return $"{hit.OperationId}: summary '{operation.Summary}' vs '{hit.Summary}'";
         if (Text(operation.Extensions.TryGetValue(MessageFilter.RiskExtension, out var risk) ? (IOpenApiAny)risk : null) != hit.Risk?.ToString()) yield return $"{hit.OperationId}: risk";
         if (Flag(agent, "humanOnly") != hit.Agent.HumanOnly || Flag(agent, "plannable") != hit.Agent.Plannable || Flag(agent, "idempotencyKeyRequired") != hit.Agent.IdempotencyKeyRequired || Flag(agent, "allowedWhenReadOnly") != hit.Agent.AllowedWhenReadOnly || Text(agent["planRequired"]) != hit.Agent.PlanRequired) yield return $"{hit.OperationId}: x-squid-agent";
-        if (!permissions.SequenceEqual(cataloged.Permissions.Select(p => $"{p.Name}:{p.Scope}:{p.UnlessSelf}"))) yield return $"{hit.OperationId}: x-squid-permissions";
+        if (!permissions.SequenceEqual(cataloged.Permissions.Select(p => $"{p.Name}:{p.Scope}:{p.UnlessSelf}:{p.UnlessNamed}"))) yield return $"{hit.OperationId}: x-squid-permissions";
         if (Flag(space, "scoped") != description.Space.Scoped || Flag(space, "required") != description.Space.Required || Text(space.TryGetValue("header", out var header) ? header : null) != description.Space.Header) yield return $"{hit.OperationId}: x-squid-space";
         if (!description.Permissions.Select(p => p.Name).SequenceEqual(cataloged.Permissions.Select(p => p.Name)) || JsonSerializer.Serialize(description.Operation) != JsonSerializer.Serialize(hit)) yield return $"{hit.OperationId}: the description's operation is not the search hit";
     }
