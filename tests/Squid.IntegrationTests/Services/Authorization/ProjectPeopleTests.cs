@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// </summary>
 public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
 {
-    private const int OrdinaryTeam = 1801, Guest = 2801, InPerson = 2802, Disabled = 2803, LostTheirProject = 2804, Administrator = 2805, System = 2806, ManagesServers = 2807, ManagesServersThroughATeam = 2808, InBothWays = 2809, OnlySees = 2810, OnlySeesShop = 2811, OnlyAdministers = 2812, InEachEnvironment = 2813;
+    private const int TeamWithoutRole = 2811, Guest = 2801, InPerson = 2802, Disabled = 2803, LostTheirProject = 2804, Administrator = 2805, System = 2806, ManagesServers = 2807, ManagesServersThroughATeam = 2808, InBothWays = 2809, OnlySees = 2810, OnlySeesShop = 2811, OnlyAdministers = 2812, InEachEnvironment = 2813;
 
     private static readonly FrozenCaller Owner = Named("Space Owner on the space");
     private static readonly FrozenCaller Viewer = Named("Project Viewer on the space");
@@ -130,8 +130,8 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
               (2914, {InEachEnvironment}, 'Project Viewer', false), (2915, {InEachEnvironment}, 'Project Viewer', false)) v (id, user_id, name, limited) JOIN user_role role ON role.name = v.name;
             INSERT INTO scoped_user_role (id, user_id, user_role_id) SELECT 2905, {Administrator}, id FROM user_role WHERE name = 'System Administrator' UNION SELECT 2913, {OnlyAdministers}, id FROM user_role WHERE name = 'Only administers';
             INSERT INTO scoped_user_role_project (scoped_user_role_id, project_id) VALUES (2901, {FrozenWorld.Shop}), (2905, {FrozenWorld.Billing}), (2909, {FrozenWorld.Shop}), (2912, {FrozenWorld.Shop});
-            INSERT INTO team (id, name, space_id) VALUES (2810, 'Of no space', 0);
-            INSERT INTO team_member (team_id, user_id) VALUES (2810, {ManagesServersThroughATeam}), ({OrdinaryTeam}, {OnlySeesShop}), ({OrdinaryTeam}, {OnlyAdministers});
+            INSERT INTO team (id, name, space_id) VALUES (2810, 'Of no space', 0), ({TeamWithoutRole}, 'Without a role', 1);
+            INSERT INTO team_member (team_id, user_id) VALUES (2810, {ManagesServersThroughATeam}), ({TeamWithoutRole}, {OnlySeesShop}), ({TeamWithoutRole}, {OnlyAdministers});
             INSERT INTO scoped_user_role (id, team_id, user_role_id, space_id) SELECT 2910, 2810, id, 1 FROM user_role WHERE name = 'Environment Manager';
             INSERT INTO scoped_user_role_environment (scoped_user_role_id, environment_id) VALUES (2901, {FrozenWorld.Test}), (2905, {FrozenWorld.Test}), (2913, {FrozenWorld.Test}), (2914, {FrozenWorld.Test}), (2915, {FrozenWorld.Production});
             """);
