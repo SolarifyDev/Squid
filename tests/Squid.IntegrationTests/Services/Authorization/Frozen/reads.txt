@@ -784,7 +784,30 @@ GetPendingInterruptionsRequest | ids that do not exist : aaaaaaaaabbbbbbabaaaaaa
 GetPendingInterruptionsRequest | ids that do not exist | a : Interruptions[]
 GetPendingInterruptionsRequest | ids that do not exist | b : PermissionDeniedException
 GetPermissionsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
-GetPermissionsRequest | in Main | a : Data[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]
+GetPermissionsRequest | in Main | a : Data[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]
+GetProjectAccessRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetProjectAccessRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | naming nothing | b : PermissionDeniedException
+GetProjectAccessRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetProjectAccessRequest | Shop in Test | a : Data(101)
+GetProjectAccessRequest | Shop in Test | b : PermissionDeniedException
+GetProjectAccessRequest | Billing in Production : aabbabaaaabbbababaababab
+GetProjectAccessRequest | Billing in Production | a : Data(102)
+GetProjectAccessRequest | Billing in Production | b : PermissionDeniedException
+GetProjectAccessRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectAccessRequest | the other space | a : Data(104)
+GetProjectAccessRequest | the other space | b : ResourceInUngrantedSpaceException
+GetProjectAccessRequest | the other space | c : PermissionDeniedException
+GetProjectAccessRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetProjectAccessRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | a deleted project | b : PermissionDeniedException
+GetProjectAccessRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectAccessRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectAccessRequest | a deleted project of the other space | c : PermissionDeniedException
+GetProjectAccessRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetProjectAccessRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | ids that do not exist | b : PermissionDeniedException
 GetProjectGroupRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetProjectGroupRequest | naming nothing | a : DeploymentEntityNotFoundException
 GetProjectGroupRequest | naming nothing | b : PermissionDeniedException
@@ -1338,7 +1361,7 @@ GetUserRoleRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 GetUserRoleRequest | in Main | a : UserRoleNotFoundException
 GetUserRoleRequest | in Main | b : PermissionDeniedException
 GetUserRolesRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
-GetUserRolesRequest | in Main | a : Data[1,2,3,4,5,6,7,8,9]
+GetUserRolesRequest | in Main | a : Data[1,2,3,4,5,6,7,8,9,10]
 GetUserRolesRequest | in Main | b : PermissionDeniedException
 GetUsersRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 GetUsersRequest | in Main | a : Data[2999,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014,3015,3016,3017,3018,3019,3020,3021,3022,3023,3024,3025,3026,3027,3028,3029,3030,3031,3032,3033,3034,3035,3036,3037,3038,3039,3040,3041,3042,3043,3044,3045,3046,3047,3048,3049,3050,3051,3052,3053,3054,3055,3056,3057,3058,3059,3060,3061,3062,3063,3064,3065,3066,3067,3068,3069,3070,3071,3072,3073,3074,3075,3076,3077,3078,3079,3080,3081,3082,3083]
@@ -1672,7 +1695,7 @@ ListPendingPlanApprovalsRequest | in Other | a : InteractiveSessionRequiredExcep
 ListPendingPlanApprovalsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaaa
 ListPendingPlanApprovalsRequest | in no space | a : InteractiveSessionRequiredException
 ListPermissionsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
-ListPermissionsRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=56)
+ListPermissionsRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=57)
 ListProjectGroupsRequest | in Main : aabbabcaaaddbadabaabaead
 ListProjectGroupsRequest | in Main | a : Data(Items[12,11] TotalCount=2)
 ListProjectGroupsRequest | in Main | b : Data(Items[11] TotalCount=1)
@@ -1833,7 +1856,7 @@ ListUserApiKeysRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 ListUserApiKeysRequest | in Main | a : Data(Items[2101] TotalCount=1)
 ListUserApiKeysRequest | in Main | b : PermissionDeniedException
 ListUserRolesRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
-ListUserRolesRequest | in Main | a : Data(Items[1,2,3,4,5,6,7,8,9] TotalCount=9)
+ListUserRolesRequest | in Main | a : Data(Items[1,2,3,4,5,6,7,8,9,10] TotalCount=10)
 ListUserRolesRequest | in Main | b : PermissionDeniedException
 ListUsersRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 ListUsersRequest | in Main | a : Data(Items[2999,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014,3015,3016,3017,3018,3019,3020,3021,3022,3023,3024,3025,3026,3027,3028,3029,3030,3031,3032,3033,3034,3035,3036,3037,3038,3039,3040,3041,3042,3043,3044,3045,3046,3047,3048,3049,3050,3051,3052,3053,3054,3055,3056,3057,3058,3059,3060,3061,3062,3063,3064,3065,3066,3067,3068,3069,3070,3071,3072,3073,3074,3075,3076,3077,3078,3079,3080,3081,3082,3083] TotalCount=85)
@@ -1953,6 +1976,34 @@ SearchFeedPackagesRequest | ids that do not exist | a : Data(Packages[])
 SearchFeedPackagesRequest | ids that do not exist | b : PermissionDeniedException
 SearchOperationsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 SearchOperationsRequest | in Main | a : let through
+WaitMachineUpgradeRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | naming nothing | a : Data(0 Steps[])
+WaitMachineUpgradeRequest | naming nothing | b : PermissionDeniedException
+WaitMachineUpgradeRequest | Shop in Test : aaaaaabaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | Shop in Test | a : Data(301 Steps[])
+WaitMachineUpgradeRequest | Shop in Test | b : PermissionDeniedException
+WaitMachineUpgradeRequest | Shop in Production : aaaabbaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | Shop in Production | a : Data(302 Steps[])
+WaitMachineUpgradeRequest | Shop in Production | b : PermissionDeniedException
+WaitMachineUpgradeRequest | Billing in Production : aaaabbaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | Billing in Production | a : Data(302 Steps[])
+WaitMachineUpgradeRequest | Billing in Production | b : PermissionDeniedException
+WaitMachineUpgradeRequest | the other space : abbbbbbbabccbbcaabbabbac
+WaitMachineUpgradeRequest | the other space | a : Data(304 Steps[])
+WaitMachineUpgradeRequest | the other space | b : ResourceInUngrantedSpaceException
+WaitMachineUpgradeRequest | the other space | c : PermissionDeniedException
+WaitMachineUpgradeRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | ids that do not exist | a : Data(987654 Steps[])
+WaitMachineUpgradeRequest | ids that do not exist | b : PermissionDeniedException
+WaitOctopusImportRequest | in Main : aaaaaaaaabbbabbababaaaab
+WaitOctopusImportRequest | in Main | a : OctopusImportSessionNotFoundException
+WaitOctopusImportRequest | in Main | b : PermissionDeniedException
+WaitOctopusImportRequest | in Other : abbbbbbbabbbbbaaabbabbab
+WaitOctopusImportRequest | in Other | a : OctopusImportSessionNotFoundException
+WaitOctopusImportRequest | in Other | b : PermissionDeniedException
+WaitOctopusImportRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+WaitOctopusImportRequest | in no space | a : PermissionDeniedException
+WaitOctopusImportRequest | in no space | b : UnauthorizedAccessException
 WaitPackageUploadRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 WaitPackageUploadRequest | in Main | a : ValidationException
 WaitServerTaskProgressRequest | naming nothing : abbbbbbbabbbbbbbbbbabbab

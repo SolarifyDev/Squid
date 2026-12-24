@@ -53,6 +53,9 @@ public sealed class UpgradeDispatchMetadata
     public DateTimeOffset DispatchedAt { get; init; }
     public string TargetVersion { get; init; }
     public string CurrentVersion { get; init; }
+
+    /// <summary>When the upgrade before this one started, as the machine reported it when this one was sent: until the machine reports another start, it still speaks of that one.</summary>
+    public DateTimeOffset? PreviousStartedAt { get; init; }
 }
 
 public sealed class UpgradeDispatchMetadataStore : IUpgradeDispatchMetadataStore

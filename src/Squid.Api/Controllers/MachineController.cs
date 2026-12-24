@@ -340,6 +340,16 @@ public class MachineController : ControllerBase
 
     private static Task ReadUpgradeAsync(IMediator mediator, int machineId, CancellationToken ct) => mediator.RequestAsync<GetUpgradeEventTimelineRequest, GetUpgradeEventTimelineResponse>(new GetUpgradeEventTimelineRequest { MachineId = machineId }, ct);
 
+    // A bounded long poll (at most 25 seconds): answers once the upgrade ended; the request's abort ends the wait.
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-wait")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(WaitMachineUpgradeResponse))]
+    public async Task<IActionResult> WaitUpgradeAsync([FromQuery] WaitMachineUpgradeRequest request, CancellationToken ct)
+    {
+        var response = await _mediator.RequestAsync<WaitMachineUpgradeRequest, WaitMachineUpgradeResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>
     /// Phase B bash log for the most recent upgrade attempt (B4, 1.6.0).
     /// Operator clicks "View full log" on a failed task → FE calls this

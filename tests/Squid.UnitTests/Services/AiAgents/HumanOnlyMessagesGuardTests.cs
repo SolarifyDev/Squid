@@ -52,6 +52,7 @@ public class HumanOnlyMessagesGuardTests
         "UpdateAssistantModelSettingsCommand",
         "UpdateAuthenticationSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
+        "UpdateProjectAccessCommand",
         "UpdateRoleScopeCommand",
         "UpdateSpaceAgentPolicyCommand",
         "UpdateUserRoleCommand",

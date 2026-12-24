@@ -50,6 +50,8 @@ public static class PermissionRoleResolver
         {
             if (!role.Permissions.Contains(permission)) continue;
             if (role.IsReservedForSystem && !includeSystemReserved) continue;
+            // Everything else it holds comes with a narrower role, and refusals keep naming the roles they always named.
+            if (role == BuiltInRoles.ProjectOwner && permission != Permission.ProjectAccessEdit) continue;
 
             matches.Add(role.Name);
         }

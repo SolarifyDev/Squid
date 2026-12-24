@@ -1019,12 +1019,15 @@ public sealed class MachineUpgradeServiceTests
         var traces = new FakeUpgradeTraces();
         traces.SaveStatus(306, new UpgradeStatusPayload { SchemaVersion = 2, Status = "SUCCESS", StartedAt = previousRun });
         ArrangeUpgrade(306, versionMayHaveChanged: true);
+        var metadata = new Mock<IUpgradeDispatchMetadataStore>();
         var scheduled = CaptureProgressPolls(_backgroundJobClient);
-        var service = new MachineUpgradeService(_machineDataProvider.Object, _runtimeCache, _versionRegistry.Object, new[] { _linuxStrategy.Object, _k8sStrategy.Object }, _redisLock.Object, _backgroundJobClient.Object, upgradeTraces: traces);
+        var service = new MachineUpgradeService(_machineDataProvider.Object, _runtimeCache, _versionRegistry.Object, new[] { _linuxStrategy.Object, _k8sStrategy.Object }, _redisLock.Object, _backgroundJobClient.Object, dispatchMetadata: metadata.Object, upgradeTraces: traces);
 
-        await service.UpgradeAsync(new UpgradeMachineCommand { MachineId = 306 }, CancellationToken.None);
+        var answer = await service.UpgradeAsync(new UpgradeMachineCommand { MachineId = 306 }, CancellationToken.None);
 
         scheduled.ShouldHaveSingleItem().Poll.BaselineStartedAt.ShouldBe(previousRun, "without it, the previous run's SUCCESS cannot be told apart from this run's outcome");
+        metadata.Verify(m => m.WriteAsync(306, It.Is<UpgradeDispatchMetadata>(d => d.PreviousStartedAt == previousRun), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once, "who waits for the upgrade tells them apart by it too");
+        answer.PreviousStartedAt.ShouldBe(previousRun);
     }
 
     [Fact]

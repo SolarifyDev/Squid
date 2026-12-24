@@ -30,13 +30,14 @@ public class SharedRedisCollectionGuardTests
     [InlineData("builder.RegisterInstance(Redis.Value).Keyed<ConnectionMultiplexer>(RedisServer.System)", true)]
     [InlineData("var mux = await ConnectionMultiplexer.ConnectAsync(options);", true)]
     [InlineData("var mux = ConnectionMultiplexer.Connect(\"127.0.0.1\");", true)]
+    [InlineData("TestRedis.Register(builder);", true)]
     [InlineData("var redis = new Mock<IRedisSafeRunner>();", false)]
     public void Detector_RecognisesARealRedisConnection(string text, bool expected)
     {
         UsesRealRedis(text).ShouldBe(expected);
     }
 
-    private static bool UsesRealRedis(string text) => text.Contains("Keyed<ConnectionMultiplexer>") || text.Contains("ConnectionMultiplexer.Connect");
+    private static bool UsesRealRedis(string text) => text.Contains("Keyed<ConnectionMultiplexer>") || text.Contains("ConnectionMultiplexer.Connect") || text.Contains("TestRedis.Register(");
 
     private static bool IsBuildOutput(string path) => path.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj");
 

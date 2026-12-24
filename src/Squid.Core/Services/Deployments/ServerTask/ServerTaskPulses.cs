@@ -1,6 +1,6 @@
-using System.Diagnostics;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 
@@ -21,76 +21,22 @@ public interface IServerTaskPulses
     Task<ServerTaskPulse> ReadAsync(int taskId, CancellationToken ct);
 }
 
-/// <summary>One change wakes everyone who waits for a task, and a busy task changes many times a second: one read answers them all, so what the database is asked does not grow with how many wait.</summary>
-public sealed class ServerTaskPulses(ILifetimeScope services, ServerTaskProgressWaitSetting setting) : IServerTaskPulses, ISingletonDependency
+public sealed class ServerTaskPulses : IServerTaskPulses, ISingletonDependency
 {
-    private readonly Dictionary<int, SharedRead> _next = [];
+    private readonly ILifetimeScope _services;
+    private readonly SharedReads<int, ServerTaskPulse> _reads;
 
-    public Task<ServerTaskPulse> ReadAsync(int taskId, CancellationToken ct)
+    public ServerTaskPulses(ILifetimeScope services, ServerTaskProgressWaitSetting setting)
     {
-        lock (_next)
-        {
-            if (!_next.TryGetValue(taskId, out var read))
-            {
-                _next[taskId] = read = new SharedRead();
-
-                // The request of whoever asks first (its sign-in, its HttpContext) must not flow into reads that serve everyone.
-                using (ExecutionContext.SuppressFlow()) _ = Task.Run(() => ReadWhileAskedAsync(taskId, read));
-            }
-
-            read.IsAsked = true;
-
-            return read.Answer.Task.WaitAsync(ct);
-        }
+        _services = services;
+        _reads = new SharedReads<int, ServerTaskPulse>(ReadOnceAsync, () => TimeSpan.FromMilliseconds(setting.ReadGapMilliseconds));
     }
 
-    private async Task ReadWhileAskedAsync(int taskId, SharedRead read)
-    {
-        while (BeginNext(taskId, read) is { } next)
-        {
-            var clock = Stopwatch.StartNew();
-
-            await AnswerAsync(taskId, read).ConfigureAwait(false);
-
-            var rest = TimeSpan.FromMilliseconds(setting.ReadGapMilliseconds) - clock.Elapsed;
-
-            if (rest > TimeSpan.Zero) await Task.Delay(rest).ConfigureAwait(false);
-
-            read = next;
-        }
-    }
-
-    // Whoever asks from here on gets the next read: this one may already have passed what they were woken for. Null when nobody asked.
-    private SharedRead BeginNext(int taskId, SharedRead read)
-    {
-        lock (_next)
-        {
-            if (read.IsAsked) return _next[taskId] = new SharedRead();
-
-            _next.Remove(taskId);
-
-            return null;
-        }
-    }
-
-    private async Task AnswerAsync(int taskId, SharedRead read)
-    {
-        try
-        {
-            read.Answer.SetResult(await ReadOnceAsync(taskId).ConfigureAwait(false));
-        }
-        catch (Exception ex)
-        {
-            read.Answer.SetException(ex);
-
-            // Everyone who asked may have left: then nobody else looks at the failure.
-            _ = read.Answer.Task.Exception;
-        }
-    }
+    public Task<ServerTaskPulse> ReadAsync(int taskId, CancellationToken ct) => _reads.ReadAsync(taskId, ct);
 
     private async Task<ServerTaskPulse> ReadOnceAsync(int taskId)
     {
-        await using var scope = services.BeginLifetimeScope();
+        await using var scope = _services.BeginLifetimeScope();
 
         var task = await scope.Resolve<IServerTaskDataProvider>().GetServerTaskByIdNoTrackingAsync(taskId).ConfigureAwait(false);
 
@@ -100,12 +46,5 @@ public sealed class ServerTaskPulses(ILifetimeScope services, ServerTaskProgress
         var running = await scope.Resolve<IActivityLogDataProvider>().GetRunningNodesAsync(taskId).ConfigureAwait(false);
 
         return new ServerTaskPulse(task, lastLine.SingleOrDefault(), running);
-    }
-
-    private sealed class SharedRead
-    {
-        public TaskCompletionSource<ServerTaskPulse> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public bool IsAsked { get; set; }
     }
 }

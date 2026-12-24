@@ -98,6 +98,25 @@ public class ProjectController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "{id:int}/access")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectAccessResponse))]
+    public async Task<IActionResult> GetProjectAccessAsync([FromRoute] int id, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetProjectAccessRequest, GetProjectAccessResponse>(new GetProjectAccessRequest { ProjectId = id }, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    [CanonicalRoute("PUT", "{id:int}/access")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(UpdateProjectAccessResponse))]
+    public async Task<IActionResult> UpdateProjectAccessAsync([FromRoute] int id, [FromBody] UpdateProjectAccessCommand command, CancellationToken cancellationToken)
+    {
+        command.ProjectId = id;
+        var response = await _mediator.SendAsync<UpdateProjectAccessCommand, UpdateProjectAccessResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpGet("summaries")]
     [CanonicalRoute("GET", "/api/v2/project-summaries")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectSummariesResponse))]

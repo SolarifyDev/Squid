@@ -6,6 +6,7 @@ using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Requests;
+using Squid.Message.Requests.Machines;
 
 namespace Squid.IntegrationTests.Services.Authorization.Frozen;
 
@@ -178,6 +179,7 @@ public static class FrozenMessages
         else if (message is ISpaceScoped) SetSpace(message, spaceId);
         if (message is IUserScoped scoped) scoped.UserId = FrozenWorld.Colleague;
         if (message is PagedRequest paged) paged.Take = PagedRequest.MaxTake;
+        if (message is WaitMachineUpgradeRequest wait) wait.WaitSeconds = 1;   // nothing is upgraded here: every caller let in would wait to the end of its call
 
         return message;
     }

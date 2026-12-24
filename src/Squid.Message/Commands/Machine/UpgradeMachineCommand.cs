@@ -91,6 +91,9 @@ public class UpgradeMachineResponseData
 
     public MachineUpgradeStatus Status { get; set; }
 
+    /// <summary>When the upgrade before this one started, by the agent's clock; null when it reported none. Pass it as <c>afterStartedAt</c> to wait for this one.</summary>
+    public DateTimeOffset? PreviousStartedAt { get; set; }
+
     /// <summary>
     /// Human-readable diagnostic — for failures includes remediation hints
     /// (network, permissions, version not found in bundle); for success

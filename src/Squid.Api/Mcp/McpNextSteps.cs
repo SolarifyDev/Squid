@@ -18,14 +18,19 @@ using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.BuiltInPackages;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Commands.OctopusImport;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Machines;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Deployments.Interruption;
 using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Models.OctopusImport;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.Publishing;
+using Squid.Message.Requests.Machines;
+using Squid.Message.Requests.OctopusImport;
 using Squid.Message.Response;
 
 namespace Squid.Api.Mcp;
@@ -57,6 +62,8 @@ public static class McpNextSteps
     public static string ForApplied(ApplyPlanResultDto applied) => applied.Status switch
     {
         PlanApplyStatus.Applied when applied.Operations.Select(o => o.Data).OfType<TargetEnrollmentTicketDto>().FirstOrDefault() is { } ticket => ForEnrollmentTicket(ticket),
+        PlanApplyStatus.Applied when applied.Operations.Select(o => o.Data).OfType<UpgradeMachineResponseData>().Where(u => u.Status == MachineUpgradeStatus.Initiated).ToList() is { Count: > 0 } upgrades => ForStartedUpgrades(upgrades),
+        PlanApplyStatus.Applied when applied.Operations.Select(o => o.Data).OfType<ConfirmOctopusImportResponseData>().Select(c => c.Session).FirstOrDefault(IsImported) is { } session => $"The import runs in the background. Follow it with {McpTools.WaitImport}: {ImportArguments(session.SessionId, session.LastConfirmationFailure?.AttemptId)}. Tell the user how far it is.",
         PlanApplyStatus.Applied => "Applied. Follow a deployment it started with squid_wait_task (taskId in that operation's data), and tell the user what it is doing.",
         PlanApplyStatus.Interrupted => "The apply was interrupted; what ran stays applied. To resume, call squid_apply_plan again with the same arguments and a new idempotencyKey.",
         _ => "An operation failed (see its errors) and the ones after it did not run; what ran before it stays applied. Calling again with the same arguments answers this same result: fix the cause, then call squid_apply_plan with the same arguments and a new idempotencyKey to resume, or preview the plan again."
@@ -67,6 +74,8 @@ public static class McpNextSteps
     {
         ServerTaskProgressUpdateDto update => ForProgress(update),
         ServerTaskSummaryDto task => ForTask(task),
+        MachineUpgradeProgressDto upgrade => ForUpgrade(upgrade),
+        OctopusImportRunDto import => ForImport(import),
         PagedResult<InterruptionDto> interruptions => ForInterruptions(interruptions),
         PackageUploadTicketDto ticket => ForUploadTicket(ticket),
         PackageUploadTicketStatusDto upload => ForUpload(upload),
@@ -148,6 +157,42 @@ public static class McpNextSteps
         if (IsPaused(update.State)) return $"The task is paused and will not move until a person resumes it in Squid (or the server resumes it after a restart): tell the user. Wait less often: call squid_wait_task again with {CursorOf(update)} and waitSeconds 25 only while the user wants you to follow it.";
 
         return $"Tell the user what the task is doing, then call squid_wait_task again with {CursorOf(update)}.";
+    }
+
+    private static string ForStartedUpgrades(List<UpgradeMachineResponseData> upgrades) => $"The upgrade was sent; the agent reports how it goes and restarts in the middle. Follow each with {McpTools.WaitUpgrade}: {string.Join("; ", upgrades.Select(u => UpgradeArguments(u.MachineId, u.PreviousStartedAt)))}. Tell the user what happens.";
+
+    private static string UpgradeArguments(int machineId, DateTimeOffset? after) => after == null ? $"machineId {machineId}" : $"machineId {machineId}, afterStartedAt {after:O}";
+
+    // An agent can fall silent for good, so whoever waits is told when to stop.
+    private static string ForUpgrade(MachineUpgradeProgressDto upgrade)
+    {
+        var again = $"call {McpTools.WaitUpgrade} again with {UpgradeArguments(upgrade.MachineId, upgrade.AfterStartedAt)}";
+
+        return upgrade.State switch
+        {
+            MachineUpgradeState.Finished => $"The upgrade ended: {upgrade.Status}. Tell the user how it went (detail and steps say why when it failed); do not wait for it again.",
+            MachineUpgradeState.NotReported => $"The agent has reported no {(upgrade.AfterStartedAt == null ? string.Empty : "later ")}upgrade. If one was started just now, {again}; after a few more tries stop and tell the user: it may never have begun, or the agent is too old to report it ({McpTools.ListTargets} shows the target's health).",
+            _ => $"Tell the user what the upgrade is doing, then {again}. If the steps and updatedAt stay the same for several minutes, tell the user the agent has gone silent and stop."
+        };
+    }
+
+    // A queued import leaves the session Validated until it begins.
+    private static bool IsImported(OctopusImportSessionDto session) => session?.State is OctopusImportSessionState.Validated or OctopusImportSessionState.Importing;
+
+    private static string ImportArguments(Guid sessionId, Guid? after) => after == null ? $"sessionId {sessionId}" : $"sessionId {sessionId}, afterAttemptId {after}";
+
+    private static string ForImport(OctopusImportRunDto import)
+    {
+        var again = $"call {McpTools.WaitImport} again with {ImportArguments(import.SessionId, import.AfterAttemptId)}";
+
+        return import switch
+        {
+            { State: OctopusImportRunState.Finished, SessionState: OctopusImportSessionState.Succeeded } => "The import ended well. Tell the user how many items ended in each way, and that missingSecrets, when there are any, must be filled in by a person; do not wait for it again.",
+            { State: OctopusImportRunState.Finished, SessionState: OctopusImportSessionState.Validated } => $"Nothing was imported (problems say why) and the session can be imported again as it is. Tell the user and ask before you confirm it again; then follow that attempt with {McpTools.WaitImport}: {ImportArguments(import.SessionId, import.FailedAttemptId)}.",
+            { State: OctopusImportRunState.Finished } => $"The import ended: {import.SessionState}. Tell the user why (problems); do not wait for it again.",
+            { State: OctopusImportRunState.NotStarted } => $"Nothing is being imported. If the import was confirmed just now, {again}; after a few more tries stop and tell the user.",
+            _ => $"Tell the user how far the import is, then {again}."
+        };
     }
 
     // Answering is a person's: the submit is human-only, whatever the agent's key may do.
