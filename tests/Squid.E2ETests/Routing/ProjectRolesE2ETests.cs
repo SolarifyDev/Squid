@@ -74,6 +74,21 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
     }
 
     [Fact]
+    public async Task EachCaller_ReadsWhatTheyMayDoWithTheProject()
+    {
+        var mine = $"/api/v2/projects/{_world.ProjectId}/my-permissions";
+        (await SendAsync(_projectOwner, Credential.Jwt, HttpMethod.Post, Roles, new { userIds = new[] { _personId }, userRoleId = await RoleAsync(BuiltInRoles.ProjectOwner.Name), environmentIds = new[] { _world.EnvironmentId } })).Status.ShouldBe(HttpStatusCode.OK);
+
+        var answer = await _api.GetAsync(_person, mine);
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        var permissions = answer.Data!["permissions"]!.AsArray();
+        permissions.Select(p => p!["permission"]!.GetValue<string>()).ShouldBe(BuiltInRoles.ProjectOwner.Permissions.Select(p => p.ToString()), ignoreOrder: true);
+        permissions.ShouldAllBe(p => p!["throughRole"]!.GetValue<bool>() && !p["allEnvironments"]!.GetValue<bool>() && p["environmentIds"]!.AsArray().Single()!.GetValue<int>() == _world.EnvironmentId);
+
+        (await _api.GetAsync(_projectOwner, mine)).Data!["permissions"]!.AsArray().ShouldAllBe(p => p!["allEnvironments"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task WhatIsRefused_SaysWhy()
     {
         var viewer = await RoleAsync(BuiltInRoles.ProjectViewer.Name);
