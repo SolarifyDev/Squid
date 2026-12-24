@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.Tentacle.Tests.Platform;
 
@@ -66,10 +67,7 @@ public sealed class InstallScriptChecksumTests : IDisposable
     /// <summary>Serves /a.tar.gz.sha256 with the given body/status; returns the base URL.</summary>
     private static (HttpListener Listener, string BaseUrl) Serve(HttpStatusCode status, string body)
     {
-        var port = FreePort();
-        var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        var listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
 
         _ = Task.Run(async () =>
         {
@@ -88,16 +86,6 @@ public sealed class InstallScriptChecksumTests : IDisposable
         });
 
         return (listener, $"http://127.0.0.1:{port}");
-    }
-
-    private static int FreePort()
-    {
-        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-
-        return port;
     }
 
     private (int ExitCode, string Output) Run(HttpStatusCode status, string sha256Body)
