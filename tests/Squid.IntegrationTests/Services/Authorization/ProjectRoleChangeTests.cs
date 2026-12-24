@@ -241,12 +241,14 @@ public class ProjectRoleChangeTests : FrozenWorldTestBase<ProjectRoleChangeTests
 
     // A role that reaches further than this project is managed where it was given.
     [Fact]
-    public async Task ARoleOfAnotherProject_OfAGroup_OrOfTheWholeSpace_IsNotFoundHere()
+    public async Task ARoleOfAnotherProject_OfSeveral_OfAGroup_OrOfTheWholeSpace_IsNotFoundHere()
     {
         await SeedAsync();
         var billing = (await GiveAsync(Owner, Settings("Project Viewer"), FrozenWorld.Billing, users: [NewcomerId])).Single();
+        var several = (await GiveAsync(Owner, Settings("Project Deployer"), teams: [OrdinaryTeam])).Single();
+        await RunSqlAsync($"INSERT INTO scoped_user_role_project (scoped_user_role_id, project_id) VALUES ({several.Id}, {FrozenWorld.Billing});");
         var ofShop = (await ListAsync(Owner)).Select(role => role.Id).ToList();
-        var elsewhere = new[] { billing.Id }.Concat(new[] { "Space Owner on the space", "Space Owner on group Front", "Space Owner on Shop or group Back", "Everywhere on Shop", "Owner of the other space" }.Select(name => FrozenWorld.UserIdOf(Named(name)) * 10)).ToList();
+        var elsewhere = new[] { billing.Id, several.Id }.Concat(new[] { "Space Owner on the space", "Space Owner on group Front", "Space Owner on Shop or group Back", "Everywhere on Shop", "Owner of the other space" }.Select(name => FrozenWorld.UserIdOf(Named(name)) * 10)).ToList();
 
         ofShop.ShouldContain(FrozenWorld.UserIdOf(Named("Space Owner on Shop")) * 10);
 
