@@ -48,4 +48,9 @@
     <None Include="..\Fixtures\OctopusServer2026\*.json" Link="Fixtures\OctopusServer2026\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Starts an HttpListener on a port nothing else took. Shared with the E2E tests of the Linux agent, which test it. -->
+    <Compile Include="..\Squid.LinuxTentacleE2ETests\Infrastructure\LoopbackHttpListener.cs" Link="Support\LoopbackHttpListener.cs" />
+  </ItemGroup>
+
 </Project>
