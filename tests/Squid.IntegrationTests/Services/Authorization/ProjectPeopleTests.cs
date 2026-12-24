@@ -1,5 +1,9 @@
 using System.Linq;
+using System.Text.Json;
 using Mediator.Net;
+using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
@@ -115,6 +119,30 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         changed.Items.Select(p => p.UserId).ShouldBe(changes.Skip(1).Take(2).Select(p => p.UserId));
     }
 
+    // Everybody there is, whether the list names them or not: asked about alone, each gets what the list says of them.
+    [Fact]
+    public async Task OnePerson_IsAnsweredWhatTheListSaysOfThem()
+    {
+        await SeedPeopleAsync();
+        await SetAsync(FrozenWorld.Billing, ProjectAccess.Open);
+
+        var people = (await PeopleAsync(FrozenWorld.Billing)).ToDictionary(p => p.UserId, p => JsonSerializer.Serialize(p));
+        var changes = (await ChangesAsync(FrozenWorld.Billing, ProjectAccess.Private)).ToDictionary(c => c.UserId, c => JsonSerializer.Serialize(c));
+        var everybody = await Run<SquidDbContext, List<int>>(async db => (await db.Set<UserAccount>().AsNoTracking().ToListAsync()).Select(u => u.Id).ToList());
+
+        foreach (var userId in everybody.Append(987654))
+        {
+            var (person, change) = (await AskPeopleAsync(FrozenWorld.Billing, 0, 30, userId), await AskChangesAsync(FrozenWorld.Billing, ProjectAccess.Private, 0, 30, userId));
+
+            person.Items.Select(p => JsonSerializer.Serialize(p)).ShouldBe(people.Where(p => p.Key == userId).Select(p => p.Value), NameOf(userId));
+            change.Items.Select(c => JsonSerializer.Serialize(c)).ShouldBe(changes.Where(c => c.Key == userId).Select(c => c.Value), NameOf(userId));
+            (person.TotalCount, change.TotalCount).ShouldBe((person.Items.Count, change.Items.Count));
+        }
+
+        people.Count.ShouldBeInRange(2, everybody.Count - 1);
+        changes.Count.ShouldBeInRange(2, everybody.Count - 1);
+    }
+
     private static int InMemberOnly => FrozenWorld.UserIdOf(FrozenCallers.All.Single(caller => caller.HasTeamWithoutRole));
 
     private async Task SeedPeopleAsync()
@@ -204,18 +232,18 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
 
     private async Task<List<ProjectAccessChangeDto>> ChangesAsync(int project, ProjectAccess access) => (await AskChangesAsync(project, access, 0, 500)).Items;
 
-    private async Task<Squid.Message.Response.PagedResult<ProjectPersonDto>> AskPeopleAsync(int project, int skip, int take)
+    private async Task<Squid.Message.Response.PagedResult<ProjectPersonDto>> AskPeopleAsync(int project, int skip, int take, int? userId = null)
     {
         await using var scope = ScopeOf(Owner);
 
-        return (await scope.Resolve<IMediator>().RequestAsync<ListProjectPeopleRequest, ListProjectPeopleResponse>(new ListProjectPeopleRequest { SpaceId = FrozenWorld.Main, ProjectId = project, Skip = skip, Take = take })).Data;
+        return (await scope.Resolve<IMediator>().RequestAsync<ListProjectPeopleRequest, ListProjectPeopleResponse>(new ListProjectPeopleRequest { SpaceId = FrozenWorld.Main, ProjectId = project, Skip = skip, Take = take, UserId = userId })).Data;
     }
 
-    private async Task<Squid.Message.Response.PagedResult<ProjectAccessChangeDto>> AskChangesAsync(int project, ProjectAccess access, int skip, int take)
+    private async Task<Squid.Message.Response.PagedResult<ProjectAccessChangeDto>> AskChangesAsync(int project, ProjectAccess access, int skip, int take, int? userId = null)
     {
         await using var scope = ScopeOf(Owner);
 
-        return (await scope.Resolve<IMediator>().RequestAsync<ListProjectAccessChangesRequest, ListProjectAccessChangesResponse>(new ListProjectAccessChangesRequest { SpaceId = FrozenWorld.Main, ProjectId = project, Access = access, Skip = skip, Take = take })).Data;
+        return (await scope.Resolve<IMediator>().RequestAsync<ListProjectAccessChangesRequest, ListProjectAccessChangesResponse>(new ListProjectAccessChangesRequest { SpaceId = FrozenWorld.Main, ProjectId = project, Access = access, Skip = skip, Take = take, UserId = userId })).Data;
     }
 
     private static FrozenCaller Named(string name) => FrozenCallers.All.Single(caller => caller.Name == name);
