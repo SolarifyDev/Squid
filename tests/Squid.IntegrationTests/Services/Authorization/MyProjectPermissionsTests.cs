@@ -58,7 +58,8 @@ public class MyProjectPermissionsTests : FrozenWorldTestBase<MyProjectPermission
         member.Permissions.ShouldBeEmpty();
         member.AsMember.ShouldBe(["ProjectView", "ReleaseView", "DeploymentView"], ignoreOrder: true);
 
-        (await AskAsync(Named("Project Viewer on the space"), FrozenWorld.Shop)).AsMember.ShouldBeEmpty("their role gives all of it");
+        foreach (var viewer in new[] { "Project Viewer on the space", "Project Viewer on Shop" })
+            (await AskAsync(Named(viewer), FrozenWorld.Shop)).AsMember.ShouldBeEmpty("their role gives all of it");
 
         var inTest = await AskAsync(Named("Project Viewer on Test"), FrozenWorld.Shop);
         inTest.Permissions.Single(p => p.Permission == "DeploymentView").EnvironmentIds.ShouldBe([FrozenWorld.Test]);
