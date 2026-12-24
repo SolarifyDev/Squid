@@ -159,9 +159,11 @@ public sealed class ProjectRoleService(IProjectRoleDataProvider projectRoles, IS
     {
         var permissions = await userRoles.GetPermissionsAsync(role.Id, ct).ConfigureAwait(false);
 
-        if (BuiltInRoles.IsSpaceOwner(role) || permissions.Any(name => Enum.TryParse<Permission>(name, out var permission) && permission.GetScope() == PermissionScope.SystemOnly))
+        if (!IsForProjects(role, permissions))
             throw new RoleNotForProjectsException(role.Name);
     }
+
+    public static bool IsForProjects(UserRole role, IEnumerable<string> permissions) => !BuiltInRoles.IsSpaceOwner(role) && !permissions.Any(name => Enum.TryParse<Permission>(name, out var permission) && permission.GetScope() == PermissionScope.SystemOnly);
 
     private async Task EnsureEnvironmentsExistAsync(List<int> environmentIds, int spaceId, CancellationToken ct)
     {

@@ -137,6 +137,15 @@ public class ProjectController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "{id:int}/access/available-roles")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAvailableProjectRolesResponse))]
+    public async Task<IActionResult> GetAvailableProjectRolesAsync([FromRoute] int id, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetAvailableProjectRolesRequest, GetAvailableProjectRolesResponse>(new GetAvailableProjectRolesRequest { ProjectId = id }, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("GET", "{id:int}/access/people")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListProjectPeopleResponse))]
     public async Task<IActionResult> ListProjectPeopleAsync([FromQuery] ListProjectPeopleRequest request, CancellationToken cancellationToken)
