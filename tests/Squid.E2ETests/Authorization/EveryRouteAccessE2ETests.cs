@@ -159,8 +159,8 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 
-    // Older routes always answer 200 and say what happened in the body.
-    private static bool IsRefusal(HttpStatusCode status, string body) => (CodeIn(body) ?? (int)status) is 401 or 403 or 404 || body.Contains("has no team membership in that space");
+    // Older routes always answer 200 and say what happened in the body: there, not being in the space is a 500 with this text.
+    private static bool IsRefusal(HttpStatusCode status, string body) => (CodeIn(body) ?? (int)status) is 401 or 403 or 404 || (status == HttpStatusCode.OK && body.Contains("has no team membership in that space"));
 
     private static int? CodeIn(string body) => body.StartsWith('{') ? JsonNode.Parse(body)!["code"]?.GetValue<int>() : null;
 

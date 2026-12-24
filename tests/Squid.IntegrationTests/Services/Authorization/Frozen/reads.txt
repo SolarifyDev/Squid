@@ -143,6 +143,31 @@ GetAssistantRunRequest | in Main | b : InteractiveSessionRequiredException
 GetAuthenticationSettingsRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 GetAuthenticationSettingsRequest | in Main | a : Data(EnrolledUserCount=0 TotalInteractiveUserCount=83)
 GetAuthenticationSettingsRequest | in Main | b : PermissionDeniedException
+GetAvailableProjectRolesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+GetAvailableProjectRolesRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | naming nothing | b : PermissionDeniedException
+GetAvailableProjectRolesRequest | Shop in Test : aaaabbcaaccccccacacaacac
+GetAvailableProjectRolesRequest | Shop in Test | a : Data(Roles[3,4,5,6,7,8,9,10,11])
+GetAvailableProjectRolesRequest | Shop in Test | b : Data(Roles[])
+GetAvailableProjectRolesRequest | Shop in Test | c : PermissionDeniedException
+GetAvailableProjectRolesRequest | Billing in Production : aabbcbcaabbbbbbabcbbabab
+GetAvailableProjectRolesRequest | Billing in Production | a : Data(Roles[3,4,5,6,7,8,9,10,11])
+GetAvailableProjectRolesRequest | Billing in Production | b : PermissionDeniedException
+GetAvailableProjectRolesRequest | Billing in Production | c : Data(Roles[])
+GetAvailableProjectRolesRequest | the other space : abbbbbbbaccccccacbccbbac
+GetAvailableProjectRolesRequest | the other space | a : Data(Roles[3,4,5,6,7,8,9,10,11])
+GetAvailableProjectRolesRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAvailableProjectRolesRequest | the other space | c : PermissionDeniedException
+GetAvailableProjectRolesRequest | a deleted project : aabbabbbabbbbbbababbaaab
+GetAvailableProjectRolesRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | a deleted project | b : PermissionDeniedException
+GetAvailableProjectRolesRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+GetAvailableProjectRolesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAvailableProjectRolesRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAvailableProjectRolesRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+GetAvailableProjectRolesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | ids that do not exist | b : PermissionDeniedException
 GetBuiltInPackageVersionRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetBuiltInPackageVersionRequest | in Main | a : BuiltInPackageNotFoundException
 GetBuiltInPackageVersionRequest | in Main | b : PermissionDeniedException

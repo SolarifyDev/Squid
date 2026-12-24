@@ -3,7 +3,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Project;
-using Squid.Message.Requests;
+using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Response;
 
 namespace Squid.Core.Services.Authorization;
@@ -11,17 +11,17 @@ namespace Squid.Core.Services.Authorization;
 /// <summary>Who can see a project and why, and what another setting of who it is open to would change.</summary>
 public interface IProjectPeopleService : IScopedDependency
 {
-    Task<PagedResult<ProjectPersonDto>> ListAsync(int projectId, PagedRequest page, CancellationToken ct);
+    Task<PagedResult<ProjectPersonDto>> ListAsync(int projectId, ProjectPeoplePagedRequest page, CancellationToken ct);
 
-    Task<PagedResult<ProjectAccessChangeDto>> ListChangesAsync(int projectId, ProjectAccess access, PagedRequest page, CancellationToken ct);
+    Task<PagedResult<ProjectAccessChangeDto>> ListChangesAsync(int projectId, ProjectAccess access, ProjectPeoplePagedRequest page, CancellationToken ct);
 }
 
 public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProjectDataProvider projects, IProjectAccessService projectAccess) : IProjectPeopleService
 {
-    public async Task<PagedResult<ProjectPersonDto>> ListAsync(int projectId, PagedRequest page, CancellationToken ct)
+    public async Task<PagedResult<ProjectPersonDto>> ListAsync(int projectId, ProjectPeoplePagedRequest page, CancellationToken ct)
     {
         var (project, access) = await LoadAsync(projectId, ct).ConfigureAwait(false);
-        var (people, totalCount) = await data.GetPageAsync(project, access, page.Skip, page.Take, ct).ConfigureAwait(false);
+        var (people, totalCount) = await data.GetPageAsync(project, access, page, ct).ConfigureAwait(false);
         var reasons = await data.GetReasonsAsync(project, access, IdsOf(people), ct).ConfigureAwait(false);
 
         foreach (var person in people) (person.Roles, person.AsMember) = reasons[person.UserId];
@@ -29,10 +29,10 @@ public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProje
         return new PagedResult<ProjectPersonDto> { Items = people, TotalCount = totalCount };
     }
 
-    public async Task<PagedResult<ProjectAccessChangeDto>> ListChangesAsync(int projectId, ProjectAccess access, PagedRequest page, CancellationToken ct)
+    public async Task<PagedResult<ProjectAccessChangeDto>> ListChangesAsync(int projectId, ProjectAccess access, ProjectPeoplePagedRequest page, CancellationToken ct)
     {
         var (project, now) = await LoadAsync(projectId, ct).ConfigureAwait(false);
-        var (people, totalCount) = await data.GetChangedPageAsync(project, now, access, page.Skip, page.Take, ct).ConfigureAwait(false);
+        var (people, totalCount) = await data.GetChangedPageAsync(project, now, access, page, ct).ConfigureAwait(false);
         var ids = IdsOf(people);
 
         var before = await data.GetReasonsAsync(project, now, ids, ct).ConfigureAwait(false);

@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Project;
+using Squid.Message.Requests.Deployments.Project;
 
 namespace Squid.Core.Services.Authorization;
 
@@ -13,11 +14,11 @@ namespace Squid.Core.Services.Authorization;
 /// </summary>
 public interface IProjectPeopleDataProvider : IScopedDependency
 {
-    /// <summary>One page, by name, of the accounts in use that see the project with the setting.</summary>
-    Task<(List<ProjectPersonDto> People, int TotalCount)> GetPageAsync(Project project, ProjectAccess access, int skip, int take, CancellationToken ct);
+    /// <summary>One page, by name, or the one person asked about, of the accounts in use that see the project with the setting.</summary>
+    Task<(List<ProjectPersonDto> People, int TotalCount)> GetPageAsync(Project project, ProjectAccess access, ProjectPeoplePagedRequest page, CancellationToken ct);
 
-    /// <summary>One page, by name, of those who see the project with one of the settings but not with the other, or for other reasons.</summary>
-    Task<(List<ProjectPersonDto> People, int TotalCount)> GetChangedPageAsync(Project project, ProjectAccess now, ProjectAccess then, int skip, int take, CancellationToken ct);
+    /// <summary>One page, by name, or the one person asked about, of those who see the project with one of the settings but not with the other, or for other reasons.</summary>
+    Task<(List<ProjectPersonDto> People, int TotalCount)> GetChangedPageAsync(Project project, ProjectAccess now, ProjectAccess then, ProjectPeoplePagedRequest page, CancellationToken ct);
 
     /// <summary>Why each of the people sees the project with the setting; no reason for whoever does not.</summary>
     Task<Dictionary<int, ProjectAccessReasons>> GetReasonsAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct);
@@ -38,9 +39,9 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
     // Count only in a role held on every space, as AuthorizationService says.
     private static readonly string[] SystemOnly = Enum.GetValues<Permission>().Where(p => !p.CanApplyAtSpaceLevel()).Select(p => p.ToString()).ToArray();
 
-    public Task<(List<ProjectPersonDto> People, int TotalCount)> GetPageAsync(Project project, ProjectAccess access, int skip, int take, CancellationToken ct) => PageAsync(SeeingIds(project, access), skip, take, ct);
+    public Task<(List<ProjectPersonDto> People, int TotalCount)> GetPageAsync(Project project, ProjectAccess access, ProjectPeoplePagedRequest page, CancellationToken ct) => PageAsync(SeeingIds(project, access), page, ct);
 
-    public Task<(List<ProjectPersonDto> People, int TotalCount)> GetChangedPageAsync(Project project, ProjectAccess now, ProjectAccess then, int skip, int take, CancellationToken ct)
+    public Task<(List<ProjectPersonDto> People, int TotalCount)> GetChangedPageAsync(Project project, ProjectAccess now, ProjectAccess then, ProjectPeoplePagedRequest page, CancellationToken ct)
     {
         var (seeNow, seeThen) = (SeeingIds(project, now), SeeingIds(project, then));
         var (countNow, countThen) = (Counting(project, now).Select(r => r.Id), Counting(project, then).Select(r => r.Id));
@@ -48,7 +49,7 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
         var (moreNow, moreThen) = (MoreAsMemberIds(project, now), MoreAsMemberIds(project, then));
         var changed = Accounts().Where(u => seeNow.Contains(u.Id) != seeThen.Contains(u.Id) || moreNow.Contains(u.Id) != moreThen.Contains(u.Id) || (changing.Contains(u.Id) && seeNow.Contains(u.Id))).Select(u => u.Id);
 
-        return PageAsync(changed, skip, take, ct);
+        return PageAsync(changed, page, ct);
     }
 
     public async Task<Dictionary<int, ProjectAccessReasons>> GetReasonsAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct)
@@ -91,14 +92,14 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
         };
     }
 
-    private async Task<(List<ProjectPersonDto> People, int TotalCount)> PageAsync(IQueryable<int> userIds, int skip, int take, CancellationToken ct)
+    private async Task<(List<ProjectPersonDto> People, int TotalCount)> PageAsync(IQueryable<int> userIds, ProjectPeoplePagedRequest page, CancellationToken ct)
     {
-        var people = Accounts().Where(u => userIds.Contains(u.Id));
+        var people = Accounts().Where(u => userIds.Contains(u.Id) && (page.UserId == null || u.Id == page.UserId));
 
         var totalCount = await people.CountAsync(ct).ConfigureAwait(false);
-        var page = await people.OrderBy(u => u.DisplayName ?? u.UserName).ThenBy(u => u.Id).Skip(skip).Take(take).Select(u => new ProjectPersonDto { UserId = u.Id, Name = u.DisplayName ?? u.UserName, IsService = u.IsService }).ToListAsync(ct).ConfigureAwait(false);
+        var shown = await people.OrderBy(u => u.DisplayName ?? u.UserName).ThenBy(u => u.Id).Skip(page.Skip).Take(page.Take).Select(u => new ProjectPersonDto { UserId = u.Id, Name = u.DisplayName ?? u.UserName, IsService = u.IsService }).ToListAsync(ct).ConfigureAwait(false);
 
-        return (page, totalCount);
+        return (shown, totalCount);
     }
 
     private IQueryable<UserAccount> Accounts() => repository.QueryNoTracking<UserAccount>(u => !u.IsDisabled && !u.IsSystem);

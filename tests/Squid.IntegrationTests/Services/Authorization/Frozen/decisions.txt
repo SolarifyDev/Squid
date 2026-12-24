@@ -447,6 +447,13 @@ GetAssistantEngineSettingsRequest | in Main                                     
 GetAssistantModelSettingsRequest | in Main                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetAssistantRunRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetAuthenticationSettingsRequest | in Main                                       : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAvailableProjectRolesRequest | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+GetAvailableProjectRolesRequest | Shop in Test                                   : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+GetAvailableProjectRolesRequest | Billing in Production                          : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+GetAvailableProjectRolesRequest | the other space                                : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+GetAvailableProjectRolesRequest | a deleted project                              : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+GetAvailableProjectRolesRequest | a deleted project of the other space           : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+GetAvailableProjectRolesRequest | ids that do not exist                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 GetBuiltInPackageVersionRequest | in Main                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetBuiltInPackageVersionRequest | in Other                                       : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
 GetBuiltInPackageVersionRequest | in no space                                    : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-

@@ -38,6 +38,15 @@ public class OpenApiFiltersTests
     private static string Describe(OpenApiObject permission) => $"{((OpenApiString)permission["name"]).Value}:{((OpenApiString)permission["scope"]).Value}{(permission.TryGetValue("unlessSelf", out var flag) && ((OpenApiBoolean)flag).Value ? ":unlessSelf" : string.Empty)}";
 
     [Fact]
+    public void Permissions_NameTheFieldThatWaivesOne()
+    {
+        var operation = Apply(new PermissionsFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("POST", "api/widgets", typeof(UnlessNamedMessage)));
+
+        ((OpenApiArray)operation.Extensions[PermissionsFilter.Extension]).Cast<OpenApiObject>().Select(p => (((OpenApiString)p["name"]).Value, p.TryGetValue("unlessNamed", out var field) ? ((OpenApiString)field).Value : null))
+            .ShouldBe([("ProjectCreate", "projectId"), ("ReleaseCreate", null)]);
+    }
+
+    [Fact]
     public void Permissions_AreAbsent_WhenTheActionBindsNoMessage()
     {
         Apply(new PermissionsFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("GET", "api/widgets")).Extensions.ShouldNotContainKey(PermissionsFilter.Extension);

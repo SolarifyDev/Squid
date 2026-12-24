@@ -46,6 +46,17 @@ public class OperationSearchTests
     }
 
     [Theory]
+    [InlineData("ReleaseCreate", true)]
+    [InlineData("ProjectCreate", false)]   // which naming a project does not waive
+    public void APermissionWaivedByNamingSomething_DoesNotHideTheOperation(string held, bool visible)
+    {
+        var publish = new CatalogedOperation(new AgentOperationDto { OperationId = "App_Publish", Kind = AgentOperationFacts.ChangeKind, Agent = new AgentOperationFactsDto { PlanRequired = AgentOperationFacts.PlanNever } },
+            [new AgentPermissionDto { Name = "ProjectCreate", UnlessNamed = "projectId" }, new AgentPermissionDto { Name = "ReleaseCreate" }], false);
+
+        OperationSearch.Visible([publish], new HashSet<string> { held }, null).Any().ShouldBe(visible);
+    }
+
+    [Theory]
     [InlineData(null, 5)]
     [InlineData("any", 5)]
     [InlineData("read", 3)]

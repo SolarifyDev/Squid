@@ -8,7 +8,7 @@ namespace Squid.Message.Requests.Deployments.Project;
 /// <summary>One page of everybody who can see the project, by name, with every role that lets them.</summary>
 [RequiresPermission(Permission.ProjectAccessEdit)]
 [MessageSummary("List who can see a project and why.")]
-public class ListProjectPeopleRequest : PagedRequest, IRequest, ISpaceScoped
+public class ListProjectPeopleRequest : ProjectPeoplePagedRequest, IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }
 

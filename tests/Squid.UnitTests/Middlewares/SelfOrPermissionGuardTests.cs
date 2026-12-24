@@ -3,6 +3,7 @@ using System.Reflection;
 using Mediator.Net.Contracts;
 using Squid.Core.Middlewares.Authorization;
 using Squid.Message.Attributes;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
 
@@ -53,6 +54,30 @@ public class SelfOrPermissionGuardTests
         IMessage message = userScoped ? new ScopedMessage { UserId = userId } : new UnscopedMessage();
 
         AuthorizationSpecification<IContext<IMessage>>.IsWaivedForSelf(attribute, message, CallerId).ShouldBe(expectedWaived);
+    }
+
+    [Theory]
+    [InlineData("ProjectId", 7, true)]          // names the one it changes
+    [InlineData("ProjectId", null, false)]      // names none, so it may make one
+    [InlineData("ProjectId", 0, false)]
+    [InlineData("ProjectId", -1, false)]
+    [InlineData("Project", 7, false)]           // a name that is no property of the message: fails closed
+    [InlineData("Version", 7, false)]           // no id
+    [InlineData(null, 7, false)]                // permission not declared UnlessNamed: always required
+    public void IsWaivedForNamed_OnlyForAMessageWithAnIdInThatProperty(string unlessNamed, int? projectId, bool expectedWaived)
+    {
+        var attribute = new RequiresPermissionAttribute(Permission.ProjectCreate) { UnlessNamed = unlessNamed };
+
+        AuthorizationSpecification<IContext<IMessage>>.IsWaived(attribute, new PublishAppCommand { ProjectId = projectId, Version = "7" }, CallerId).ShouldBe(expectedWaived);
+    }
+
+    [Fact]
+    public void UnlessNamed_IsDeclaredOnlyWhereItWasDecided_AndNamesAnIdTheOtherPermissionsAreAskedForOn()
+    {
+        var declared = Messages.SelectMany(t => Attributes(t).Where(a => a.UnlessNamed != null).Select(a => (Message: t, a.Permission, a.UnlessNamed))).ToList();
+
+        declared.Select(d => $"{d.Message.Name}: {d.Permission} unless {d.UnlessNamed}").ShouldBe(["PublishAppCommand: ProjectCreate unless ProjectId"], "such a message must never make anything when the property is set, whatever happens meanwhile");
+        declared.ShouldAllBe(d => d.Message.GetProperty(d.UnlessNamed).PropertyType == typeof(int?) && d.Message.GetProperty(d.UnlessNamed).IsDefined(typeof(ResourceScopeAttribute)));
     }
 
     [Theory]
