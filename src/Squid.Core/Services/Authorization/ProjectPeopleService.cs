@@ -22,9 +22,9 @@ public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProje
     {
         var (project, access) = await LoadAsync(projectId, ct).ConfigureAwait(false);
         var (people, totalCount) = await data.GetPageAsync(project, access, page.Skip, page.Take, ct).ConfigureAwait(false);
-        var roles = await data.GetSourcesAsync(project, access, IdsOf(people), ct).ConfigureAwait(false);
+        var reasons = await data.GetReasonsAsync(project, access, IdsOf(people), ct).ConfigureAwait(false);
 
-        foreach (var person in people) person.Roles = roles[person.UserId].ToList();
+        foreach (var person in people) (person.Roles, person.AsMember) = reasons[person.UserId];
 
         return new PagedResult<ProjectPersonDto> { Items = people, TotalCount = totalCount };
     }
@@ -35,22 +35,26 @@ public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProje
         var (people, totalCount) = await data.GetChangedPageAsync(project, now, access, page.Skip, page.Take, ct).ConfigureAwait(false);
         var ids = IdsOf(people);
 
-        var (seeNow, seeThen) = (await data.GetSeeingAsync(project, now, ids, ct).ConfigureAwait(false), await data.GetSeeingAsync(project, access, ids, ct).ConfigureAwait(false));
-        var (rolesNow, rolesThen) = (await data.GetSourcesAsync(project, now, ids, ct).ConfigureAwait(false), await data.GetSourcesAsync(project, access, ids, ct).ConfigureAwait(false));
+        var before = await data.GetReasonsAsync(project, now, ids, ct).ConfigureAwait(false);
+        var after = await data.GetReasonsAsync(project, access, ids, ct).ConfigureAwait(false);
 
-        var changes = people.Select(person => new ProjectAccessChangeDto
-        {
-            UserId = person.UserId,
-            Name = person.Name,
-            IsService = person.IsService,
-            SeesItNow = seeNow.Contains(person.UserId),
-            WouldSeeIt = seeThen.Contains(person.UserId),
-            LostRoles = OnlyIn(rolesNow[person.UserId], rolesThen[person.UserId]),
-            GainedRoles = OnlyIn(rolesThen[person.UserId], rolesNow[person.UserId])
-        }).ToList();
+        var changes = people.Select(person => ChangeOf(person, before[person.UserId], after[person.UserId])).ToList();
 
         return new PagedResult<ProjectAccessChangeDto> { Items = changes, TotalCount = totalCount };
     }
+
+    private static ProjectAccessChangeDto ChangeOf(ProjectPersonDto person, ProjectAccessReasons before, ProjectAccessReasons after) => new()
+    {
+        UserId = person.UserId,
+        Name = person.Name,
+        IsService = person.IsService,
+        SeesItNow = before.Sees,
+        WouldSeeIt = after.Sees,
+        LostRoles = OnlyIn(before.Roles, after.Roles),
+        GainedRoles = OnlyIn(after.Roles, before.Roles),
+        LostAsMember = before.AsMember.Except(after.AsMember).ToList(),
+        GainedAsMember = after.AsMember.Except(before.AsMember).ToList()
+    };
 
     private static List<ProjectAccessSourceDto> OnlyIn(IEnumerable<ProjectAccessSourceDto> roles, IEnumerable<ProjectAccessSourceDto> others) => roles.ExceptBy(others.Select(role => role.Id), role => role.Id).ToList();
 

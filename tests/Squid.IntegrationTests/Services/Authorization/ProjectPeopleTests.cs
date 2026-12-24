@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// </summary>
 public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
 {
-    private const int Guest = 2801, InPerson = 2802, Disabled = 2803, LostTheirProject = 2804, Administrator = 2805, System = 2806, ManagesServers = 2807, ManagesServersThroughATeam = 2808, InBothWays = 2809;
+    private const int OrdinaryTeam = 1801, Guest = 2801, InPerson = 2802, Disabled = 2803, LostTheirProject = 2804, Administrator = 2805, System = 2806, ManagesServers = 2807, ManagesServersThroughATeam = 2808, InBothWays = 2809, OnlySees = 2810, OnlySeesShop = 2811, OnlyAdministers = 2812;
 
     private static readonly FrozenCaller Owner = Named("Space Owner on the space");
     private static readonly FrozenCaller Viewer = Named("Project Viewer on the space");
@@ -43,7 +43,7 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
             foreach (var now in Enum.GetValues<ProjectAccess>())
             {
                 await SetAsync(project, now);
-                Lines((await PeopleAsync(project)).Select(p => (p.UserId, Abilities(p.Roles, now)))).ShouldBe(Lines(decided[now]), $"project {project}, {now}");
+                Lines((await PeopleAsync(project)).Select(p => (p.UserId, Abilities(p.Roles, p.AsMember)))).ShouldBe(Lines(decided[now]), $"project {project}, {now}");
 
                 foreach (var then in Enum.GetValues<ProjectAccess>()) ShouldBeWhatChanges(await ChangesAsync(project, then), decided[now], decided[then], $"project {project}, {now} to {then}");
             }
@@ -55,7 +55,17 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         changes.Where(c => c.SeesItNow && !c.WouldSeeIt).Select(c => c.UserId).ShouldBe(before.Keys.Except(after.Keys), ignoreOrder: true, customMessage: $"{what}: lose it");
         changes.Where(c => !c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId).ShouldBe(after.Keys.Except(before.Keys), ignoreOrder: true, customMessage: $"{what}: gain it");
         before.Keys.Intersect(after.Keys).Where(id => before[id] != after[id]).ShouldBeSubsetOf(changes.Where(c => c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId), $"{what}: may do more or less");
-        changes.ShouldAllBe(c => c.SeesItNow != c.WouldSeeIt || (c.SeesItNow && c.LostRoles.Count + c.GainedRoles.Count > 0), $"{what}: nobody is named for nothing");
+        changes.ShouldAllBe(c => c.SeesItNow != c.WouldSeeIt || (c.SeesItNow && c.LostRoles.Count + c.GainedRoles.Count + c.LostAsMember.Count + c.GainedAsMember.Count > 0), $"{what}: nobody is named for nothing");
+
+        foreach (var change in changes)
+        {
+            var (could, may) = (Words(before.GetValueOrDefault(change.UserId)), Words(after.GetValueOrDefault(change.UserId)));
+
+            could.Except(may).ShouldBeSubsetOf(Words(Abilities(change.LostRoles, change.LostAsMember)), $"{what}: {NameOf(change.UserId)} loses");
+            may.Except(could).ShouldBeSubsetOf(Words(Abilities(change.GainedRoles, change.GainedAsMember)), $"{what}: {NameOf(change.UserId)} gains");
+            change.LostAsMember.ShouldBeSubsetOf(could.Except(may), $"{what}: {NameOf(change.UserId)} loses as a member");
+            change.GainedAsMember.ShouldBeSubsetOf(may.Except(could), $"{what}: {NameOf(change.UserId)} gains as a member");
+        }
     }
 
     [Fact]
@@ -77,7 +87,11 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         (both.SeesItNow, both.WouldSeeIt, both.LostRoles.Single().UserRoleName, both.GainedRoles.Count).ShouldBe((true, true, "Project Contributor", 0));
 
         await SetAsync(FrozenWorld.Billing, ProjectAccess.Open);
-        (await PeopleAsync(FrozenWorld.Billing)).Single(p => p.UserId == InMemberOnly).Roles.ShouldBeEmpty("they see it as a member, through no role");
+        var onBilling = (await PeopleAsync(FrozenWorld.Billing)).ToDictionary(p => p.UserId);
+        (onBilling[InMemberOnly].Roles.Count, string.Join(" ", onBilling[InMemberOnly].AsMember)).ShouldBe((0, "ProjectView ReleaseView DeploymentView"));
+        (onBilling[OnlySees].Roles.Single().UserRoleName, string.Join(" ", onBilling[OnlySees].AsMember)).ShouldBe(("Only sees projects", "ReleaseView DeploymentView"));
+        onBilling[viewer.UserId].AsMember.ShouldBeEmpty("their role allows all of it");
+        (await ChangesAsync(FrozenWorld.Billing, ProjectAccess.FollowsSpace)).ShouldNotContain(c => c.UserId == viewer.UserId);
     }
 
     [Fact]
@@ -105,14 +119,17 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         await SeedAsync();
         await RunSqlAsync($"""
             INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, is_disabled, is_system, is_service, created_date, last_modified_date)
-              SELECT id, 'person' || id, 'PERSON' || id, 'Person ' || id, 'none', id = {Disabled}, id = {System}, false, now(), now() FROM generate_series({Guest}, {InBothWays}) id;
+              SELECT id, 'person' || id, 'PERSON' || id, 'Person ' || id, 'none', id = {Disabled}, id = {System}, false, now(), now() FROM generate_series({Guest}, {OnlyAdministers}) id;
+            INSERT INTO user_role (name, is_built_in) VALUES ('Only sees projects', false), ('Only administers', false);
+            INSERT INTO user_role_permission (user_role_id, permission) SELECT id, CASE name WHEN 'Only administers' THEN 'AdministerSystem' ELSE 'ProjectView' END FROM user_role WHERE name LIKE 'Only %';
             INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id, limited_to_projects) SELECT v.id, v.user_id, role.id, 1, v.limited FROM (VALUES
               (2901, {Guest}, 'Project Deployer', true), (2902, {InPerson}, 'Project Contributor', false), (2903, {Disabled}, 'Project Viewer', false), (2904, {LostTheirProject}, 'Project Viewer', true), (2906, {System}, 'Project Viewer', false),
-              (2907, {ManagesServers}, 'Environment Manager', false), (2908, {InBothWays}, 'Project Contributor', false), (2909, {InBothWays}, 'Project Viewer', true)) v (id, user_id, name, limited) JOIN user_role role ON role.name = v.name;
-            INSERT INTO scoped_user_role (id, user_id, user_role_id) SELECT 2905, {Administrator}, id FROM user_role WHERE name = 'System Administrator';
-            INSERT INTO scoped_user_role_project (scoped_user_role_id, project_id) VALUES (2901, {FrozenWorld.Shop}), (2905, {FrozenWorld.Billing}), (2909, {FrozenWorld.Shop});
+              (2907, {ManagesServers}, 'Environment Manager', false), (2908, {InBothWays}, 'Project Contributor', false), (2909, {InBothWays}, 'Project Viewer', true),
+              (2911, {OnlySees}, 'Only sees projects', false), (2912, {OnlySeesShop}, 'Only sees projects', true)) v (id, user_id, name, limited) JOIN user_role role ON role.name = v.name;
+            INSERT INTO scoped_user_role (id, user_id, user_role_id) SELECT 2905, {Administrator}, id FROM user_role WHERE name = 'System Administrator' UNION SELECT 2913, {OnlyAdministers}, id FROM user_role WHERE name = 'Only administers';
+            INSERT INTO scoped_user_role_project (scoped_user_role_id, project_id) VALUES (2901, {FrozenWorld.Shop}), (2905, {FrozenWorld.Billing}), (2909, {FrozenWorld.Shop}), (2912, {FrozenWorld.Shop});
             INSERT INTO team (id, name, space_id) VALUES (2810, 'Of no space', 0);
-            INSERT INTO team_member (team_id, user_id) VALUES (2810, {ManagesServersThroughATeam});
+            INSERT INTO team_member (team_id, user_id) VALUES (2810, {ManagesServersThroughATeam}), ({OrdinaryTeam}, {OnlySeesShop}), ({OrdinaryTeam}, {OnlyAdministers});
             INSERT INTO scoped_user_role (id, team_id, user_role_id, space_id) SELECT 2910, 2810, id, 1 FROM user_role WHERE name = 'Environment Manager';
             INSERT INTO scoped_user_role_environment (scoped_user_role_id, environment_id) VALUES (2901, {FrozenWorld.Test}), (2905, {FrozenWorld.Test});
             """);
@@ -125,7 +142,7 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
     {
         var decided = new Dictionary<int, string>();
 
-        foreach (var userId in FrozenCallers.All.Where(caller => !caller.IsInternal && !caller.IsUnidentified).Select(FrozenWorld.UserIdOf).Concat([FrozenWorld.Colleague, Guest, InPerson, LostTheirProject, Administrator, ManagesServers, ManagesServersThroughATeam, InBothWays]))
+        foreach (var userId in FrozenCallers.All.Where(caller => !caller.IsInternal && !caller.IsUnidentified).Select(FrozenWorld.UserIdOf).Concat([FrozenWorld.Colleague, Guest, InPerson, LostTheirProject, Administrator, ManagesServers, ManagesServersThroughATeam, InBothWays, OnlySees, OnlySeesShop, OnlyAdministers]))
         {
             var held = await HeldAsync(userId, project, group);
 
@@ -153,13 +170,14 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
 
     private static readonly Permission[] OnProjects = [Permission.ProjectView, Permission.ProjectEdit, Permission.ProjectDelete, Permission.ProjectAccessEdit, Permission.ProcessEdit, Permission.VariableView, Permission.VariableEdit, Permission.ReleaseView, Permission.ReleaseCreate, Permission.DeploymentView, Permission.DeploymentCreate];
 
-    private static string Abilities(List<ProjectAccessSourceDto> roles, ProjectAccess access)
+    private static string Abilities(List<ProjectAccessSourceDto> roles, List<string> asMember)
     {
-        var named = roles.SelectMany(role => role.Permissions).ToHashSet();
-        var administrator = named.Contains(nameof(Permission.AdministerSystem));
+        var named = roles.SelectMany(role => role.Permissions).Concat(asMember).ToHashSet();
 
-        return string.Join(" ", OnProjects.Where(p => administrator || named.Contains(p.ToString()) || (access == ProjectAccess.Open && AuthorizationService.OpenProjectPermissions.Contains(p))));
+        return string.Join(" ", OnProjects.Where(p => named.Contains(nameof(Permission.AdministerSystem)) || named.Contains(p.ToString())));
     }
+
+    private static string[] Words(string abilities) => abilities?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
 
     private static string Lines(Dictionary<int, string> people) => Lines(people.Select(p => (p.Key, p.Value)));
 

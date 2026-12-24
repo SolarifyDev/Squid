@@ -16,19 +16,24 @@ public interface IProjectPeopleDataProvider : IScopedDependency
     /// <summary>One page, by name, of the accounts in use that see the project with the setting.</summary>
     Task<(List<ProjectPersonDto> People, int TotalCount)> GetPageAsync(Project project, ProjectAccess access, int skip, int take, CancellationToken ct);
 
-    /// <summary>One page, by name, of those who see the project with one of the settings but not with the other, or with roles that count with only one of them.</summary>
+    /// <summary>One page, by name, of those who see the project with one of the settings but not with the other, or for other reasons.</summary>
     Task<(List<ProjectPersonDto> People, int TotalCount)> GetChangedPageAsync(Project project, ProjectAccess now, ProjectAccess then, int skip, int take, CancellationToken ct);
 
-    /// <summary>Which of the people see the project with the setting.</summary>
-    Task<HashSet<int>> GetSeeingAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct);
+    /// <summary>Why each of the people sees the project with the setting; no reason for whoever does not.</summary>
+    Task<Dictionary<int, ProjectAccessReasons>> GetReasonsAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct);
+}
 
-    /// <summary>The roles that count on the project with the setting, for each of the people.</summary>
-    Task<ILookup<int, ProjectAccessSourceDto>> GetSourcesAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct);
+/// <summary>The roles that count on a project for one person, and what being a member of its space adds to them.</summary>
+public sealed record ProjectAccessReasons(List<ProjectAccessSourceDto> Roles, List<string> AsMember)
+{
+    public bool Sees => AsMember.Contains(nameof(Permission.ProjectView)) || Roles.Any(role => ProjectPeopleDataProvider.Allows(role, nameof(Permission.ProjectView)));
 }
 
 public sealed class ProjectPeopleDataProvider(IRepository repository) : IProjectPeopleDataProvider
 {
     private sealed record Source(int UserId, int ScopedRoleId, int UserRoleId, string UserRoleName, int? SpaceId, int? TeamId, string TeamName, bool NamesTheProject);
+
+    private static readonly string[] OpenPermissions = AuthorizationService.OpenProjectPermissions.Select(p => p.ToString()).ToArray();
 
     // Count only in a role held on every space, as AuthorizationService says.
     private static readonly string[] SystemOnly = Enum.GetValues<Permission>().Where(p => !p.CanApplyAtSpaceLevel()).Select(p => p.ToString()).ToArray();
@@ -40,14 +45,23 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
         var (seeNow, seeThen) = (SeeingIds(project, now), SeeingIds(project, then));
         var (countNow, countThen) = (Counting(project, now).Select(r => r.Id), Counting(project, then).Select(r => r.Id));
         var changing = HolderIds(Counting(project, now).Where(r => !countThen.Contains(r.Id))).Union(HolderIds(Counting(project, then).Where(r => !countNow.Contains(r.Id))));
-        var changed = Accounts().Where(u => seeNow.Contains(u.Id) != seeThen.Contains(u.Id) || (changing.Contains(u.Id) && seeNow.Contains(u.Id))).Select(u => u.Id);
+        var (moreNow, moreThen) = (MoreAsMemberIds(project, now), MoreAsMemberIds(project, then));
+        var changed = Accounts().Where(u => seeNow.Contains(u.Id) != seeThen.Contains(u.Id) || moreNow.Contains(u.Id) != moreThen.Contains(u.Id) || (changing.Contains(u.Id) && seeNow.Contains(u.Id))).Select(u => u.Id);
 
         return PageAsync(changed, skip, take, ct);
     }
 
-    public async Task<HashSet<int>> GetSeeingAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct) => (await SeeingIds(project, access).Where(id => userIds.Contains(id)).ToListAsync(ct).ConfigureAwait(false)).ToHashSet();
+    public async Task<Dictionary<int, ProjectAccessReasons>> GetReasonsAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct)
+    {
+        var roles = await GetRolesAsync(project, access, userIds, ct).ConfigureAwait(false);
+        var members = access == ProjectAccess.Open ? await MemberIds(project.SpaceId).Where(id => userIds.Contains(id)).ToListAsync(ct).ConfigureAwait(false) : [];
 
-    public async Task<ILookup<int, ProjectAccessSourceDto>> GetSourcesAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct)
+        return userIds.ToDictionary(id => id, id => new ProjectAccessReasons(roles[id].ToList(), members.Contains(id) ? OpenPermissions.Where(p => !roles[id].Any(role => Allows(role, p))).ToList() : []));
+    }
+
+    internal static bool Allows(ProjectAccessSourceDto role, string permission) => role.Permissions.Contains(permission) || role.Permissions.Contains(nameof(Permission.AdministerSystem));
+
+    private async Task<ILookup<int, ProjectAccessSourceDto>> GetRolesAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct)
     {
         var sources = await SourcesOf(project, access, userIds).ToListAsync(ct).ConfigureAwait(false);
         var scopedRoleIds = sources.Select(s => s.ScopedRoleId).Distinct().ToList();
@@ -91,10 +105,23 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
 
     private IQueryable<int> SeeingIds(Project project, ProjectAccess access)
     {
-        var seeing = HolderIds(Counting(project, access).Where(r => Holding(Permission.ProjectView).Contains(r.UserRoleId) || Holding(Permission.AdministerSystem).Contains(r.UserRoleId) && r.SpaceId == null));
+        var seeing = AllowedIds(project, access, Permission.ProjectView);
 
         return access == ProjectAccess.Open ? seeing.Union(MemberIds(project.SpaceId)) : seeing;
     }
+
+    // Members whose roles do not allow all that an open project allows them.
+    private IQueryable<int> MoreAsMemberIds(Project project, ProjectAccess access)
+    {
+        if (access != ProjectAccess.Open) return Accounts().Where(_ => false).Select(u => u.Id);
+
+        var allowedAll = AuthorizationService.OpenProjectPermissions.Select(permission => AllowedIds(project, access, permission)).Aggregate((some, more) => some.Intersect(more));
+
+        return MemberIds(project.SpaceId).Except(allowedAll);
+    }
+
+    // Whose roles allow it on the project.
+    private IQueryable<int> AllowedIds(Project project, ProjectAccess access, Permission permission) => HolderIds(Counting(project, access).Where(r => Holding(permission).Contains(r.UserRoleId) || (Holding(Permission.AdministerSystem).Contains(r.UserRoleId) && r.SpaceId == null)));
 
     // What a role covers, as ResourceScopeRules says it. A private project is reached only by a role that names it, by the owners of its space and by system administrators.
     private IQueryable<ScopedUserRole> Counting(Project project, ProjectAccess access)

@@ -10,8 +10,11 @@ public class ProjectPersonDto
     /// <summary>An account of a program, not of a person.</summary>
     public bool IsService { get; set; }
 
-    /// <summary>Every role that counts on the project. Empty for somebody who sees it only because it is open to the members of its space.</summary>
+    /// <summary>Every role that counts on the project.</summary>
     public List<ProjectAccessSourceDto> Roles { get; set; } = [];
+
+    /// <summary>What they may do only because the project is open to the members of its space; empty when their roles allow all of that.</summary>
+    public List<string> AsMember { get; set; } = [];
 }
 
 /// <summary>A role that counts on a project for one person, and where it comes from.</summary>
@@ -58,4 +61,10 @@ public class ProjectAccessChangeDto
 
     /// <summary>The roles that do not count now and would.</summary>
     public List<ProjectAccessSourceDto> GainedRoles { get; set; } = [];
+
+    /// <summary>What they may do now only as a member of the space, and could not any more.</summary>
+    public List<string> LostAsMember { get; set; } = [];
+
+    /// <summary>What they could do only as a member of the space, and may not now.</summary>
+    public List<string> GainedAsMember { get; set; } = [];
 }
