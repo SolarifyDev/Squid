@@ -113,7 +113,7 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     }
 
     private Task<ServerTaskPulse> LookUntilAsync(WaitServerTaskProgressRequest request, Func<ServerTaskPulse, bool> isEnough, TimeSpan limit, ILiveWatch watch, CancellationToken ct)
-        => new LiveWait<ServerTaskPulse>(look => _pulses.ReadAsync(request.TaskId, look), isEnough, limit, _liveSetting.FallbackRead) { Meanwhile = request.UntilDone ? TellProgressAsync : null }.RunAsync(watch, ct);
+        => new LiveWait<ServerTaskPulse>(look => _pulses.ReadAsync(request.TaskId, look), isEnough, _ => limit, _liveSetting.FallbackRead) { Meanwhile = request.UntilDone ? TellProgressAsync : null }.RunAsync(watch, ct);
 
     // A run writes its definitive outcome line right after the state write, then marks its task node; a finished task whose node still runs is waited for
     // (bounded) so the answer that says it finished carries that line. A node that never leaves Running (a crashed run) costs only the bound.

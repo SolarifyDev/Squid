@@ -211,6 +211,34 @@ public class MachineUpgradeWaiterTests
         if (waitsOn) await Should.ThrowAsync<OperationCanceledException>(() => wait.WaitAsync(Soon));
     }
 
+    // Nobody upgrades the machine: "is it done?" is answered after what was asked, also in the server, instead of holding the assistant for minutes.
+    [Fact]
+    public async Task InTheServer_AMachineWithoutAnUpgrade_IsWaitedForOnlyAsLongAsAsked()
+    {
+        _provenance.Setup(p => p.Current).Returns(RequestProvenance.Server with { Origin = CallerOrigin.Assistant });
+
+        (await WaitAsync(seconds: 1).WaitAsync(Soon)).State.ShouldBe(MachineUpgradeState.NotReported);
+    }
+
+    [Theory]
+    [InlineData(true)]    // Squid begins to send it
+    [InlineData(false)]   // the machine reports one that somebody else started
+    public async Task InTheServer_AnUpgradeThatBeginsMeanwhile_IsFollowedPastWhatWasAsked_ToItsEnd(bool sent)
+    {
+        _provenance.Setup(p => p.Current).Returns(RequestProvenance.Server with { Origin = CallerOrigin.Assistant });
+        var wait = WaitAsync(seconds: 2);
+        await _watcher.SleptAsync(1);
+
+        if (sent) _dispatch = Dispatch(Previous);
+        else Report("IN_PROGRESS", This);
+        _live.Changed(Topic);
+
+        (await Task.WhenAny(wait, Task.Delay(TimeSpan.FromSeconds(4)))).ShouldNotBe(wait);
+        Report("SUCCESS", This);
+        _live.Changed(Topic);
+        (await wait.WaitAsync(Soon)).State.ShouldBe(MachineUpgradeState.Finished);
+    }
+
     private MachineUpgradePulses PulsesEvery(int milliseconds) => new(_services, new MachineUpgradeWaitSetting { ReadGapMilliseconds = milliseconds });
 
     private static DateTimeOffset? StartOf(string run) => run switch { "P" => Previous, "T" => This, _ => null };
