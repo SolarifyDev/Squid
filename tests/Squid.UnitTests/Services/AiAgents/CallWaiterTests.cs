@@ -25,7 +25,7 @@ public class CallWaiterTests
         provenance.Setup(p => p.Current).Returns(RequestProvenance.Server);
         var waiter = new CallWaiter(new LiveSignal(new FakeLiveRelay()), new LiveEventSetting(), progress, provenance.Object, new Mock<IAssistantRunAccessor>().Object);
 
-        await waiter.WaitAsync(new CallWait<string>(new LiveTopic("work", "1"), _ => Task.FromResult("busy"), _ => false) { Describe = _ => "one\u202e\u001b[31m\ntwo", Asked = TimeSpan.FromMilliseconds(50), InServer = TimeSpan.FromMinutes(1) }, CancellationToken.None);
+        await waiter.WaitAsync(new CallWait<string>(new LiveTopic("work", "1"), _ => Task.FromResult("busy"), _ => false) { HasBegun = _ => true, Describe = _ => "one\u202e\u001b[31m\ntwo", Asked = TimeSpan.FromMilliseconds(50), InServer = TimeSpan.FromMinutes(1) }, CancellationToken.None);
 
         var line = told.ShouldHaveSingleItem();
         line.ShouldStartWith("one");

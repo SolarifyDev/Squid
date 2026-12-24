@@ -21,6 +21,7 @@ public sealed class MachineUpgradeWaiter(IMachineUpgradePulses pulses, ICallWait
     public Task<MachineUpgradeProgressDto> WaitAsync(WaitMachineUpgradeRequest request, CancellationToken ct) => waiter.WaitAsync(new CallWait<MachineUpgradeProgressDto>(LiveTopic.MachineUpgrade(request.MachineId), look => LookAsync(request, look), upgrade => upgrade.State == MachineUpgradeState.Finished)
     {
         Describe = Describe,
+        HasBegun = upgrade => upgrade.State != MachineUpgradeState.NotReported,
         Asked = TimeSpan.FromSeconds(Math.Clamp(request.WaitSeconds, WaitMachineUpgradeRequest.MinWaitSeconds, WaitMachineUpgradeRequest.MaxWaitSeconds)),
         InServer = TimeSpan.FromMinutes(setting.InServerWaitMinutes)
     }, ct);

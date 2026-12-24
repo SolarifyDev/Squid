@@ -10,10 +10,13 @@ public sealed record CallWait<T>(LiveTopic Topic, Func<CancellationToken, Task<T
 {
     public required Func<T, string> Describe { get; init; }
 
+    /// <summary>Whether there is work under way. While there is none, no call waits longer than it asked to: nobody may ever start it.</summary>
+    public required Func<T, bool> HasBegun { get; init; }
+
     /// <summary>How long the caller asked to wait.</summary>
     public required TimeSpan Asked { get; init; }
 
-    /// <summary>The longest wait of a call that runs in the server and has no HTTP time limit.</summary>
+    /// <summary>The longest wait for work under way of a call that runs in the server and has no HTTP time limit.</summary>
     public required TimeSpan InServer { get; init; }
 }
 
@@ -32,6 +35,6 @@ public sealed class CallWaiter(ILiveWatcher watcher, LiveEventSetting setting, I
 
         var limit = CallTimeLimit.UntilDone(provenance, assistantRun, wait.InServer, wait.Asked);
 
-        return await new LiveWait<T>(wait.Look, wait.IsOver, limit, setting.FallbackRead) { Meanwhile = (seen, token) => progress.TellAsync(PersonText.Line(wait.Describe(seen)), token) }.RunAsync(watch, ct).ConfigureAwait(false);
+        return await new LiveWait<T>(wait.Look, wait.IsOver, seen => wait.HasBegun(seen) ? limit : wait.Asked, setting.FallbackRead) { Meanwhile = (seen, token) => progress.TellAsync(PersonText.Line(wait.Describe(seen)), token) }.RunAsync(watch, ct).ConfigureAwait(false);
     }
 }
