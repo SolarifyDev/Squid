@@ -85,6 +85,13 @@ column 83 : Through the space's owners team
 column 84 : Role on a project that is gone
 column 85 : Squid itself
 column 86 : Not signed in
+AddProjectRolesCommand | naming nothing                                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+AddProjectRolesCommand | Shop in Test                                            : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+AddProjectRolesCommand | Billing in Production                                   : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+AddProjectRolesCommand | the other space                                         : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+AddProjectRolesCommand | a deleted project                                       : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+AddProjectRolesCommand | a deleted project of the other space                    : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+AddProjectRolesCommand | ids that do not exist                                   : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 AddTeamMemberCommand | naming nothing                                            : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 AddTeamMemberCommand | Shop in Test                                              : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 AddTeamMemberCommand | the other space                                           : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x -YxxY-
@@ -316,6 +323,13 @@ DeleteProjectGroupsCommand | Shop in Test and Billing in Production             
 DeleteProjectGroupsCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
 DeleteProjectGroupsCommand | Shop in Test and the other space                    : -------Y mmmmmmmm -------- -------- -------- -------- -------- -------- -------- -----m-m -mmmY-
 DeleteProjectGroupsCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DeleteProjectRoleCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DeleteProjectRoleCommand | Shop in Test                                          : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+DeleteProjectRoleCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+DeleteProjectRoleCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteProjectRoleCommand | a deleted project                                     : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+DeleteProjectRoleCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteProjectRoleCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteProjectsCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteProjectsCommand | Shop in Test                                             : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 DeleteProjectsCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
@@ -891,6 +905,13 @@ ListPermissionsRequest | in Main                                                
 ListProjectGroupsRequest | in Main                                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 ListProjectGroupsRequest | in Other                                              : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 ListProjectGroupsRequest | in no space                                           : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+ListProjectRolesRequest | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+ListProjectRolesRequest | Shop in Test                                           : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+ListProjectRolesRequest | Billing in Production                                  : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+ListProjectRolesRequest | the other space                                        : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+ListProjectRolesRequest | a deleted project                                      : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+ListProjectRolesRequest | a deleted project of the other space                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+ListProjectRolesRequest | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 ListProjectsRequest | in Main                                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 ListProjectsRequest | in Other                                                   : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 ListProjectsRequest | in no space                                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1265,6 +1286,13 @@ UpdateProjectGroupCommand | Shop in Test                                        
 UpdateProjectGroupCommand | Billing in Production                                : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
 UpdateProjectGroupCommand | the other space                                      : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 UpdateProjectGroupCommand | ids that do not exist                                : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+UpdateProjectRoleCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+UpdateProjectRoleCommand | Shop in Test                                          : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+UpdateProjectRoleCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateProjectRoleCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateProjectRoleCommand | a deleted project                                     : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+UpdateProjectRoleCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateProjectRoleCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateReleaseCommand | naming nothing                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 UpdateReleaseCommand | Shop in Test                                              : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 UpdateReleaseCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-

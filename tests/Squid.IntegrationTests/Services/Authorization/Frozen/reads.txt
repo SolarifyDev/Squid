@@ -1703,6 +1703,29 @@ ListProjectGroupsRequest | in Other | c : Data(Items[] TotalCount=0)
 ListProjectGroupsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 ListProjectGroupsRequest | in no space | a : PermissionDeniedException
 ListProjectGroupsRequest | in no space | b : ValidationException
+ListProjectRolesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+ListProjectRolesRequest | naming nothing | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | naming nothing | b : PermissionDeniedException
+ListProjectRolesRequest | Shop in Test : aaaaaabaabbbbbbababaabab
+ListProjectRolesRequest | Shop in Test | a : Data(Items[30010,30040{EnvironmentIds[201]},30090,30120{EnvironmentIds[201]},30170,30200{EnvironmentIds[201]},30250,30280{EnvironmentIds[201]},30330,30360{EnvironmentIds[201]},30410,30440{EnvironmentIds[201]},30490,30520{EnvironmentIds[201]},30570,30600{EnvironmentIds[201]},30650,30680{EnvironmentIds[201]},30740,30780,30790,30801{EnvironmentIds[201]}] TotalCount=22)
+ListProjectRolesRequest | Shop in Test | b : PermissionDeniedException
+ListProjectRolesRequest | Billing in Production : aabbabaaabbbbbbababbabab
+ListProjectRolesRequest | Billing in Production | a : Data(Items[] TotalCount=0)
+ListProjectRolesRequest | Billing in Production | b : PermissionDeniedException
+ListProjectRolesRequest | the other space : abbbbbbbaccccccacbccbbac
+ListProjectRolesRequest | the other space | a : Data(Items[] TotalCount=0)
+ListProjectRolesRequest | the other space | b : ResourceInUngrantedSpaceException
+ListProjectRolesRequest | the other space | c : PermissionDeniedException
+ListProjectRolesRequest | a deleted project : aabbabbbabbbbbbababbaaab
+ListProjectRolesRequest | a deleted project | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | a deleted project | b : PermissionDeniedException
+ListProjectRolesRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+ListProjectRolesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListProjectRolesRequest | a deleted project of the other space | c : PermissionDeniedException
+ListProjectRolesRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+ListProjectRolesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | ids that do not exist | b : PermissionDeniedException
 ListProjectsRequest | in Main : aabcabdeaaffbafabaabagaf
 ListProjectsRequest | in Main | a : Data(Items[102,101,103] TotalCount=3)
 ListProjectsRequest | in Main | b : Data(Items[101] TotalCount=1)

@@ -58,6 +58,7 @@ public class SquidErrorResponsesTests
         { typeof(RoleAssignmentInAnotherSpaceException), HttpStatusCode.BadRequest },
         { typeof(SystemRoleAssignmentToSpaceTeamException), HttpStatusCode.BadRequest },
         { typeof(RoleScopeInAnotherSpaceException), HttpStatusCode.BadRequest },
+        { typeof(RoleNotForProjectsException), HttpStatusCode.BadRequest },
         { typeof(MachineNotFoundException), HttpStatusCode.NotFound },
         { typeof(PackageVersionFeedNotFoundException), HttpStatusCode.NotFound },
         { typeof(PackageVersionTemplateException), HttpStatusCode.BadRequest },
