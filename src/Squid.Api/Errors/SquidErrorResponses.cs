@@ -86,6 +86,7 @@ public static class SquidErrorResponses
         RoleAssignmentInAnotherSpaceException => HttpStatusCode.BadRequest,
         SystemRoleAssignmentToSpaceTeamException => HttpStatusCode.BadRequest,
         RoleScopeInAnotherSpaceException => HttpStatusCode.BadRequest,
+        RoleNotForProjectsException => HttpStatusCode.BadRequest,
         MachineNotFoundException => HttpStatusCode.NotFound,
         PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
         PackageVersionTemplateException => HttpStatusCode.BadRequest,

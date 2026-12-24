@@ -14,11 +14,15 @@ namespace Squid.Core.Services.Authorization;
 /// <summary>
 /// Nobody gives more than they hold. Asked before every write that lets somebody hold a role, or more of one: the caller must hold each permission it hands out, in the same space and at least as
 /// widely, or a <see cref="PermissionDeniedException"/> says which one they do not. Taking access away is never refused here. Squid's own work is not limited.
+/// The enforcement mode an install may have set keeps how it gave roles before this rule existed; what could not be done before is always held to it.
 /// </summary>
 public interface IRoleGivingGuard : IScopedDependency
 {
     /// <summary>The role is about to be given in the space (null: at system level), limited to <paramref name="scope"/>; null limits it to nothing in particular.</summary>
     Task EnsureMayGiveAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct);
+
+    /// <summary>The role is about to be given on one project, to a person or a team. Always enforced.</summary>
+    Task EnsureMayGiveOnProjectAsync(UserRole role, int spaceId, IRoleScope scope, CancellationToken ct);
 
     /// <summary>The scope of one assignment of the team is about to change; only what it did not cover before is handed out.</summary>
     Task EnsureMayChangeScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct);
@@ -29,7 +33,7 @@ public interface IRoleGivingGuard : IScopedDependency
     /// <summary>The permissions are about to be added to the role, for everybody who holds it.</summary>
     Task EnsureMayAddPermissionsAsync(int userRoleId, IReadOnlyCollection<Permission> added, CancellationToken ct);
 
-    /// <summary>Who gets into the project is about to change, in every environment, and with <see cref="ProjectAccess.Open"/> every member of its space is about to see it.</summary>
+    /// <summary>Who gets into the project is about to change, in every environment, and with <see cref="ProjectAccess.Open"/> every member of its space is about to see it. Always enforced.</summary>
     Task EnsureMayChangeAccessAsync(int projectId, int spaceId, ProjectAccess access, CancellationToken ct);
 
     /// <summary>The project is about to join the group, and to be reached by every role that is limited to that group.</summary>
@@ -51,11 +55,15 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         public IReadOnlyList<PermissionGrants> Held { get; init; } = [];
     }
 
-    public async Task EnsureMayGiveAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct)
+    public async Task EnsureMayGiveAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct) => await EnsureHeldAsync(await GiftsOfRoleAsync(role, spaceId, scope, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    public async Task EnsureMayGiveOnProjectAsync(UserRole role, int spaceId, IRoleScope scope, CancellationToken ct) => await EnsureHeldAsync(await GiftsOfRoleAsync(role, spaceId, scope, ct).ConfigureAwait(false), EnforcementMode.Strict, ct).ConfigureAwait(false);
+
+    private Task<List<Gift>> GiftsOfRoleAsync(UserRole role, int? spaceId, IRoleScope scope, CancellationToken ct)
     {
         var given = new ScopedUserRoleWithScope(new ScopedUserRole { UserRoleId = role.Id, SpaceId = spaceId }, LimitedTo(RoleScopeGrant.Everything, scope)) { IsSpaceOwner = BuiltInRoles.IsSpaceOwner(role) };
 
-        await EnsureHeldAsync(await GiftsOfAsync([given], ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        return GiftsOfAsync([given], ct);
     }
 
     public async Task EnsureMayChangeScopeAsync(UpdateRoleScopeCommand command, CancellationToken ct)
@@ -88,7 +96,7 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         var onProject = new ScopedUserRoleWithScope(new ScopedUserRole { SpaceId = spaceId }, RoleScopeGrant.Everything with { ProjectIds = new HashSet<int> { projectId } });
         IReadOnlyCollection<Permission> needed = access == ProjectAccess.Open ? [Permission.ProjectAccessEdit, .. AuthorizationService.OpenProjectPermissions] : [Permission.ProjectAccessEdit];
 
-        await EnsureHeldAsync([new Gift(onProject, needed)], ct).ConfigureAwait(false);
+        await EnsureHeldAsync([new Gift(onProject, needed)], EnforcementMode.Strict, ct).ConfigureAwait(false);
     }
 
     public async Task EnsureMayMoveProjectAsync(Project project, int projectGroupId, CancellationToken ct)
@@ -112,10 +120,11 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         return roles.Select(role => new Gift(role, permissions[role.Role.UserRoleId].Where(name => Enum.TryParse<Permission>(name, out _)).Select(Enum.Parse<Permission>).ToList())).ToList();
     }
 
+    private Task EnsureHeldAsync(IEnumerable<Gift> handedOut, CancellationToken ct) => EnsureHeldAsync(handedOut, EnforcementModeReader.Read(UserRoleService.RoleAssignmentEnforcementEnvVar, EnforcementMode.Strict), ct);
+
     // Everything is read once for all the gifts, however many roles a team holds or teams hold a role.
-    private async Task EnsureHeldAsync(IEnumerable<Gift> handedOut, CancellationToken ct)
+    private async Task EnsureHeldAsync(IEnumerable<Gift> handedOut, EnforcementMode mode, CancellationToken ct)
     {
-        var mode = EnforcementModeReader.Read(UserRoleService.RoleAssignmentEnforcementEnvVar, EnforcementMode.Strict);
         var gifts = handedOut.Select(InEffect).Where(gift => gift.Permissions.Count > 0).ToList();
 
         if (currentUser.IsInternal || mode == EnforcementMode.Off || gifts.Count == 0) return;

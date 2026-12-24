@@ -15,6 +15,7 @@ public class HumanOnlyMessagesGuardTests
     // rotate the install key or change a password.
     private static readonly string[] HumanOnly =
     [
+        "AddProjectRolesCommand",
         "AddTeamMemberCommand",
         "ApprovePlanCommand",
         "AssignRoleToTeamCommand",
@@ -28,6 +29,7 @@ public class HumanOnlyMessagesGuardTests
         "CreateUserCommand",
         "DeleteAssistantConversationCommand",
         "DeleteAssistantRunnerCommand",
+        "DeleteProjectRoleCommand",
         "DeleteTeamRoleAssignmentCommand",
         "DisableSelfMfaCommand",
         "GetAssistantConversationRequest",
@@ -53,6 +55,7 @@ public class HumanOnlyMessagesGuardTests
         "UpdateAuthenticationSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateProjectAccessCommand",
+        "UpdateProjectRoleCommand",
         "UpdateRoleScopeCommand",
         "UpdateSpaceAgentPolicyCommand",
         "UpdateUserRoleCommand",

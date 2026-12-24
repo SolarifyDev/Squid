@@ -179,11 +179,10 @@ public sealed class RpcRetryRealHalibutTests : IAsyncLifetime
         public ToggleProxy(int targetPort)
         {
             _targetPort = targetPort;
-            Port = FreePort();
             Listen();
         }
 
-        public int Port { get; }
+        public int Port { get; private set; }
 
         public void Sever()
         {
@@ -204,16 +203,6 @@ public sealed class RpcRetryRealHalibutTests : IAsyncLifetime
             Sever();
         }
 
-        private static int FreePort()
-        {
-            var l = new TcpListener(IPAddress.Loopback, 0);
-            l.Start();
-            var port = ((IPEndPoint)l.LocalEndpoint).Port;
-            l.Stop();
-
-            return port;
-        }
-
         private void Listen()
         {
             TcpListener listener;
@@ -222,6 +211,7 @@ public sealed class RpcRetryRealHalibutTests : IAsyncLifetime
             {
                 listener = new TcpListener(IPAddress.Any, Port);
                 listener.Start();
+                Port = ((IPEndPoint)listener.LocalEndpoint).Port;
                 _listener = listener;
             }
 

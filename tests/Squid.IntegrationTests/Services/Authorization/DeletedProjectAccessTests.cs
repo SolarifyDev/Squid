@@ -16,7 +16,7 @@ public class DeletedProjectAccessTests : FrozenWorldTestBase<DeletedProjectAcces
     private const string GroupsOfItsSpace = $"{nameof(ListProjectGroupsRequest)} | in Main";
 
     /// <summary>Lists and reads of the project (and of a group shown for its sake), which is not there any more.</summary>
-    private static readonly string[] ReadsOfTheProjectItself = [nameof(GetProjectRequest), nameof(GetProjectsRequest), nameof(ListProjectsRequest), nameof(GetProjectSummariesRequest), nameof(GetDeploymentSettingsRequest), nameof(GetProjectAccessRequest), nameof(GetProjectGroupsRequest), nameof(ListProjectGroupsRequest)];
+    private static readonly string[] ReadsOfTheProjectItself = [nameof(GetProjectRequest), nameof(GetProjectsRequest), nameof(ListProjectsRequest), nameof(GetProjectSummariesRequest), nameof(GetDeploymentSettingsRequest), nameof(GetProjectAccessRequest), nameof(ListProjectRolesRequest), nameof(ListProjectPeopleRequest), nameof(ListProjectAccessChangesRequest), nameof(GetProjectGroupsRequest), nameof(ListProjectGroupsRequest), nameof(GetMyProjectPermissionsRequest)];
 
     // Ids, not how many there are.
     private static readonly Regex Number = new(@"(?<![=\d])\d+", RegexOptions.Compiled);

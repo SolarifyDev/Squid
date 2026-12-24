@@ -84,6 +84,17 @@ public class BuiltInRoleSeederTests
     }
 
     [Fact]
+    public void ProjectPublisher_IsProjectDeployerWithoutAccounts_AndSomethingAProjectOwnerMayGive()
+    {
+        Permission[] expected = [Permission.ProjectView, Permission.ProcessView, Permission.ReleaseView, Permission.DeploymentView, Permission.DeploymentCreate, Permission.EnvironmentView, Permission.MachineView, Permission.VariableView, Permission.FeedView, Permission.LifecycleView, Permission.ChannelView, Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel, Permission.InterruptionView, Permission.InterruptionSubmit];
+
+        BuiltInRoles.ProjectPublisher.Permissions.ShouldBe(expected, ignoreOrder: true);
+        BuiltInRoles.ProjectDeployer.Permissions.ShouldBe([.. expected, Permission.AccountView], ignoreOrder: true);
+        expected.ShouldBeSubsetOf(BuiltInRoles.ProjectOwner.Permissions, "nobody gives more than they hold");
+        BuiltInRoles.ProjectPublisher.Description.ShouldContain("deploy releases that exist");
+    }
+
+    [Fact]
     public void DecidingWhoGetsIntoAProject_IsForSpaceOwnersAndProjectOwners()
     {
         Permission.ProjectAccessEdit.GetScope().ShouldBe(PermissionScope.SpaceOnly);
@@ -93,7 +104,7 @@ public class BuiltInRoleSeederTests
     [Fact]
     public void BuiltInRoles_ArePinnedByName()
     {
-        BuiltInRoles.All.Select(r => r.Name).ShouldBe(["System Administrator", "Space Owner", "Project Deployer", "Project Contributor", "Project Viewer", "Environment Manager", "System Service Account", "Agent Publisher", "Project Owner"], customMessage: "every name here is seeded on every installation and offered in 403 hints");
+        BuiltInRoles.All.Select(r => r.Name).ShouldBe(["System Administrator", "Space Owner", "Project Deployer", "Project Contributor", "Project Viewer", "Environment Manager", "System Service Account", "Agent Publisher", "Project Owner", "Project Publisher"], customMessage: "every name here is seeded on every installation and offered in 403 hints");
     }
 
     // ─── SystemServiceAccount ──────────────────────────────────────────────
