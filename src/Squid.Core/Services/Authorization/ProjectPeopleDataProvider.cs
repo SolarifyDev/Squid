@@ -56,7 +56,7 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
         var roles = await GetRolesAsync(project, access, userIds, ct).ConfigureAwait(false);
         var members = access == ProjectAccess.Open ? await MemberIds(project.SpaceId).Where(id => userIds.Contains(id)).ToListAsync(ct).ConfigureAwait(false) : [];
 
-        return userIds.ToDictionary(id => id, id => new ProjectAccessReasons(roles[id].ToList(), members.Contains(id) ? OpenPermissions.Where(p => !roles[id].Any(role => Allows(role, p))).ToList() : []));
+        return userIds.ToDictionary(id => id, id => new ProjectAccessReasons(roles[id].ToList(), members.Contains(id) ? OpenPermissions.Where(p => !roles[id].Any(role => role.AllEnvironments && Allows(role, p))).ToList() : []));
     }
 
     internal static bool Allows(ProjectAccessSourceDto role, string permission) => role.Permissions.Contains(permission) || role.Permissions.Contains(nameof(Permission.AdministerSystem));
@@ -110,18 +110,25 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
         return access == ProjectAccess.Open ? seeing.Union(MemberIds(project.SpaceId)) : seeing;
     }
 
-    // Members whose roles do not allow all that an open project allows them.
+    // Members of whom no role allows, in every environment, all that an open project allows them. Two roles for some environments each leave out those that are made later.
     private IQueryable<int> MoreAsMemberIds(Project project, ProjectAccess access)
     {
         if (access != ProjectAccess.Open) return Accounts().Where(_ => false).Select(u => u.Id);
 
-        var allowedAll = AuthorizationService.OpenProjectPermissions.Select(permission => AllowedIds(project, access, permission)).Aggregate((some, more) => some.Intersect(more));
+        var allowedAll = AuthorizationService.OpenProjectPermissions.Select(permission => AllowedEverywhereIds(project, access, permission)).Aggregate((some, more) => some.Intersect(more));
 
         return MemberIds(project.SpaceId).Except(allowedAll);
     }
 
-    // Whose roles allow it on the project.
+    // Whose roles allow it on the project, in some environment at least.
     private IQueryable<int> AllowedIds(Project project, ProjectAccess access, Permission permission) => HolderIds(Counting(project, access).Where(r => Holding(permission).Contains(r.UserRoleId) || (Holding(Permission.AdministerSystem).Contains(r.UserRoleId) && r.SpaceId == null)));
+
+    private IQueryable<int> AllowedEverywhereIds(Project project, ProjectAccess access, Permission permission)
+    {
+        var limited = repository.QueryNoTracking<ScopedUserRoleEnvironment>().Select(e => e.ScopedUserRoleId);
+
+        return HolderIds(Counting(project, access).Where(r => (Holding(permission).Contains(r.UserRoleId) && !limited.Contains(r.Id)) || (Holding(Permission.AdministerSystem).Contains(r.UserRoleId) && r.SpaceId == null)));
+    }
 
     // What a role covers, as ResourceScopeRules says it. A private project is reached only by a role that names it, by the owners of its space and by system administrators.
     private IQueryable<ScopedUserRole> Counting(Project project, ProjectAccess access)

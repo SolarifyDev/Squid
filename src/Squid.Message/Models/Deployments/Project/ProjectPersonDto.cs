@@ -13,7 +13,10 @@ public class ProjectPersonDto
     /// <summary>Every role that counts on the project.</summary>
     public List<ProjectAccessSourceDto> Roles { get; set; } = [];
 
-    /// <summary>What they may do only because the project is open to the members of its space; empty when their roles allow all of that.</summary>
+    /// <summary>
+    /// What being a member of the space of an open project adds, in every environment. A permission is listed unless one of the roles gives it in every environment:
+    /// where a role gives it in some, those are the role's own and membership adds the others.
+    /// </summary>
     public List<string> AsMember { get; set; } = [];
 }
 
@@ -62,9 +65,9 @@ public class ProjectAccessChangeDto
     /// <summary>The roles that do not count now and would.</summary>
     public List<ProjectAccessSourceDto> GainedRoles { get; set; } = [];
 
-    /// <summary>What they may do now only as a member of the space, and could not any more.</summary>
+    /// <summary>What membership of the space adds now, as in <see cref="ProjectPersonDto.AsMember"/>, and would not any more.</summary>
     public List<string> LostAsMember { get; set; } = [];
 
-    /// <summary>What they could do only as a member of the space, and may not now.</summary>
+    /// <summary>What membership of the space would add, as in <see cref="ProjectPersonDto.AsMember"/>, and does not now.</summary>
     public List<string> GainedAsMember { get; set; } = [];
 }
