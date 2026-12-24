@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Identity;
@@ -9,7 +8,6 @@ using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Plans;
 using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.ServerTask;
-using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -114,22 +112,8 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         return await BuildUpdateAsync(new Observation(task, tail), request.AfterSequenceNumber, take, fromEnd: true, ct).ConfigureAwait(false);
     }
 
-    // Looks at the task now, and each time it changed or nobody said so for a while, until that is enough, the task is gone or the time is up.
-    private async Task<ServerTaskPulse> LookUntilAsync(WaitServerTaskProgressRequest request, Func<ServerTaskPulse, bool> isEnough, TimeSpan limit, ILiveWatch watch, CancellationToken ct)
-    {
-        var clock = Stopwatch.StartNew();
-
-        while (true)
-        {
-            var pulse = await _pulses.ReadAsync(request.TaskId, ct).ConfigureAwait(false);
-
-            if (pulse == null || isEnough(pulse) || clock.Elapsed >= limit) return pulse;
-
-            if (request.UntilDone) await TellProgressAsync(pulse, ct).ConfigureAwait(false);
-
-            await watch.WaitAsync(Bounded(_liveSetting.FallbackRead, limit - clock.Elapsed), ct).ConfigureAwait(false);
-        }
-    }
+    private Task<ServerTaskPulse> LookUntilAsync(WaitServerTaskProgressRequest request, Func<ServerTaskPulse, bool> isEnough, TimeSpan limit, ILiveWatch watch, CancellationToken ct)
+        => new LiveWait<ServerTaskPulse>(look => _pulses.ReadAsync(request.TaskId, look), isEnough, _ => limit, _liveSetting.FallbackRead) { Meanwhile = request.UntilDone ? TellProgressAsync : null }.RunAsync(watch, ct);
 
     // A run writes its definitive outcome line right after the state write, then marks its task node; a finished task whose node still runs is waited for
     // (bounded) so the answer that says it finished carries that line. A node that never leaves Running (a crashed run) costs only the bound.
@@ -148,13 +132,10 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         return _progress.TellAsync(PersonText.Line(pulse.LastLine == null ? now : $"{now} — {pulse.LastLine.MessageText}"), ct);
     }
 
-    private static TimeSpan Bounded(TimeSpan wait, TimeSpan left) => TimeSpan.FromMilliseconds(Math.Max(1, Math.Min(wait.TotalMilliseconds, left.TotalMilliseconds)));
-
     /// <summary>The end of an until-done wait: the task finished, or waits for a person (an interruption to answer, or paused).</summary>
     internal static bool IsDoneOrNeedsAPerson(Persistence.Entities.Deployments.ServerTask task) => TaskState.IsTerminal(task.State) || task.HasPendingInterruptions || string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase);
 
-    // The in-product assistant's call runs in the server: it waits as long as the task needs. Anyone else, and the assistant's own call when a harness on a person's computer makes it over HTTP (its proxy and the harness cut a call off), is bound by the HTTP request that carries the call, so by the seconds asked for (at most 25).
-    private TimeSpan UntilDoneLimitOf(WaitServerTaskProgressRequest request) => _provenance?.Current.Origin == CallerOrigin.Assistant && _assistantRun?.HttpBound != true ? MaxAssistantUntilDoneWait : TimeSpan.FromSeconds(WaitSecondsOf(request));
+    private TimeSpan UntilDoneLimitOf(WaitServerTaskProgressRequest request) => CallTimeLimit.UntilDone(_provenance, _assistantRun, MaxAssistantUntilDoneWait, TimeSpan.FromSeconds(WaitSecondsOf(request)));
 
     internal sealed record Observation(Persistence.Entities.Deployments.ServerTask Task, List<ServerTaskLog> Lines);
 

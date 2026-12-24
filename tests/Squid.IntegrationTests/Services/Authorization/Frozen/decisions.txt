@@ -1323,6 +1323,12 @@ UploadPackageWithTicketCommand | in no space                                    
 ValidateOctopusImportCommand | in Main                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ValidateOctopusImportCommand | in Other                                          : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ValidateOctopusImportCommand | in no space                                       : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+WaitMachineUpgradeRequest | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+WaitMachineUpgradeRequest | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YY-YYY YYYYY-
+WaitMachineUpgradeRequest | Shop in Production                                   : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YY-YYY YYYYY-
+WaitMachineUpgradeRequest | Billing in Production                                : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YY-YYY YYYYY-
+WaitMachineUpgradeRequest | the other space                                      : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xx-YYx xYxxY-
+WaitMachineUpgradeRequest | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 WaitPackageUploadRequest | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 WaitServerTaskProgressRequest | naming nothing                                   : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- -Y--Y-
 WaitServerTaskProgressRequest | Shop in Test                                     : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
