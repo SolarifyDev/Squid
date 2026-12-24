@@ -27,6 +27,9 @@ public interface IRoleGivingGuard : IScopedDependency
 
     /// <summary>The permissions are about to be added to the role, for everybody who holds it.</summary>
     Task EnsureMayAddPermissionsAsync(int userRoleId, IReadOnlyCollection<Permission> added, CancellationToken ct);
+
+    /// <summary>Who gets into the project is about to change, in every environment, and with <see cref="ProjectAccess.Open"/> every member of its space is about to see it.</summary>
+    Task EnsureMayChangeAccessAsync(int projectId, int spaceId, ProjectAccess access, CancellationToken ct);
 }
 
 public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationService authorizationService, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IResourceScopeResolverRegistry resourceScopeResolvers, IProjectAccessReader projectAccess) : IRoleGivingGuard
@@ -74,6 +77,14 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         var assignments = await scopedUserRoleDataProvider.GetWithScopesByUserRoleAsync(userRoleId, ct).ConfigureAwait(false);
 
         await EnsureHeldAsync(assignments.Select(held => new Gift(held, added)), ct).ConfigureAwait(false);
+    }
+
+    public async Task EnsureMayChangeAccessAsync(int projectId, int spaceId, ProjectAccess access, CancellationToken ct)
+    {
+        var onProject = new ScopedUserRoleWithScope(new ScopedUserRole { SpaceId = spaceId }, RoleScopeGrant.Everything with { ProjectIds = new HashSet<int> { projectId } });
+        IReadOnlyCollection<Permission> needed = access == ProjectAccess.Open ? [Permission.ProjectAccessEdit, .. AuthorizationService.OpenProjectPermissions] : [Permission.ProjectAccessEdit];
+
+        await EnsureHeldAsync([new Gift(onProject, needed)], ct).ConfigureAwait(false);
     }
 
     private static RoleScopeGrant LimitedTo(RoleScopeGrant grant, IRoleScope scope) => scope == null ? grant : grant with { ProjectIds = Ids(scope.ProjectIds), ProjectGroupIds = Ids(scope.ProjectGroupIds), EnvironmentIds = Ids(scope.EnvironmentIds) };

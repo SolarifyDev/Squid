@@ -203,6 +203,28 @@ public static class BuiltInRoles
         }
     };
 
+    /// <summary>
+    /// For whoever is responsible for a project: everything about the project itself, and who gets into it. Sees the environments, targets, feeds and lifecycles it uses without changing them,
+    /// sees no accounts, and does not approve in the place of others.
+    /// </summary>
+    public static readonly BuiltInRoleDefinition ProjectOwner = new()
+    {
+        Name = "Project Owner",
+        Description = "Can do everything with a project, including deleting it and deciding who gets into it; sees the environments, targets, feeds and lifecycles it uses without changing them",
+        Permissions = new List<Permission>
+        {
+            Permission.ProjectView, Permission.ProjectEdit, Permission.ProjectDelete, Permission.ProjectAccessEdit,
+            Permission.ProcessView, Permission.ProcessEdit,
+            Permission.VariableView, Permission.VariableEdit,
+            Permission.ChannelView, Permission.ChannelCreate, Permission.ChannelEdit, Permission.ChannelDelete,
+            Permission.ReleaseView, Permission.ReleaseCreate, Permission.ReleaseEdit, Permission.ReleaseDelete,
+            Permission.DeploymentView, Permission.DeploymentCreate, Permission.DeploymentDelete,
+            Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel,
+            Permission.InterruptionView, Permission.InterruptionSubmit,
+            Permission.EnvironmentView, Permission.MachineView, Permission.FeedView, Permission.LifecycleView,
+        }
+    };
+
     public static bool IsSpaceOwner(UserRole role) => role.IsBuiltIn && role.Name == SpaceOwner.Name;
 
     public static readonly List<BuiltInRoleDefinition> All = new()
@@ -215,5 +237,6 @@ public static class BuiltInRoles
         EnvironmentManager,
         SystemServiceAccount,
         AgentPublisher,
+        ProjectOwner,
     };
 }

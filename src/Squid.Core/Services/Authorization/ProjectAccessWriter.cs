@@ -7,40 +7,29 @@ namespace Squid.Core.Services.Authorization;
 /// <summary>Writes the access setting of a project. A deleted project keeps the setting it had, so its remains stay as visible as they were.</summary>
 public interface IProjectAccessWriter : IScopedDependency
 {
-    /// <summary>False, writing nothing, when there is no such project (any more). Part of the caller's transaction when there is one.</summary>
-    Task<bool> TrySetAsync(int projectId, ProjectAccess access, CancellationToken ct);
+    /// <summary>What the setting was before; null, writing nothing, when there is no such project (any more). Needs a transaction, which keeps the project locked until it ends.</summary>
+    Task<ProjectAccess?> SetAsync(int projectId, ProjectAccess access, CancellationToken ct);
 }
 
 public sealed class ProjectAccessWriter(IRepository repository) : IProjectAccessWriter
 {
     private sealed record LockedProject(int SpaceId);
 
-    public async Task<bool> TrySetAsync(int projectId, ProjectAccess access, CancellationToken ct)
+    // Separate statements on purpose: those after the lock see what whoever held it before has written.
+    public async Task<ProjectAccess?> SetAsync(int projectId, ProjectAccess access, CancellationToken ct)
     {
-        if (repository.Database.CurrentTransaction != null) return await SetLockedAsync(projectId, access, ct).ConfigureAwait(false);
+        if (repository.Database.CurrentTransaction == null)
+            throw new InvalidOperationException("The access of a project must be set inside a transaction; outside one the project would be unlocked before the setting is written.");
 
-        await using var transaction = await repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-
-        var isSet = await SetLockedAsync(projectId, access, ct).ConfigureAwait(false);
-
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-
-        return isSet;
-    }
-
-    // Two statements on purpose: the second sees what whoever held the lock before has written.
-    private async Task<bool> SetLockedAsync(int projectId, ProjectAccess access, CancellationToken ct)
-    {
         var project = await LockAsync(projectId, ct).ConfigureAwait(false);
 
-        if (project == null) return false;
+        if (project == null) return null;
 
-        if (access == ProjectAccess.FollowsSpace)
-            await repository.ExecuteDeleteAsync<ProjectAccessSetting>(a => a.ProjectId == projectId, ct).ConfigureAwait(false);
-        else
-            await repository.Database.ExecuteSqlAsync($"INSERT INTO project_access (project_id, space_id, access) VALUES ({projectId}, {project.SpaceId}, {(int)access}) ON CONFLICT (project_id) DO UPDATE SET space_id = EXCLUDED.space_id, access = EXCLUDED.access", ct).ConfigureAwait(false);
+        var before = await repository.QueryNoTracking<ProjectAccessSetting>(a => a.ProjectId == projectId).Select(a => a.Access).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
-        return true;
+        await WriteAsync(projectId, project.SpaceId, access, ct).ConfigureAwait(false);
+
+        return before;
     }
 
     // Deleting the project takes the same row, so one waits for the other. The space is the stored project's: every check of access goes by it.
@@ -49,5 +38,13 @@ public sealed class ProjectAccessWriter(IRepository repository) : IProjectAccess
         var found = await repository.Database.SqlQuery<LockedProject>($"SELECT space_id FROM project WHERE id = {projectId} FOR NO KEY UPDATE").ToListAsync(ct).ConfigureAwait(false);
 
         return found.SingleOrDefault();
+    }
+
+    private async Task WriteAsync(int projectId, int spaceId, ProjectAccess access, CancellationToken ct)
+    {
+        if (access == ProjectAccess.FollowsSpace)
+            await repository.ExecuteDeleteAsync<ProjectAccessSetting>(a => a.ProjectId == projectId, ct).ConfigureAwait(false);
+        else
+            await repository.Database.ExecuteSqlAsync($"INSERT INTO project_access (project_id, space_id, access) VALUES ({projectId}, {spaceId}, {(int)access}) ON CONFLICT (project_id) DO UPDATE SET space_id = EXCLUDED.space_id, access = EXCLUDED.access", ct).ConfigureAwait(false);
     }
 }

@@ -202,16 +202,18 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
         }).ConfigureAwait(false);
     }
 
-    [Fact]
-    public async Task SeedRoles_ExistingSpaceOwnerRoleFromBeforeTheOverridePermission_IsReconciledToIncludeIt()
+    [Theory]
+    [InlineData(Squid.Message.Enums.Permission.InterruptionSubmitOverride)]
+    [InlineData(Squid.Message.Enums.Permission.ProjectAccessEdit)]
+    public async Task SeedRoles_ExistingSpaceOwnerRoleFromBeforeAPermission_IsReconciledToIncludeIt(Squid.Message.Enums.Permission added)
     {
-        // An install upgraded from a version without InterruptionSubmitOverride already has a "Space Owner"
+        // An install upgraded from a version without the permission already has a "Space Owner"
         // row with the old permission set; startup reconciliation must grant the appended permission.
         await Run<IUserRoleDataProvider>(async provider =>
         {
             var legacy = new UserRole { Name = BuiltInRoles.SpaceOwner.Name, Description = "legacy", IsBuiltIn = true };
             await provider.AddAsync(legacy).ConfigureAwait(false);
-            await provider.SetPermissionsAsync(legacy.Id, BuiltInRoles.SpaceOwner.Permissions.Where(p => p != Squid.Message.Enums.Permission.InterruptionSubmitOverride).Select(p => p.ToString()).ToList()).ConfigureAwait(false);
+            await provider.SetPermissionsAsync(legacy.Id, BuiltInRoles.SpaceOwner.Permissions.Where(p => p != added).Select(p => p.ToString()).ToList()).ConfigureAwait(false);
         }).ConfigureAwait(false);
 
         await RunDataSeeders().ConfigureAwait(false);
@@ -219,17 +221,20 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
         await Run<IUserRoleDataProvider>(async provider =>
         {
             var spaceOwner = await provider.GetByNameAsync(BuiltInRoles.SpaceOwner.Name).ConfigureAwait(false);
-            (await provider.GetPermissionsAsync(spaceOwner.Id).ConfigureAwait(false)).ShouldContain(nameof(Squid.Message.Enums.Permission.InterruptionSubmitOverride));
+            (await provider.GetPermissionsAsync(spaceOwner.Id).ConfigureAwait(false)).ShouldContain(added.ToString());
 
             var deployer = await provider.GetByNameAsync(BuiltInRoles.ProjectDeployer.Name).ConfigureAwait(false);
-            (await provider.GetPermissionsAsync(deployer.Id).ConfigureAwait(false)).ShouldNotContain(nameof(Squid.Message.Enums.Permission.InterruptionSubmitOverride));
+            (await provider.GetPermissionsAsync(deployer.Id).ConfigureAwait(false)).ShouldNotContain(added.ToString());
         }).ConfigureAwait(false);
     }
 
-    [Fact]
-    public async Task SeedRoles_OnAnInstallationThatPredatesAgentPublisher_AddsIt_AndLeavesCustomRolesUntouched()
+    [Theory]
+    [InlineData("Agent Publisher")]
+    [InlineData("Project Owner")]
+    public async Task SeedRoles_OnAnInstallationThatPredatesABuiltInRole_AddsIt_AndLeavesCustomRolesUntouched(string added)
     {
-        var earlierBuiltIns = BuiltInRoles.All.Where(r => r != BuiltInRoles.AgentPublisher).ToList();
+        var addedRole = BuiltInRoles.All.Single(r => r.Name == added);
+        var earlierBuiltIns = BuiltInRoles.All.Where(r => r != addedRole).ToList();
         string[] customPermissions = ["ProjectView", "DeploymentCreate"];
 
         await Run<IUserRoleDataProvider>(async provider =>
@@ -243,10 +248,10 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
 
         await Run<IUserRoleDataProvider>(async provider =>
         {
-            var publisher = await provider.GetByNameAsync(BuiltInRoles.AgentPublisher.Name).ConfigureAwait(false);
-            publisher.ShouldNotBeNull("an upgraded installation must gain the new built-in role");
-            publisher.IsBuiltIn.ShouldBeTrue();
-            (await provider.GetPermissionsAsync(publisher.Id).ConfigureAwait(false)).OrderBy(p => p).ShouldBe(BuiltInRoles.AgentPublisher.Permissions.Select(p => p.ToString()).OrderBy(p => p));
+            var role = await provider.GetByNameAsync(addedRole.Name).ConfigureAwait(false);
+            role.ShouldNotBeNull("an upgraded installation must gain the new built-in role");
+            role.IsBuiltIn.ShouldBeTrue();
+            (await provider.GetPermissionsAsync(role.Id).ConfigureAwait(false)).OrderBy(p => p).ShouldBe(addedRole.Permissions.Select(p => p.ToString()).OrderBy(p => p));
 
             var custom = await provider.GetByNameAsync("CI deployer (custom)").ConfigureAwait(false);
             custom.IsBuiltIn.ShouldBeFalse();
@@ -255,18 +260,20 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
         }).ConfigureAwait(false);
     }
 
-    [Fact]
-    public async Task SeedRoles_ACustomRoleAlreadyNamedLikeANewBuiltIn_IsLeftUntouched()
+    [Theory]
+    [InlineData("Agent Publisher")]
+    [InlineData("Project Owner")]
+    public async Task SeedRoles_ACustomRoleAlreadyNamedLikeANewBuiltIn_IsLeftUntouched(string name)
     {
         string[] customPermissions = ["ProjectView"];
 
-        await Run<IUserRoleDataProvider>(provider => AddRoleAsync(provider, BuiltInRoles.AgentPublisher.Name, false, customPermissions.ToList())).ConfigureAwait(false);
+        await Run<IUserRoleDataProvider>(provider => AddRoleAsync(provider, name, false, customPermissions.ToList())).ConfigureAwait(false);
 
         await RunDataSeeders().ConfigureAwait(false);
 
         await Run<IUserRoleDataProvider>(async provider =>
         {
-            var role = await provider.GetByNameAsync(BuiltInRoles.AgentPublisher.Name).ConfigureAwait(false);
+            var role = await provider.GetByNameAsync(name).ConfigureAwait(false);
 
             role.IsBuiltIn.ShouldBeFalse("the operator's own role must not be taken over by the seeder");
             (await provider.GetPermissionsAsync(role.Id).ConfigureAwait(false)).ShouldBe(customPermissions);
