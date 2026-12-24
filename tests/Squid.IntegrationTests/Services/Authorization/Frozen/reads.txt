@@ -1966,6 +1966,15 @@ WaitMachineUpgradeRequest | the other space | c : PermissionDeniedException
 WaitMachineUpgradeRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 WaitMachineUpgradeRequest | ids that do not exist | a : Data(987654 Steps[])
 WaitMachineUpgradeRequest | ids that do not exist | b : PermissionDeniedException
+WaitOctopusImportRequest | in Main : aaaaaaaaabbbabbababaaaab
+WaitOctopusImportRequest | in Main | a : OctopusImportSessionNotFoundException
+WaitOctopusImportRequest | in Main | b : PermissionDeniedException
+WaitOctopusImportRequest | in Other : abbbbbbbabbbbbaaabbabbab
+WaitOctopusImportRequest | in Other | a : OctopusImportSessionNotFoundException
+WaitOctopusImportRequest | in Other | b : PermissionDeniedException
+WaitOctopusImportRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+WaitOctopusImportRequest | in no space | a : PermissionDeniedException
+WaitOctopusImportRequest | in no space | b : UnauthorizedAccessException
 WaitPackageUploadRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 WaitPackageUploadRequest | in Main | a : ValidationException
 WaitServerTaskProgressRequest | naming nothing : abbbbbbbabbbbbbbbbbabbab

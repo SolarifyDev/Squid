@@ -246,6 +246,16 @@ public class OctopusImportController : ControllerBase
         return Ok(response);
     }
 
+    // A bounded long poll (at most 25 seconds): answers once the import ended; the request's abort ends the wait.
+    [CanonicalRoute("GET", "{sessionId:guid}/wait")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(WaitOctopusImportResponse))]
+    public async Task<IActionResult> WaitOctopusImportAsync([FromQuery] WaitOctopusImportRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<WaitOctopusImportRequest, WaitOctopusImportResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("GET", "{sessionId:guid}/preview")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetOctopusImportPreviewResponse))]
     public async Task<IActionResult> GetOctopusImportPreviewAsync([FromQuery] GetOctopusImportPreviewRequest request, CancellationToken cancellationToken)

@@ -62,7 +62,7 @@ public class AgentContextDto
         ],
         [5] =
         [
-            "squid_wait_upgrade",
+            "squid_wait_upgrade", "squid_wait_import",
             "previousStartedAt on an upgrade that was sent: afterStartedAt of squid_wait_upgrade"
         ]
     };

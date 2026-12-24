@@ -48,9 +48,9 @@ public class AgentContractVersionTests
     }
 
     [Fact]
-    public void Version5_AddsTheWaitForAnAgentUpgrade()
+    public void Version5_AddsTheWaitsForLongWork()
     {
-        AgentContextDto.ContractChanges[5].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_wait_upgrade"]);
+        AgentContextDto.ContractChanges[5].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_wait_upgrade", "squid_wait_import"]);
         AgentContextDto.ContractChanges[5].ShouldContain(e => e.StartsWith("previousStartedAt on an upgrade", StringComparison.Ordinal));
     }
 
