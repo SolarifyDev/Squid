@@ -260,25 +260,82 @@ public class BuiltInRoleSeederIntegrationTests : IntegrationTestBase<BuiltInRole
         }).ConfigureAwait(false);
     }
 
-    [Theory]
-    [InlineData("Agent Publisher")]
-    [InlineData("Project Owner")]
-    public async Task SeedRoles_ACustomRoleAlreadyNamedLikeANewBuiltIn_IsLeftUntouched(string name)
+    [Fact]
+    public async Task SeedRoles_ACustomRoleAlreadyNamedLikeANewBuiltIn_IsLeftUntouched()
     {
         string[] customPermissions = ["ProjectView"];
 
-        await Run<IUserRoleDataProvider>(provider => AddRoleAsync(provider, name, false, customPermissions.ToList())).ConfigureAwait(false);
+        await Run<IUserRoleDataProvider>(provider => AddRoleAsync(provider, BuiltInRoles.AgentPublisher.Name, false, customPermissions.ToList())).ConfigureAwait(false);
 
         await RunDataSeeders().ConfigureAwait(false);
 
         await Run<IUserRoleDataProvider>(async provider =>
         {
-            var role = await provider.GetByNameAsync(name).ConfigureAwait(false);
+            var role = await provider.GetByNameAsync(BuiltInRoles.AgentPublisher.Name).ConfigureAwait(false);
 
             role.IsBuiltIn.ShouldBeFalse("the operator's own role must not be taken over by the seeder");
             (await provider.GetPermissionsAsync(role.Id).ConfigureAwait(false)).ShouldBe(customPermissions);
         }).ConfigureAwait(false);
     }
+
+    // Code that needs the role finds it all the same, and never the operator's own of that name, whatever that one holds.
+    [Theory]
+    [InlineData(new[] { "Project Owner" }, "Project Owner (built-in)")]
+    [InlineData(new[] { "Project Owner", "Project Owner (built-in)" }, "Project Owner (built-in, 2)")]
+    public async Task SeedRoles_WhereTheNameOfProjectOwnerIsTaken_AddsItUnderAnother(string[] taken, string expected)
+    {
+        await Run<IUserRoleDataProvider>(async provider =>
+        {
+            foreach (var name in taken) await AddRoleAsync(provider, name, false, ["ProjectView", "MachineDelete"]).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        await RunDataSeeders().ConfigureAwait(false);
+        var first = await ProjectOwnerAsync().ConfigureAwait(false);
+        await RunDataSeeders().ConfigureAwait(false);
+        var second = await ProjectOwnerAsync().ConfigureAwait(false);
+
+        (first.Name, first.IsBuiltIn).ShouldBe((expected, true));
+        second.Id.ShouldBe(first.Id, "the second start finds what the first one added");
+        await ShouldHaveEachBuiltInRoleOnceAsync().ConfigureAwait(false);
+
+        await Run<IUserRoleDataProvider>(async provider =>
+        {
+            foreach (var name in taken)
+            {
+                var custom = await provider.GetByNameAsync(name).ConfigureAwait(false);
+
+                (custom.IsBuiltIn, custom.Description).ShouldBe((false, name));
+                (await provider.GetPermissionsAsync(custom.Id).ConfigureAwait(false)).ShouldBe(["ProjectView", "MachineDelete"], ignoreOrder: true);
+            }
+        }).ConfigureAwait(false);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeedRoles_ByServersStartingAtOnce_AddsEachRoleOnce(bool isNameTaken)
+    {
+        if (isNameTaken) await Run<IUserRoleDataProvider>(provider => AddRoleAsync(provider, "Project Owner", false, ["ProjectView"])).ConfigureAwait(false);
+
+        for (var start = 0; start < 3; start++) await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Run<ILifetimeScope>(scope => new BuiltInRoleSeeder().SeedAsync(scope))))).ConfigureAwait(false);
+
+        (await ProjectOwnerAsync().ConfigureAwait(false)).Name.ShouldBe(isNameTaken ? "Project Owner (built-in)" : "Project Owner");
+        await ShouldHaveEachBuiltInRoleOnceAsync().ConfigureAwait(false);
+    }
+
+    private async Task<UserRole> ProjectOwnerAsync() => await Run<IUserRoleDataProvider, UserRole>(provider => provider.GetBuiltInAsync(BuiltInRoles.ProjectOwner)).ConfigureAwait(false);
+
+    private Task ShouldHaveEachBuiltInRoleOnceAsync() => Run<IUserRoleDataProvider>(async provider =>
+    {
+        (await provider.GetAllAsync().ConfigureAwait(false)).Count(r => r.IsBuiltIn).ShouldBe(BuiltInRoles.All.Count);
+
+        foreach (var definition in BuiltInRoles.All)
+        {
+            var role = await provider.GetBuiltInAsync(definition).ConfigureAwait(false);
+
+            (await provider.GetPermissionsAsync(role.Id).ConfigureAwait(false)).ShouldBe(definition.Permissions.Select(p => p.ToString()), ignoreOrder: true, customMessage: definition.Name);
+        }
+    });
 
     private static async Task AddRoleAsync(IUserRoleDataProvider provider, string name, bool isBuiltIn, List<string> permissions)
     {

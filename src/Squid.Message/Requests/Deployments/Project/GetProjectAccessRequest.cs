@@ -6,7 +6,7 @@ using Squid.Message.Response;
 namespace Squid.Message.Requests.Deployments.Project;
 
 [RequiresPermission(Permission.ProjectView, ThroughRoleOnly = true)]
-[MessageSummary("Get who a project is open to: whoever its space lets in, only the people and teams given a role on it, or every member of the space.")]
+[MessageSummary("Get who a project is open to.")]
 public class GetProjectAccessRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

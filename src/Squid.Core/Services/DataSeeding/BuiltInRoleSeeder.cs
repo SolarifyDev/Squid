@@ -8,54 +8,58 @@ public class BuiltInRoleSeeder : IDataSeeder
 {
     public int Order => 100;
 
+    // One server at a time, so that two starting together neither add a role twice nor mix up its permissions.
     public async Task SeedAsync(ILifetimeScope scope)
     {
         var roleProvider = scope.Resolve<IUserRoleDataProvider>();
 
-        foreach (var definition in BuiltInRoles.All)
-        {
-            await SeedRoleAsync(roleProvider, definition).ConfigureAwait(false);
-        }
+        await scope.Resolve<IRoleGivingTransaction>().RunAsync(() => SeedRolesAsync(roleProvider), CancellationToken.None).ConfigureAwait(false);
 
         Log.Information("Built-in role seeding complete");
     }
 
+    private static async Task<int> SeedRolesAsync(IUserRoleDataProvider roleProvider)
+    {
+        foreach (var definition in BuiltInRoles.All) await SeedRoleAsync(roleProvider, definition).ConfigureAwait(false);
+
+        return BuiltInRoles.All.Count;
+    }
+
     private static async Task SeedRoleAsync(IUserRoleDataProvider roleProvider, BuiltInRoleDefinition definition)
     {
-        var existing = await roleProvider.GetByNameAsync(definition.Name).ConfigureAwait(false);
+        var role = await roleProvider.GetBuiltInAsync(definition).ConfigureAwait(false) ?? await AddRoleAsync(roleProvider, definition).ConfigureAwait(false);
 
-        if (existing is { IsBuiltIn: false })
+        if (role == null) return;
+
+        await roleProvider.SetPermissionsAsync(role.Id, definition.Permissions.Select(p => p.ToString()).ToList()).ConfigureAwait(false);
+    }
+
+    private static async Task<UserRole> AddRoleAsync(IUserRoleDataProvider roleProvider, BuiltInRoleDefinition definition)
+    {
+        var name = await FreeNameAsync(roleProvider, definition).ConfigureAwait(false);
+
+        if (name == null)
         {
             Log.Warning("A custom role is already named {RoleName}; leaving it untouched and not seeding the built-in role of that name", definition.Name);
-            return;
+            return null;
         }
 
-        if (existing == null)
+        var role = new UserRole { Name = name, Description = definition.Description, IsBuiltIn = true };
+        await roleProvider.AddAsync(role).ConfigureAwait(false);
+
+        Log.Information("Seeded built-in role {RoleName} with {Count} permissions", name, definition.Permissions.Count);
+
+        return role;
+    }
+
+    private static async Task<string> FreeNameAsync(IUserRoleDataProvider roleProvider, BuiltInRoleDefinition definition)
+    {
+        foreach (var name in definition.Names)
         {
-            try
-            {
-                var role = new UserRole { Name = definition.Name, Description = definition.Description, IsBuiltIn = true };
-                await roleProvider.AddAsync(role).ConfigureAwait(false);
-                await roleProvider.SetPermissionsAsync(role.Id, definition.Permissions.Select(p => p.ToString()).ToList()).ConfigureAwait(false);
-
-                Log.Information("Seeded built-in role {RoleName} with {Count} permissions", definition.Name, definition.Permissions.Count);
-            }
-            catch (Exception ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
-            {
-                Log.Debug("Built-in role {RoleName} was already created by another instance", definition.Name);
-
-                existing = await roleProvider.GetByNameAsync(definition.Name).ConfigureAwait(false);
-
-                if (existing != null)
-                    await roleProvider.SetPermissionsAsync(existing.Id, definition.Permissions.Select(p => p.ToString()).ToList()).ConfigureAwait(false);
-            }
+            if (await roleProvider.GetByNameAsync(name).ConfigureAwait(false) == null) return name;
         }
-        else
-        {
-            await roleProvider.SetPermissionsAsync(existing.Id, definition.Permissions.Select(p => p.ToString()).ToList()).ConfigureAwait(false);
 
-            Log.Debug("Updated permissions for built-in role {RoleName}", definition.Name);
-        }
+        return null;
     }
 }
 
@@ -72,6 +76,11 @@ public class BuiltInRoleDefinition
     /// these out via <c>PermissionRoleResolver.GetBuiltInRolesGranting</c>.
     /// </summary>
     public bool IsReservedForSystem { get; init; }
+
+    /// <summary>Taken, in this order, when a custom role already has <see cref="Name"/>.</summary>
+    public IReadOnlyList<string> OtherNames { get; init; } = [];
+
+    public IReadOnlyList<string> Names => [Name, .. OtherNames];
 }
 
 public static class BuiltInRoles
@@ -210,6 +219,7 @@ public static class BuiltInRoles
     public static readonly BuiltInRoleDefinition ProjectOwner = new()
     {
         Name = "Project Owner",
+        OtherNames = ["Project Owner (built-in)", "Project Owner (built-in, 2)"],
         Description = "Can do everything with a project, including deleting it and deciding who gets into it; sees the environments, targets, feeds and lifecycles it uses without changing them",
         Permissions = new List<Permission>
         {

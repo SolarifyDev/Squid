@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DataSeeding;
@@ -30,6 +31,9 @@ public interface IRoleGivingGuard : IScopedDependency
 
     /// <summary>Who gets into the project is about to change, in every environment, and with <see cref="ProjectAccess.Open"/> every member of its space is about to see it.</summary>
     Task EnsureMayChangeAccessAsync(int projectId, int spaceId, ProjectAccess access, CancellationToken ct);
+
+    /// <summary>The project is about to join the group, and to be reached by every role that is limited to that group.</summary>
+    Task EnsureMayMoveProjectAsync(Project project, int projectGroupId, CancellationToken ct);
 }
 
 public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationService authorizationService, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IUserRoleDataProvider userRoleDataProvider, IResourceScopeResolverRegistry resourceScopeResolvers, IProjectAccessReader projectAccess) : IRoleGivingGuard
@@ -85,6 +89,14 @@ public sealed class RoleGivingGuard(ICurrentUser currentUser, IAuthorizationServ
         IReadOnlyCollection<Permission> needed = access == ProjectAccess.Open ? [Permission.ProjectAccessEdit, .. AuthorizationService.OpenProjectPermissions] : [Permission.ProjectAccessEdit];
 
         await EnsureHeldAsync([new Gift(onProject, needed)], ct).ConfigureAwait(false);
+    }
+
+    public async Task EnsureMayMoveProjectAsync(Project project, int projectGroupId, CancellationToken ct)
+    {
+        var held = (await scopedUserRoleDataProvider.GetWithScopesByProjectGroupAsync(projectGroupId, ct).ConfigureAwait(false)).Where(r => r.Role.SpaceId == null || r.Role.SpaceId == project.SpaceId).ToList();
+        var gifts = await GiftsOfAsync(held.Select(r => r with { Scope = r.Scope with { ProjectIds = new HashSet<int> { project.Id } } }).ToList(), ct).ConfigureAwait(false);
+
+        await EnsureHeldAsync(gifts.Zip(held, (gift, before) => gift with { Before = before.EffectiveScope }), ct).ConfigureAwait(false);
     }
 
     private static RoleScopeGrant LimitedTo(RoleScopeGrant grant, IRoleScope scope) => scope == null ? grant : grant with { ProjectIds = Ids(scope.ProjectIds), ProjectGroupIds = Ids(scope.ProjectGroupIds), EnvironmentIds = Ids(scope.EnvironmentIds) };
