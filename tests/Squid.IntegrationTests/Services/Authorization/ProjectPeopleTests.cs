@@ -16,7 +16,7 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// </summary>
 public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
 {
-    private const int Guest = 2801, InPerson = 2802, Disabled = 2803, LostTheirProject = 2804, Administrator = 2805, System = 2806;
+    private const int Guest = 2801, InPerson = 2802, Disabled = 2803, LostTheirProject = 2804, Administrator = 2805, System = 2806, ManagesServers = 2807, ManagesServersThroughATeam = 2808, InBothWays = 2809;
 
     private static readonly FrozenCaller Owner = Named("Space Owner on the space");
     private static readonly FrozenCaller Viewer = Named("Project Viewer on the space");
@@ -43,7 +43,9 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
             foreach (var now in Enum.GetValues<ProjectAccess>())
             {
                 await SetAsync(project, now);
-                Lines((await PeopleAsync(project)).Select(p => (p.UserId, Abilities(p.Roles, now)))).ShouldBe(Lines(decided[now]), $"project {project}, {now}");
+                var people = await PeopleAsync(project);
+                people.SelectMany(p => p.Roles).ShouldAllBe(role => role.Permissions.Count > 0, "a role that allows nothing here is no reason");
+                Lines(people.Select(p => (p.UserId, Abilities(p.Roles, now)))).ShouldBe(Lines(decided[now]), $"project {project}, {now}");
 
                 foreach (var then in Enum.GetValues<ProjectAccess>()) ShouldBeWhatChanges(await ChangesAsync(project, then), decided[now], decided[then], $"project {project}, {now} to {then}");
             }
@@ -55,7 +57,7 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         changes.Where(c => c.SeesItNow && !c.WouldSeeIt).Select(c => c.UserId).ShouldBe(before.Keys.Except(after.Keys), ignoreOrder: true, customMessage: $"{what}: lose it");
         changes.Where(c => !c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId).ShouldBe(after.Keys.Except(before.Keys), ignoreOrder: true, customMessage: $"{what}: gain it");
         before.Keys.Intersect(after.Keys).Where(id => before[id] != after[id]).ShouldBeSubsetOf(changes.Where(c => c.SeesItNow && c.WouldSeeIt).Select(c => c.UserId), $"{what}: may do more or less");
-        changes.ShouldAllBe(c => c.SeesItNow != c.WouldSeeIt || c.LostRoles.Count + c.GainedRoles.Count > 0, $"{what}: nobody is named for nothing");
+        changes.ShouldAllBe(c => c.SeesItNow != c.WouldSeeIt || (c.SeesItNow && c.LostRoles.Count + c.GainedRoles.Count > 0), $"{what}: nobody is named for nothing");
     }
 
     [Fact]
@@ -73,6 +75,9 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         var administrator = (await PeopleAsync(FrozenWorld.Shop)).Single(p => p.UserId == Administrator);
         administrator.Roles.Single().ShouldSatisfyAllConditions(r => r.Permissions.ShouldContain(nameof(Permission.AdministerSystem)), r => r.AllEnvironments.ShouldBeTrue("nothing limits an administrator"), r => r.NamesTheProject.ShouldBeFalse());
 
+        var both = (await ChangesAsync(FrozenWorld.Shop, ProjectAccess.Private)).Single(c => c.UserId == InBothWays);
+        (both.SeesItNow, both.WouldSeeIt, both.LostRoles.Single().UserRoleName, both.GainedRoles.Count).ShouldBe((true, true, "Project Contributor", 0));
+
         await SetAsync(FrozenWorld.Billing, ProjectAccess.Open);
         (await PeopleAsync(FrozenWorld.Billing)).Single(p => p.UserId == InMemberOnly).Roles.ShouldBeEmpty("they see it as a member, through no role");
     }
@@ -83,6 +88,8 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         await SeedPeopleAsync();
         var all = await PeopleAsync(FrozenWorld.Shop);
         var changes = await ChangesAsync(FrozenWorld.Shop, ProjectAccess.Private);
+
+        all.Select(p => p.Name).ShouldBe(all.Select(p => p.Name).Order(StringComparer.InvariantCulture));
 
         var page = await AskPeopleAsync(FrozenWorld.Shop, 2, 3);
         page.TotalCount.ShouldBe(all.Count);
@@ -100,11 +107,15 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
         await SeedAsync();
         await RunSqlAsync($"""
             INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, is_disabled, is_system, is_service, created_date, last_modified_date)
-              SELECT id, 'person' || id, 'PERSON' || id, 'Person ' || id, 'none', id = {Disabled}, id = {System}, false, now(), now() FROM generate_series({Guest}, {System}) id;
+              SELECT id, 'person' || id, 'PERSON' || id, 'Person ' || id, 'none', id = {Disabled}, id = {System}, false, now(), now() FROM generate_series({Guest}, {InBothWays}) id;
             INSERT INTO scoped_user_role (id, user_id, user_role_id, space_id, limited_to_projects) SELECT v.id, v.user_id, role.id, 1, v.limited FROM (VALUES
-              (2901, {Guest}, 'Project Deployer', true), (2902, {InPerson}, 'Project Contributor', false), (2903, {Disabled}, 'Project Viewer', false), (2904, {LostTheirProject}, 'Project Viewer', true), (2906, {System}, 'Project Viewer', false)) v (id, user_id, name, limited) JOIN user_role role ON role.name = v.name;
+              (2901, {Guest}, 'Project Deployer', true), (2902, {InPerson}, 'Project Contributor', false), (2903, {Disabled}, 'Project Viewer', false), (2904, {LostTheirProject}, 'Project Viewer', true), (2906, {System}, 'Project Viewer', false),
+              (2907, {ManagesServers}, 'Environment Manager', false), (2908, {InBothWays}, 'Project Contributor', false), (2909, {InBothWays}, 'Project Viewer', true)) v (id, user_id, name, limited) JOIN user_role role ON role.name = v.name;
             INSERT INTO scoped_user_role (id, user_id, user_role_id) SELECT 2905, {Administrator}, id FROM user_role WHERE name = 'System Administrator';
-            INSERT INTO scoped_user_role_project (scoped_user_role_id, project_id) VALUES (2901, {FrozenWorld.Shop}), (2905, {FrozenWorld.Billing});
+            INSERT INTO scoped_user_role_project (scoped_user_role_id, project_id) VALUES (2901, {FrozenWorld.Shop}), (2905, {FrozenWorld.Billing}), (2909, {FrozenWorld.Shop});
+            INSERT INTO team (id, name, space_id) VALUES (2810, 'Of no space', 0);
+            INSERT INTO team_member (team_id, user_id) VALUES (2810, {ManagesServersThroughATeam});
+            INSERT INTO scoped_user_role (id, team_id, user_role_id, space_id) SELECT 2910, 2810, id, 1 FROM user_role WHERE name = 'Environment Manager';
             INSERT INTO scoped_user_role_environment (scoped_user_role_id, environment_id) VALUES (2901, {FrozenWorld.Test}), (2905, {FrozenWorld.Test});
             """);
     }
@@ -116,7 +127,7 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
     {
         var decided = new Dictionary<int, string>();
 
-        foreach (var userId in FrozenCallers.All.Where(caller => !caller.IsInternal && !caller.IsUnidentified).Select(FrozenWorld.UserIdOf).Concat([FrozenWorld.Colleague, Guest, InPerson, LostTheirProject, Administrator]))
+        foreach (var userId in FrozenCallers.All.Where(caller => !caller.IsInternal && !caller.IsUnidentified).Select(FrozenWorld.UserIdOf).Concat([FrozenWorld.Colleague, Guest, InPerson, LostTheirProject, Administrator, ManagesServers, ManagesServersThroughATeam, InBothWays]))
         {
             var held = await HeldAsync(userId, project, group);
 
