@@ -43,7 +43,9 @@ public class ProjectPeopleTests : FrozenWorldTestBase<ProjectPeopleTests>
             foreach (var now in Enum.GetValues<ProjectAccess>())
             {
                 await SetAsync(project, now);
-                Lines((await PeopleAsync(project)).Select(p => (p.UserId, Abilities(p.Roles, p.AsMember)))).ShouldBe(Lines(decided[now]), $"project {project}, {now}");
+                var people = await PeopleAsync(project);
+                Lines(people.Select(p => (p.UserId, Abilities(p.Roles, p.AsMember)))).ShouldBe(Lines(decided[now]), $"project {project}, {now}");
+                people.ShouldAllBe(p => p.AsMember.All(added => !Words(Abilities(p.Roles, new())).Contains($"{added}@{MadeLater}")), $"project {project}, {now}: membership adds nothing that a role gives everywhere");
 
                 foreach (var then in Enum.GetValues<ProjectAccess>()) ShouldBeWhatChanges(await ChangesAsync(project, then), decided[now], decided[then], $"project {project}, {now} to {then}");
             }
