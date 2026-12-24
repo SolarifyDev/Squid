@@ -105,10 +105,9 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
         var spaceOwner = repository.QueryNoTracking<UserRole>(role => role.IsBuiltIn && role.Name == BuiltInRoles.SpaceOwner.Name).Select(role => role.Id);
         var administrators = Holding(Permission.AdministerSystem);
         var unlimited = Unlimited();
-        var allowingSomething = repository.QueryNoTracking<UserRolePermission>();
         var isPrivate = access == ProjectAccess.Private;
 
-        return repository.QueryNoTracking<ScopedUserRole>(r => r.SpaceId == null || r.SpaceId == project.SpaceId).Where(r => allowingSomething.Any(p => p.UserRoleId == r.UserRoleId && (r.SpaceId == null || !SystemOnly.Contains(p.Permission)))).Where(r =>
+        return repository.QueryNoTracking<ScopedUserRole>(r => r.SpaceId == null || r.SpaceId == project.SpaceId).Where(r =>
             (r.SpaceId == null && administrators.Contains(r.UserRoleId))
             || projects.Any(p => p.ScopedUserRoleId == r.Id && p.ProjectId == project.Id)
             || (!isPrivate && (unlimited.Any(u => u.Id == r.Id) || groups.Any(g => g.ScopedUserRoleId == r.Id && g.ProjectGroupId == project.ProjectGroupId)))
