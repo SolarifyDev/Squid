@@ -85,6 +85,7 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
         var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
         var machineId = await MachineIdAsync();
         var elsewhere = await DeliverySeed.CreateAsync(fixture, $"elsewhere-{credential}");
+        var otherSpace = await DeliverySeed.CreateAsync(fixture, $"other-space-{credential}", 2);
         var app = (await _api.PostAsync(publisher, "/api/v2/apps/publish", new { name = packageId, machineId, packageId, version = "1.0.0" })).Data!["projectId"]!.GetValue<int>();
         var (person, personId) = await CreatePersonAsync();
 
@@ -108,7 +109,11 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
             refused.Raw.ShouldContain("ProjectCreate");
         }
 
+        // Neither for a project of this space nor for one of another, and none is made.
+        var projects = await CountProjectsAsync();
         (await PublishAsync(new { projectId = elsewhere.ProjectId, machineId, packageId, version = "1.1.0" })).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await PublishAsync(new { projectId = otherSpace.ProjectId, machineId, packageId, version = "1.1.0" })).Status.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+        (await CountProjectsAsync()).ShouldBe(projects);
 
         Task<DeliveryResponse> PublishAsync(object command) => _api.SendAsync(person, credential, 1, HttpMethod.Post, "/api/v2/apps/publish", command);
 
@@ -143,6 +148,14 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
         var bytes = PackageFiles.Zip("shop");
 
         return fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
+    }
+
+    private async Task<int> CountProjectsAsync()
+    {
+        var count = 0;
+        await fixture.Run<IRepository>(async repository => count = await repository.QueryNoTracking<Project>().CountAsync());
+
+        return count;
     }
 
     private async Task<int> MachineIdAsync()
