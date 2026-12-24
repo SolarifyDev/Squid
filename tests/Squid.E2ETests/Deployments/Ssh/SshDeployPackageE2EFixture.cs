@@ -280,33 +280,7 @@ public sealed class SshDeployPackageE2EFixture : E2EFixtureBase<SshDeployPackage
         if (tcs.Task.IsCompleted)
             return await tcs.Task.ConfigureAwait(false);
 
-        // Fallback: ssh-keyscan if available.
-        var scan = await RunProcessAsync("ssh-keyscan", $"-p {HostPort} -T 3 127.0.0.1").ConfigureAwait(false);
-        if (scan.ExitCode == 0 && !string.IsNullOrWhiteSpace(scan.Output))
-        {
-            var temp = Path.GetTempFileName();
-            await File.WriteAllTextAsync(temp, scan.Output).ConfigureAwait(false);
-            try
-            {
-                var lf = await RunProcessAsync("ssh-keygen", $"-lf {temp} -E sha256").ConfigureAwait(false);
-                var line = lf.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    .FirstOrDefault(l => l.Contains("ED25519", StringComparison.OrdinalIgnoreCase)
-                                         || l.Contains("ECDSA", StringComparison.OrdinalIgnoreCase)
-                                         || l.Contains("RSA", StringComparison.OrdinalIgnoreCase));
-                if (line != null)
-                {
-                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    var fp = parts.FirstOrDefault(p => p.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase));
-                    if (!string.IsNullOrWhiteSpace(fp))
-                        return fp;
-                }
-            }
-            finally
-            {
-                try { File.Delete(temp); } catch { /* ignore */ }
-            }
-        }
-
+        // Only the key of a real connection counts: the host has several, and the caller tries again.
         throw new InvalidOperationException("Unable to capture SSH host fingerprint.");
     }
 
