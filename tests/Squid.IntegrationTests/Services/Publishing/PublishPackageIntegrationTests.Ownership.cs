@@ -9,8 +9,10 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Teams;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Apps;
@@ -110,11 +112,25 @@ public partial class PublishPackageIntegrationTests
         var refusing = new Mock<IDeploymentService>();
         refusing.Setup(d => d.PreviewDeploymentAsync(It.IsAny<DeploymentRequestPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentPreviewResult { CanDeploy = false });
 
-        await Should.ThrowAsync<Exception>(() => PublishNewAppAsync(world, publisher, builder => builder.RegisterInstance(refusing.Object).As<IDeploymentService>()));
+        await Should.ThrowAsync<DeploymentValidationException>(() => PublishNewAppAsync(world, publisher, builder => builder.RegisterInstance(refusing.Object).As<IDeploymentService>()));
 
         refusing.Verify(d => d.PreviewDeploymentAsync(It.IsAny<DeploymentRequestPayload>(), It.IsAny<CancellationToken>()), Times.Once, "it failed after the project was made");
         (await PersonalRolesAsync()).ShouldBe(0);
         (await CountAsync<Project>()).ShouldBe(projects);
+    }
+
+    [Fact]
+    public async Task AnAppWhoseOwnerCouldNotBeWritten_IsNotThereEither()
+    {
+        var world = await SetUpAppsAsync();
+        var publisher = await AddPublisherAsync(world, "unrestricted");
+        var projects = await CountAsync<Project>();
+        var failing = new Mock<IPublisherOwnership>();
+        failing.Setup(o => o.GiveAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+
+        await Should.ThrowAsync<TimeoutException>(() => PublishNewAppAsync(world, publisher, builder => builder.RegisterInstance(failing.Object).As<IPublisherOwnership>()));
+
+        (await CountAsync<Project>()).ShouldBe(projects, "both or neither, so that trying again meets a free name");
     }
 
     private async Task<ScopeWorld> SetUpAppsAsync()
