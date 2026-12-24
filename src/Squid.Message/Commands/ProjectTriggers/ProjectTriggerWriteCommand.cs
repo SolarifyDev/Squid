@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Message.Commands.ProjectTriggers;
@@ -14,5 +15,6 @@ public abstract class ProjectTriggerWriteCommand : ProjectTriggerProjectScope, I
 
     public string ActionType { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public JsonElement Configuration { get; set; }
 }

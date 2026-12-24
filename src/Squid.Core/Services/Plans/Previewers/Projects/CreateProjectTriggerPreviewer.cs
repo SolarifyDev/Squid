@@ -1,0 +1,61 @@
+using FluentValidation;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
+using Squid.Core.Services.ProjectTriggers.GitRepositories;
+using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Message.Commands.ProjectTriggers;
+using Squid.Message.Models.Plans;
+using Squid.Message.Models.ProjectTriggers;
+
+namespace Squid.Core.Services.Plans.Previewers.Projects;
+
+public sealed class CreateProjectTriggerPreviewer(IProjectTriggerManagementService triggers) : OperationPreviewer<CreateProjectTriggerCommand>
+{
+    protected override async Task<IReadOnlyCollection<int>> PreviewCommandAsync(CreateProjectTriggerCommand command, PlanOperationPreviewDto preview, CancellationToken ct)
+    {
+        if (preview.Deferred.Any(issue => issue.Code == PlanIssueCodes.UnresolvedReference)) return [];
+
+        try
+        {
+            var (definition, resources) = await triggers.ValidateCreateAsync(command, ct).ConfigureAwait(false);
+            var state = command.IsDisabled ? "disabled" : "enabled";
+
+            preview.Details.Add($"Create {state} trigger \"{PersonText.Value(command.Name.Trim())}\" ({definition.TriggerType} / {definition.ActionType}) for project #{definition.ProjectId}.");
+
+            if (resources.ChannelId is int channelId) preview.Details.Add($"Channel #{channelId}.");
+            if (definition.TriggerType == ProjectTriggerTypes.GitRepository) DescribeGitRepositories(definition.ConfigurationJson, preview);
+
+            return resources.Destinations.Concat(new[] { resources.SourceEnvironmentId }.OfType<int>()).Distinct().ToArray();
+        }
+        catch (ValidationException ex)
+        {
+            preview.Blockers.Add(new PlanIssueDto { Code = PlanIssueCodes.ValidationFailed, Message = ex.Message });
+        }
+        catch (PermissionDeniedException ex)
+        {
+            preview.Blockers.Add(PlanIssues.Single(ex));
+        }
+        catch (ProjectTriggerNotFoundException ex)
+        {
+            preview.Blockers.Add(new PlanIssueDto { Code = PlanIssueCodes.NotFound, Message = ex.Message });
+        }
+
+        return [];
+    }
+
+    private static void DescribeGitRepositories(string configurationJson, PlanOperationPreviewDto preview)
+    {
+        foreach (var repository in GitRepositoryTriggerConfiguration.Read(configurationJson).Repositories)
+        {
+            var url = PersonText.LongValue(GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url));
+            var branch = PersonText.LongValue(repository.Branch);
+            var account = repository.AccountId is int id ? $"account #{id}" : "anonymous access";
+            preview.Details.Add($"Watch branch \"{branch}\" of \"{url}\" using {account}.");
+
+            foreach (var path in repository.IncludePaths) preview.Details.Add($"Include Git path \"{PersonText.LongValue(path)}\".");
+            foreach (var path in repository.ExcludePaths) preview.Details.Add($"Exclude Git path \"{PersonText.LongValue(path)}\".");
+        }
+
+        preview.Details.Add("The first poll establishes the Git baseline. Later commits that match the path filters can create a release in the selected channel.");
+    }
+}

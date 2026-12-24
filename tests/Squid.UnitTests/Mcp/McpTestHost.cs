@@ -20,6 +20,7 @@ using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Plans;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Plans;
@@ -31,6 +32,7 @@ using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
 using Squid.Message.Requests.Machines;
+using Squid.Message.Requests.ProjectTriggers;
 using Squid.Message.Response;
 using Squid.UnitTests.OpenApi;
 
@@ -122,7 +124,9 @@ public sealed class McpTestHost
         (typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadRequest), typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadResponse)),
         (typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsResponse)),
         (typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageResponse)),
-        (typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketResponse))
+        (typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketResponse)),
+        (typeof(CreateProjectTriggerCommand), typeof(CreateProjectTriggerResponse)),
+        (typeof(GetProjectTriggersRequest), typeof(GetProjectTriggersResponse))
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription[] Routes() =>
@@ -151,7 +155,9 @@ public sealed class McpTestHost
         Canonical("GET", "api/v2/package-upload-tickets/{ticketId}/progress", typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadRequest), "PackageUploadTicket_WaitPackageUpload"),
         Canonical("GET", "api/v2/packages/{packageId}/versions/{version}/recipe-recommendations", typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), "BuiltInPackage_GetRecipeRecommendations"),
         Canonical("POST", "api/v2/packages/{packageId}/versions/{version}/publications", typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), "BuiltInPackage_PublishPackage"),
-        Canonical("POST", "api/v2/machines/enrollment-tickets", typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), "Machine_CreateTargetEnrollmentTicket")
+        Canonical("POST", "api/v2/machines/enrollment-tickets", typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), "Machine_CreateTargetEnrollmentTicket"),
+        Canonical("POST", "api/v2/project-triggers", typeof(CreateProjectTriggerCommand), "ProjectTrigger_CreateProjectTrigger"),
+        Canonical("GET", "api/v2/project-triggers", typeof(GetProjectTriggersRequest), "ProjectTrigger_GetProjectTriggers")
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription Canonical(string method, string path, Type message, string operationId) => FakeApiDescriptions.Of(method, path, message, "List", new CanonicalRouteMetadata(operationId));

@@ -13,16 +13,21 @@ public sealed partial class ProjectTriggerManagementService
 {
     public async Task<ProjectTriggerChangeDto> CreateAsync(CreateProjectTriggerCommand command, CancellationToken ct)
     {
-        var project = await ProjectAsync(command, Permission.ProjectEdit, ct).ConfigureAwait(false);
-        var definition = Definition(project, command);
-
-        await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
-
-        var trigger = BuildTrigger(project, definition, command);
+        var (definition, _) = await ValidateCreateAsync(command, ct).ConfigureAwait(false);
+        var trigger = BuildTrigger(definition, command);
 
         await _projectTriggerDataProvider.AddAsync(trigger, ct).ConfigureAwait(false);
 
         return Change(trigger);
+    }
+
+    public async Task<(ProjectTriggerDefinition Definition, TriggerResourceScope Resources)> ValidateCreateAsync(CreateProjectTriggerCommand command, CancellationToken ct)
+    {
+        var project = await ProjectAsync(command, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var definition = Definition(project, command);
+        var resources = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+
+        return (definition, resources);
     }
 
     public async Task<ProjectTriggerChangeDto> UpdateAsync(UpdateProjectTriggerCommand command, CancellationToken ct)
@@ -87,13 +92,12 @@ public sealed partial class ProjectTriggerManagementService
         return await SaveRevisionAsync(trigger, resetState: false, ct).ConfigureAwait(false);
     }
 
-    private ProjectTrigger BuildTrigger(
-        Project project, ProjectTriggerDefinition definition, CreateProjectTriggerCommand command)
+    private ProjectTrigger BuildTrigger(ProjectTriggerDefinition definition, CreateProjectTriggerCommand command)
     {
         return new ProjectTrigger
         {
-            ProjectId = project.Id,
-            SpaceId = project.SpaceId,
+            ProjectId = definition.ProjectId,
+            SpaceId = definition.SpaceId,
             Name = command.Name.Trim(),
             Description = command.Description,
             TriggerType = definition.TriggerType,
@@ -134,7 +138,7 @@ public sealed partial class ProjectTriggerManagementService
         return trigger;
     }
 
-    private async Task EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    private async Task<TriggerResourceScope> EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
     {
         var resources = await ValidatedScopeAsync(definition, ct).ConfigureAwait(false);
 
@@ -156,6 +160,8 @@ public sealed partial class ProjectTriggerManagementService
                     : ex.Message);
             }
         }
+
+        return resources;
     }
 
     private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command)

@@ -14,10 +14,12 @@ using Squid.Api.Mcp;
 using ModelContextProtocol;
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Plans;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
+using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Plans;
 using Xunit;
@@ -337,6 +339,67 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
         ticket["installCommands"]!.AsArray().ShouldContain(c => c!["content"]!.GetValue<string>().Contains($"tentacle.apiKey=\"{ticket["ticket"]!.GetValue<string>()}\""));
         Structured(applied)["nextStep"]!.GetValue<string>().ShouldContain(McpTools.ListTargets);
         (await ScalarAsync($"SELECT count(*)::text FROM event WHERE category = 27 AND references_json->>'TicketId' = '{ticket["ticketId"]!.GetValue<string>()}'")).ShouldBe("1");
+    }
+
+    [Fact]
+    public async Task GitRepositoryTrigger_CanBeDiscovered_Planned_ConfirmedAndReadOverMcp()
+    {
+        const string url = "https://example.com/team/app.git";
+        const string branch = "main";
+        const string includePath = "src/**";
+        const string excludePath = "src/generated/**";
+        var (projectId, channelId) = (_world.ProjectId, _world.ChannelId);
+
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var processId = await repository.Query<Project>(p => p.Id == projectId).Select(p => p.DeploymentProcessId).SingleAsync();
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var step = await builder.CreateDeploymentStepAsync(processId, 1, "Deploy app");
+            var action = await builder.CreateDeploymentActionAsync(step.Id, 1, "Deploy app");
+
+            await builder.CreateActionPropertiesAsync(action.Id, ("Squid.Action.Git.RepositoryUrl", url), ("Squid.Action.Git.Reference", branch));
+        });
+
+        await using var client = await ConnectAsync(_agentKey);
+        var result = await CallAsync(client, McpTools.CallRead, new { operationId = "ProjectTrigger_GetGitTriggerSources", routeValues = new { projectId } });
+        var source = Data(result)["items"]!.AsArray().ShouldHaveSingleItem()!;
+        (source["repositoryUrl"]!.GetValue<string>(), source["defaultBranch"]!.GetValue<string>(), source["isAvailable"]!.GetValue<bool>()).ShouldBe((url, branch, true));
+
+        var invalid = await CallAsync(client, McpTools.PlanCreateTrigger, TriggerArguments("/absolute/path"));
+        Data(invalid)["operations"]![0]!["blockers"]!.AsArray().ShouldContain(issue => issue!["code"]!.GetValue<string>() == PlanIssueCodes.ValidationFailed);
+        Structured(invalid)["applyWith"].ShouldBeNull();
+
+        var plan = await PreviewAsync(client, McpTools.PlanCreateTrigger, TriggerArguments(includePath));
+        Data(plan.Result)["requiresConfirmation"]!.GetValue<bool>().ShouldBeTrue();
+        var unconfirmed = await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan), expectError: true);
+        Structured(unconfirmed)["errorKind"]!.GetValue<string>().ShouldBe("ConfirmationRequired");
+        Text(unconfirmed).ShouldContain(url);
+        Text(unconfirmed).ShouldContain(includePath);
+        Text(unconfirmed).ShouldContain(excludePath);
+        var planId = Data(unconfirmed)["planId"]!.GetValue<string>();
+        Data(await CallAsync(client, McpTools.ListTriggers, new { projectId }))["items"]!.AsArray().ShouldBeEmpty();
+
+        var applied = Data(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan, confirmedPlanId: planId)));
+        applied["status"]!.GetValue<string>().ShouldBe("Applied", applied.ToJsonString());
+        var id = applied["operations"]![0]!["data"]!["id"]!.GetValue<int>();
+        var list = Data(await CallAsync(client, McpTools.ListTriggers, new { projectId }));
+        list["items"]!.AsArray().ShouldHaveSingleItem()!["id"]!.GetValue<int>().ShouldBe(id);
+
+        var detail = Data(await CallAsync(client, McpTools.CallRead, new { operationId = "ProjectTrigger_GetProjectTrigger", routeValues = new { id }, query = new { projectId } }));
+        var configuration = detail["configuration"]!;
+        configuration["channelId"]!.GetValue<int>().ShouldBe(channelId);
+        var saved = configuration["repositories"]!.AsArray().ShouldHaveSingleItem()!;
+        (saved["url"]!.GetValue<string>(), saved["branch"]!.GetValue<string>()).ShouldBe((url, branch));
+        saved["includePaths"]![0]!.GetValue<string>().ShouldBe(includePath);
+        saved["excludePaths"]![0]!.GetValue<string>().ShouldBe(excludePath);
+        var history = Data(await CallAsync(client, McpTools.CallRead, new { operationId = "ProjectTrigger_GetProjectTriggerHistory", routeValues = new { id }, query = new { projectId } }));
+        history["items"]!.AsArray().ShouldBeEmpty();
+
+        object TriggerArguments(string path) => new
+        {
+            projectId, name = "Watch app changes", triggerType = "GitRepository", actionType = "CreateRelease", isDisabled = true,
+            configuration = new { schemaVersion = 1, channelId, repositories = new[] { new { url, branch, includePaths = new[] { path }, excludePaths = new[] { excludePath } } } }
+        };
     }
 
     // ── Calls ───────────────────────────────────────────────────────────────
