@@ -13,7 +13,10 @@ namespace Squid.IntegrationTests.Services.Authorization;
 /// <summary>What a caller is told they may do with a project, against what they are allowed: every caller of <see cref="FrozenWorld"/>, every permission, in each environment, with every setting.</summary>
 public class MyProjectPermissionsTests : FrozenWorldTestBase<MyProjectPermissionsTests>
 {
-    private static readonly int[] Environments = [FrozenWorld.Test, FrozenWorld.Production];
+    private const int MadeLater = 299;
+
+    // Those there are, and one that is made later.
+    private static readonly int[] Environments = [FrozenWorld.Test, FrozenWorld.Production, MadeLater];
 
     public MyProjectPermissionsTests() : base("MyProjectPermissions", "squid_it_my_project_permissions")
     {
@@ -85,7 +88,6 @@ public class MyProjectPermissionsTests : FrozenWorldTestBase<MyProjectPermission
         return allowed;
     });
 
-    // A role for every environment there is and one for all of them allow the same today.
     private static string Line(MyProjectPermissionDto permission) => Line(permission.Permission, permission.AllEnvironments ? Environments : permission.EnvironmentIds);
 
     private static string Line(string permission, IReadOnlyCollection<int> environments) => $"{permission} {string.Join(",", environments.Order())}";
