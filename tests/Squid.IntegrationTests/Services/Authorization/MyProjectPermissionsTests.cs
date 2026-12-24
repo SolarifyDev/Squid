@@ -2,6 +2,7 @@ using System.Linq;
 using Mediator.Net;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
@@ -42,7 +43,8 @@ public class MyProjectPermissionsTests : FrozenWorldTestBase<MyProjectPermission
                 continue;
             }
 
-            told.Permissions.Select(Line).ShouldBe(allowed, ignoreOrder: true, customMessage: caller.Name);
+            Together(told).ShouldBe(allowed, ignoreOrder: true, customMessage: caller.Name);
+            told.Permissions.Select(Line).ShouldBe(await ThroughRolesAsync(caller), ignoreOrder: true, customMessage: $"{caller.Name}, through roles");
         }
     }
 
@@ -53,10 +55,14 @@ public class MyProjectPermissionsTests : FrozenWorldTestBase<MyProjectPermission
         await RunSqlAsync(FrozenWorld.AccessSql(FrozenWorld.Shop, ProjectAccess.Open));
 
         var member = await AskAsync(Named("In a team without a role"), FrozenWorld.Shop);
-        member.Permissions.Select(p => p.Permission).ShouldBe(["ProjectView", "ReleaseView", "DeploymentView"], ignoreOrder: true);
-        member.Permissions.ShouldAllBe(p => !p.ThroughRole && p.AllEnvironments);
+        member.Permissions.ShouldBeEmpty();
+        member.AsMember.ShouldBe(["ProjectView", "ReleaseView", "DeploymentView"], ignoreOrder: true);
 
-        (await AskAsync(Named("Project Viewer on the space"), FrozenWorld.Shop)).Permissions.ShouldAllBe(p => p.ThroughRole);
+        (await AskAsync(Named("Project Viewer on the space"), FrozenWorld.Shop)).AsMember.ShouldBeEmpty("their role gives all of it");
+
+        var inTest = await AskAsync(Named("Project Viewer on Test"), FrozenWorld.Shop);
+        inTest.Permissions.Single(p => p.Permission == "DeploymentView").EnvironmentIds.ShouldBe([FrozenWorld.Test]);
+        inTest.AsMember.ShouldContain("DeploymentView", "membership adds the other environments");
     }
 
     [Fact]
@@ -66,6 +72,16 @@ public class MyProjectPermissionsTests : FrozenWorldTestBase<MyProjectPermission
 
         (await AskAsync(Named("Squid itself"), FrozenWorld.Shop)).Permissions.Select(p => p.Permission).ShouldBe(Enum.GetNames<Permission>(), ignoreOrder: true);
     }
+
+    // What is asked for with ThroughRoleOnly is decided by these.
+    private Task<List<string>> ThroughRolesAsync(FrozenCaller caller) => Run<ILifetimeScope, List<string>>(async scope =>
+    {
+        var all = Enum.GetValues<Permission>();
+        var held = (await scope.Resolve<IAuthorizationService>().LoadRoleGrantsAsync(FrozenWorld.UserIdOf(caller))).Holds(FrozenWorld.Main, all);
+        var levels = await scope.Resolve<IProjectAccessReader>().GetLevelsAsync(held, [new ResourceScopeTarget(FrozenWorld.Shop, FrozenWorld.Front)], CancellationToken.None);
+
+        return held.Select(p => (p.Permission, Where: Environments.Where(environment => ResourceScopeRules.Covers(p.Grants, [new ResourceScopeTarget(FrozenWorld.Shop, FrozenWorld.Front, environment)], levels)).ToList())).Where(p => p.Where.Count > 0).Select(p => Line(p.Permission.ToString(), p.Where)).ToList();
+    });
 
     private Task<List<string>> AllowedAsync(FrozenCaller caller, int project, int group) => Run<IAuthorizationService, List<string>>(async authorization =>
     {
@@ -87,6 +103,8 @@ public class MyProjectPermissionsTests : FrozenWorldTestBase<MyProjectPermission
 
         return allowed;
     });
+
+    private static IEnumerable<string> Together(MyProjectPermissionsDto told) => told.Permissions.Where(p => !told.AsMember.Contains(p.Permission)).Select(Line).Concat(told.AsMember.Select(p => Line(p, Environments)));
 
     private static string Line(MyProjectPermissionDto permission) => Line(permission.Permission, permission.AllEnvironments ? Environments : permission.EnvironmentIds);
 

@@ -24,9 +24,9 @@ public sealed class MyProjectPermissionsService(ICurrentUser currentUser, IAutho
         var held = await LoadHeldAsync(project.SpaceId, ct).ConfigureAwait(false);
         var access = await projectAccess.GetLevelsAsync(held, [target], ct).ConfigureAwait(false);
 
-        var permissions = held.Select(permission => Describe(permission, target, access)).Where(permission => permission != null).ToList();
+        var reaching = held.Select(permission => new PermissionGrants(permission.Permission, permission.Grants.Where(grant => ResourceScopeRules.Allows(grant, target, access)).ToList())).ToList();
 
-        return new MyProjectPermissionsDto { ProjectId = project.Id, Permissions = permissions };
+        return new MyProjectPermissionsDto { ProjectId = project.Id, Permissions = reaching.Where(IsGivenByARole).Select(ThroughRoles).ToList(), AsMember = reaching.Where(IsAddedByMembership).Select(permission => permission.Permission.ToString()).ToList() };
     }
 
     private async Task<IReadOnlyList<PermissionGrants>> LoadHeldAsync(int spaceId, CancellationToken ct)
@@ -40,19 +40,15 @@ public sealed class MyProjectPermissionsService(ICurrentUser currentUser, IAutho
         return caller.Holds(spaceId, all);
     }
 
-    private static MyProjectPermissionDto Describe(PermissionGrants permission, ResourceScopeTarget target, ProjectAccessLevels access)
+    private static bool IsGivenByARole(PermissionGrants permission) => permission.Grants.Any(grant => !grant.OpenProjectsOnly);
+
+    private static bool IsGivenEverywhere(PermissionGrants permission) => permission.Grants.Any(grant => !grant.OpenProjectsOnly && !ResourceScopeRules.IsEnvironmentRestricted(grant));
+
+    private static bool IsAddedByMembership(PermissionGrants permission) => permission.Grants.Any(grant => grant.OpenProjectsOnly) && !IsGivenEverywhere(permission);
+
+    private static MyProjectPermissionDto ThroughRoles(PermissionGrants permission) => new()
     {
-        var reaching = permission.Grants.Where(grant => ResourceScopeRules.Allows(grant, target, access)).ToList();
-
-        if (reaching.Count == 0) return null;
-
-        var isEverywhere = reaching.Any(grant => !ResourceScopeRules.IsEnvironmentRestricted(grant));
-
-        return new MyProjectPermissionDto
-        {
-            Permission = permission.Permission.ToString(),
-            EnvironmentIds = isEverywhere ? [] : reaching.SelectMany(grant => grant.EnvironmentIds).Distinct().Order().ToList(),
-            ThroughRole = reaching.Any(grant => !grant.OpenProjectsOnly)
-        };
-    }
+        Permission = permission.Permission.ToString(),
+        EnvironmentIds = IsGivenEverywhere(permission) ? [] : permission.Grants.SelectMany(grant => grant.EnvironmentIds).Distinct().Order().ToList()
+    };
 }
