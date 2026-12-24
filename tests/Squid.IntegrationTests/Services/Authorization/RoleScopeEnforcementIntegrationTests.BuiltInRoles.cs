@@ -31,7 +31,8 @@ public partial class RoleScopeEnforcementIntegrationTests
     {
         var data = new TheoryData<string, HeldAt>();
 
-        foreach (var role in BuiltInRoles.All)
+        // Project Owner came with project access.
+        foreach (var role in BuiltInRoles.All.Where(role => role != BuiltInRoles.ProjectOwner))
         foreach (var at in Enum.GetValues<HeldAt>())
             data.Add(role.Name, at);
 

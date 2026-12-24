@@ -618,6 +618,13 @@ GetPendingInterruptionsRequest | a deleted project                              
 GetPendingInterruptionsRequest | a deleted project of the other space            : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
 GetPendingInterruptionsRequest | ids that do not exist                           : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 GetPermissionsRequest | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetProjectAccessRequest | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectAccessRequest | Shop in Test                                           : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetProjectAccessRequest | Billing in Production                                  : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetProjectAccessRequest | the other space                                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectAccessRequest | a deleted project                                      : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetProjectAccessRequest | a deleted project of the other space                   : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectAccessRequest | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectGroupRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectGroupRequest | Shop in Test                                            : -------Y Y-YY---Y Y-YY---Y Y-YY---Y Y-YY---Y -------- -------- Y-YY---Y Y-YY---Y ---Y-Y-Y Y-Y-Y-
 GetProjectGroupRequest | Billing in Production                                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
@@ -1237,6 +1244,13 @@ UpdateMachinePolicyCommand | Shop in Test                                       
 UpdateMachinePolicyCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
 UpdateMachinePolicyCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 UpdatePackageStoreCommand | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+UpdateProjectAccessCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+UpdateProjectAccessCommand | Shop in Test                                        : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+UpdateProjectAccessCommand | Billing in Production                               : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateProjectAccessCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateProjectAccessCommand | a deleted project                                   : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+UpdateProjectAccessCommand | a deleted project of the other space                : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateProjectAccessCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateProjectCommand | naming nothing                                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateProjectCommand | Shop in Test                                              : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 UpdateProjectCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-

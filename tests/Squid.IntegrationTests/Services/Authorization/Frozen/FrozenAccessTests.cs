@@ -35,6 +35,9 @@ public class FrozenAccessAfterUpgradeTests : FrozenAccessTestBase<FrozenAccessAf
         await RunSqlAsync(FrozenWorld.BuiltInRoleNamesSql() + FrozenWorld.Sql());
 
         new DbUpRunner(ConnectionString).Run();
+
+        // Roles that are new since then are added by the next start, and numbered on from the ones that were there.
+        await RunSqlAsync("SELECT setval(pg_get_serial_sequence('user_role', 'id'), (SELECT max(id) FROM user_role));");
     }
 
     private void RunScriptsUpTo(string last)
