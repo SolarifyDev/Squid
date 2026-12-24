@@ -138,7 +138,7 @@ public class ProjectAccessChangeTests : FrozenWorldTestBase<ProjectAccessChangeT
     {
         await SeedAsync();
         var readers = await ReadersOfTheSettingAsync();
-        var member = Named("Project Viewer on Billing");
+        var member = Named("Project Viewer on group Back in Production");
 
         await SetAsync(Named("Space Owner on Shop"), ProjectAccess.Open);
 
