@@ -9,6 +9,6 @@ public class AddProjectRolesCommandHandler(IProjectRoleService projectRoles) : I
     {
         var given = await projectRoles.AddAsync(context.Message, cancellationToken).ConfigureAwait(false);
 
-        return new AddProjectRolesResponse { Data = given };
+        return new AddProjectRolesResponse { Data = new AddProjectRolesResponseData { Roles = given } };
     }
 }

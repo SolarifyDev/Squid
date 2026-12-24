@@ -313,7 +313,7 @@ public class ProjectRoleChangeTests : FrozenWorldTestBase<ProjectRoleChangeTests
     {
         await using var scope = ScopeOf(caller);
 
-        return (await scope.Resolve<IMediator>().SendAsync<AddProjectRolesCommand, AddProjectRolesResponse>(new AddProjectRolesCommand { SpaceId = FrozenWorld.Main, ProjectId = project, UserRoleId = asked.UserRoleId, AllEnvironments = asked.AllEnvironments, EnvironmentIds = asked.EnvironmentIds, UserIds = [.. users ?? []], TeamIds = [.. teams ?? []] })).Data;
+        return (await scope.Resolve<IMediator>().SendAsync<AddProjectRolesCommand, AddProjectRolesResponse>(new AddProjectRolesCommand { SpaceId = FrozenWorld.Main, ProjectId = project, UserRoleId = asked.UserRoleId, AllEnvironments = asked.AllEnvironments, EnvironmentIds = asked.EnvironmentIds, UserIds = [.. users ?? []], TeamIds = [.. teams ?? []] })).Data.Roles;
     }
 
     private async Task<ProjectRoleDto> ChangeAsync(FrozenCaller caller, int id, Asked asked, int project = FrozenWorld.Shop)

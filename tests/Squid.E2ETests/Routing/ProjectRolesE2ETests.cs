@@ -53,7 +53,7 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
         var given = await SendAsync(_projectOwner, credential, HttpMethod.Post, Roles, new { userIds = new[] { _personId }, userRoleId = await RoleAsync(BuiltInRoles.ProjectViewer.Name), allEnvironments = true });
 
         given.Status.ShouldBe(HttpStatusCode.OK, given.Raw);
-        var role = given.Data!.AsArray().Single()!;
+        var role = given.Data!["roles"]!.AsArray().Single()!;
         var path = $"{Roles}/{role["id"]}";
         (role["userId"]!.GetValue<int>(), role["userRoleName"]!.GetValue<string>(), role["allEnvironments"]!.GetValue<bool>()).ShouldBe((_personId, "Project Viewer", true));
         (await SeesProjectAsync()).ShouldBeTrue();

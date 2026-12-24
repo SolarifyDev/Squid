@@ -32,6 +32,11 @@ public class AddProjectRolesCommand : ICommand, ISpaceScoped, IProjectRoleSettin
     public List<int> EnvironmentIds { get; set; } = [];
 }
 
-public class AddProjectRolesResponse : SquidResponse<List<ProjectRoleDto>>
+public class AddProjectRolesResponse : SquidResponse<AddProjectRolesResponseData>
 {
+}
+
+public class AddProjectRolesResponseData
+{
+    public List<ProjectRoleDto> Roles { get; set; } = [];
 }
