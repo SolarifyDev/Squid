@@ -75,6 +75,37 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
+    public async Task PolicyUpdate_MissingOrNullSwitch_LeavesEnforcementAuditAndVerificationCodeIntact()
+    {
+        const string path = "/api/v2/authentication-settings";
+        Task<int> CountPolicyChangesAsync() => _fixture.Run<IRepository, int>(repository =>
+            repository.CountAsync<Event>(e => e.Category == EventCategory.TwoFactorPolicyChanged && e.UserId == _admin.Id));
+
+        var (secret, jwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var before = await _fixture.Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.GetAsync(_admin.Id));
+        before.RequireTwoFactor.ShouldBeTrue();
+        var changes = await CountPolicyChangesAsync();
+        AdvanceTimestep();
+        var operatorVerificationCode = ComputeTotp(secret);
+
+        var missing = await SendJwtAsync(jwt, HttpMethod.Put, path, new { operatorVerificationCode });
+        missing.Status.ShouldBe(HttpStatusCode.BadRequest, missing.Raw);
+        var explicitNull = await SendJwtAsync(jwt, HttpMethod.Put, path, new { requireTwoFactor = (bool?)null, operatorVerificationCode });
+        explicitNull.Status.ShouldBe(HttpStatusCode.BadRequest, explicitNull.Raw);
+
+        var after = await _fixture.Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.GetAsync(_admin.Id));
+        after.RequireTwoFactor.ShouldBeTrue();
+        after.TwoFactorPolicyVersion.ShouldBe(before.TwoFactorPolicyVersion);
+        after.TwoFactorEnforcedAt.ShouldBe(before.TwoFactorEnforcedAt);
+        (await CountPolicyChangesAsync()).ShouldBe(changes);
+
+        var disable = await SendJwtAsync(jwt, HttpMethod.Put, path, new { requireTwoFactor = false, operatorVerificationCode });
+        disable.Status.ShouldBe(HttpStatusCode.OK, disable.Raw);
+        disable.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
+        (await CountPolicyChangesAsync()).ShouldBe(changes + 1);
+    }
+
+    [Fact]
     public async Task PolicyUpdate_AuditWriteFails_LeavesPolicyUnchanged()
     {
         Task<AuthenticationSettingsDto> ReadPolicyAsync() =>
