@@ -152,25 +152,16 @@ public sealed class MfaAccountManagementService(
         if (target.Id == operatorUserId)
             throw new MfaSelfResetNotAllowedException();
 
-        var targetAdminCheck = await authorizationService.CheckPermissionAsync(new PermissionCheckRequest
-        {
-            UserId = target.Id,
-            Permission = Permission.AdministerSystem
-        }, ct).ConfigureAwait(false);
-
-        if (targetAdminCheck.IsAuthorized)
-        {
-            await authorizationService.EnsurePermissionAsync(new PermissionCheckRequest
-            {
-                UserId = operatorUserId,
-                Permission = Permission.AdministerSystem
-            }, ct).ConfigureAwait(false);
-        }
+        await EnsureResetPermissionBoundaryAsync(target.Id, operatorUserId, ct).ConfigureAwait(false);
 
         var now = _time.GetUtcNow();
 
         await factorVerification.ExecuteWithVerifiedActiveFactorAsync(operatorUserId, command.OperatorVerificationCode, [target.Id], async token =>
         {
+            // Target roles may change while the operator enters a valid code. Recheck inside the
+            // locked transaction so a UserEdit-only operator cannot reset a newly promoted admin.
+            await EnsureResetPermissionBoundaryAsync(target.Id, operatorUserId, token).ConfigureAwait(false);
+
             var targetMfa = await MfaServiceSupport.FindUserMfaAsync(repository, target.Id, token).ConfigureAwait(false);
 
             if (targetMfa != null)
@@ -198,6 +189,24 @@ public sealed class MfaAccountManagementService(
             }, token).ConfigureAwait(false);
 
             await unitOfWork.SaveChangesAsync(token).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    private async Task EnsureResetPermissionBoundaryAsync(int targetUserId, int operatorUserId, CancellationToken ct)
+    {
+        var targetAdminCheck = await authorizationService.CheckPermissionAsync(new PermissionCheckRequest
+        {
+            UserId = targetUserId,
+            Permission = Permission.AdministerSystem
+        }, ct).ConfigureAwait(false);
+
+        if (!targetAdminCheck.IsAuthorized)
+            return;
+
+        await authorizationService.EnsurePermissionAsync(new PermissionCheckRequest
+        {
+            UserId = operatorUserId,
+            Permission = Permission.AdministerSystem
         }, ct).ConfigureAwait(false);
     }
 

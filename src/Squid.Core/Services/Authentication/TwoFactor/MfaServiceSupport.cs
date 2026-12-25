@@ -21,6 +21,8 @@ internal static class MfaServiceSupport
     public static async Task<bool> TryAdvanceReplayTimestepAsync(
         IRepository repository,
         int userId,
+        string expectedFactorType,
+        string expectedSecretCiphertext,
         long matchedTimestep,
         DateTimeOffset now,
         CancellationToken ct)
@@ -28,6 +30,8 @@ internal static class MfaServiceSupport
         var rows = await repository.ExecuteUpdateAsync<UserAccountMfa>(
             m => m.UserAccountId == userId
                 && m.EnabledAt != null
+                && m.FactorType == expectedFactorType
+                && m.SecretCiphertext == expectedSecretCiphertext
                 && (m.LastAcceptedTimestep == null || m.LastAcceptedTimestep < matchedTimestep),
             s => s.SetProperty(m => m.LastAcceptedTimestep, matchedTimestep).SetProperty(m => m.UpdatedAt, now),
             ct).ConfigureAwait(false);
