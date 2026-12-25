@@ -7,6 +7,7 @@ using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Machines.Upgrade.Methods;
+using Squid.Message.Constants;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
@@ -308,6 +309,8 @@ public sealed class WindowsTentacleUpgradeStrategy : IMachineUpgradeStrategy, IU
 
             var result = await _observer.ObserveAndCompleteAsync(machine, scriptClient, command.ScriptTicket, UpgradeScriptTimeout, ct, masker: null, initialStartResponse: startResponse, endpoint: endpoint).ConfigureAwait(false);
 
+            if (result.ExitCode == ScriptExitCodes.UnknownResult) return InterpretLostResult(machine);
+
             return InterpretScriptResult(result, targetVersion);
         }
         catch (HalibutClientException ex) when (dispatchAcked)
@@ -380,6 +383,21 @@ public sealed class WindowsTentacleUpgradeStrategy : IMachineUpgradeStrategy, IU
         {
             Status = MachineUpgradeStatus.Initiated,
             Detail = "Wrapper dispatched; agent disconnected mid-wrapper. Detached Task Scheduler task may have already registered. Outcome confirmed on next health check.",
+            AgentVersionMayHaveChanged = true
+        };
+    }
+
+    /// <summary>
+    /// The agent accepted the script and no longer knows it: it restarted and was back before it was asked again. The same restart as a mid-wrapper disconnect, only seen later, so not a failure.
+    /// </summary>
+    private static MachineUpgradeOutcome InterpretLostResult(Machine machine)
+    {
+        Log.Information("[Upgrade] {Machine} restarted mid-wrapper and no longer knows the script; the next health check confirms the outcome", machine.Name);
+
+        return new MachineUpgradeOutcome
+        {
+            Status = MachineUpgradeStatus.Initiated,
+            Detail = "Wrapper dispatched; agent restarted mid-wrapper and no longer knows the script. Detached Task Scheduler task may have already registered. Outcome confirmed on next health check.",
             AgentVersionMayHaveChanged = true
         };
     }

@@ -234,6 +234,8 @@ public class RunbookConcurrencyAndTxTests
             Mock.Of<IDeploymentCompletionDataProvider>(),
             Mock.Of<IResourceScopeFilter>(),
             Mock.Of<ISpaceReferenceValidator>(),
+            Mock.Of<IRoleGivingGuard>(),
+            Mock.Of<IRoleGivingTransaction>(),
             Mock.Of<IReleaseDeployabilityReader>(),
             Mock.Of<IRunbookAggregateDataProvider>(),
             genericDataProvider.Object);

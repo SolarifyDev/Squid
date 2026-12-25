@@ -1,3 +1,4 @@
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
 
@@ -20,17 +21,19 @@ public sealed class OctopusImportConfirmationRecoveryService : IOctopusImportCon
     private readonly IOctopusImportTemporaryUploadSettings _settings;
     private readonly TimeProvider _time;
     private readonly OctopusImportConfirmationResilienceOptions _resilience;
+    private readonly ILiveSignal _live;
 
-    public OctopusImportConfirmationRecoveryService(IOctopusImportSessionDataProvider dataProvider, IOctopusImportTemporaryUploadSettings settings) : this(dataProvider, settings, TimeProvider.System, OctopusImportConfirmationResilienceOptions.FromEnvironment())
+    public OctopusImportConfirmationRecoveryService(IOctopusImportSessionDataProvider dataProvider, IOctopusImportTemporaryUploadSettings settings, ILiveSignal live = null) : this(dataProvider, settings, TimeProvider.System, OctopusImportConfirmationResilienceOptions.FromEnvironment(), live)
     {
     }
 
-    internal OctopusImportConfirmationRecoveryService(IOctopusImportSessionDataProvider dataProvider, IOctopusImportTemporaryUploadSettings settings, TimeProvider time, OctopusImportConfirmationResilienceOptions resilience)
+    internal OctopusImportConfirmationRecoveryService(IOctopusImportSessionDataProvider dataProvider, IOctopusImportTemporaryUploadSettings settings, TimeProvider time, OctopusImportConfirmationResilienceOptions resilience, ILiveSignal live = null)
     {
         _dataProvider = dataProvider;
         _settings = settings;
         _time = time;
         _resilience = resilience;
+        _live = live;
     }
 
     public async Task<int> RecoverInterruptedAsync(CancellationToken ct = default)
@@ -57,7 +60,11 @@ public sealed class OctopusImportConfirmationRecoveryService : IOctopusImportCon
         var recovered = 0;
 
         foreach (var session in interrupted)
+        {
             recovered += await _dataProvider.RecoverInterruptedConfirmationAsync(session, cutoffs, InterruptedFailure(session, now), ValidatedReturn(now), ct).ConfigureAwait(false);
+
+            _live?.Changed(LiveTopic.OctopusImport(session.SessionId));
+        }
 
         return recovered;
     }

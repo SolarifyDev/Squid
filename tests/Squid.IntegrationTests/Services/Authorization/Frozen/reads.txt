@@ -140,6 +140,31 @@ GetAssistantModelSettingsRequest | in Main | b : PermissionDeniedException
 GetAssistantRunRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
 GetAssistantRunRequest | in Main | a : AssistantConversationNotFoundException
 GetAssistantRunRequest | in Main | b : InteractiveSessionRequiredException
+GetAvailableProjectRolesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+GetAvailableProjectRolesRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | naming nothing | b : PermissionDeniedException
+GetAvailableProjectRolesRequest | Shop in Test : aaaabbcaaccccccacacaacac
+GetAvailableProjectRolesRequest | Shop in Test | a : Data(Roles[3,4,5,6,7,8,9,10,11])
+GetAvailableProjectRolesRequest | Shop in Test | b : Data(Roles[])
+GetAvailableProjectRolesRequest | Shop in Test | c : PermissionDeniedException
+GetAvailableProjectRolesRequest | Billing in Production : aabbcbcaabbbbbbabcbbabab
+GetAvailableProjectRolesRequest | Billing in Production | a : Data(Roles[3,4,5,6,7,8,9,10,11])
+GetAvailableProjectRolesRequest | Billing in Production | b : PermissionDeniedException
+GetAvailableProjectRolesRequest | Billing in Production | c : Data(Roles[])
+GetAvailableProjectRolesRequest | the other space : abbbbbbbaccccccacbccbbac
+GetAvailableProjectRolesRequest | the other space | a : Data(Roles[3,4,5,6,7,8,9,10,11])
+GetAvailableProjectRolesRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAvailableProjectRolesRequest | the other space | c : PermissionDeniedException
+GetAvailableProjectRolesRequest | a deleted project : aabbabbbabbbbbbababbaaab
+GetAvailableProjectRolesRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | a deleted project | b : PermissionDeniedException
+GetAvailableProjectRolesRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+GetAvailableProjectRolesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAvailableProjectRolesRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAvailableProjectRolesRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+GetAvailableProjectRolesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAvailableProjectRolesRequest | ids that do not exist | b : PermissionDeniedException
 GetBuiltInPackageVersionRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetBuiltInPackageVersionRequest | in Main | a : BuiltInPackageNotFoundException
 GetBuiltInPackageVersionRequest | in Main | b : PermissionDeniedException
@@ -331,6 +356,16 @@ GetDeploymentProcessRequest | a deleted project of the other space | c : Permiss
 GetDeploymentProcessRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentProcessRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetDeploymentProcessRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentProcessRequest | Runbook of Shop in Test : aaaaaabaaabbbabaaaaaabab
+GetDeploymentProcessRequest | Runbook of Shop in Test | a : Data(DeploymentProcess(2411 Steps[2421]))
+GetDeploymentProcessRequest | Runbook of Shop in Test | b : PermissionDeniedException
+GetDeploymentProcessRequest | Runbook of Billing in Production : aabbabaaaabbbababaababab
+GetDeploymentProcessRequest | Runbook of Billing in Production | a : Data(DeploymentProcess(2412 Steps[2422]))
+GetDeploymentProcessRequest | Runbook of Billing in Production | b : PermissionDeniedException
+GetDeploymentProcessRequest | Runbook of the other space : abbbbbbbabcccbcaabbcbbac
+GetDeploymentProcessRequest | Runbook of the other space | a : ProcessContextMismatchException
+GetDeploymentProcessRequest | Runbook of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentProcessRequest | Runbook of the other space | c : PermissionDeniedException
 GetDeploymentProcessesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentProcessesRequest | naming nothing | a : Data(Count=0 DeploymentProcesses[])
 GetDeploymentProcessesRequest | naming nothing | b : PermissionDeniedException
@@ -429,8 +464,18 @@ GetDeploymentStepRequest | a deleted project of the other space | c : Permission
 GetDeploymentStepRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetDeploymentStepRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetDeploymentStepRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentStepRequest | Runbook of Shop in Test : aaaaaabaaabbbabaaaaaabab
+GetDeploymentStepRequest | Runbook of Shop in Test | a : Data(2421 Properties[] Actions[])
+GetDeploymentStepRequest | Runbook of Shop in Test | b : PermissionDeniedException
+GetDeploymentStepRequest | Runbook of Billing in Production : aabbabaaaabbbababaababab
+GetDeploymentStepRequest | Runbook of Billing in Production | a : Data(2422 Properties[] Actions[])
+GetDeploymentStepRequest | Runbook of Billing in Production | b : PermissionDeniedException
+GetDeploymentStepRequest | Runbook of the other space : abbbbbbbabcccbcaabbcbbac
+GetDeploymentStepRequest | Runbook of the other space | a : ProcessContextMismatchException
+GetDeploymentStepRequest | Runbook of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentStepRequest | Runbook of the other space | c : PermissionDeniedException
 GetDeploymentStepsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
-GetDeploymentStepsRequest | naming nothing | a : Data(Count=0 Steps[])
+GetDeploymentStepsRequest | naming nothing | a : ProcessContextMismatchException
 GetDeploymentStepsRequest | naming nothing | b : PermissionDeniedException
 GetDeploymentStepsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 GetDeploymentStepsRequest | Shop in Test | a : Data(Count=1 Steps[511{Actions[521]}])
@@ -450,8 +495,18 @@ GetDeploymentStepsRequest | a deleted project of the other space | a : Data(Coun
 GetDeploymentStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentStepsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
-GetDeploymentStepsRequest | ids that do not exist | a : Data(Count=0 Steps[])
+GetDeploymentStepsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
+GetDeploymentStepsRequest | Runbook of Shop in Test : aaaaaabaaabbbabaaaaaabab
+GetDeploymentStepsRequest | Runbook of Shop in Test | a : Data(Count=1 Steps[2421])
+GetDeploymentStepsRequest | Runbook of Shop in Test | b : PermissionDeniedException
+GetDeploymentStepsRequest | Runbook of Billing in Production : aabbabaaaabbbababaababab
+GetDeploymentStepsRequest | Runbook of Billing in Production | a : Data(Count=1 Steps[2422])
+GetDeploymentStepsRequest | Runbook of Billing in Production | b : PermissionDeniedException
+GetDeploymentStepsRequest | Runbook of the other space : abbbbbbbabcccbcaabbcbbac
+GetDeploymentStepsRequest | Runbook of the other space | a : ProcessContextMismatchException
+GetDeploymentStepsRequest | Runbook of the other space | b : ResourceInUngrantedSpaceException
+GetDeploymentStepsRequest | Runbook of the other space | c : PermissionDeniedException
 GetEnvironmentRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetEnvironmentRequest | naming nothing | a : EnvironmentNotFoundException
 GetEnvironmentRequest | naming nothing | b : PermissionDeniedException
@@ -667,6 +722,39 @@ GetMyPermissionsRequest | in Main | u : Data(3082)
 GetMyPermissionsRequest | in Main | v : Data(3083)
 GetMyPermissionsRequest | in Main | w : Data(8888 Permissions[])
 GetMyPermissionsRequest | in Main | x : Data(0 Permissions[])
+GetMyProjectPermissionsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetMyProjectPermissionsRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | naming nothing | b : PermissionDeniedException
+GetMyProjectPermissionsRequest | Shop in Test : abbbccdbbeddfedbebgbbdad
+GetMyProjectPermissionsRequest | Shop in Test | a : Data(101 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | b : Data(101 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | c : Data(101 Permissions[{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]}] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | d : PermissionDeniedException
+GetMyProjectPermissionsRequest | Shop in Test | e : Data(101 Permissions[,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | f : Data(101 Permissions[,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Shop in Test | g : Data(101 Permissions[,,,,,{EnvironmentIds[201]},,,{EnvironmentIds[201]},,,,,{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},,{EnvironmentIds[201]}] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production : abccdcebbfcccfcbcefcbcac
+GetMyProjectPermissionsRequest | Billing in Production | a : Data(102 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | b : Data(102 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | c : PermissionDeniedException
+GetMyProjectPermissionsRequest | Billing in Production | d : Data(102 Permissions[{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]},{EnvironmentIds[201]}] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | e : Data(102 Permissions[{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]},{EnvironmentIds[202]}] AsMember[])
+GetMyProjectPermissionsRequest | Billing in Production | f : Data(102 Permissions[,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | the other space : abbbbbbbcbddbbdccbbdbbad
+GetMyProjectPermissionsRequest | the other space | a : Data(104 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetMyProjectPermissionsRequest | the other space | c : Data(104 Permissions[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] AsMember[])
+GetMyProjectPermissionsRequest | the other space | d : PermissionDeniedException
+GetMyProjectPermissionsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetMyProjectPermissionsRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | a deleted project | b : PermissionDeniedException
+GetMyProjectPermissionsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetMyProjectPermissionsRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetMyProjectPermissionsRequest | a deleted project of the other space | c : PermissionDeniedException
+GetMyProjectPermissionsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetMyProjectPermissionsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetMyProjectPermissionsRequest | ids that do not exist | b : PermissionDeniedException
 GetOctopusImportPreviewRequest | in Main : aaaaaaaaabbbabbababaaaab
 GetOctopusImportPreviewRequest | in Main | a : OctopusImportSessionNotFoundException
 GetOctopusImportPreviewRequest | in Main | b : PermissionDeniedException
@@ -778,7 +866,30 @@ GetPendingInterruptionsRequest | ids that do not exist : aaaaaaaaabbbbbbabaaaaaa
 GetPendingInterruptionsRequest | ids that do not exist | a : Interruptions[]
 GetPendingInterruptionsRequest | ids that do not exist | b : PermissionDeniedException
 GetPermissionsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
-GetPermissionsRequest | in Main | a : Data[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]
+GetPermissionsRequest | in Main | a : Data[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,]
+GetProjectAccessRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetProjectAccessRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | naming nothing | b : PermissionDeniedException
+GetProjectAccessRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetProjectAccessRequest | Shop in Test | a : Data(101)
+GetProjectAccessRequest | Shop in Test | b : PermissionDeniedException
+GetProjectAccessRequest | Billing in Production : aabbabaaaabbbababaababab
+GetProjectAccessRequest | Billing in Production | a : Data(102)
+GetProjectAccessRequest | Billing in Production | b : PermissionDeniedException
+GetProjectAccessRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectAccessRequest | the other space | a : Data(104)
+GetProjectAccessRequest | the other space | b : ResourceInUngrantedSpaceException
+GetProjectAccessRequest | the other space | c : PermissionDeniedException
+GetProjectAccessRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetProjectAccessRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | a deleted project | b : PermissionDeniedException
+GetProjectAccessRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectAccessRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectAccessRequest | a deleted project of the other space | c : PermissionDeniedException
+GetProjectAccessRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetProjectAccessRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetProjectAccessRequest | ids that do not exist | b : PermissionDeniedException
 GetProjectGroupRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetProjectGroupRequest | naming nothing | a : DeploymentEntityNotFoundException
 GetProjectGroupRequest | naming nothing | b : PermissionDeniedException
@@ -1031,6 +1142,160 @@ GetReleasesRequest | ids that do not exist | a : Data(Count=0 Releases[] Current
 GetReleasesRequest | ids that do not exist | b : PermissionDeniedException
 GetResourceTypesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 GetResourceTypesRequest | in Main | a : answered
+GetRunbookEligibleEnvironmentsRequest | naming nothing : aaaaaaaaabbbbbbabaaaaaab
+GetRunbookEligibleEnvironmentsRequest | naming nothing | a : ValidationException
+GetRunbookEligibleEnvironmentsRequest | naming nothing | b : PermissionDeniedException
+GetRunbookEligibleEnvironmentsRequest | Shop in Test : aaaaaabaabbbbbbabaaaabab
+GetRunbookEligibleEnvironmentsRequest | Shop in Test | a : Data(Environments[])
+GetRunbookEligibleEnvironmentsRequest | Shop in Test | b : PermissionDeniedException
+GetRunbookEligibleEnvironmentsRequest | Billing in Production : aabbabaaabbbbbbababbabab
+GetRunbookEligibleEnvironmentsRequest | Billing in Production | a : Data(Environments[])
+GetRunbookEligibleEnvironmentsRequest | Billing in Production | b : PermissionDeniedException
+GetRunbookEligibleEnvironmentsRequest | Shop in Test with a Runbook of Billing : aabbabbaabbbbbbababbabab
+GetRunbookEligibleEnvironmentsRequest | Shop in Test with a Runbook of Billing | a : RunbookEntityNotFoundException
+GetRunbookEligibleEnvironmentsRequest | Shop in Test with a Runbook of Billing | b : PermissionDeniedException
+GetRunbookEligibleEnvironmentsRequest | the other space : abbbbbbbaccccccacbbcbbac
+GetRunbookEligibleEnvironmentsRequest | the other space | a : RunbookEntityNotFoundException
+GetRunbookEligibleEnvironmentsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetRunbookEligibleEnvironmentsRequest | the other space | c : PermissionDeniedException
+GetRunbookEligibleEnvironmentsRequest | a deleted project : aabbabbbabbbbbbababbaaab
+GetRunbookEligibleEnvironmentsRequest | a deleted project | a : RunbookEntityNotFoundException
+GetRunbookEligibleEnvironmentsRequest | a deleted project | b : PermissionDeniedException
+GetRunbookEligibleEnvironmentsRequest | a deleted project of the other space : abbbbbbbaccccccacbbcbbac
+GetRunbookEligibleEnvironmentsRequest | a deleted project of the other space | a : RunbookEntityNotFoundException
+GetRunbookEligibleEnvironmentsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetRunbookEligibleEnvironmentsRequest | a deleted project of the other space | c : PermissionDeniedException
+GetRunbookEligibleEnvironmentsRequest | ids that do not exist : aabbabbbabbbbbbababbabab
+GetRunbookEligibleEnvironmentsRequest | ids that do not exist | a : RunbookEntityNotFoundException
+GetRunbookEligibleEnvironmentsRequest | ids that do not exist | b : PermissionDeniedException
+GetRunbookRequest | naming nothing : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRequest | naming nothing | a : ValidationException
+GetRunbookRequest | naming nothing | b : PermissionDeniedException
+GetRunbookRequest | Shop in Test : aaaaaabaaabbbabaaaaaabab
+GetRunbookRequest | Shop in Test | a : Data(2401 Tags[] AllowedEnvironmentIds[] PublishedSnapshot(2441))
+GetRunbookRequest | Shop in Test | b : PermissionDeniedException
+GetRunbookRequest | Billing in Production : aabbabaaaabbbababaababab
+GetRunbookRequest | Billing in Production | a : Data(2402 Tags[] AllowedEnvironmentIds[] PublishedSnapshot(2442))
+GetRunbookRequest | Billing in Production | b : PermissionDeniedException
+GetRunbookRequest | Shop in Test with a Runbook of Billing : aabbabbaaabbbababaababab
+GetRunbookRequest | Shop in Test with a Runbook of Billing | a : RunbookEntityNotFoundException
+GetRunbookRequest | Shop in Test with a Runbook of Billing | b : PermissionDeniedException
+GetRunbookRequest | the other space : abbbbbbbabcccbcacbbcbbac
+GetRunbookRequest | the other space | a : RunbookEntityNotFoundException
+GetRunbookRequest | the other space | b : ResourceInUngrantedSpaceException
+GetRunbookRequest | the other space | c : PermissionDeniedException
+GetRunbookRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetRunbookRequest | a deleted project | a : RunbookEntityNotFoundException
+GetRunbookRequest | a deleted project | b : PermissionDeniedException
+GetRunbookRequest | a deleted project of the other space : abbbbbbbabcccbcacbbcbbac
+GetRunbookRequest | a deleted project of the other space | a : RunbookEntityNotFoundException
+GetRunbookRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetRunbookRequest | a deleted project of the other space | c : PermissionDeniedException
+GetRunbookRequest | ids that do not exist : aabbabbbaabbbababaababab
+GetRunbookRequest | ids that do not exist | a : RunbookEntityNotFoundException
+GetRunbookRequest | ids that do not exist | b : PermissionDeniedException
+GetRunbookRunLogsRequest | naming nothing : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunLogsRequest | naming nothing | a : ValidationException
+GetRunbookRunLogsRequest | naming nothing | b : PermissionDeniedException
+GetRunbookRunLogsRequest | Shop in Test : aaaaaabaaabbbabaaaaaabab
+GetRunbookRunLogsRequest | Shop in Test | a : Data(Items[])
+GetRunbookRunLogsRequest | Shop in Test | b : PermissionDeniedException
+GetRunbookRunLogsRequest | Shop in Production : aaaabbbaaabbbabaaaaaabab
+GetRunbookRunLogsRequest | Shop in Production | a : Data(Items[])
+GetRunbookRunLogsRequest | Shop in Production | b : PermissionDeniedException
+GetRunbookRunLogsRequest | Billing in Production : aabbbbaaaabbbababaababab
+GetRunbookRunLogsRequest | Billing in Production | a : Data(Items[])
+GetRunbookRunLogsRequest | Billing in Production | b : PermissionDeniedException
+GetRunbookRunLogsRequest | the other space : abbbbbbbabcccbcaabbcbbac
+GetRunbookRunLogsRequest | the other space | a : RunbookEntityNotFoundException
+GetRunbookRunLogsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetRunbookRunLogsRequest | the other space | c : PermissionDeniedException
+GetRunbookRunLogsRequest | a deleted project : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunLogsRequest | a deleted project | a : RunbookEntityNotFoundException
+GetRunbookRunLogsRequest | a deleted project | b : PermissionDeniedException
+GetRunbookRunLogsRequest | a deleted project of the other space : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunLogsRequest | a deleted project of the other space | a : RunbookEntityNotFoundException
+GetRunbookRunLogsRequest | a deleted project of the other space | b : PermissionDeniedException
+GetRunbookRunLogsRequest | ids that do not exist : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunLogsRequest | ids that do not exist | a : RunbookEntityNotFoundException
+GetRunbookRunLogsRequest | ids that do not exist | b : PermissionDeniedException
+GetRunbookRunRequest | naming nothing : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunRequest | naming nothing | a : ValidationException
+GetRunbookRunRequest | naming nothing | b : PermissionDeniedException
+GetRunbookRunRequest | Shop in Test : aaaaaabaaabbbabaaaaaabab
+GetRunbookRunRequest | Shop in Test | a : Data(2461)
+GetRunbookRunRequest | Shop in Test | b : PermissionDeniedException
+GetRunbookRunRequest | Shop in Production : aaaabbbaaabbbabaaaaaabab
+GetRunbookRunRequest | Shop in Production | a : Data(2462)
+GetRunbookRunRequest | Shop in Production | b : PermissionDeniedException
+GetRunbookRunRequest | Billing in Production : aabbbbaaaabbbababaababab
+GetRunbookRunRequest | Billing in Production | a : Data(2464)
+GetRunbookRunRequest | Billing in Production | b : PermissionDeniedException
+GetRunbookRunRequest | the other space : abbbbbbbabcccbcaabbcbbac
+GetRunbookRunRequest | the other space | a : RunbookEntityNotFoundException
+GetRunbookRunRequest | the other space | b : ResourceInUngrantedSpaceException
+GetRunbookRunRequest | the other space | c : PermissionDeniedException
+GetRunbookRunRequest | a deleted project : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunRequest | a deleted project | a : RunbookEntityNotFoundException
+GetRunbookRunRequest | a deleted project | b : PermissionDeniedException
+GetRunbookRunRequest | a deleted project of the other space : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunRequest | a deleted project of the other space | a : RunbookEntityNotFoundException
+GetRunbookRunRequest | a deleted project of the other space | b : PermissionDeniedException
+GetRunbookRunRequest | ids that do not exist : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunRequest | ids that do not exist | a : RunbookEntityNotFoundException
+GetRunbookRunRequest | ids that do not exist | b : PermissionDeniedException
+GetRunbookRunsRequest | naming nothing : aaaaaaaaaabbbabaaaaaaaab
+GetRunbookRunsRequest | naming nothing | a : ValidationException
+GetRunbookRunsRequest | naming nothing | b : PermissionDeniedException
+GetRunbookRunsRequest | Shop in Test : aaaabbcaaacccacaaaaaacac
+GetRunbookRunsRequest | Shop in Test | a : Data(Items[2462,2461] TotalCount=2)
+GetRunbookRunsRequest | Shop in Test | b : Data(Items[2461] TotalCount=1)
+GetRunbookRunsRequest | Shop in Test | c : PermissionDeniedException
+GetRunbookRunsRequest | Billing in Production : aabbcbdaaabbbababdababab
+GetRunbookRunsRequest | Billing in Production | a : Data(Items[2464,2463] TotalCount=2)
+GetRunbookRunsRequest | Billing in Production | b : PermissionDeniedException
+GetRunbookRunsRequest | Billing in Production | c : Data(Items[2463] TotalCount=1)
+GetRunbookRunsRequest | Billing in Production | d : Data(Items[2464] TotalCount=1)
+GetRunbookRunsRequest | Shop in Test with a Runbook of Billing : aabbabbaaabbbababaababab
+GetRunbookRunsRequest | Shop in Test with a Runbook of Billing | a : RunbookEntityNotFoundException
+GetRunbookRunsRequest | Shop in Test with a Runbook of Billing | b : PermissionDeniedException
+GetRunbookRunsRequest | the other space : abbbbbbbabcccbcacbbcbbac
+GetRunbookRunsRequest | the other space | a : RunbookEntityNotFoundException
+GetRunbookRunsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetRunbookRunsRequest | the other space | c : PermissionDeniedException
+GetRunbookRunsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetRunbookRunsRequest | a deleted project | a : RunbookEntityNotFoundException
+GetRunbookRunsRequest | a deleted project | b : PermissionDeniedException
+GetRunbookRunsRequest | a deleted project of the other space : abbbbbbbabcccbcacbbcbbac
+GetRunbookRunsRequest | a deleted project of the other space | a : RunbookEntityNotFoundException
+GetRunbookRunsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetRunbookRunsRequest | a deleted project of the other space | c : PermissionDeniedException
+GetRunbookRunsRequest | ids that do not exist : aabbabbbaabbbababaababab
+GetRunbookRunsRequest | ids that do not exist | a : RunbookEntityNotFoundException
+GetRunbookRunsRequest | ids that do not exist | b : PermissionDeniedException
+GetRunbooksRequest | naming nothing : aaaaaaaaaabbbabaaaaaaaab
+GetRunbooksRequest | naming nothing | a : ValidationException
+GetRunbooksRequest | naming nothing | b : PermissionDeniedException
+GetRunbooksRequest | Shop in Test : aaaaaabaaabbbabaaaaaabab
+GetRunbooksRequest | Shop in Test | a : Data(Items[2401] TotalCount=1)
+GetRunbooksRequest | Shop in Test | b : PermissionDeniedException
+GetRunbooksRequest | Billing in Production : aabbabaaaabbbababaababab
+GetRunbooksRequest | Billing in Production | a : Data(Items[2402] TotalCount=1)
+GetRunbooksRequest | Billing in Production | b : PermissionDeniedException
+GetRunbooksRequest | the other space : abbbbbbbabcccbcacbbcbbac
+GetRunbooksRequest | the other space | a : RunbookEntityNotFoundException
+GetRunbooksRequest | the other space | b : ResourceInUngrantedSpaceException
+GetRunbooksRequest | the other space | c : PermissionDeniedException
+GetRunbooksRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetRunbooksRequest | a deleted project | a : RunbookEntityNotFoundException
+GetRunbooksRequest | a deleted project | b : PermissionDeniedException
+GetRunbooksRequest | a deleted project of the other space : abbbbbbbabcccbcacbbcbbac
+GetRunbooksRequest | a deleted project of the other space | a : RunbookEntityNotFoundException
+GetRunbooksRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetRunbooksRequest | a deleted project of the other space | c : PermissionDeniedException
+GetRunbooksRequest | ids that do not exist : aabbabbbaabbbababaababab
+GetRunbooksRequest | ids that do not exist | a : RunbookEntityNotFoundException
+GetRunbooksRequest | ids that do not exist | b : PermissionDeniedException
 GetSecretSlotRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 GetSecretSlotRequest | in Main | a : SecretSlotNotFoundException
 GetServerCertificateRotationRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
@@ -1332,7 +1597,7 @@ GetUserRoleRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 GetUserRoleRequest | in Main | a : UserRoleNotFoundException
 GetUserRoleRequest | in Main | b : PermissionDeniedException
 GetUserRolesRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
-GetUserRolesRequest | in Main | a : Data[1,2,3,4,5,6,7,8,9]
+GetUserRolesRequest | in Main | a : Data[1,2,3,4,5,6,7,8,9,10,11]
 GetUserRolesRequest | in Main | b : PermissionDeniedException
 GetUsersRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 GetUsersRequest | in Main | a : Data[2999,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014,3015,3016,3017,3018,3019,3020,3021,3022,3023,3024,3025,3026,3027,3028,3029,3030,3031,3032,3033,3034,3035,3036,3037,3038,3039,3040,3041,3042,3043,3044,3045,3046,3047,3048,3049,3050,3051,3052,3053,3054,3055,3056,3057,3058,3059,3060,3061,3062,3063,3064,3065,3066,3067,3068,3069,3070,3071,3072,3073,3074,3075,3076,3077,3078,3079,3080,3081,3082,3083]
@@ -1523,7 +1788,7 @@ ListDeploymentProcessesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaa
 ListDeploymentProcessesRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListDeploymentProcessesRequest | ids that do not exist | b : PermissionDeniedException
 ListDeploymentStepsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
-ListDeploymentStepsRequest | naming nothing | a : Data(Items[] TotalCount=0)
+ListDeploymentStepsRequest | naming nothing | a : ProcessContextMismatchException
 ListDeploymentStepsRequest | naming nothing | b : PermissionDeniedException
 ListDeploymentStepsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 ListDeploymentStepsRequest | Shop in Test | a : Data(Items[511{Actions[521]}] TotalCount=1)
@@ -1543,8 +1808,18 @@ ListDeploymentStepsRequest | a deleted project of the other space | a : Data(Ite
 ListDeploymentStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
 ListDeploymentStepsRequest | a deleted project of the other space | c : PermissionDeniedException
 ListDeploymentStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
-ListDeploymentStepsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
+ListDeploymentStepsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 ListDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
+ListDeploymentStepsRequest | Runbook of Shop in Test : aaaaaabaaabbbabaaaaaabab
+ListDeploymentStepsRequest | Runbook of Shop in Test | a : Data(Items[2421] TotalCount=1)
+ListDeploymentStepsRequest | Runbook of Shop in Test | b : PermissionDeniedException
+ListDeploymentStepsRequest | Runbook of Billing in Production : aabbabaaaabbbababaababab
+ListDeploymentStepsRequest | Runbook of Billing in Production | a : Data(Items[2422] TotalCount=1)
+ListDeploymentStepsRequest | Runbook of Billing in Production | b : PermissionDeniedException
+ListDeploymentStepsRequest | Runbook of the other space : abbbbbbbabcccbcaabbcbbac
+ListDeploymentStepsRequest | Runbook of the other space | a : ProcessContextMismatchException
+ListDeploymentStepsRequest | Runbook of the other space | b : ResourceInUngrantedSpaceException
+ListDeploymentStepsRequest | Runbook of the other space | c : PermissionDeniedException
 ListEnvironmentsRequest | in Main : aaaabbcaaaddaadaaaaaaaad
 ListEnvironmentsRequest | in Main | a : Data(Items[201,202] TotalCount=2)
 ListEnvironmentsRequest | in Main | b : Data(Items[201] TotalCount=1)
@@ -1666,7 +1941,30 @@ ListPendingPlanApprovalsRequest | in Other | a : InteractiveSessionRequiredExcep
 ListPendingPlanApprovalsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaaa
 ListPendingPlanApprovalsRequest | in no space | a : InteractiveSessionRequiredException
 ListPermissionsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
-ListPermissionsRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=56)
+ListPermissionsRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=61)
+ListProjectAccessChangesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+ListProjectAccessChangesRequest | naming nothing | a : DeploymentEntityNotFoundException
+ListProjectAccessChangesRequest | naming nothing | b : PermissionDeniedException
+ListProjectAccessChangesRequest | Shop in Test : aaaaaabaabbbbbbababaabab
+ListProjectAccessChangesRequest | Shop in Test | a : Data(Items[3010{LostRoles[30100]},3011{LostRoles[30110{EnvironmentIds[201]}]},3016{LostRoles[30160]},3018{LostRoles[30180]},3019{LostRoles[30190{EnvironmentIds[201]}]},3023{LostRoles[30230]},3024{LostRoles[30240]},3026{LostRoles[30260]},3027{LostRoles[30270{EnvironmentIds[201]}]},3031{LostRoles[30310]},3032{LostRoles[30320]},3034{LostRoles[30340]},3035{LostRoles[30350{EnvironmentIds[201]}]},3039{LostRoles[30390]},3056{LostRoles[30560]},3058{LostRoles[30580]},3059{LostRoles[30590{EnvironmentIds[201]}]},3063{LostRoles[30630]},3064{LostRoles[30640]},3066{LostRoles[30660]},3067{LostRoles[30670{EnvironmentIds[201]}]},3071{LostRoles[30710]},3075{LostRoles[30750]},3079{LostRoles[30791{EnvironmentIds[202]}]},3080{LostRoles[30800]},2999{LostRoles[2001,2003]}] TotalCount=26)
+ListProjectAccessChangesRequest | Shop in Test | b : PermissionDeniedException
+ListProjectAccessChangesRequest | Billing in Production : aabbabaaabbbbbbababbabab
+ListProjectAccessChangesRequest | Billing in Production | a : Data(Items[3011{LostRoles[30110{EnvironmentIds[201]}]},3013{LostRoles[30130{EnvironmentIds[202]}]},3014{LostRoles[30140]},3016{LostRoles[30160]},3019{LostRoles[30190{EnvironmentIds[201]}]},3021{LostRoles[30210{EnvironmentIds[202]}]},3022{LostRoles[30220]},3023{LostRoles[30230]},3024{LostRoles[30240]},3027{LostRoles[30270{EnvironmentIds[201]}]},3029{LostRoles[30290{EnvironmentIds[202]}]},3030{LostRoles[30300]},3031{LostRoles[30310]},3032{LostRoles[30320]},3035{LostRoles[30350{EnvironmentIds[201]}]},3037{LostRoles[30370{EnvironmentIds[202]}]},3038{LostRoles[30380]},3039{LostRoles[30390]},3056{LostRoles[30560]},3059{LostRoles[30590{EnvironmentIds[201]}]},3061{LostRoles[30610{EnvironmentIds[202]}]},3062{LostRoles[30620]},3063{LostRoles[30630]},3064{LostRoles[30640]},3067{LostRoles[30670{EnvironmentIds[201]}]},3069{LostRoles[30690{EnvironmentIds[202]}]},3070{LostRoles[30700]},3071{LostRoles[30710]},3075{LostRoles[30750]},3079{LostRoles[30791{EnvironmentIds[202]}]},3080{LostRoles[30800]},2999{LostRoles[2001,2003]}] TotalCount=32)
+ListProjectAccessChangesRequest | Billing in Production | b : PermissionDeniedException
+ListProjectAccessChangesRequest | the other space : abbbbbbbaccccccacbccbbac
+ListProjectAccessChangesRequest | the other space | a : Data(Items[3023{LostRoles[30230]},3031{LostRoles[30310]},3039{LostRoles[30390]},3063{LostRoles[30630]},3071{LostRoles[30710]},2999{LostRoles[2002,2003]}] TotalCount=6)
+ListProjectAccessChangesRequest | the other space | b : ResourceInUngrantedSpaceException
+ListProjectAccessChangesRequest | the other space | c : PermissionDeniedException
+ListProjectAccessChangesRequest | a deleted project : aabbabbbabbbbbbababbaaab
+ListProjectAccessChangesRequest | a deleted project | a : DeploymentEntityNotFoundException
+ListProjectAccessChangesRequest | a deleted project | b : PermissionDeniedException
+ListProjectAccessChangesRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+ListProjectAccessChangesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+ListProjectAccessChangesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListProjectAccessChangesRequest | a deleted project of the other space | c : PermissionDeniedException
+ListProjectAccessChangesRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+ListProjectAccessChangesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+ListProjectAccessChangesRequest | ids that do not exist | b : PermissionDeniedException
 ListProjectGroupsRequest | in Main : aabbabcaaaddbadabaabaead
 ListProjectGroupsRequest | in Main | a : Data(Items[12,11] TotalCount=2)
 ListProjectGroupsRequest | in Main | b : Data(Items[11] TotalCount=1)
@@ -1680,6 +1978,52 @@ ListProjectGroupsRequest | in Other | c : Data(Items[] TotalCount=0)
 ListProjectGroupsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 ListProjectGroupsRequest | in no space | a : PermissionDeniedException
 ListProjectGroupsRequest | in no space | b : ValidationException
+ListProjectPeopleRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+ListProjectPeopleRequest | naming nothing | a : DeploymentEntityNotFoundException
+ListProjectPeopleRequest | naming nothing | b : PermissionDeniedException
+ListProjectPeopleRequest | Shop in Test : aaaaaabaabbbbbbababaabab
+ListProjectPeopleRequest | Shop in Test | a : Data(Items[3007{Roles[30070]},3008{Roles[30080]},3009{Roles[30090]},3010{Roles[30100]},3011{Roles[30110{EnvironmentIds[201]}]},3012{Roles[30120{EnvironmentIds[201]}]},3014{Roles[30140]},3015{Roles[30150]},3016{Roles[30160]},3017{Roles[30170]},3018{Roles[30180]},3019{Roles[30190{EnvironmentIds[201]}]},3020{Roles[30200{EnvironmentIds[201]}]},3022{Roles[30220]},3023{Roles[30230]},3024{Roles[30240]},3025{Roles[30250]},3026{Roles[30260]},3027{Roles[30270{EnvironmentIds[201]}]},3028{Roles[30280{EnvironmentIds[201]}]},3030{Roles[30300]},3031{Roles[30310]},3032{Roles[30320]},3033{Roles[30330]},3034{Roles[30340]},3035{Roles[30350{EnvironmentIds[201]}]},3036{Roles[30360{EnvironmentIds[201]}]},3038{Roles[30380]},3039{Roles[30390]},3056{Roles[30560]},3057{Roles[30570]},3058{Roles[30580]},3059{Roles[30590{EnvironmentIds[201]}]},3060{Roles[30600{EnvironmentIds[201]}]},3062{Roles[30620]},3063{Roles[30630]},3064{Roles[30640]},3065{Roles[30650]},3066{Roles[30660]},3067{Roles[30670{EnvironmentIds[201]}]},3068{Roles[30680{EnvironmentIds[201]}]},3070{Roles[30700]},3071{Roles[30710]},3074{Roles[30740]},3075{Roles[30750]},3077{Roles[30770]},3078{Roles[30780]},3079{Roles[30790,30791{EnvironmentIds[202]}]},3080{Roles[30800,30801{EnvironmentIds[201]}]},3081{Roles[30810]},3082{Roles[30820]},2999{Roles[2001,2003]}] TotalCount=52)
+ListProjectPeopleRequest | Shop in Test | b : PermissionDeniedException
+ListProjectPeopleRequest | Billing in Production : aabbabaaabbbbbbababbabab
+ListProjectPeopleRequest | Billing in Production | a : Data(Items[3007{Roles[30070]},3008{Roles[30080]},3011{Roles[30110{EnvironmentIds[201]}]},3013{Roles[30130{EnvironmentIds[202]}]},3014{Roles[30140]},3015{Roles[30150]},3016{Roles[30160]},3019{Roles[30190{EnvironmentIds[201]}]},3021{Roles[30210{EnvironmentIds[202]}]},3022{Roles[30220]},3023{Roles[30230]},3024{Roles[30240]},3027{Roles[30270{EnvironmentIds[201]}]},3029{Roles[30290{EnvironmentIds[202]}]},3030{Roles[30300]},3031{Roles[30310]},3032{Roles[30320]},3035{Roles[30350{EnvironmentIds[201]}]},3037{Roles[30370{EnvironmentIds[202]}]},3038{Roles[30380]},3039{Roles[30390]},3056{Roles[30560]},3059{Roles[30590{EnvironmentIds[201]}]},3061{Roles[30610{EnvironmentIds[202]}]},3062{Roles[30620]},3063{Roles[30630]},3064{Roles[30640]},3067{Roles[30670{EnvironmentIds[201]}]},3069{Roles[30690{EnvironmentIds[202]}]},3070{Roles[30700]},3071{Roles[30710]},3075{Roles[30750]},3077{Roles[30770]},3079{Roles[30791{EnvironmentIds[202]}]},3080{Roles[30800]},3082{Roles[30820]},2999{Roles[2001,2003]}] TotalCount=37)
+ListProjectPeopleRequest | Billing in Production | b : PermissionDeniedException
+ListProjectPeopleRequest | the other space : abbbbbbbaccccccacbccbbac
+ListProjectPeopleRequest | the other space | a : Data(Items[3007{Roles[30070]},3015{Roles[30150]},3023{Roles[30230]},3031{Roles[30310]},3039{Roles[30390]},3063{Roles[30630]},3071{Roles[30710]},3076{Roles[30760]},3077{Roles[30771]},3078{Roles[30781]},2999{Roles[2002,2003]}] TotalCount=11)
+ListProjectPeopleRequest | the other space | b : ResourceInUngrantedSpaceException
+ListProjectPeopleRequest | the other space | c : PermissionDeniedException
+ListProjectPeopleRequest | a deleted project : aabbabbbabbbbbbababbaaab
+ListProjectPeopleRequest | a deleted project | a : DeploymentEntityNotFoundException
+ListProjectPeopleRequest | a deleted project | b : PermissionDeniedException
+ListProjectPeopleRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+ListProjectPeopleRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+ListProjectPeopleRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListProjectPeopleRequest | a deleted project of the other space | c : PermissionDeniedException
+ListProjectPeopleRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+ListProjectPeopleRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+ListProjectPeopleRequest | ids that do not exist | b : PermissionDeniedException
+ListProjectRolesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+ListProjectRolesRequest | naming nothing | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | naming nothing | b : PermissionDeniedException
+ListProjectRolesRequest | Shop in Test : aaaaaabaabbbbbbababaabab
+ListProjectRolesRequest | Shop in Test | a : Data(Items[30010,30040{EnvironmentIds[201]},30090,30120{EnvironmentIds[201]},30170,30200{EnvironmentIds[201]},30250,30280{EnvironmentIds[201]},30330,30360{EnvironmentIds[201]},30410,30440{EnvironmentIds[201]},30490,30520{EnvironmentIds[201]},30570,30600{EnvironmentIds[201]},30650,30680{EnvironmentIds[201]},30740,30780,30790,30801{EnvironmentIds[201]}] TotalCount=22)
+ListProjectRolesRequest | Shop in Test | b : PermissionDeniedException
+ListProjectRolesRequest | Billing in Production : aabbabaaabbbbbbababbabab
+ListProjectRolesRequest | Billing in Production | a : Data(Items[] TotalCount=0)
+ListProjectRolesRequest | Billing in Production | b : PermissionDeniedException
+ListProjectRolesRequest | the other space : abbbbbbbaccccccacbccbbac
+ListProjectRolesRequest | the other space | a : Data(Items[] TotalCount=0)
+ListProjectRolesRequest | the other space | b : ResourceInUngrantedSpaceException
+ListProjectRolesRequest | the other space | c : PermissionDeniedException
+ListProjectRolesRequest | a deleted project : aabbabbbabbbbbbababbaaab
+ListProjectRolesRequest | a deleted project | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | a deleted project | b : PermissionDeniedException
+ListProjectRolesRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+ListProjectRolesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListProjectRolesRequest | a deleted project of the other space | c : PermissionDeniedException
+ListProjectRolesRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+ListProjectRolesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+ListProjectRolesRequest | ids that do not exist | b : PermissionDeniedException
 ListProjectsRequest | in Main : aabcabdeaaffbafabaabagaf
 ListProjectsRequest | in Main | a : Data(Items[102,101,103] TotalCount=3)
 ListProjectsRequest | in Main | b : Data(Items[101] TotalCount=1)
@@ -1827,7 +2171,7 @@ ListUserApiKeysRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 ListUserApiKeysRequest | in Main | a : Data(Items[2101] TotalCount=1)
 ListUserApiKeysRequest | in Main | b : PermissionDeniedException
 ListUserRolesRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
-ListUserRolesRequest | in Main | a : Data(Items[1,2,3,4,5,6,7,8,9] TotalCount=9)
+ListUserRolesRequest | in Main | a : Data(Items[1,2,3,4,5,6,7,8,9,10,11] TotalCount=11)
 ListUserRolesRequest | in Main | b : PermissionDeniedException
 ListUsersRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 ListUsersRequest | in Main | a : Data(Items[2999,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014,3015,3016,3017,3018,3019,3020,3021,3022,3023,3024,3025,3026,3027,3028,3029,3030,3031,3032,3033,3034,3035,3036,3037,3038,3039,3040,3041,3042,3043,3044,3045,3046,3047,3048,3049,3050,3051,3052,3053,3054,3055,3056,3057,3058,3059,3060,3061,3062,3063,3064,3065,3066,3067,3068,3069,3070,3071,3072,3073,3074,3075,3076,3077,3078,3079,3080,3081,3082,3083] TotalCount=85)
@@ -1947,6 +2291,34 @@ SearchFeedPackagesRequest | ids that do not exist | a : Data(Packages[])
 SearchFeedPackagesRequest | ids that do not exist | b : PermissionDeniedException
 SearchOperationsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 SearchOperationsRequest | in Main | a : let through
+WaitMachineUpgradeRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | naming nothing | a : Data(0 Steps[])
+WaitMachineUpgradeRequest | naming nothing | b : PermissionDeniedException
+WaitMachineUpgradeRequest | Shop in Test : aaaaaabaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | Shop in Test | a : Data(301 Steps[])
+WaitMachineUpgradeRequest | Shop in Test | b : PermissionDeniedException
+WaitMachineUpgradeRequest | Shop in Production : aaaabbaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | Shop in Production | a : Data(302 Steps[])
+WaitMachineUpgradeRequest | Shop in Production | b : PermissionDeniedException
+WaitMachineUpgradeRequest | Billing in Production : aaaabbaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | Billing in Production | a : Data(302 Steps[])
+WaitMachineUpgradeRequest | Billing in Production | b : PermissionDeniedException
+WaitMachineUpgradeRequest | the other space : abbbbbbbabccbbcaabbabbac
+WaitMachineUpgradeRequest | the other space | a : Data(304 Steps[])
+WaitMachineUpgradeRequest | the other space | b : ResourceInUngrantedSpaceException
+WaitMachineUpgradeRequest | the other space | c : PermissionDeniedException
+WaitMachineUpgradeRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+WaitMachineUpgradeRequest | ids that do not exist | a : Data(987654 Steps[])
+WaitMachineUpgradeRequest | ids that do not exist | b : PermissionDeniedException
+WaitOctopusImportRequest | in Main : aaaaaaaaabbbabbababaaaab
+WaitOctopusImportRequest | in Main | a : OctopusImportSessionNotFoundException
+WaitOctopusImportRequest | in Main | b : PermissionDeniedException
+WaitOctopusImportRequest | in Other : abbbbbbbabbbbbaaabbabbab
+WaitOctopusImportRequest | in Other | a : OctopusImportSessionNotFoundException
+WaitOctopusImportRequest | in Other | b : PermissionDeniedException
+WaitOctopusImportRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+WaitOctopusImportRequest | in no space | a : PermissionDeniedException
+WaitOctopusImportRequest | in no space | b : UnauthorizedAccessException
 WaitPackageUploadRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 WaitPackageUploadRequest | in Main | a : ValidationException
 WaitServerTaskProgressRequest | naming nothing : abbbbbbbabbbbbbbbbbabbab

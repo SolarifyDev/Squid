@@ -179,7 +179,9 @@ public partial class PlanService
     {
         var message = op.Bound.Message;
         var deferredRunbookContext = PlanReferences.HasDeferredRunbookContext(message, op.Bound.References);
-        var permissions = message.GetType().GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => currentUser.Id is not { } id || !AuthorizationSpecification<IReceiveContext<IMessage>>.IsWaivedForSelf(a, message, id)).Select(a => a.ForMessage(message, deferredRunbookContext)).Distinct();
+        var permissions = message.GetType().GetCustomAttributes<RequiresPermissionAttribute>(true)
+            .Where(a => currentUser.Id is not { } id || !AuthorizationSpecification<IReceiveContext<IMessage>>.IsWaived(a, message, id))
+            .Select(a => a.ForMessage(message, deferredRunbookContext)).Distinct();
         var placements = op.Preview.Targets.SelectMany(t => t.Placements).Distinct().ToList();
 
         foreach (var permission in permissions)

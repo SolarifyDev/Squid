@@ -298,8 +298,10 @@ public class IntegrationSshHostKeyTrust : IntegrationTestBase<IntegrationSshHost
 
         // A straggler that outlives the SSH session (nohup) and carries the work directory in its command line (as $0): only the kill can stop it. (The script's own process line carries no path: the shell execs the last command of `cd && bash`.)
         var deploy = DeployAsync(machineId, sshd, "nohup sh -c 'sleep 60; true' \"$PWD\" >/dev/null 2>&1 &\necho started; sleep 30", ct: cts.Token);
-        await WaitForRemoteProcessesAsync(sshd.RemoteRoot, atLeast: 1).ConfigureAwait(false);
-        (await RemoteProcessCountAsync(sshd.RemoteRoot).ConfigureAwait(false)).ShouldBeGreaterThan(0, "the straggler must be running before the cancel");
+        // The shell that starts the script names the work directory too, but only for a moment: wait for the straggler itself.
+        var straggler = $"sleep 60; true .*{sshd.RemoteRoot}";
+        await WaitForRemoteProcessesAsync(straggler, atLeast: 1).ConfigureAwait(false);
+        (await RemoteProcessCountAsync(straggler).ConfigureAwait(false)).ShouldBeGreaterThan(0, "the straggler must be running before the cancel");
         cts.Cancel();
 
         try
@@ -431,9 +433,9 @@ public class IntegrationSshHostKeyTrust : IntegrationTestBase<IntegrationSshHost
     }
 
     // The "remote" host is this machine, so the remote process table is ours: a process whose command line names the work directory.
-    private static async Task<int> RemoteProcessCountAsync(string remoteRoot)
+    private static async Task<int> RemoteProcessCountAsync(string commandLine)
     {
-        using var pgrep = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("pgrep", new[] { "-f", remoteRoot }) { RedirectStandardOutput = true, UseShellExecute = false });
+        using var pgrep = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("pgrep", new[] { "-f", commandLine }) { RedirectStandardOutput = true, UseShellExecute = false });
         var output = await pgrep!.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
         await pgrep.WaitForExitAsync().ConfigureAwait(false);
 
@@ -446,9 +448,9 @@ public class IntegrationSshHostKeyTrust : IntegrationTestBase<IntegrationSshHost
         await pkill!.WaitForExitAsync().ConfigureAwait(false);
     }
 
-    private static async Task WaitForRemoteProcessesAsync(string remoteRoot, int atLeast)
+    private static async Task WaitForRemoteProcessesAsync(string commandLine, int atLeast)
     {
-        for (var i = 0; i < 100 && await RemoteProcessCountAsync(remoteRoot).ConfigureAwait(false) < atLeast; i++)
+        for (var i = 0; i < 100 && await RemoteProcessCountAsync(commandLine).ConfigureAwait(false) < atLeast; i++)
             await Task.Delay(100).ConfigureAwait(false);
     }
 

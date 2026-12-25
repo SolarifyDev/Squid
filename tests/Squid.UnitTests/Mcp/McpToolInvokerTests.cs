@@ -418,6 +418,8 @@ public class McpToolInvokerTests
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
         McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask or McpTools.ListInterruptions => new { taskId = 1 },
+        McpTools.WaitUpgrade => new { machineId = 1 },
+        McpTools.WaitImport => new { sessionId = "0f8fad5b-d9cb-469f-a165-70867728950e" },
         McpTools.DescribeStepType => new { type = "Squid.Script" },
         McpTools.DescribeResourceType => new { kind = "accounts" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },

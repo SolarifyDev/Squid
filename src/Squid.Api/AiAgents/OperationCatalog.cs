@@ -105,7 +105,14 @@ public sealed class OperationCatalog(CanonicalOperations operations, MediatorMes
 
     private JsonElement? DataSchemaOf(Type messageType) => EnvelopeData.DataTypeOf(messages.ResponseOf(messageType)) is { } data ? ToElement(OpenApiSchemaFlattener.Generate(schemas, data)) : null;
 
-    private static List<AgentPermissionDto> PermissionsOf(OperationMessage message) => message.RequiredPermissions.Select(p => new AgentPermissionDto { Name = p.ToString(), Scope = p.GetScope().ToString(), UnlessSelf = message.WaivedForSelf.Contains(p), InRunbookContext = message.RunbookContextPermissionFor(p)?.ToString() }).ToList();
+    private static List<AgentPermissionDto> PermissionsOf(OperationMessage message) => message.RequiredPermissions.Select(p => new AgentPermissionDto
+    {
+        Name = p.ToString(),
+        Scope = p.GetScope().ToString(),
+        UnlessSelf = message.WaivedForSelf.Contains(p),
+        UnlessNamed = message.UnlessNamed(p),
+        InRunbookContext = message.RunbookContextPermissionFor(p)?.ToString()
+    }).ToList();
 
     private static AgentSpaceScopeDto SpaceOf(OperationMessage message) => new() { Scoped = message.IsSpaceScoped, Header = message.IsSpaceScoped ? SpaceScopeFilter.HeaderName : null, Required = message.RequiresSpace };
 

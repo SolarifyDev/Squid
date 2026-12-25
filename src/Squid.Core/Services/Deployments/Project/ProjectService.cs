@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -59,6 +60,8 @@ public partial class ProjectService : IProjectService
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IResourceScopeFilter _scopeFilter;
     private readonly ISpaceReferenceValidator _spaceReferences;
+    private readonly IRoleGivingGuard _roleGiving;
+    private readonly IRoleGivingTransaction _roleGivingTransaction;
     private readonly IReleaseDeployabilityReader _releaseDeployability;
     private readonly IRunbookAggregateDataProvider _runbookAggregateDataProvider;
     private readonly IGenericDataProvider _genericDataProvider;
@@ -78,6 +81,8 @@ public partial class ProjectService : IProjectService
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IResourceScopeFilter scopeFilter,
         ISpaceReferenceValidator spaceReferences,
+        IRoleGivingGuard roleGiving,
+        IRoleGivingTransaction roleGivingTransaction,
         IReleaseDeployabilityReader releaseDeployability,
         IRunbookAggregateDataProvider runbookAggregateDataProvider = null,
         IGenericDataProvider genericDataProvider = null)
@@ -85,6 +90,8 @@ public partial class ProjectService : IProjectService
         _releaseDeployability = releaseDeployability;
         _scopeFilter = scopeFilter;
         _spaceReferences = spaceReferences;
+        _roleGiving = roleGiving;
+        _roleGivingTransaction = roleGivingTransaction;
         _runbookAggregateDataProvider = runbookAggregateDataProvider;
         _genericDataProvider = genericDataProvider;
         _mapper = mapper;
@@ -141,6 +148,23 @@ public partial class ProjectService : IProjectService
 
         await EnsureReferencesInSpaceAsync(_spaceReferences, project.SpaceId, command.Project, project, cancellationToken).ConfigureAwait(false);
 
+        if (!Moves(command, project)) return await SaveAsync(command, project, cancellationToken).ConfigureAwait(false);
+
+        return await _roleGivingTransaction.RunAsync(() => MoveAsync(command, project, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool Moves(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project) => command.Project is { } model && model.ProjectGroupId != project.ProjectGroupId;
+
+    // Whoever holds a role on the new group reaches the project from now on.
+    private async Task<ProjectUpdatedEvent> MoveAsync(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
+    {
+        await _roleGiving.EnsureMayMoveProjectAsync(project, command.Project.ProjectGroupId, cancellationToken).ConfigureAwait(false);
+
+        return await SaveAsync(command, project, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ProjectUpdatedEvent> SaveAsync(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
+    {
         _mapper.Map(command.Project, project);
 
         project.IncludedLibraryVariableSetIds ??= "[]";

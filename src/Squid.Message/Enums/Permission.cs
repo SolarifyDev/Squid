@@ -107,6 +107,9 @@ public enum Permission
     // Approve / take responsibility for a manual intervention on behalf of its responsible teams.
     [PermissionScope(PermissionScope.SpaceOnly)] InterruptionSubmitOverride,
 
+    // Project (appended). Decide who else gets into a project.
+    [PermissionScope(PermissionScope.SpaceOnly)] ProjectAccessEdit,
+
     // Runbook (appended to preserve existing ordinals)
     [PermissionScope(PermissionScope.SpaceOnly)] RunbookView,
     [PermissionScope(PermissionScope.SpaceOnly)] RunbookEdit,

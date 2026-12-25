@@ -85,15 +85,11 @@ public class RunbookHardeningRegressionTests
         await Should.ThrowAsync<ProcessContextMismatchException>(() => spec.BeforeExecute(context.Object, CancellationToken.None));
     }
 
-    [Fact]
-    public async Task ServerTaskProgressWaiter_ChecksRunbookAccessOnlyOnceAcrossPollTicks()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServerTaskProgressWaiter_ChecksRunbookAccessOnlyOnceAcrossPollTicks(bool untilDone)
     {
-        var task = new Squid.Core.Persistence.Entities.Deployments.ServerTask
-        {
-            Id = 500,
-            State = TaskState.Executing,
-            ServerTaskType = RunbookTaskTypes.Runbook
-        };
         var taskProvider = new Mock<IServerTaskDataProvider>();
         var pollCount = 0;
         taskProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(500, It.IsAny<CancellationToken>()))
@@ -139,7 +135,7 @@ public class RunbookHardeningRegressionTests
             new CallProgress(),
             runbookTaskAccessGuard: guard.Object);
 
-        var update = await waiter.WaitAsync(new WaitServerTaskProgressRequest { TaskId = 500, WaitSeconds = 5 });
+        var update = await waiter.WaitAsync(new WaitServerTaskProgressRequest { TaskId = 500, WaitSeconds = 5, UntilDone = untilDone });
 
         update.ShouldNotBeNull();
         update.State.ShouldBe(TaskState.Success);

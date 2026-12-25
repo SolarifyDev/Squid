@@ -16,7 +16,7 @@ public class DeletedProjectAccessTests : FrozenWorldTestBase<DeletedProjectAcces
     private const string GroupsOfItsSpace = $"{nameof(ListProjectGroupsRequest)} | in Main";
 
     /// <summary>Lists and reads of the project (and of a group shown for its sake), which is not there any more.</summary>
-    private static readonly string[] ReadsOfTheProjectItself = [nameof(GetProjectRequest), nameof(GetProjectsRequest), nameof(ListProjectsRequest), nameof(GetProjectSummariesRequest), nameof(GetDeploymentSettingsRequest), nameof(GetProjectGroupsRequest), nameof(ListProjectGroupsRequest)];
+    private static readonly string[] ReadsOfTheProjectItself = [nameof(GetProjectRequest), nameof(GetProjectsRequest), nameof(ListProjectsRequest), nameof(GetProjectSummariesRequest), nameof(GetDeploymentSettingsRequest), nameof(GetProjectAccessRequest), nameof(ListProjectRolesRequest), nameof(ListProjectPeopleRequest), nameof(ListProjectAccessChangesRequest), nameof(GetProjectGroupsRequest), nameof(ListProjectGroupsRequest), nameof(GetMyProjectPermissionsRequest), nameof(GetAvailableProjectRolesRequest)];
 
     // Ids, not how many there are.
     private static readonly Regex Number = new(@"(?<![=\d])\d+", RegexOptions.Compiled);
@@ -67,7 +67,9 @@ public class DeletedProjectAccessTests : FrozenWorldTestBase<DeletedProjectAcces
 
     private static HashSet<string> Numbers(string answer) => Number.Matches(answer).Select(match => match.Value).ToHashSet();
 
-    private static bool IsAboutTheProjectItself(string read) => ReadsOfTheProjectItself.Contains(read[..read.IndexOf(' ')]);
+    // The project's Runbooks, their processes and run history are deleted along with it.
+    private static bool IsAboutTheProjectItself(string read) => ReadsOfTheProjectItself.Contains(read[..read.IndexOf(' ')])
+        || (read.Contains("Billing", StringComparison.Ordinal) && read.Contains("Runbook", StringComparison.Ordinal));
 
     private static string Lines(IEnumerable<(string Read, string Caller, string Before, string After)> answers) => string.Join("\n", answers.Select(a => $"{a.Read} by {a.Caller}\n   before: {a.Before}\n   after:  {a.After}").Order(StringComparer.Ordinal));
 

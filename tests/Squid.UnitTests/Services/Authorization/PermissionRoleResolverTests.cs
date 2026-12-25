@@ -1,3 +1,4 @@
+using System.Linq;
 using Shouldly;
 using Squid.Core.Services.Authorization;
 using Squid.Message.Enums;
@@ -72,6 +73,19 @@ public class PermissionRoleResolverTests
     public void GetBuiltInRolesGranting_PublishingPermissions_SuggestAgentPublisher(Permission permission, string[] expectedRoles)
     {
         PermissionRoleResolver.GetBuiltInRolesGranting(permission).ShouldBe(expectedRoles);
+    }
+
+    [Fact]
+    public void GetBuiltInRolesGranting_SuggestsProjectOwner_OnlyForDecidingWhoGetsIn()
+    {
+        PermissionRoleResolver.GetBuiltInRolesGranting(Permission.ProjectAccessEdit).ShouldBe(["Space Owner", "Project Owner"]);
+        Enum.GetValues<Permission>().Where(p => PermissionRoleResolver.GetBuiltInRolesGranting(p).Contains("Project Owner")).ToList().ShouldBe([Permission.ProjectAccessEdit], "a refusal keeps naming the roles it named before the role existed");
+    }
+
+    [Fact]
+    public void GetBuiltInRolesGranting_NeverSuggestsProjectPublisher()
+    {
+        Enum.GetValues<Permission>().Where(p => PermissionRoleResolver.GetBuiltInRolesGranting(p).Contains("Project Publisher")).ShouldBeEmpty("a refusal keeps naming the roles it named before the role existed");
     }
 
     [Fact]

@@ -15,8 +15,7 @@ namespace Squid.E2ETests.Routing;
 
 /// <summary>
 /// High fidelity: the production API host on a TestServer over a real, isolated Postgres database (see <see cref="DeletedProjectRecordsE2ETests"/>). A private and an open project of space 1 are
-/// each deployed once through the API, read by everybody, deleted through the API, and read again: each person gets the same status and the same body as before. The setting itself is put into its
-/// table, because no request sets it yet.
+/// each deployed once through the API, read by everybody, deleted through the API, and read again: each person gets the same status and the same body as before.
 /// </summary>
 [Trait("Category", "E2E")]
 public class PrivateProjectRecordsE2ETests(ApiHostE2EFixture<PrivateProjectRecordsE2ETests> fixture) : IClassFixture<ApiHostE2EFixture<PrivateProjectRecordsE2ETests>>
@@ -49,7 +48,7 @@ public class PrivateProjectRecordsE2ETests(ApiHostE2EFixture<PrivateProjectRecor
         var owner = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 1);
         var named = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.ProjectViewer, 1, project["project"]);
         var viewer = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.ProjectViewer, 1);
-        await SetAccessAsync(project["project"], ProjectAccess.Private);
+        await SetAccessAsync(owner, project["project"], ProjectAccess.Private);
 
         var before = await ReadAllAsync(project, owner, named, viewer);
         await DeleteAsync(owner, project["project"]);
@@ -72,7 +71,7 @@ public class PrivateProjectRecordsE2ETests(ApiHostE2EFixture<PrivateProjectRecor
         var stranger = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, await SpaceIsolation.CreateSpaceAsync(fixture));
 
         (await ReadAllAsync(project, member))[member].ShouldAllBe(answer => answer.Status == HttpStatusCode.Forbidden, "the project is not open yet");
-        await SetAccessAsync(project["project"], ProjectAccess.Open);
+        await SetAccessAsync(owner, project["project"], ProjectAccess.Open);
 
         var before = await ReadAllAsync(project, owner, member, stranger);
         await DeleteAsync(owner, project["project"]);
@@ -155,11 +154,12 @@ public class PrivateProjectRecordsE2ETests(ApiHostE2EFixture<PrivateProjectRecor
         return (deployment.Id, task.Id);
     }
 
-    private Task SetAccessAsync(int projectId, ProjectAccess access) => fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    private async Task SetAccessAsync(DeliveryCaller owner, int projectId, ProjectAccess access)
     {
-        await repository.InsertAsync(new ProjectAccessSetting { ProjectId = projectId, SpaceId = 1, Access = access });
-        await unitOfWork.SaveChangesAsync();
-    });
+        var set = await _api.SendAsync(owner, Credential.Jwt, 1, HttpMethod.Put, $"/api/v2/projects/{projectId}/access", new { access = access.ToString() });
+
+        set.Status.ShouldBe(HttpStatusCode.OK, set.Raw);
+    }
 
     // What the host remembered about the project's space is dropped, as a restart does.
     private async Task DeleteAsync(DeliveryCaller owner, int projectId)

@@ -3,9 +3,13 @@ using System.Security.Cryptography.X509Certificates;
 using Halibut;
 using Halibut.Diagnostics;
 using Halibut.ServiceModel;
+using Microsoft.Extensions.Configuration;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
+using Squid.Tentacle.Abstractions;
+using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Core;
+using Squid.Tentacle.Flavors.Tentacle;
 
 namespace Squid.E2ETests.Infrastructure;
 
@@ -23,6 +27,9 @@ public partial class TentacleStub : IAsyncDisposable
 
     private readonly HalibutRuntime _agentRuntime;
     private AsyncCapabilitiesServiceAdapter _capabilities;
+
+    /// <summary>What the agent program gives its answer on top of what it finds out about the computer: without it the server met an agent here that no installation has.</summary>
+    private static Dictionary<string, string> WhatAnInstalledAgentAdds() => new TentacleFlavor().CreateRuntime(new TentacleFlavorContext { TentacleSettings = new TentacleSettings(), Configuration = new ConfigurationBuilder().Build() }).Metadata;
 
     /// <summary>Creates a Polling-mode TentacleStub that connects outbound to the Server's polling listener.</summary>
     public static TentacleStub CreatePolling(string serverThumbprint, int serverPollingPort, string kubeconfigPath = null,
@@ -94,7 +101,9 @@ public partial class TentacleStub : IAsyncDisposable
         var v2 = scriptServiceV2 ?? service as IScriptServiceV2;
         var asyncAdapter = new AsyncScriptServiceAdapter(service, beforeStart, afterStart);
 
-        var metadata = reportedOs == null ? null : new Dictionary<string, string> { [RuntimeCapabilitiesInspector.MetaOs] = reportedOs };
+        var metadata = WhatAnInstalledAgentAdds();
+        if (reportedOs != null) metadata[RuntimeCapabilitiesInspector.MetaOs] = reportedOs;
+
         var capsService = new CapabilitiesService(metadata, advertiseScriptServiceV2: v2 != null);
         _capabilities = new AsyncCapabilitiesServiceAdapter(capsService);
 

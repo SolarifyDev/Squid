@@ -6,6 +6,8 @@ using Squid.Message.Attributes;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Requests;
+using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Requests.Machines;
 
 namespace Squid.IntegrationTests.Services.Authorization.Frozen;
 
@@ -25,7 +27,7 @@ public static class FrozenMessages
     private const int MaxDepth = 6;
     private const int Missing = 987654;
 
-    private static readonly ResourceKind[] KindsOfAnEnvironment = [ResourceKind.Environment, ResourceKind.Deployment, ResourceKind.ServerTask, ResourceKind.Machine, ResourceKind.Interruption];
+    private static readonly ResourceKind[] KindsOfAnEnvironment = [ResourceKind.Environment, ResourceKind.Deployment, ResourceKind.ServerTask, ResourceKind.Machine, ResourceKind.Interruption, ResourceKind.RunbookRun];
     // Said by the resolver of each kind, the project itself apart.
     private static readonly ResourceKind[] KindsInsideAProject = [.. typeof(IResourceScopeResolver).Assembly.GetTypes().Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IResourceScopeResolver).IsAssignableFrom(type)).Select(type => (IResourceScopeResolver)Activator.CreateInstance(type, [null])).Where(resolver => resolver.IsInsideAProject && resolver.Kind != ResourceKind.Project).Select(resolver => resolver.Kind)];
     private static readonly ResourceKind[] KindsOfASpaceOnly = [ResourceKind.Lifecycle, ResourceKind.DeploymentAccount, ResourceKind.Certificate, ResourceKind.ExternalFeed, ResourceKind.MachinePolicy, ResourceKind.TargetTag, ResourceKind.Team, ResourceKind.ScopedUserRole, ResourceKind.LibraryVariableSet];
@@ -47,7 +49,21 @@ public static class FrozenMessages
             hasList |= IsCollection(property.PropertyType);
         });
 
+        // Keep the original deployment cases and exercise the same messages on a Runbook's own process separately.
+        if (typeof(IRunbookProcessScoped).IsAssignableFrom(type))
+        {
+            kinds.Remove(ResourceKind.Runbook);
+            kinds.Remove(ResourceKind.Project);
+            return WithResources(type, kinds, hasList).Concat(RunbookProcesses(type)).Concat(AskingForEverything(type));
+        }
+
         return (kinds.Count == 0 ? WithoutResources(type) : WithResources(type, kinds, hasList)).Concat(AskingForEverything(type));
+    }
+
+    private static IEnumerable<FrozenMessage> RunbookProcesses(Type type)
+    {
+        foreach (var place in new[] { FrozenWorld.ShopInTest, FrozenWorld.BillingInProduction, FrozenWorld.OtherSpace })
+            yield return new FrozenMessage(type, $"Runbook of {place.Name}", () => Fill(type, FrozenWorld.Main, kind => [place.RunbookResourceId(kind)], runbookProcess: true));
     }
 
     // Ids a request only narrows its list by. No check looks at them, so the answer itself has to leave out what the caller may not see.
@@ -86,7 +102,9 @@ public static class FrozenMessages
 
             (FrozenMessage, FrozenMessage) Pair(string name, Func<ResourceKind, bool> ofBilling, FrozenWorld.Place[] beside) => (With(name, FrozenWorld.BillingInProduction.IdOf, ofBilling, beside), With(name, _ => Missing, ofBilling, beside));
 
-            FrozenMessage With(string name, Func<ResourceKind, int> idOf, Func<ResourceKind, bool> ofBilling, FrozenWorld.Place[] beside) => new(type, name, () => Fill(type, space, kind => [.. beside.Select(place => place.IdOf(kind)), !ofBilling(kind) ? FrozenWorld.ShopInTest.IdOf(kind) : IsOfAProject(kind) ? idOf(kind) : FrozenWorld.BillingInProduction.IdOf(kind)]));
+            FrozenMessage With(string name, Func<ResourceKind, int> idOf, Func<ResourceKind, bool> ofBilling, FrozenWorld.Place[] beside) => new(type, name, () =>
+                Fill(type, space, kind => [.. beside.Select(place => place.IdOf(kind)), !ofBilling(kind) ? FrozenWorld.ShopInTest.IdOf(kind) : IsOfAProject(kind) ? idOf(kind) : FrozenWorld.BillingInProduction.IdOf(kind)],
+                    runbookProcess: ofBilling(ResourceKind.Runbook) || ofBilling(ResourceKind.Project)));
         }
     }
 
@@ -168,9 +186,10 @@ public static class FrozenMessages
 
     // ── Filling in ──────────────────────────────────────────────────────────────────────────────
 
-    private static object Fill(Type type, int? spaceId, Func<ResourceKind, int[]> ids)
+    private static object Fill(Type type, int? spaceId, Func<ResourceKind, int[]> ids, bool runbookProcess = false)
     {
-        var message = Create(type, 0, ids);
+        var deployment = !runbookProcess && typeof(IRunbookProcessScoped).IsAssignableFrom(type);
+        var message = Create(type, 0, kind => deployment && kind is ResourceKind.Project or ResourceKind.Runbook ? [] : ids(kind));
 
         foreach (var property in PropertiesOf(type).Where(NamesASpace)) property.SetValue(message, spaceId ?? 0);
 
@@ -178,6 +197,8 @@ public static class FrozenMessages
         else if (message is ISpaceScoped) SetSpace(message, spaceId);
         if (message is IUserScoped scoped) scoped.UserId = FrozenWorld.Colleague;
         if (message is PagedRequest paged) paged.Take = PagedRequest.MaxTake;
+        if (message is WaitMachineUpgradeRequest wait) wait.WaitSeconds = 1;   // nothing is upgraded here: every caller let in would wait to the end of its call
+        if (message is ListProjectAccessChangesRequest changes) changes.Access = ProjectAccess.Private;
 
         return message;
     }
