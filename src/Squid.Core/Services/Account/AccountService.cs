@@ -166,7 +166,7 @@ public class AccountService : IAccountService
         {
             user.PasswordHash = _passwordHasher.HashPassword(user, password);
             user.LastModifiedDate = DateTime.UtcNow;
-            await SaveChangeAsync(user, endSignIns: false, cancellationToken).ConfigureAwait(false);
+            await SaveChangeAsync(user, SignInChange.Keep, cancellationToken).ConfigureAwait(false);
         }
 
         return await _mfaLoginChallengeService.EvaluatePostPasswordLoginAsync(user, cancellationToken).ConfigureAwait(false);
@@ -237,19 +237,14 @@ public class AccountService : IAccountService
         user.MustChangePassword = !isSelf;
         user.LastModifiedDate = DateTime.UtcNow;
 
-        await SaveChangeAsync(user, endSignIns: true, ct).ConfigureAwait(false);
-
-        var preservedMfa = isSelf && verifiedMfa != null
-            && await _repository.AnyAsync<UserAccountMfa>(m => m.UserAccountId == userId && m.EnabledAt != null, ct).ConfigureAwait(false)
-            ? verifiedMfa
-            : null;
-
-        return isSelf ? NewSignInOf(user, preservedMfa) : null;
+        return await SaveChangeAsync(user, isSelf ? SignInChange.Replace : SignInChange.Revoke, ct, verifiedMfa).ConfigureAwait(false);
     }
 
-    private ChangePasswordResponseData NewSignInOf(UserAccount user, VerifiedMfaSession verifiedMfa)
+    private async Task<ChangePasswordResponseData> NewSignInAsync(UserAccount user, VerifiedMfaSession verifiedMfa, CancellationToken ct)
     {
-        var token = verifiedMfa != null
+        var preserveMfa = verifiedMfa != null
+            && await _repository.AnyAsync<UserAccountMfa>(m => m.UserAccountId == user.Id && m.EnabledAt != null, ct).ConfigureAwait(false);
+        var token = preserveMfa
             ? _userTokenService.GenerateMfaToken(user, verifiedMfa)
             : _userTokenService.GenerateToken(user);
 
@@ -272,14 +267,17 @@ public class AccountService : IAccountService
         user.IsDisabled = isDisabled;
         user.LastModifiedDate = DateTime.UtcNow;
 
-        await SaveChangeAsync(user, endSignIns: isDisabled, ct).ConfigureAwait(false);
+        await SaveChangeAsync(user, isDisabled ? SignInChange.Revoke : SignInChange.Keep, ct).ConfigureAwait(false);
 
         if (isDisabled)
             await InvalidateApiKeyCacheForUserAsync(userId, ct).ConfigureAwait(false);
     }
 
-    private async Task SaveChangeAsync(UserAccount user, bool endSignIns, CancellationToken ct)
+    private enum SignInChange { Keep, Revoke, Replace }
+
+    private async Task<ChangePasswordResponseData?> SaveChangeAsync(UserAccount user, SignInChange signIns, CancellationToken ct, VerifiedMfaSession verifiedMfa = null)
     {
+        var endSignIns = signIns != SignInChange.Keep;
         if (endSignIns) user.SignInVersion++;
 
         try
@@ -298,8 +296,15 @@ public class AccountService : IAccountService
             if (endSignIns)
                 await _challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
 
+            // A failed MFA lookup or token issuance must leave the original password and sign-ins intact.
+            var replacement = signIns == SignInChange.Replace
+                ? await NewSignInAsync(user, verifiedMfa, ct).ConfigureAwait(false)
+                : null;
+
             if (transaction != null)
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+            return replacement;
         }
         catch (DbUpdateConcurrencyException)
         {

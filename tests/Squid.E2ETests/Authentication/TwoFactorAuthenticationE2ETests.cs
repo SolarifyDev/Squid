@@ -28,6 +28,7 @@ using Squid.E2ETests.Infrastructure;
 using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Authentication;
 using Squid.Message.Constants;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
 using Squid.Message.Models.Events;
@@ -73,6 +74,67 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task PolicyUpdate_MissingOrNullSwitch_LeavesEnforcementAuditAndVerificationCodeIntact()
+    {
+        const string path = "/api/v2/authentication-settings";
+        Task<int> CountPolicyChangesAsync() => _fixture.Run<IRepository, int>(repository =>
+            repository.CountAsync<Event>(e => e.Category == EventCategory.TwoFactorPolicyChanged && e.UserId == _admin.Id));
+
+        var (secret, jwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var before = await _fixture.Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.GetAsync(_admin.Id));
+        before.RequireTwoFactor.ShouldBeTrue();
+        var changes = await CountPolicyChangesAsync();
+        AdvanceTimestep();
+        var operatorVerificationCode = ComputeTotp(secret);
+
+        var missing = await SendJwtAsync(jwt, HttpMethod.Put, path, new { operatorVerificationCode });
+        missing.Status.ShouldBe(HttpStatusCode.BadRequest, missing.Raw);
+        var explicitNull = await SendJwtAsync(jwt, HttpMethod.Put, path, new { requireTwoFactor = (bool?)null, operatorVerificationCode });
+        explicitNull.Status.ShouldBe(HttpStatusCode.BadRequest, explicitNull.Raw);
+
+        var after = await _fixture.Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.GetAsync(_admin.Id));
+        after.RequireTwoFactor.ShouldBeTrue();
+        after.TwoFactorPolicyVersion.ShouldBe(before.TwoFactorPolicyVersion);
+        after.TwoFactorEnforcedAt.ShouldBe(before.TwoFactorEnforcedAt);
+        (await CountPolicyChangesAsync()).ShouldBe(changes);
+
+        var disable = await SendJwtAsync(jwt, HttpMethod.Put, path, new { requireTwoFactor = false, operatorVerificationCode });
+        disable.Status.ShouldBe(HttpStatusCode.OK, disable.Raw);
+        disable.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
+        (await CountPolicyChangesAsync()).ShouldBe(changes + 1);
+    }
+
+    [Fact]
+    public async Task RecoveryAudit_RecordsChallengeOwnerWithoutTheAmbientApiKey()
+    {
+        var (_, adminJwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var adminKey = await CreateMyApiKeyAsync(adminJwt, "audit provenance");
+        var enrollment = await LoginHttpAsync(_alice.UserName, Password);
+        var (_, _, codes) = await CompleteChallengeEnrollmentAsync(enrollment.Data["challengeToken"]!.GetValue<string>());
+        var login = await LoginHttpAsync(_alice.UserName, Password);
+
+        var recovery = await SendCoreAsync(request =>
+        {
+            request.Headers.Add(ApiKeyHeader, adminKey);
+            request.Headers.UserAgent.ParseAdd("test-browser/1.0");
+        }, HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = login.Data["challengeToken"]!.GetValue<string>(),
+            recoveryCode = codes[0]
+        });
+
+        recovery.Status.ShouldBe(HttpStatusCode.OK, recovery.Raw);
+        var recorded = await _fixture.Run<IRepository, Event>(repo => repo.QueryNoTracking<Event>(
+            e => e.DocumentId == _alice.Id && e.Category == EventCategory.UserRecoveryCodeUsed).SingleAsync());
+        recorded.UserId.ShouldBe(_alice.Id);
+        recorded.Username.ShouldBe(_alice.UserName);
+        recorded.EstablishedWith.ShouldBe(EventIdentityEstablishedWith.SignInChallenge);
+        recorded.ApiKeyId.ShouldBeNull();
+        recorded.Origin.ShouldBe(CallerOrigin.None);
+        recorded.UserAgent.ShouldBe("test-browser/1.0");
+    }
 
     [Fact]
     public async Task PolicyUpdate_AuditWriteFails_LeavesPolicyUnchanged()

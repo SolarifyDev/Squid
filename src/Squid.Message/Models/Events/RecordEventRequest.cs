@@ -4,9 +4,8 @@ namespace Squid.Message.Models.Events;
 
 /// <summary>
 /// Input to <c>IEventService.RecordAsync</c> — consolidates the event fields into
-/// a single record (the call has more than the 5-parameter cap). Provenance
-/// (user / established-with / user-agent) is resolved by the service from the
-/// ambient request context, NOT supplied here.
+/// a single record. The service resolves the actor from the request context
+/// unless a sign-in challenge established the actor before a session existed.
 /// </summary>
 public sealed record RecordEventRequest
 {
@@ -39,8 +38,8 @@ public sealed record RecordEventRequest
     public string? ActorUsername { get; init; }
 
     /// <summary>
-    /// When <c>true</c> and <see cref="ActorUserId"/> is set, attributes the event to <see cref="ActorUserId"/>
-    /// and <see cref="ActorUsername"/> even if an ambient HTTP bearer identity is attached to an anonymous route.
+    /// Set after verifying a sign-in challenge. With <see cref="ActorUserId"/> present the challenge
+    /// establishes the actor, so only the user agent is retained from the HTTP request.
     /// </summary>
     public bool PreferRequestActor { get; init; }
 }

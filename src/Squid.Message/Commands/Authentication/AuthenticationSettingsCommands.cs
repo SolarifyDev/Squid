@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Account;
@@ -13,7 +14,7 @@ namespace Squid.Message.Commands.Authentication;
 [HumanOnly]
 public class UpdateAuthenticationSettingsCommand : ICommand
 {
-    public bool RequireTwoFactor { get; set; }
+    [JsonRequired] public bool RequireTwoFactor { get; set; }
 
     [SecretField] public string OperatorVerificationCode { get; set; }
 }

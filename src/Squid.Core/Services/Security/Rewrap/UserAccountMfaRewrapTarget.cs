@@ -11,7 +11,7 @@ namespace Squid.Core.Services.Security.Rewrap;
 /// </summary>
 public sealed class UserAccountMfaRewrapTarget(
     IRepository repository,
-    IVariableEncryptionService encryptionService) : IAtRestRewrapTarget
+    IVariableEncryptionService encryptionService) : IV3OnlyAtRestRewrapTarget
 {
     private static readonly MethodInfo StringStartsWithMethod =
         typeof(string).GetMethod(nameof(string.StartsWith), [typeof(string)]);

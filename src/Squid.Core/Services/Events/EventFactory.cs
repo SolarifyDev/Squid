@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Identity;
+using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
 
 namespace Squid.Core.Services.Events;
@@ -16,7 +17,7 @@ public static class EventFactory
 {
     public static Event Build(RecordEventRequest request, ICurrentUser currentUser, RequestProvenance provenance)
     {
-        var (userId, username) = ResolveActor(currentUser, request);
+        var (userId, username, source) = ResolveActor(currentUser, request, provenance);
 
         return new Event
         {
@@ -32,24 +33,34 @@ public static class EventFactory
             DocumentId = request.DocumentId,
             UserId = userId,
             Username = username,
-            EstablishedWith = provenance.EstablishedWith,
-            ApiKeyId = provenance.ApiKeyId,
-            UserAgent = provenance.UserAgent,
-            Origin = provenance.Origin,
+            EstablishedWith = source.EstablishedWith,
+            ApiKeyId = source.ApiKeyId,
+            UserAgent = source.UserAgent,
+            Origin = source.Origin,
             Occurred = DateTimeOffset.UtcNow
         };
     }
 
     public static string Serialize(object references) => references is null ? "{}" : JsonSerializer.Serialize(references);
 
-    private static (int? UserId, string Username) ResolveActor(ICurrentUser currentUser, RecordEventRequest request)
+    private static (int? UserId, string Username, RequestProvenance Source) ResolveActor(
+        ICurrentUser currentUser, RecordEventRequest request, RequestProvenance provenance)
     {
-        if (request.PreferRequestActor && request.ActorUserId.HasValue)
-            return (request.ActorUserId, !string.IsNullOrWhiteSpace(request.ActorUsername) ? request.ActorUsername : "system");
+        if (request.PreferRequestActor && request.ActorUserId is { } actorId)
+        {
+            // Only the client description belongs to this request independently of its ambient credential.
+            var challenge = new RequestProvenance(EventIdentityEstablishedWith.SignInChallenge, null, provenance.UserAgent);
+            return (actorId, ActorName(request.ActorUsername), challenge);
+        }
 
         if (currentUser is { IsInternal: false, Id: not null })
-            return (currentUser.Id, !string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Name : "system");
+            return (currentUser.Id, ActorName(currentUser.Name), provenance);
 
-        return (request.ActorUserId, !string.IsNullOrWhiteSpace(request.ActorUsername) ? request.ActorUsername : "system");
+        if (request.ActorUserId.HasValue)
+            return (request.ActorUserId, ActorName(request.ActorUsername), RequestProvenance.Server with { UserAgent = provenance.UserAgent });
+
+        return (null, "system", provenance);
     }
+
+    private static string ActorName(string name) => string.IsNullOrWhiteSpace(name) ? "system" : name;
 }
