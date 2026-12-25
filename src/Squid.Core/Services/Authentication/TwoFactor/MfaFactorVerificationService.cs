@@ -80,14 +80,11 @@ public sealed class MfaFactorVerificationService(
         {
             await MfaServiceSupport.LockUserAccountsAsync(repository, lockUserIds, ct).ConfigureAwait(false);
 
-            if (result.MatchedTimestep.HasValue)
-            {
-                var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
-                    repository, userId, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
+            var factorSnapshotMatches = await MfaServiceSupport.TryConfirmFactorSnapshotAsync(
+                repository, userId, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep, now, ct).ConfigureAwait(false);
 
-                if (!advanced)
-                    throw new MfaVerificationFailedException();
-            }
+            if (!factorSnapshotMatches)
+                throw new MfaVerificationFailedException();
 
             var outcome = await action(ct).ConfigureAwait(false);
 

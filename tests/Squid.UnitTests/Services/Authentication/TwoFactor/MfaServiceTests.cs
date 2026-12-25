@@ -804,6 +804,54 @@ public class MfaServiceTests
     }
 
     [Fact]
+    public async Task VerifyLoginChallenge_NonTimestepFactorProvider_RejectsFactorReplacedAfterVerification()
+    {
+        var user = CreateUser(1, "alice");
+        var verifiedSnapshot = new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = "custom_otp",
+            SecretCiphertext = "ENC:OLD",
+            EnabledAt = FixedNow.AddDays(-1)
+        };
+        var replacement = new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = "custom_otp",
+            SecretCiphertext = "ENC:NEW",
+            EnabledAt = FixedNow
+        };
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        var customProvider = new Mock<ITwoFactorFactorProvider>();
+        customProvider.SetupGet(p => p.FactorType).Returns("custom_otp");
+        customProvider.Setup(p => p.Verify("RAW_OLD", "verified-token", FixedNow, null))
+            .Returns(TwoFactorVerificationResult.Matched());
+        _providerRegistry.Setup(r => r.GetRequired("custom_otp")).Returns(customProvider.Object);
+
+        SetupUsers(user);
+        SetupUserMfas(verifiedSnapshot);
+        _repository.Setup(r => r.FirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserAccountMfa, bool>>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Expression<Func<UserAccountMfa, bool>> predicate, CancellationToken _) =>
+                predicate.Compile()(replacement) ? replacement : null);
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-custom", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:OLD", 1)).Returns("RAW_OLD");
+        _challengeStore.Setup(s => s.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _loginChallenge.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-custom", Code = "verified-token" }));
+
+        _challengeStore.Verify(s => s.TryConsumeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+        _rateLimiter.Verify(r => r.ReleaseSuccessAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task VerifyLoginChallenge_InvalidTotp_ReservesAttemptRecordsRateLimitFailureAndThrows()
     {
         var user = CreateUser(1, "alice");
@@ -1566,6 +1614,49 @@ public class MfaServiceTests
         var actionRan = false;
         await Should.ThrowAsync<MfaVerificationFailedException>(() =>
             _factorVerification.ExecuteWithVerifiedActiveFactorAsync(1, "123456", _ =>
+            {
+                actionRan = true;
+                return Task.CompletedTask;
+            }));
+
+        actionRan.ShouldBeFalse();
+        _rateLimiter.Verify(r => r.ReleaseSuccessAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyActiveFactorForSensitiveAction_NonTimestepFactorProvider_RejectsFactorReplacedAfterVerification()
+    {
+        var verifiedSnapshot = new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = "custom_otp",
+            SecretCiphertext = "ENC:OLD",
+            EnabledAt = FixedNow.AddDays(-1)
+        };
+        var replacement = new UserAccountMfa
+        {
+            UserAccountId = 1,
+            FactorType = "custom_otp",
+            SecretCiphertext = "ENC:NEW",
+            EnabledAt = FixedNow
+        };
+        var customProvider = new Mock<ITwoFactorFactorProvider>();
+        customProvider.SetupGet(p => p.FactorType).Returns("custom_otp");
+        customProvider.Setup(p => p.Verify("RAW_OLD", "verified-token", FixedNow, null))
+            .Returns(TwoFactorVerificationResult.Matched());
+        _providerRegistry.Setup(r => r.GetRequired("custom_otp")).Returns(customProvider.Object);
+
+        SetupUserMfas(verifiedSnapshot);
+        _repository.Setup(r => r.FirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserAccountMfa, bool>>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Expression<Func<UserAccountMfa, bool>> predicate, CancellationToken _) =>
+                predicate.Compile()(replacement) ? replacement : null);
+        _secretProtector.Setup(p => p.Unprotect("ENC:OLD", 1)).Returns("RAW_OLD");
+
+        var actionRan = false;
+        await Should.ThrowAsync<MfaVerificationFailedException>(() =>
+            _factorVerification.ExecuteWithVerifiedActiveFactorAsync(1, "verified-token", _ =>
             {
                 actionRan = true;
                 return Task.CompletedTask;
