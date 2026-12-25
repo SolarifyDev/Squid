@@ -30,6 +30,18 @@ public class DeploymentRequestPayload
 
     public Dictionary<string, string> FormValues { get; set; } = new();
 
+    /// <summary>The values of sensitive prompted variables, by variable name; a stored deployment holds them encrypted. Absent when there are none.</summary>
+    [SecretField]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string> SensitiveFormValues { get; set; }
+
+    /// <summary>
+    /// Set by the server on a deployment an AI agent created: its run refuses a required prompted variable with no value. Any other deployment
+    /// only logs a warning for one, as the run always behaved. Absent (false) unless set.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EnforcePrompts { get; set; }
+
     [ResourceScopeExempt("deployment targets inside the deployment's environment; the planner only picks machines of that environment")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public List<int> SpecificMachineIds { get; set; } = new();

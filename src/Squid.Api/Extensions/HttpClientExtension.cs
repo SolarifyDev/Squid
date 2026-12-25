@@ -1,5 +1,6 @@
 using Correlate;
 using Squid.Core.Constants;
+using Squid.Core.Services.Http;
 
 namespace Squid.Api.Extensions;
 
@@ -18,5 +19,8 @@ public static class HttpClientExtension
                 c.DefaultRequestHeaders.Add(correlationIdHeader, correlationContextAccessor.CorrelationContext.CorrelationId);
             }
         });
+
+        // The model gets no correlation headers (it is a third party) and one long-lived handler: its connections are renewed by PooledConnectionLifetime, not by the factory.
+        services.AddHttpClient(ModelHttpClient.Name).ConfigurePrimaryHttpMessageHandler(() => ModelHttpClient.CreateHandler()).SetHandlerLifetime(Timeout.InfiniteTimeSpan);
     }
 }

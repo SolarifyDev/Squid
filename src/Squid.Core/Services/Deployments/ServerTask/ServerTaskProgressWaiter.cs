@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Squid.Core.Services.AiAgents;
+using Squid.Core.Services.Identity;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ActivityLog;
 using Squid.Core.Settings.ServerTask;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -39,9 +42,18 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
     private readonly IActivityLogDataProvider _activityLogDataProvider;
     private readonly ServerTaskProgressWaitSetting _setting;
     private readonly McpSetting _mcpSetting;
+    private readonly IServerTaskStepReader _stepReader;
+    private readonly IRequestProvenanceAccessor _provenance;
+    private readonly IAssistantRunAccessor _assistantRun;
 
-    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting)
+    /// <summary>The longest one call waits for a task to finish for the in-product assistant, whose calls run in the server and have no HTTP time limit; a longer deployment is waited for again by a second call.</summary>
+    public static readonly TimeSpan MaxAssistantUntilDoneWait = TimeSpan.FromMinutes(30);
+
+    public ServerTaskProgressWaiter(IServerTaskDataProvider taskDataProvider, IServerTaskLogDataProvider logDataProvider, IActivityLogDataProvider activityLogDataProvider, IServerTaskStepReader stepReader, ServerTaskProgressWaitSetting setting, McpSetting mcpSetting, IRequestProvenanceAccessor provenance = null, IAssistantRunAccessor assistantRun = null)
     {
+        _assistantRun = assistantRun;
+        _provenance = provenance;
+        _stepReader = stepReader;
         _mcpSetting = mcpSetting;
         _taskDataProvider = taskDataProvider;
         _logDataProvider = logDataProvider;
@@ -51,6 +63,8 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
 
     public async Task<ServerTaskProgressUpdateDto> WaitAsync(WaitServerTaskProgressRequest request, CancellationToken ct = default)
     {
+        if (request.UntilDone) return await WaitUntilDoneAsync(request, ct).ConfigureAwait(false);
+
         var clock = Stopwatch.StartNew();
         var take = TakeOf(request);
 
@@ -64,8 +78,48 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
 
         if (latest == null) return null;
 
-        return await BuildUpdateAsync(latest, request.AfterSequenceNumber, take, ct).ConfigureAwait(false);
+        return await BuildUpdateAsync(latest, request.AfterSequenceNumber, take, fromEnd: false, ct).ConfigureAwait(false);
     }
+
+    // The wait for the end: no answer for a new line, only for a task that finished or needs a person, with the end of the log.
+    private async Task<ServerTaskProgressUpdateDto> WaitUntilDoneAsync(WaitServerTaskProgressRequest request, CancellationToken ct)
+    {
+        var take = UntilDoneTakeOf(request);
+        var task = await WaitForEndAsync(request, UntilDoneLimitOf(request), ct).ConfigureAwait(false);
+
+        if (task == null) return null;
+
+        var settled = await SettleOutcomeAsync(request, new Observation(task, []), 1, ct).ConfigureAwait(false);
+
+        if (settled == null) return null;
+
+        var tail = await _logDataProvider.GetLatestLogsByTaskAsync(request.TaskId, take, ct).ConfigureAwait(false);
+
+        return await BuildUpdateAsync(new Observation(settled.Task, tail), request.AfterSequenceNumber, take, fromEnd: true, ct).ConfigureAwait(false);
+    }
+
+    private async Task<Persistence.Entities.Deployments.ServerTask> WaitForEndAsync(WaitServerTaskProgressRequest request, TimeSpan limit, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        var task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
+
+        while (task != null && !IsDoneOrNeedsAPerson(task) && clock.Elapsed < limit)
+        {
+            await Task.Delay(NextSleep(clock.Elapsed, limit), ct).ConfigureAwait(false);
+
+            task = await _taskDataProvider.GetServerTaskByIdNoTrackingAsync(request.TaskId, ct).ConfigureAwait(false);
+        }
+
+        return task;
+    }
+
+    /// <summary>The end of an until-done wait: the task finished, or waits for a person (an interruption to answer, or paused).</summary>
+    internal static bool IsDoneOrNeedsAPerson(Persistence.Entities.Deployments.ServerTask task) => TaskState.IsTerminal(task.State) || task.HasPendingInterruptions || string.Equals(task.State, TaskState.Paused, StringComparison.OrdinalIgnoreCase);
+
+    // The in-product assistant's call runs in the server: it waits as long as the task needs. Anyone else, and the assistant's own call when a harness on a person's computer makes it over HTTP (its proxy and the harness cut a call off), is bound by the HTTP request that carries the call, so by the seconds asked for (at most 25).
+    private TimeSpan UntilDoneLimitOf(WaitServerTaskProgressRequest request) => _provenance?.Current.Origin == CallerOrigin.Assistant && _assistantRun?.HttpBound != true ? MaxAssistantUntilDoneWait : TimeSpan.FromSeconds(WaitSecondsOf(request));
+
+    internal static int UntilDoneTakeOf(WaitServerTaskProgressRequest request) => Math.Clamp(request.Take ?? WaitServerTaskProgressRequest.DefaultUntilDoneTake, 1, WaitServerTaskProgressRequest.MaxTake);
 
     internal sealed record Observation(Persistence.Entities.Deployments.ServerTask Task, List<ServerTaskLog> Lines);
 
@@ -122,11 +176,12 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
         return new Observation(task, lines);
     }
 
-    private async Task<ServerTaskProgressUpdateDto> BuildUpdateAsync(Observation latest, long? cursor, int take, CancellationToken ct)
+    private async Task<ServerTaskProgressUpdateDto> BuildUpdateAsync(Observation latest, long? cursor, int take, bool fromEnd, CancellationToken ct)
     {
         var nodes = await _activityLogDataProvider.GetTreeByTaskIdAsync(latest.Task.Id, ct).ConfigureAwait(false);
+        var (steps, omitted) = StepsWithinBudget(await _stepReader.ReadAsync(latest.Task.Id, nodes, ct).ConfigureAwait(false), StepBudget());
         var page = latest.Lines.Take(take).Select(ServerTaskService.MapLog).ToList();
-        var lines = WithinBudget(page, LineBudget());
+        var lines = fromEnd ? WithinBudgetFromEnd(page, LineBudget(SizeOf(steps))) : WithinBudget(page, LineBudget(SizeOf(steps)));
 
         return new ServerTaskProgressUpdateDto
         {
@@ -136,14 +191,35 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
             HasPendingInterruptions = latest.Task.HasPendingInterruptions,
             CurrentStep = CurrentStepOf(nodes),
             Progress = ServerTaskService.BuildProgress(latest.Task, nodes),
+            Steps = steps,
+            EarlierStepsOmitted = omitted,
             NewLines = lines,
-            HasMoreLines = latest.Lines.Count > take || lines.Count < page.Count,
+            HasMoreLines = !fromEnd && (latest.Lines.Count > take || lines.Count < page.Count),
             NextSequenceNumber = NextCursor(lines, cursor)
         };
     }
 
-    // The lines' share of an answer an MCP client is sent whole: what is left of MaxResultChars after the rest of the answer and the next step.
-    private int LineBudget() => Math.Max(_mcpSetting.MaxResultChars - AnswerHeadroomChars, MinLineBudgetChars);
+    // The lines' share of an answer an MCP client is sent whole: what is left of MaxResultChars after the steps, the rest of the answer and the next step.
+    private int LineBudget(int stepChars) => Math.Max(_mcpSetting.MaxResultChars - AnswerHeadroomChars - stepChars, MinLineBudgetChars);
+
+    // The steps never take more than half of what the answer has besides its headroom, so the lines always keep the other half.
+    private int StepBudget() => Math.Max((_mcpSetting.MaxResultChars - AnswerHeadroomChars) / 2, 0);
+
+    /// <summary>
+    /// The steps that fit <paramref name="budget"/> characters of JSON: the earliest are left out first (a run is followed from where it is), and
+    /// how many were left out is answered with them.
+    /// </summary>
+    internal static (List<ServerTaskStepStatusDto> Steps, int Omitted) StepsWithinBudget(List<ServerTaskStepStatusDto> steps, int budget)
+    {
+        var sizes = steps.Select(s => JsonSerializer.Serialize(s).Length + 1).ToList();
+        var skip = 0;
+
+        for (var total = sizes.Sum() + 2; skip < steps.Count && total > budget; skip++) total -= sizes[skip];
+
+        return (steps.Skip(skip).ToList(), skip);
+    }
+
+    private static int SizeOf(List<ServerTaskStepStatusDto> steps) => JsonSerializer.Serialize(steps).Length;
 
     /// <summary>
     /// The first lines that fit <paramref name="budget"/> characters of JSON (measured with every non-ASCII character escaped, the most it can take).
@@ -163,6 +239,16 @@ public sealed class ServerTaskProgressWaiter : IServerTaskProgressWaiter
             kept.Add(line);
             used += size;
         }
+
+        return kept;
+    }
+
+    /// <summary>The last lines that fit <paramref name="budget"/> (the end of a log is what an until-done answer is for): <see cref="WithinBudget"/> from the other end, in order again.</summary>
+    internal static List<ServerTaskLogElementDto> WithinBudgetFromEnd(IReadOnlyList<ServerTaskLogElementDto> lines, int budget)
+    {
+        var kept = WithinBudget(lines.Reverse().ToList(), budget);
+
+        kept.Reverse();
 
         return kept;
     }

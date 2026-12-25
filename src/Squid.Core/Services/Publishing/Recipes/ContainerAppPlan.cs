@@ -5,6 +5,7 @@ using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Core.Utils;
 using Squid.Message.Constants;
+using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing.Recipes;
@@ -22,6 +23,14 @@ public static class ContainerAppPlan
     private const string FallbackSlug = "app";
     private const string InstallationDirectoryMode = "Versioned";
 
+    /// <summary>What both container recipes produce: a package extracted and a bash script run by it, on a host with Docker (an SSH or Tentacle target), asking for the port to publish on.</summary>
+    public static RecipeDeclaration Declaration { get; } = new()
+    {
+        ActionTypes = [SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.ActionTypes.Script],
+        TargetKinds = [ActionTargetKind.Ssh, ActionTargetKind.TentacleListening, ActionTargetKind.TentaclePolling],
+        Inputs = [HostPortInput(), HealthPathInput()]
+    };
+
     /// <summary>The name of the output variable the deploy-package step publishes: the folder the package was extracted into.</summary>
     public static string InstallDirVariable { get; } = SpecialVariables.Output.Variable(DeployPackageStepName, SpecialVariables.Action.InstallationDirectoryPath);
 
@@ -30,6 +39,14 @@ public static class ContainerAppPlan
     /// can hold anything, so the value is Base64 encoded by the deployment (a text of letters, digits, <c>+/=</c>) and decoded by the script's prelude.
     /// </summary>
     public static string VariableB64(string variable) => "'#{" + variable + " | ToBase64}'";
+
+    /// <summary>As <see cref="VariableB64"/>, for an input that may not have been given: the placeholder is then empty, and the script keeps the value rendered into it.</summary>
+    public static string OptionalInputB64(string input)
+    {
+        var variable = PlanInputVariables.Name(input);
+
+        return "'#{if " + variable + "}#{" + variable + " | ToBase64}#{/if}'";
+    }
 
     /// <summary>
     /// The readable part of the container and image name: <c>squid-</c> and the slugged package id. A slug longer than the cap is cut and a short hash of the whole id is
@@ -58,6 +75,7 @@ public static class ContainerAppPlan
             ["HostPortB64"] = VariableB64(PlanInputVariables.Name(PlanInputNames.HostPort)),
             ["ContainerPort"] = containerPort.ToString(CultureInfo.InvariantCulture),
             ["HealthPath"] = ShellQuote.Literal(PackageFactKeys.SquidHealthPath, healthPath),
+            ["HealthPathInputB64"] = OptionalInputB64(PlanInputNames.HealthPath),
             ["HealthTimeoutSeconds"] = HealthTimeoutSeconds.ToString(CultureInfo.InvariantCulture),
             ["InstallDirB64"] = VariableB64(InstallDirVariable)
         };
@@ -84,6 +102,18 @@ public static class ContainerAppPlan
         return string.Join('/', parts);
     }
 
+    /// <summary>The port the app listens on: <c>run.port</c> in <c>squid.yaml</c>, else the Dockerfile's first <c>EXPOSE</c>; null when neither says.</summary>
+    public static int? DeclaredPort(PackageFacts facts)
+    {
+        var declared = facts.Get(PackageFactKeys.SquidRunPort);
+
+        if (!string.IsNullOrWhiteSpace(declared)) return ParsePort(PackageFactKeys.SquidRunPort, declared.Trim());
+
+        var exposed = facts.Get(PackageFactKeys.DockerfileExposePort);
+
+        return string.IsNullOrWhiteSpace(exposed) ? null : ParsePort(PackageFactKeys.DockerfileExposePort, exposed.Trim());
+    }
+
     public static int ParsePort(string input, string value)
     {
         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is >= 1 and <= 65535) return port;
@@ -91,11 +121,11 @@ public static class ContainerAppPlan
         throw new RecipeInputInvalidException(input, $"'{value}' is not a TCP port between 1 and 65535");
     }
 
-    public static DeploymentPlan Build(RecipeRenderContext context, string runStepName, string script)
+    public static DeploymentPlan Build(RecipeRenderContext context, RecipeDeclaration declaration, string runStepName, string script)
     {
         return new DeploymentPlan
         {
-            Inputs = [new PlanInput { Name = PlanInputNames.HostPort, Description = "The port on the target the app is published on in this environment.", Type = PlanInputType.TcpPort }],
+            Inputs = declaration.Inputs.ToList(),
             Steps =
             [
                 Step(context, DeployPackageStepName, DeployPackageAction(context)),
@@ -103,6 +133,10 @@ public static class ContainerAppPlan
             ]
         };
     }
+
+    private static PlanInput HostPortInput() => new() { Name = PlanInputNames.HostPort, Description = "The port on the target the app is published on in this environment.", Type = PlanInputType.TcpPort };
+
+    private static PlanInput HealthPathInput() => new() { Name = PlanInputNames.HealthPath, Description = "Optional: the page checked before a new version replaces the running one, such as /healthz; empty uses the one squid.yaml names, else /.", Type = PlanInputType.HttpPath, Optional = true };
 
     private static PlanStep Step(RecipeRenderContext context, string name, PlanAction action)
     {

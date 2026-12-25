@@ -18,7 +18,8 @@ public class GetDeploymentPreviewRequestHandler(IDeploymentService deploymentSer
             AllowedEnvironmentIds = preview.AllowedEnvironmentIds,
             CandidateTargets = preview.CandidateTargets,
             ExcludedTargets = preview.ExcludedTargets,
-            Steps = preview.Steps
+            Steps = preview.Steps,
+            PromptedVariables = preview.PromptedVariables
         };
     }
 }

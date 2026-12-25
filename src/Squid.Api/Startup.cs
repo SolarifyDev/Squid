@@ -1,6 +1,9 @@
 using Correlate.AspNetCore;
 using Correlate.DependencyInjection;
 using Squid.Api.AiAgents;
+using Squid.Api.Assistant;
+using Squid.Api.Assistant.Runners;
+using Squid.Api.Assistant.Runs;
 using Squid.Api.Filters;
 using Squid.Api.Mcp;
 using Squid.Api.PackageUploads;
@@ -38,10 +41,16 @@ public class Startup
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
         services.AddSquidMcp();
+        services.AddSquidAssistantToolExecutor();
+        services.AddSquidAssistantRuns();
+        services.AddScoped<IAssistantRunnerProtocol, AssistantRunnerProtocolService>();
+        services.AddSquidAssistantContextProbe();
+        services.AddSingleton<AgentAnswerMaskingFilter>();
         services.AddMvc(options =>
         {
             options.Filters.Add<GlobalExceptionFilter>();
             options.AddCanonicalRoutes();
+            options.Filters.AddService<AgentAnswerMaskingFilter>();
         });
     }
 
@@ -66,6 +75,7 @@ public class Startup
             endpoints.MapControllers();
             endpoints.MapOpenApiDocuments();
             endpoints.MapSquidMcp();
+            endpoints.MapSquidAssistantRunners();
             endpoints.MapSquidPackageUploads();
             endpoints.MapBundledSpaFallback(env);
         });

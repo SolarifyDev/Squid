@@ -64,6 +64,20 @@ public class PackageInspectionTests
         facts.Values.ContainsKey(PackageFactKeys.MarkerDockerfile).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("._site")]
+    [InlineData("site/._index.html")]
+    [InlineData(".DS_Store")]
+    [InlineData("site/.DS_Store")]
+    public async Task Root_WhatMacOsAdds_NeitherHidesTheWrapperNorCounts(string extra)
+    {
+        var facts = await Inspect.ZipAsync((extra, "x"), ("site/index.html", Html));
+
+        facts.Get(PackageFactKeys.ArchiveRoot).ShouldBe("site");
+        facts.Is(PackageFactKeys.MarkerIndexHtml).ShouldBeTrue();
+        facts.Get(PackageFactKeys.FilesCount).ShouldBe("1");
+    }
+
     [Fact]
     public async Task Root_MacResourceForkFolderBesideTheWrapper_IsIgnored()
     {

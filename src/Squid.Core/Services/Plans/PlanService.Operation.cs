@@ -22,12 +22,13 @@ public partial class PlanService
 {
     // ── One operation ───────────────────────────────────────────────────────
 
-    private async Task PreviewOperationAsync(OperationContext op, IReadOnlyCollection<string> earlierRefs, CancellationToken ct)
+    private async Task PreviewOperationAsync(OperationContext op, IReadOnlyDictionary<string, Type> earlierRefs, CancellationToken ct)
     {
         try
         {
             EnsureUnambiguous(op);
             EnsureReferencesPointBack(op, earlierRefs);
+            EnsureNoSecretReferences(op, earlierRefs);
             FindSecrets(op);
             Bind(op);
             EnsurePlannable(op);
@@ -54,9 +55,18 @@ public partial class PlanService
         op.Preview.Outcome = OutcomeOf(op.Preview);
     }
 
-    private static void EnsureReferencesPointBack(OperationContext op, IReadOnlyCollection<string> earlierRefs)
+    private static void EnsureReferencesPointBack(OperationContext op, IReadOnlyDictionary<string, Type> earlierRefs)
     {
-        var issues = PlanReferences.Validate(op.Operation, earlierRefs);
+        var issues = PlanReferences.Validate(op.Operation, earlierRefs.Keys.ToHashSet(StringComparer.Ordinal));
+
+        if (issues.Count > 0)
+            throw new PlanOperationRejectedException(issues);
+    }
+
+    // A reference into a secret of an earlier result is refused now when the result's type says so; one the values decide is refused at apply.
+    private static void EnsureNoSecretReferences(OperationContext op, IReadOnlyDictionary<string, Type> earlierRefs)
+    {
+        var issues = PlanReferences.SecretReferences(op.Operation, earlierRefs);
 
         if (issues.Count > 0)
             throw new PlanOperationRejectedException(issues);
@@ -81,14 +91,15 @@ public partial class PlanService
             throw new PlanOperationRejectedException(PlanIssueCodes.OperationNotPlannable, $"{op.Operation.OperationId} cannot be planned: {declared}");
     }
 
-    // A message of the plan's space is filled with it; one that names another space is refused, since a plan works in one space.
+    // A message of the plan's space is filled with it (a project's or a channel's space in its body too); one that names another space is
+    // refused, since a plan works in one space.
     private void AssignSpace(object message)
     {
-        if (message is not ISpaceScoped scoped || message.GetType().GetProperty(nameof(ISpaceScoped.SpaceId)) is not { CanWrite: true } property) return;
+        if (message is not ISpaceScoped scoped || !MessageSpaces.CanAssign(message.GetType())) return;
 
         var current = scoped.SpaceId ?? 0;
 
-        if (current == 0 && _ctx.SpaceId > 0) property.SetValue(message, property.PropertyType == typeof(int) ? _ctx.SpaceId : (int?)_ctx.SpaceId);
+        if (current == 0 && _ctx.SpaceId > 0) MessageSpaces.Assign(message, _ctx.SpaceId);
 
         if (current != 0 && current != _ctx.SpaceId)
             throw new PlanOperationRejectedException(PlanIssueCodes.SpaceMismatch, $"The operation names space {current} but the plan works in space {_ctx.SpaceId}; send every operation of a plan to one space");

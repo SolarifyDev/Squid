@@ -122,6 +122,7 @@ public class PublishPackagePreviewerTests
         [new PublishEnvironmentNotAllowedException(6, "Environment 6 is not allowed by lifecycle 2 progression. Allowed: 5."), "EnvironmentNotAllowedByLifecycle", "EnvironmentId"],
         [new RecipeInputInvalidException("targetRoles", "a role cannot contain a comma"), "InputInvalid", "targetRoles"],
         [new PublishTargetRolesConflictException(["web"], ["api"]), "TargetRolesConflict", "targetRoles"],
+        [new PublishRecipeTargetMismatchException("dockerfile", [Squid.Message.Enums.Deployments.ActionTargetKind.Ssh], [Squid.Message.Enums.Deployments.ActionTargetKind.KubernetesAgent], 6, "kubernetes-containers"), "RecipeTargetMismatch", "RecipeKind"],
         [new BuiltInFeedNotFoundException(3), "BuiltInFeedNotFound", null],
         [new PublishProjectNameConflictException("Acme.Web"), "Conflict", null],
         [new PermissionDeniedException(Permission.ProcessEdit, "out of scope"), "PermissionDenied", null],

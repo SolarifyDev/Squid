@@ -107,6 +107,7 @@ public class PackageContentSourceRoutingTests
         // The built-in source reads its index through the database edges, which a container without a database cannot build.
         builder.RegisterInstance<IConfiguration>(new ConfigurationBuilder().Build());
         builder.RegisterInstance(new Squid.Core.Settings.Setup.DataDirectorySetting(new ConfigurationBuilder().Build()));
+        builder.RegisterInstance(new Squid.Core.Settings.System.SquidConnectionString(new ConfigurationBuilder().Build()));
         builder.RegisterInstance(new Mock<Squid.Core.Persistence.Db.IRepository>().Object).As<Squid.Core.Persistence.Db.IRepository>();
         builder.RegisterInstance(new Mock<Squid.Core.Persistence.Db.IUnitOfWork>().Object).As<Squid.Core.Persistence.Db.IUnitOfWork>();
 

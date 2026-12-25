@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -8,6 +7,7 @@ using Squid.Api.OpenApi;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Messaging;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Secrets;
@@ -104,9 +104,7 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
     {
         if (_ctx.Arguments.SpaceId is not { } spaceId || _ctx.Bound.Message is not ISpaceScoped) return;
 
-        var property = _ctx.Bound.Message.GetType().GetProperty(nameof(ISpaceScoped.SpaceId), BindingFlags.Public | BindingFlags.Instance);
-
-        if (property is { CanWrite: true }) property.SetValue(_ctx.Bound.Message, spaceId);
+        MessageSpaces.Assign(_ctx.Bound.Message, spaceId);
     }
 
     private void Submit() => callContext.Submit(_ctx.Bound.Message, CredentialsOf());
@@ -145,7 +143,15 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
     {
         LogFailure(exception);
 
-        return McpToolResults.Error(exception, IsRetryOfAnAnsweredApply(exception) ? McpNextSteps.AlreadyApplied : null);
+        return McpToolResults.Error(exception, NextStepOverride(exception));
+    }
+
+    // Two answers the generic next step would get wrong: a retry whose stored result stands, and, for the in-product assistant, a confirmation it can only wait for (its own confirmedPlanId counts for nothing).
+    private string NextStepOverride(Exception exception)
+    {
+        if (IsRetryOfAnAnsweredApply(exception)) return McpNextSteps.AlreadyApplied;
+
+        return exception is PlanConfirmationRequiredException && provenance.Current.Origin == Squid.Message.Enums.AiAgents.CallerOrigin.Assistant ? McpNextSteps.AwaitPersonsApproval : null;
     }
 
     // The key derived from the token names one plan, so a reuse under it is a retry of that plan's apply that no longer matches what was stored:

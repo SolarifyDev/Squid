@@ -13,20 +13,7 @@ public class SensitiveVariableHandler : IScopedDependency
         if (!maskSensitiveValues || !variableDto.IsSensitive)
             return variableDto;
 
-        return new VariableDto
-        {
-            Id = variableDto.Id,
-            VariableSetId = variableDto.VariableSetId,
-            Name = variableDto.Name,
-            Value = MASKED_VALUE,
-            Description = variableDto.Description,
-            Type = variableDto.Type,
-            IsSensitive = variableDto.IsSensitive,
-            SortOrder = variableDto.SortOrder,
-            LastModifiedDate = variableDto.LastModifiedDate,
-            LastModifiedBy = variableDto.LastModifiedBy,
-            Scopes = variableDto.Scopes
-        };
+        return new VariableDto(variableDto) { Value = MASKED_VALUE };
     }
 
     public List<VariableDto> MaskSensitiveValues(List<VariableDto> variables, bool maskSensitiveValues = true)

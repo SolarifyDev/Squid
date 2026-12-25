@@ -26,6 +26,9 @@ internal static class PackageArchiveInspector
 {
     private const int BufferSize = 81920;
 
+    public const string DamagedArchive = "The archive is damaged or was not uploaded completely. Pack the project again and upload it once more.";
+    public const string EncryptedArchive = "The archive is protected with a password, so Squid cannot read it. Pack the project again without a password.";
+
     /// <summary>The root files whose text the walk keeps: the manifests the version tokens read.</summary>
     public static bool IsRootManifest(string name) => !name.Contains('/') && (ManifestNames.Contains(name) || name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
 
@@ -40,9 +43,13 @@ internal static class PackageArchiveInspector
             if (format == BuiltInPackageFormat.Zip) WalkZip(path, walk);
             else WalkTarGz(path, walk);
         }
-        catch (Exception ex) when (ex is InvalidOperationException and not PackageArchiveLimitExceededException || ex is InvalidDataException or IOException)
+        catch (InvalidOperationException ex) when (ex is not PackageArchiveLimitExceededException)
         {
             throw new PackageArchiveRejectedException(ex.Message, ex);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            throw new PackageArchiveRejectedException(DamagedArchive, ex);
         }
 
         return walk.Finish();
@@ -59,6 +66,9 @@ internal static class PackageArchiveInspector
             walk.CheckName(entry.FullName);
 
             if (entry.Name.Length == 0) continue;
+
+            if (entry.IsEncrypted)
+                throw new InvalidOperationException(EncryptedArchive);
 
             using var stream = entry.Open();
 
@@ -103,7 +113,8 @@ internal static class PackageArchiveInspector
         {
             ct.ThrowIfCancellationRequested();
 
-            PackageArchiveSafety.RejectIfUnsafe(entryName, packageId, "being pushed");
+            if (PackageArchiveSafety.IsUnsafeArchiveEntry(entryName))
+                throw new InvalidOperationException($"The archive of {packageId} is refused: '{entryName}' would escape the project's own folder (zip-slip).");
         }
 
         public void ReadFile(string entryName, Stream data, long declaredLength)

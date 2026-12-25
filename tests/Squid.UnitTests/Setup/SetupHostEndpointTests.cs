@@ -125,9 +125,12 @@ public sealed class SetupHostEndpointTests : IAsyncLifetime
 
         var providers = await (await _client.SendAsync(request)).Content.ReadFromJsonAsync<JsonElement>();
 
-        providers.GetArrayLength().ShouldBe(1);
-        providers[0].GetProperty("kind").GetString().ShouldBe("FileSystem");
-        providers[0].GetProperty("fields")[0].GetProperty("key").GetString().ShouldBe("Root");
+        providers.GetArrayLength().ShouldBe(2);
+        providers.EnumerateArray().Select(p => p.GetProperty("kind").GetString()).ShouldBe(["FileSystem", "Database"], ignoreOrder: true);
+
+        var fileSystem = providers.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "FileSystem");
+
+        fileSystem.GetProperty("fields")[0].GetProperty("key").GetString().ShouldBe("Root");
     }
 
     [Fact]

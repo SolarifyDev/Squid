@@ -50,7 +50,7 @@ public partial class PublishServiceTests
 
     private PublishService Service()
     {
-        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe()]);
+        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe()]);
 
         return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, Readers());
     }
@@ -107,8 +107,43 @@ public partial class PublishServiceTests
         await Service().PublishAsync(Command(hostPort: 8081), CancellationToken.None);
 
         _data.Verify(d => d.LockPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>()), Times.Once);
-        _applications.Single().InputValues.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8081" });
+        _applications.Single().InputValues.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8081", ["healthPath"] = "" });
         _applications.Single().EnvironmentId.ShouldBe(5);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Publish_WithAPlacement_DeploysToItsTargetsOnly_AndLeavesTheHostPortToThem(bool placed)
+    {
+        StoredPackage(StaticOnly());
+
+        var command = Command();
+        var previewed = new List<DeploymentRequestPayload>();
+
+        _deployments.Setup(d => d.PreviewDeploymentAsync(It.IsAny<DeploymentRequestPayload>(), It.IsAny<CancellationToken>())).Callback<DeploymentRequestPayload, CancellationToken>((p, _) => previewed.Add(p)).ReturnsAsync(new DeploymentPreviewResult { CanDeploy = true });
+
+        if (placed) command.Inputs = new();
+
+        await Service().PublishAsync(command, placed ? new PublishPlacement([41]) : null, CancellationToken.None);
+
+        previewed.Single().SpecificMachineIds.ShouldBe(placed ? [41] : []);
+        _deploymentCommands.Single().SpecificMachineIds.ShouldBe(placed ? ["41"] : []);
+        _applications.Single().InputValues["hostPort"].ShouldBe(placed ? PlanInputs.AutomaticPort : "8080");
+    }
+
+    [Fact]
+    public async Task Publish_WithoutAPlacement_StillNeedsAHostPort()
+    {
+        StoredPackage(StaticOnly());
+
+        var command = Command();
+
+        command.Inputs = new() { ["hostPort"] = PlanInputs.AutomaticPort };
+
+        await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(command, CancellationToken.None));
+
+        _deploymentCommands.ShouldBeEmpty();
     }
 
     [Fact]
@@ -205,7 +240,7 @@ public partial class PublishServiceTests
         var ex = await Should.ThrowAsync<PublishRecipeUnknownException>(() => Service().PublishAsync(Command("node"), CancellationToken.None));
 
         ex.Requested.ShouldBe("node");
-        ex.ValidKinds.ShouldBe(["dockerfile", "static-site"]);
+        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
         ex.Message.ShouldContain("static-site");
     }
 
@@ -229,7 +264,7 @@ public partial class PublishServiceTests
 
         var ex = await Should.ThrowAsync<PublishNoRecipeFitsException>(() => Service().PublishAsync(Command(), CancellationToken.None));
 
-        ex.ValidKinds.ShouldBe(["dockerfile", "static-site"]);
+        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
         _applier.VerifyNoOtherCalls();
     }
 

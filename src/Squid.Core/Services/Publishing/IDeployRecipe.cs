@@ -8,6 +8,9 @@ public interface IDeployRecipe : IScopedDependency
     /// <summary>The recipe's stable name: what <c>recipe:</c> in <c>squid.yaml</c> and a user's choice refer to. Matched ignoring case.</summary>
     string Kind { get; }
 
+    /// <summary>The action types and target kinds the recipe produces and the inputs it asks for. Guard tests render the recipe and hold every plan to it.</summary>
+    RecipeDeclaration Declaration { get; }
+
     /// <summary>A score of 0 means the recipe does not apply; a higher score fits better. The reasons say why, for the person choosing.</summary>
     RecipeMatch Match(PackageFacts facts);
 

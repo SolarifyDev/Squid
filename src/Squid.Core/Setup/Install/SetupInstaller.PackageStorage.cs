@@ -89,7 +89,7 @@ public sealed partial class SetupInstaller
 
         var protector = new AtRestSecretProtector(new VariableEncryptionService(new SecuritySetting(_configuration)));
 
-        return protector.Protect(json, PackageStoreDataProvider.SecretKdfScope);
+        return protector.Protect(json, PackageStoreDataProvider.SecretContext);
     }
 
     private sealed record DefaultStoreValues(string Name, string Kind, string Properties, string Secret);

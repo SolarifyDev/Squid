@@ -93,7 +93,7 @@ public partial class ProjectService : IProjectService
     {
         var project = BuildProject(command);
 
-        await EnsureReferencesInSpaceAsync(project.SpaceId, command.Project, null, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesInSpaceAsync(_spaceReferences, project.SpaceId, command.Project, null, cancellationToken).ConfigureAwait(false);
 
         // Commit 1: Project (need project.Id for child entities)
         await _projectDataProvider.AddProjectAsync(project, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -126,7 +126,7 @@ public partial class ProjectService : IProjectService
         if (project == null)
             throw new DeploymentEntityNotFoundException("Project", command.Id);
 
-        await EnsureReferencesInSpaceAsync(project.SpaceId, command.Project, project, cancellationToken).ConfigureAwait(false);
+        await EnsureReferencesInSpaceAsync(_spaceReferences, project.SpaceId, command.Project, project, cancellationToken).ConfigureAwait(false);
 
         _mapper.Map(command.Project, project);
 
@@ -205,15 +205,18 @@ public partial class ProjectService : IProjectService
         return dtos;
     }
 
-    // A project may reference only the project group, lifecycle and library variable sets of its own space; what the stored project already references keeps saving.
-    private async Task EnsureReferencesInSpaceAsync(int spaceId, CreateOrUpdateProjectModel model, Persistence.Entities.Deployments.Project stored, CancellationToken cancellationToken)
+    /// <summary>
+    /// A project may reference only the project group, lifecycle and library variable sets of its own space; what the stored project already
+    /// references keeps saving. The save runs it, and so does a plan's preview of the save, so both refuse the same references.
+    /// </summary>
+    public static async Task EnsureReferencesInSpaceAsync(ISpaceReferenceValidator spaceReferences, int spaceId, CreateOrUpdateProjectModel model, Persistence.Entities.Deployments.Project stored, CancellationToken cancellationToken)
     {
         if (model == null) return;
 
-        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.ProjectGroup, Referenced(model.ProjectGroupId), Referenced(stored?.ProjectGroupId), cancellationToken).ConfigureAwait(false);
-        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Lifecycle, Referenced(model.LifecycleId), Referenced(stored?.LifecycleId), cancellationToken).ConfigureAwait(false);
-        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.LibraryVariableSet, model.IncludedLibraryVariableSetIds, stored?.GetIncludedLibraryVariableSetIdList(), cancellationToken).ConfigureAwait(false);
-        await _spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Project, Referenced(model.ClonedFromProjectId), Referenced(stored?.ClonedFromProjectId), cancellationToken).ConfigureAwait(false);
+        await spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.ProjectGroup, Referenced(model.ProjectGroupId), Referenced(stored?.ProjectGroupId), cancellationToken).ConfigureAwait(false);
+        await spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Lifecycle, Referenced(model.LifecycleId), Referenced(stored?.LifecycleId), cancellationToken).ConfigureAwait(false);
+        await spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.LibraryVariableSet, model.IncludedLibraryVariableSetIds, stored?.GetIncludedLibraryVariableSetIdList(), cancellationToken).ConfigureAwait(false);
+        await spaceReferences.EnsureInSpaceAsync(spaceId, ResourceKind.Project, Referenced(model.ClonedFromProjectId), Referenced(stored?.ClonedFromProjectId), cancellationToken).ConfigureAwait(false);
     }
 
     // An id of zero or less is the absence of a reference (an int the body left out), not a reference to check.

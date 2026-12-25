@@ -192,49 +192,50 @@ public class DeploymentTargetFinder : IDeploymentTargetFinder
     }
 
     /// <summary>
-    /// Collects all target roles from all steps (global pre-filtering).
-    /// Used to narrow down machines before the per-target execution loop,
-    /// avoiding wasted LoadAccount/ContributeEndpointVariables/ExtractCalamari
-    /// on machines that won't execute any step.
-    /// Returns empty set if no steps define target roles (meaning all machines needed).
-    /// When scopeResolver is provided, steps whose enabled actions are ALL StepLevel
-    /// (e.g. Manual Intervention) are excluded from role collection — they don't
-    /// iterate targets and should not prevent pre-filtering.
+    /// Works out which targets the steps need (global pre-filtering): none, every machine, or a set of
+    /// roles. Used to narrow down machines before the per-target execution loop, avoiding wasted
+    /// LoadAccount/ContributeEndpointVariables/ExtractCalamari on machines that won't execute any step,
+    /// and to scope the transient-target policy to the machines the deployment would really use.
+    /// Disabled steps, RunOnServer steps (whatever role they carry) and — when
+    /// <paramref name="scopeResolver"/> is provided — steps whose enabled actions are ALL StepLevel
+    /// (e.g. Manual Intervention) need no targets. If every step is like that the answer is
+    /// <see cref="TargetRoleRequirement.NoTargets"/>; if any other step has no roles it is
+    /// <see cref="TargetRoleRequirement.AllMachines"/>.
     /// </summary>
-    public static HashSet<string> CollectAllTargetRoles(List<Squid.Message.Models.Deployments.Process.DeploymentStepDto> steps, Func<Squid.Message.Models.Deployments.Process.DeploymentActionDto, Handlers.ExecutionScope> scopeResolver = null)
+    public static TargetRoleRequirement ResolveTargetRoleRequirement(List<Squid.Message.Models.Deployments.Process.DeploymentStepDto> steps, Func<Squid.Message.Models.Deployments.Process.DeploymentActionDto, Handlers.ExecutionScope> scopeResolver = null)
     {
-        if (steps == null || steps.Count == 0)
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
+        var needsTargets = false;
         var hasStepWithoutRoles = false;
         var allRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var step in steps)
+        foreach (var step in steps ?? [])
         {
             if (step.IsDisabled) continue;
             if (RunOnServerEvaluator.IsRunOnServer(step)) continue;
             if (scopeResolver != null && IsStepLevelOnly(step, scopeResolver)) continue;
 
+            needsTargets = true;
+
             var rolesProp = step.Properties?.FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles);
 
             if (rolesProp == null || string.IsNullOrEmpty(rolesProp.PropertyValue))
-            {
                 hasStepWithoutRoles = true;
-            }
             else
-            {
-                var stepRoles = ParseCsvRoles(rolesProp.PropertyValue);
-
-                allRoles.UnionWith(stepRoles);
-            }
+                allRoles.UnionWith(ParseCsvRoles(rolesProp.PropertyValue));
         }
 
-        // If any enabled step has no target roles, ALL machines are needed
-        if (hasStepWithoutRoles)
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!needsTargets) return TargetRoleRequirement.NoTargets;
 
-        return allRoles;
+        // If any enabled step has no target roles, ALL machines are needed
+        return hasStepWithoutRoles ? TargetRoleRequirement.AllMachines : TargetRoleRequirement.ForRoles(allRoles);
     }
+
+    /// <summary>
+    /// The roles the steps target; empty when no step needs a target or a step targets every machine.
+    /// Callers that must tell those apart use <see cref="ResolveTargetRoleRequirement"/>.
+    /// </summary>
+    public static HashSet<string> CollectAllTargetRoles(List<Squid.Message.Models.Deployments.Process.DeploymentStepDto> steps, Func<Squid.Message.Models.Deployments.Process.DeploymentActionDto, Handlers.ExecutionScope> scopeResolver = null)
+        => ResolveTargetRoleRequirement(steps, scopeResolver).Roles.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static bool IsStepLevelOnly(Squid.Message.Models.Deployments.Process.DeploymentStepDto step, Func<Squid.Message.Models.Deployments.Process.DeploymentActionDto, Handlers.ExecutionScope> scopeResolver)
     {

@@ -144,6 +144,30 @@ public class UserCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<UserC
         enabled.Status.ShouldBe(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData(Credential.Jwt, "/auth/me")]
+    [InlineData(Credential.Jwt, Base + "/me")]
+    [InlineData(Credential.Jwt, Base + "/me/permissions")]
+    [InlineData(Credential.ApiKey, Base + "/me")]
+    public async Task DisablingAUser_EndsTheAccessTheyAlreadyHold_AndEnablingGivesItBack(Credential credential, string path)
+    {
+        var before = await _person.SendAsync(_fixture.Client, credential, HttpMethod.Get, path, spaceId: null);
+
+        await SetPersonDisabledAsync(true);
+
+        var disabled = await _person.SendAsync(_fixture.Client, credential, HttpMethod.Get, path, spaceId: null);
+        var others = await _admin.SendAsync(_fixture.Client, credential, HttpMethod.Get, path, spaceId: null);
+
+        await SetPersonDisabledAsync(false);
+
+        var enabled = await _person.SendAsync(_fixture.Client, credential, HttpMethod.Get, path, spaceId: null);
+
+        before.Status.ShouldBe(HttpStatusCode.OK, before.Raw);
+        disabled.Status.ShouldBe(HttpStatusCode.Unauthorized, "a sign-in from before the account was disabled must stop working at once, not when its token expires");
+        others.Status.ShouldBe(HttpStatusCode.OK, "nobody else's sign-in ends");
+        enabled.Status.ShouldBe(HttpStatusCode.OK, enabled.Raw);
+    }
+
     [Fact]
     public async Task MyPassword_ChangesTheCallersOwnPassword_WhateverTheBodyNames()
     {
@@ -201,6 +225,13 @@ public class UserCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<UserC
         answer.Status.ShouldBe(HttpStatusCode.OK);
         answer.Header("Deprecation").ShouldBeNull();
         answer.Header("Link").ShouldBeNull();
+    }
+
+    private async Task SetPersonDisabledAsync(bool isDisabled)
+    {
+        var answer = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, $"{Base}/{_personId}/status", new { isDisabled });
+
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
     }
 
     private async Task<int> AdminIdAsync() => (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/me")).Data!["id"]!.GetValue<int>();

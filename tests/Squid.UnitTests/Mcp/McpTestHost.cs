@@ -26,6 +26,7 @@ using Squid.Message.Requests.Plans;
 using Squid.Message.Models.AiAgents;
 using Squid.Message.Requests.AiAgents;
 using Squid.Message.Requests.Deployments.ActionTypes;
+using Squid.Message.Requests.ResourceTypes;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -103,12 +104,15 @@ public sealed class McpTestHost
         (typeof(DescribeOperationRequest), typeof(DescribeOperationResponse)),
         (typeof(ListProjectsRequest), typeof(ListProjectsResponse)),
         (typeof(ListEnvironmentsRequest), typeof(ListEnvironmentsResponse)),
+        (typeof(Squid.Message.Requests.Deployments.Release.ListReleasesRequest), typeof(Squid.Message.Requests.Deployments.Release.ListReleasesResponse)),
         (typeof(ListMachinesRequest), typeof(ListMachinesResponse)),
         (typeof(GetServerTaskRequest), typeof(GetServerTaskResponse)),
         (typeof(GetServerTaskLogsRequest), typeof(GetServerTaskLogsResponse)),
         (typeof(WaitServerTaskProgressRequest), typeof(WaitServerTaskProgressResponse)),
+        (typeof(Squid.Message.Requests.Deployments.Interruption.ListTaskInterruptionsRequest), typeof(Squid.Message.Requests.Deployments.Interruption.ListTaskInterruptionsResponse)),
         (typeof(ListActionTypesRequest), typeof(ListActionTypesResponse)),
         (typeof(GetActionTypeRequest), typeof(GetActionTypeResponse)),
+        (typeof(GetResourceTypesRequest), typeof(GetResourceTypesResponse)),
         (typeof(UpdateEnvironmentCommand), typeof(UpdateEnvironmentResponse)),
         (typeof(CreatePlanRequest), typeof(CreatePlanResponse)),
         (typeof(ApplyPlanCommand), typeof(ApplyPlanResponse)),
@@ -116,8 +120,10 @@ public sealed class McpTestHost
         (typeof(CreateReleaseCommand), typeof(CreateReleaseResponse)),
         (typeof(CreateDeploymentCommand), typeof(CreateDeploymentResponse)),
         (typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand), typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse)),
+        (typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadRequest), typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadResponse)),
         (typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsResponse)),
         (typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageResponse)),
+        (typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketResponse)),
         (typeof(ListProjectTriggerTypesRequest), typeof(ListProjectTriggerTypesResponse)),
         (typeof(GetProjectTriggerTypeRequest), typeof(GetProjectTriggerTypeResponse))
     ];
@@ -129,12 +135,15 @@ public sealed class McpTestHost
         Canonical("GET", "api/v2/agents/operations/{operationId}", typeof(DescribeOperationRequest), "Agent_DescribeOperation"),
         Canonical("GET", "api/v2/projects", typeof(ListProjectsRequest), "Project_ListProjects"),
         Canonical("GET", "api/v2/environments", typeof(ListEnvironmentsRequest), "Environment_ListEnvironments"),
+        Canonical("GET", "api/v2/releases", typeof(Squid.Message.Requests.Deployments.Release.ListReleasesRequest), "Release_ListReleases"),
         Canonical("GET", "api/v2/machines", typeof(ListMachinesRequest), "Machine_ListMachines"),
         Canonical("GET", "api/v2/server-tasks/{taskId}", typeof(GetServerTaskRequest), "ServerTask_GetTask"),
         Canonical("GET", "api/v2/server-tasks/{taskId}/logs", typeof(GetServerTaskLogsRequest), "ServerTask_GetTaskLogs"),
         Canonical("GET", "api/v2/server-tasks/{taskId}/progress", typeof(WaitServerTaskProgressRequest), "ServerTask_WaitTaskProgress"),
+        Canonical("GET", "api/v2/tasks/{taskId}/interruptions", typeof(Squid.Message.Requests.Deployments.Interruption.ListTaskInterruptionsRequest), "Interruption_ListTaskInterruptions"),
         Canonical("GET", "api/v2/action-types", typeof(ListActionTypesRequest), "ActionType_ListActionTypes"),
         Canonical("GET", "api/v2/action-types/{type}", typeof(GetActionTypeRequest), "ActionType_GetActionType"),
+        Canonical("GET", "api/v2/resource-types/{kind}", typeof(GetResourceTypesRequest), "ResourceType_GetResourceTypes"),
         Canonical("PUT", "api/v2/environments/{id}", typeof(UpdateEnvironmentCommand), "Environment_UpdateEnvironment"),
         Canonical("POST", "api/v2/plans", typeof(CreatePlanRequest), "Plan_CreatePlan"),
         Canonical("POST", "api/v2/plans/apply", typeof(ApplyPlanCommand), "Plan_ApplyPlan"),
@@ -142,8 +151,10 @@ public sealed class McpTestHost
         Canonical("POST", "api/v2/releases", typeof(CreateReleaseCommand), "Release_CreateRelease"),
         Canonical("POST", "api/v2/deployments", typeof(CreateDeploymentCommand), "Deployment_CreateDeployment"),
         Canonical("POST", "api/v2/packages/{packageId}/upload-tickets", typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand), "BuiltInPackage_CreatePackageUploadTicket"),
+        Canonical("GET", "api/v2/package-upload-tickets/{ticketId}/progress", typeof(Squid.Message.Requests.BuiltInPackages.WaitPackageUploadRequest), "PackageUploadTicket_WaitPackageUpload"),
         Canonical("GET", "api/v2/packages/{packageId}/versions/{version}/recipe-recommendations", typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), "BuiltInPackage_GetRecipeRecommendations"),
         Canonical("POST", "api/v2/packages/{packageId}/versions/{version}/publications", typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), "BuiltInPackage_PublishPackage"),
+        Canonical("POST", "api/v2/machines/enrollment-tickets", typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), "Machine_CreateTargetEnrollmentTicket"),
         Canonical("GET", "api/v2/project-trigger-types", typeof(ListProjectTriggerTypesRequest), "ProjectTriggerType_ListProjectTriggerTypes"),
         Canonical("GET", "api/v2/project-trigger-types/{triggerType}/{actionType}", typeof(GetProjectTriggerTypeRequest), "ProjectTriggerType_GetProjectTriggerType")
     ];

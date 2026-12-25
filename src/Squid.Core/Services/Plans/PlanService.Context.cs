@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Message.Enums;
 using Squid.Message.Models.Plans;
 
@@ -36,8 +37,10 @@ public partial class PlanService
         public bool Superseded { get; set; }
         public List<BoundOperation> Previewed { get; } = [];
         public ChangeRisk Risk { get; set; }
+        public PlanConfirmedBy ConfirmedBy { get; set; }
         public List<PlanOperationSummaryDto> Summaries { get; set; }
         public Dictionary<string, JsonNode> Results { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, IReadOnlyList<string>> WithheldPaths { get; } = new(StringComparer.Ordinal);
         public List<PlanOperationResultDto> OperationResults { get; } = [];
     }
 

@@ -121,6 +121,11 @@ public class OperationPreviewerTests
             typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand),
             typeof(Squid.Message.Commands.Publishing.PublishPackageCommand),
             typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand),
+            typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand),
+            typeof(Squid.Message.Commands.Deployments.Project.CreateProjectCommand),
+            typeof(Squid.Message.Commands.Deployments.Project.UpdateProjectCommand),
+            typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand),
+            typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand),
             typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand),
             typeof(Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand),
             typeof(Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand),
@@ -136,8 +141,8 @@ public class OperationPreviewerTests
     public void NewCodes_ArePinned()
     {
         // Clients branch on these codes: renaming one is a breaking change of the plan response.
-        new[] { PlanIssueCodes.ReleaseNotFound, PlanIssueCodes.EnvironmentNotFound, PlanIssueCodes.EnvironmentNotAllowedByLifecycle, PlanIssueCodes.DeploymentBlocked, PlanIssueCodes.PreviewFailed, PlanRiskReasonDto.ProtectedEnvironment, PlanIssueCodes.PackageNotFound, PlanIssueCodes.RecipeUnknown, PlanIssueCodes.NoRecipeFits, PlanIssueCodes.InputInvalid, PlanIssueCodes.TargetRolesConflict, PlanIssueCodes.BuiltInFeedNotFound, PlanIssueCodes.ReleaseVersionRequired, PlanIssueCodes.ReleaseVersionExists, PlanIssueCodes.PackageVersionNotFound, PlanIssueCodes.FeedUnreachable, PlanIssueCodes.ChannelRuleViolation }
-            .ShouldBe(["ReleaseNotFound", "EnvironmentNotFound", "EnvironmentNotAllowedByLifecycle", "DeploymentBlocked", "PreviewFailed", "ProtectedEnvironment", "PackageNotFound", "RecipeUnknown", "NoRecipeFits", "InputInvalid", "TargetRolesConflict", "BuiltInFeedNotFound", "ReleaseVersionRequired", "ReleaseVersionExists", "PackageVersionNotFound", "FeedUnreachable", "ChannelRuleViolation"]);
+        new[] { PlanIssueCodes.ReleaseNotFound, PlanIssueCodes.EnvironmentNotFound, PlanIssueCodes.EnvironmentNotAllowedByLifecycle, PlanIssueCodes.DeploymentBlocked, PlanIssueCodes.PreviewFailed, PlanRiskReasonDto.ProtectedEnvironment, PlanIssueCodes.PackageNotFound, PlanIssueCodes.RecipeUnknown, PlanIssueCodes.NoRecipeFits, PlanIssueCodes.InputInvalid, PlanIssueCodes.TargetRolesConflict, PlanIssueCodes.BuiltInFeedNotFound, PlanIssueCodes.ReleaseVersionRequired, PlanIssueCodes.ReleaseVersionExists, PlanIssueCodes.PackageVersionNotFound, PlanIssueCodes.FeedUnreachable, PlanIssueCodes.ChannelRuleViolation, PlanIssueCodes.RecipeTargetMismatch, PlanIssueCodes.PromptedVariableMissing }
+            .ShouldBe(["ReleaseNotFound", "EnvironmentNotFound", "EnvironmentNotAllowedByLifecycle", "DeploymentBlocked", "PreviewFailed", "ProtectedEnvironment", "PackageNotFound", "RecipeUnknown", "NoRecipeFits", "InputInvalid", "TargetRolesConflict", "BuiltInFeedNotFound", "ReleaseVersionRequired", "ReleaseVersionExists", "PackageVersionNotFound", "FeedUnreachable", "ChannelRuleViolation", "RecipeTargetMismatch", "PromptedVariableMissing"]);
         ((int)PreviewCompleteness.Generic, (int)PreviewCompleteness.Rich).ShouldBe((1, 2));
         new PlanOperationPreviewDto().Completeness.ShouldBe(PreviewCompleteness.Generic);
     }

@@ -9,8 +9,11 @@ namespace Squid.Message.Commands.Machine;
 [SpaceLevelResource("names its environments by name; the registration service checks them against the caller's scope as it resolves them, before anything is written")]
 [MessageSummary("Register a polling Tentacle target.")]
 [ChangeRisk(ChangeRisk.High)]
-public class RegisterTentaclePollingCommand : ICommand, ISpaceScoped, IMachinePolicyScoped
+public class RegisterTentaclePollingCommand : ICommand, ISpaceScoped, IMachinePolicyScoped, IEnrollableRegistration
 {
+    CommunicationStyle IEnrollableRegistration.Style => CommunicationStyle.TentaclePolling;
+    string IEnrollableRegistration.Uri => null;
+    bool IEnrollableRegistration.RenewsCertificateOnStart => false;
     public string MachineName { get; set; }
     public string Thumbprint { get; set; }
     public string SubscriptionId { get; set; }

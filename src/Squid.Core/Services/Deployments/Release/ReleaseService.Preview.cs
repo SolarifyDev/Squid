@@ -64,10 +64,13 @@ public partial class ReleaseService
 
     private static ReleasePreviewProblemDto ProblemOf(CreateReleaseAssertionException exception) => exception switch
     {
-        ReleaseDuplicateVersionException => new ReleasePreviewProblemDto { Kind = ReleasePreviewProblemKind.VersionExists, Field = nameof(CreateReleaseCommand.Version), Message = exception.Message },
+        ReleaseDuplicateVersionException duplicate => new ReleasePreviewProblemDto { Kind = ReleasePreviewProblemKind.VersionExists, Field = nameof(CreateReleaseCommand.Version), Message = DuplicateVersionMessage(duplicate) },
         ReleaseVersionRuleViolationException => new ReleasePreviewProblemDto { Kind = ReleasePreviewProblemKind.ChannelRuleViolation, Field = nameof(CreateReleaseCommand.SelectedPackages), Message = exception.Message },
         _ => new ReleasePreviewProblemDto { Kind = ReleasePreviewProblemKind.Rejected, Message = exception.Message }
     };
+
+    // The exception's own sentence is a pinned REST answer and stays as it is; the preview adds which release holds the version and what to do with it.
+    private static string DuplicateVersionMessage(ReleaseDuplicateVersionException duplicate) => duplicate.ExistingReleaseId is not { } id ? duplicate.Message : $"{duplicate.Message}; that is release {id}. To deploy that version, deploy release {id}; do not create it again.";
 
     // ── Worked out or refused ───────────────────────────────────────────────
 

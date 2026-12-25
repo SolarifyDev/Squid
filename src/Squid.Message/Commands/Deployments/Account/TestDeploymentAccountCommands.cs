@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Squid.Message.Attributes;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Connectivity;
 using Squid.Message.Response;
@@ -15,8 +16,8 @@ public class TestDeploymentAccountCommand : ICommand, ISpaceScoped
 {
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;
-    public AccountType AccountType { get; set; }
-    [SecretField] public JsonElement? Credentials { get; set; }
+    [ResourceTypeDiscriminator(ResourceTypeKinds.Accounts)] public AccountType AccountType { get; set; }
+    [SecretField, ShapedByResourceType] public JsonElement? Credentials { get; set; }
 }
 
 /// <summary>
@@ -32,8 +33,8 @@ public class TestSavedDeploymentAccountCommand : ICommand, ISpaceScoped
     int? ISpaceScoped.SpaceId => SpaceId;
     [ResourceScope(ResourceKind.DeploymentAccount)]
     public int AccountId { get; set; }
-    public AccountType AccountType { get; set; }
-    [SecretField] public JsonElement? Credentials { get; set; }
+    [ResourceTypeDiscriminator(ResourceTypeKinds.Accounts, Edit = true)] public AccountType AccountType { get; set; }
+    [SecretField, ShapedByResourceType] public JsonElement? Credentials { get; set; }
     public List<string> ClearCredentialFields { get; set; }
 }
 

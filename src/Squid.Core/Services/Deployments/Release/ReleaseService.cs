@@ -9,6 +9,7 @@ using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Constants;
 using Squid.Message.Events.Deployments.Release;
@@ -51,6 +52,7 @@ public partial class ReleaseService : IReleaseService
     private readonly IReleaseSelectedPackageDataProvider _releaseSelectedPackageDataProvider;
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IDeploymentSnapshotService _deploymentSnapshotService;
+    private readonly SensitiveVariableHandler _sensitiveVariables;
     private readonly IChannelVersionRuleDataProvider _channelVersionRuleDataProvider;
     private readonly IChannelVersionRuleValidator _channelVersionRuleValidator;
     private readonly ILifecycleResolver _lifecycleResolver;
@@ -69,6 +71,7 @@ public partial class ReleaseService : IReleaseService
         IReleaseSelectedPackageDataProvider releaseSelectedPackageDataProvider,
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IDeploymentSnapshotService deploymentSnapshotService,
+        SensitiveVariableHandler sensitiveVariables,
         IChannelVersionRuleDataProvider channelVersionRuleDataProvider,
         IChannelVersionRuleValidator channelVersionRuleValidator,
         ILifecycleResolver lifecycleResolver,
@@ -90,6 +93,7 @@ public partial class ReleaseService : IReleaseService
         _releaseSelectedPackageDataProvider = releaseSelectedPackageDataProvider;
         _deploymentCompletionDataProvider = deploymentCompletionDataProvider;
         _deploymentSnapshotService = deploymentSnapshotService;
+        _sensitiveVariables = sensitiveVariables;
         _channelVersionRuleDataProvider = channelVersionRuleDataProvider;
         _channelVersionRuleValidator = channelVersionRuleValidator;
         _lifecycleResolver = lifecycleResolver;
@@ -167,7 +171,7 @@ public partial class ReleaseService : IReleaseService
         var existingRelease = await _releaseDataProvider.GetReleaseByVersionAsync(command.ProjectId, command.ChannelId, command.Version, cancellationToken).ConfigureAwait(false);
 
         if (existingRelease != null)
-            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version);
+            throw new ReleaseDuplicateVersionException(command.ProjectId, command.ChannelId, command.Version, existingRelease.Id);
     }
 
     // Returns the process snapshot it took, or null when a historical import reused the snapshots of its earlier release.
@@ -320,6 +324,8 @@ public partial class ReleaseService : IReleaseService
             throw new ReleaseNotFoundException(request.ReleaseId);
 
         var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+
+        snapshot.Data.Variables = _sensitiveVariables.MaskSensitiveValues(snapshot.Data.Variables);
 
         return new GetReleaseVariableSnapshotResponse
         {

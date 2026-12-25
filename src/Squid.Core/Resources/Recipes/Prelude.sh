@@ -10,6 +10,25 @@ log() { printf '%s\n' "$*"; }
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+# report VERB KEY VALUE [KEY VALUE ...]: a line the server reads. Every value is Base64, so nothing in one can end or change the line.
+report() {
+  local line="##squid[$1"
+  shift
+
+  while [ "$#" -ge 2 ]; do
+    line="$line $1=\"$(printf '%s' "$2" | base64 | tr -d '\n')\""
+    shift 2
+  done
+
+  printf '%s]\n' "$line"
+}
+
+# fail_because CODE DETAIL MESSAGE: fails, and tells the server which of the known reasons it was.
+fail_because() {
+  report publishFailure code "$1" detail "$2"
+  fail "$3"
+}
+
 # read_squid_var TARGET LABEL BASE64: decodes into the variable TARGET exactly, trailing newlines included.
 read_squid_var() {
   case "$3" in
@@ -19,6 +38,11 @@ read_squid_var() {
   local decoded
   decoded="$({ printf '%s' "$3" | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; }; printf x; } || true)"
   printf -v "$1" '%s' "${decoded%x}"
+}
+
+# read_optional_squid_var TARGET LABEL BASE64: as read_squid_var; TARGET keeps its value when the deployment has none to give.
+read_optional_squid_var() {
+  if [ -n "$3" ]; then read_squid_var "$1" "$2" "$3"; fi
 }
 
 require_port() {

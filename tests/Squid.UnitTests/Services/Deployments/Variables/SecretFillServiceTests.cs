@@ -253,7 +253,7 @@ public class SecretFillServiceTests
         public Task<SecretSlotState> FillAsync(string value)
         {
             var encryption = new Mock<IVariableEncryptionService>();
-            encryption.Setup(e => e.EncryptAsync(It.IsAny<string>(), It.IsAny<int>())).Returns((string plain, int setId) => $"enc[{setId}]:{plain}");
+            encryption.Setup(e => e.Encrypt(It.IsAny<string>(), It.IsAny<EncryptionContext>())).Returns((string plain, EncryptionContext ctx) => $"enc[{ctx.ScopeId}]:{plain}");
 
             var service = new VariableService(Mock.Of<IMapper>(), _provider.Object, Mock.Of<IVariableScopeDataProvider>(), Mock.Of<ILibraryVariableSetDataProvider>(), new VariableSecretCollaborators(new SensitiveVariableHandler(), encryption.Object), Mock.Of<IVariableScopeSpaceReferences>());
 
