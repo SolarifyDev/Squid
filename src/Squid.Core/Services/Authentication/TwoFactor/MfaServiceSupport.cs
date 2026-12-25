@@ -39,6 +39,44 @@ internal static class MfaServiceSupport
         return rows == 1;
     }
 
+    /// <summary>
+    /// Confirms that the factor which produced a verification result is still the
+    /// enabled factor on the account. Time-step based factors also advance their
+    /// replay marker atomically. Factors whose provider does not return a time step
+    /// still need the identity check so a concurrent reset cannot turn an old proof
+    /// into a successful login or sensitive action.
+    /// </summary>
+    public static async Task<bool> TryConfirmFactorSnapshotAsync(
+        IRepository repository,
+        int userId,
+        string expectedFactorType,
+        string expectedSecretCiphertext,
+        long? matchedTimestep,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (matchedTimestep.HasValue)
+        {
+            return await TryAdvanceReplayTimestepAsync(
+                repository,
+                userId,
+                expectedFactorType,
+                expectedSecretCiphertext,
+                matchedTimestep.Value,
+                now,
+                ct).ConfigureAwait(false);
+        }
+
+        var current = await repository.FirstOrDefaultAsync<UserAccountMfa>(
+            m => m.UserAccountId == userId
+                && m.EnabledAt != null
+                && m.FactorType == expectedFactorType
+                && m.SecretCiphertext == expectedSecretCiphertext,
+            ct).ConfigureAwait(false);
+
+        return current != null;
+    }
+
     public static TwoFactorVerificationResult VerifyCode(
         ITwoFactorFactorProvider provider,
         string rawSecret,

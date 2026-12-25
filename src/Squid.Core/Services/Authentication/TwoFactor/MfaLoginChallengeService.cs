@@ -214,14 +214,11 @@ public sealed class MfaLoginChallengeService(
         {
             await MfaServiceSupport.LockUserAccountsAsync(repository, [user.Id], ct).ConfigureAwait(false);
 
-            if (result.MatchedTimestep.HasValue)
-            {
-                var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
-                    repository, user.Id, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
+            var factorSnapshotMatches = await MfaServiceSupport.TryConfirmFactorSnapshotAsync(
+                repository, user.Id, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep, now, ct).ConfigureAwait(false);
 
-                if (!advanced)
-                    throw new MfaVerificationFailedException();
-            }
+            if (!factorSnapshotMatches)
+                throw new MfaVerificationFailedException();
 
             var consumed = await challengeStore.TryConsumeAsync(challenge.Id, MfaChallengePurposes.LoginVerify, ct).ConfigureAwait(false);
 
