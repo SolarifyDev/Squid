@@ -31,6 +31,7 @@ public class McpPlanToolsTests
     [InlineData(McpTools.PlanCreateRelease, "Release_CreateRelease")]
     [InlineData(McpTools.PlanDeploy, "Deployment_CreateDeployment")]
     [InlineData(McpTools.PlanPublish, "BuiltInPackage_PublishPackage")]
+    [InlineData(McpTools.PlanCreateTrigger, "ProjectTrigger_CreateProjectTrigger")]
     public async Task ACuratedPlanTool_SendsAOneOperationPreview_OfItsCommand_NeverTheCommand(string tool, string operationId)
     {
         await _host.CallAsync(tool, McpToolInvokerTests.SampleArguments(tool));

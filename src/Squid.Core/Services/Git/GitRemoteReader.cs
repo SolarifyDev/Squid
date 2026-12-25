@@ -17,6 +17,7 @@ public interface IGitRemoteReader : IScopedDependency
 
 public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
 {
+    private const string BranchRefPrefix = "refs/heads/";
     private const string PinnedConnectionKey = "http.curloptResolve";
 
     private sealed record Remote(string Url, GitProcessOptions Options, string Directory);
@@ -65,7 +66,12 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
         if (!GitNames.TryParseUrl(source.Url, out var url))
             throw new GitSourceException(GitSourceErrorKind.InvalidUrl);
 
-        if (!string.IsNullOrEmpty(source.Reference) && !GitNames.IsCommit(source.Reference) && !GitNames.IsShortReference(source.Reference))
+        var reference = source.Reference;
+        var validReference = source.RequireBranch
+            ? GitNames.IsShortReference(reference)
+            : string.IsNullOrEmpty(reference) || GitNames.IsCommit(reference) || GitNames.IsShortReference(reference);
+
+        if (!validReference)
             throw new GitSourceException(GitSourceErrorKind.InvalidReference);
 
         var options = await GitConnectionPolicy.PrepareAsync(url, setting, ct).ConfigureAwait(false);
@@ -86,6 +92,17 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
 
     private static async Task<Found> FindAsync(Remote remote, GitSource source, CancellationToken ct)
     {
+        if (source.RequireBranch)
+        {
+            var branchRef = BranchRefPrefix + source.Reference;
+            var (branchUrl, branchOutput) = await ListAsync(remote, [branchRef], ct).ConfigureAwait(false);
+
+            if (ReadLines(branchOutput).TryGetValue(branchRef, out var commit))
+                return new Found(branchUrl, branchRef, source.Reference, commit);
+
+            throw new GitSourceException(GitSourceErrorKind.ReferenceNotFound);
+        }
+
         var isNamed = !string.IsNullOrEmpty(source.Reference) && !GitNames.IsCommit(source.Reference);
         string[] patterns = isNamed ? [$"refs/heads/{source.Reference}", $"refs/tags/{source.Reference}", $"refs/tags/{source.Reference}^{{}}"] : ["HEAD"];
 

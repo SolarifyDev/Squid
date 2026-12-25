@@ -52,7 +52,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true, machineCount: 2).ConfigureAwait(false);
         var agents = new Agents();
-        await PauseAsync(seeded, agents).ConfigureAwait(false);
+        await PauseAsync(seeded, agents, scriptCount: 2).ConfigureAwait(false);
         agents.V1.StartedTickets.Count.ShouldBe(2, "both targets dispatched before the pause");
 
         await Run<IServerTaskControlService>(s => s.CancelTaskAsync(seeded.TaskId), agents.Register).ConfigureAwait(false);
@@ -155,9 +155,21 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
         (await CheckpointAsync(seeded).ConfigureAwait(false)).ShouldBeNull();
     }
 
-    // The pause (resumable timeout) leaves the script running and the ticket on the checkpoint.
-    private async Task PauseAsync(SeededDeployment seeded, Agents agents)
+    // Stop the job host once every expected script is polling and its ticket has been recorded.
+    private async Task PauseAsync(SeededDeployment seeded, Agents agents, int scriptCount = 1)
     {
+        using var shutdown = new CancellationTokenSource();
+        var polledTickets = new HashSet<string>();
+        agents.ScriptPolled = ticket =>
+        {
+            lock (polledTickets)
+            {
+                if (!polledTickets.Add(ticket) || polledTickets.Count != scriptCount) return;
+            }
+
+            shutdown.Cancel();
+        };
+
         await Run<ILifetimeScope>(async scope =>
         {
             var runner = new DeploymentPipelineRunner(
@@ -166,13 +178,10 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
                 scope.Resolve<IDeploymentCompletionHandler>(),
                 scope.Resolve<ITaskCancellationRegistry>(),
                 scope.Resolve<IServerTaskDataProvider>(),
-                scope.Resolve<ISquidBackgroundJobClient>())
-            {
-                DeploymentTimeout = TimeSpan.FromSeconds(2),
-                TimeoutResumable = true
-            };
+                scope.Resolve<ISquidBackgroundJobClient>());
 
-            await runner.ProcessAsync(seeded.TaskId, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+            await Should.ThrowAsync<OperationCanceledException>(() =>
+                runner.ProcessAsync(seeded.TaskId, shutdown.Token).WaitAsync(TimeSpan.FromSeconds(60))).ConfigureAwait(false);
         }, extraRegistration: agents.Register).ConfigureAwait(false);
 
         await AssertStateAsync(seeded.TaskId, TaskState.Paused).ConfigureAwait(false);
@@ -206,10 +215,17 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
 
     private sealed class Agents : IHalibutClientFactory, IScriptServiceV2ClientFactory
     {
-        public CancelRecordingV1Agent V1 { get; } = new();
-        public CancelRecordingV2Agent V2 { get; } = new();
+        public CancelRecordingV1Agent V1 { get; }
+        public CancelRecordingV2Agent V2 { get; }
+        public Action<string> ScriptPolled { get; set; }
         public int AdvertiseV2For { get; set; } = -1;
         public volatile bool AgentAdvertisesV2 = true;
+
+        public Agents()
+        {
+            V1 = new(ticket => ScriptPolled?.Invoke(ticket));
+            V2 = new(ticket => ScriptPolled?.Invoke(ticket));
+        }
 
         public void Register(ContainerBuilder b)
         {
@@ -239,8 +255,8 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
             => Task.FromResult(new CapabilitiesResponse { AgentVersion = "2.0.0", SupportedServices = agents.AgentAdvertisesV2 ? new List<string> { "IScriptService/v1", ScriptServiceCapabilities.V2 } : new List<string> { "IScriptService/v1" } });
     }
 
-    // Script stays Running forever (the timeout pauses it); records every CancelScript.
-    private sealed class CancelRecordingV1Agent : IAsyncScriptService
+    // Script stays Running and records every CancelScript.
+    private sealed class CancelRecordingV1Agent(Action<string> onPoll) : IAsyncScriptService
     {
         public List<string> StartedTickets { get; } = new();
         public List<string> CancelledTickets { get; } = new();
@@ -254,7 +270,12 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
             return Task.FromResult(Resp(command.ScriptTicket, ProcessState.Running));
         }
 
-        public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request) => Task.FromResult(Resp(request.Ticket, ProcessState.Running));
+        public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request)
+        {
+            onPoll(request.Ticket.TaskId);
+
+            return Task.FromResult(Resp(request.Ticket, ProcessState.Running));
+        }
 
         public Task<ScriptStatusResponse> CompleteScriptAsync(CompleteScriptCommand command) => Task.FromResult(Resp(command.Ticket, ProcessState.Complete));
 
@@ -270,7 +291,7 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
         private static ScriptStatusResponse Resp(ScriptTicket ticket, ProcessState state) => new(ticket, state, 0, new List<ProcessOutput>(), 0);
     }
 
-    private sealed class CancelRecordingV2Agent : IAsyncScriptServiceV2
+    private sealed class CancelRecordingV2Agent(Action<string> onPoll) : IAsyncScriptServiceV2
     {
         public List<string> StartedTickets { get; } = new();
         public List<string> CancelledTickets { get; } = new();
@@ -283,7 +304,12 @@ public class IntegrationCancelPausedTaskCancelsAgentScript : DeploymentFixtureBa
             return Task.FromResult(Resp(command.ScriptTicket, ScriptStateV2.Running));
         }
 
-        public Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request) => Task.FromResult(Resp(request.Ticket, ScriptStateV2.Running));
+        public Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request)
+        {
+            onPoll(request.Ticket.TaskId);
+
+            return Task.FromResult(Resp(request.Ticket, ScriptStateV2.Running));
+        }
 
         public Task<ScriptStatusResponseV2> CancelScriptAsync(CancelScriptCommandV2 command)
         {

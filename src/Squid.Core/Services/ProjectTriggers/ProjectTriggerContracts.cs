@@ -86,6 +86,11 @@ public interface IProjectTriggerHandler : IScopedDependency
         => Task.FromResult<TriggerPreExecutionResult>(null);
 }
 
+public interface IProjectTriggerWriteValidator
+{
+    Task ValidateForWriteAsync(ProjectTriggerDefinition definition, CancellationToken ct);
+}
+
 public interface IProjectTriggerRegistry : IScopedDependency
 {
     IReadOnlyList<ProjectTriggerCapability> Capabilities { get; }
