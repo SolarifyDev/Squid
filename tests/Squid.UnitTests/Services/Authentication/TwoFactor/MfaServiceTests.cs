@@ -14,6 +14,7 @@ using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Teams;
@@ -856,6 +857,31 @@ public class MfaServiceTests
         _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
     }
 
+    [Fact]
+    public async Task VerifyLoginChallenge_FactorReplacedAfterVerification_RejectsStaleProofWithoutJwt()
+    {
+        var user = CreateUser(1, "alice");
+        var verifiedSnapshot = CreateEnabledMfa(1, secretCiphertext: "ENC:OLD", lastAcceptedTimestep: 100L);
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify };
+        SetupUsers(user);
+        SetupUserMfas(verifiedSnapshot);
+
+        _challengeStore.Setup(s => s.ValidateActiveAsync("verify-tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _secretProtector.Setup(p => p.Unprotect("ENC:OLD", 1)).Returns("RAW_OLD");
+        _totpProvider.Setup(p => p.Verify("RAW_OLD", "654321", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Matched(101L));
+        SetupMfaExecuteUpdate(CreateEnabledMfa(1, secretCiphertext: "ENC:NEW", lastAcceptedTimestep: null));
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => _loginChallenge.VerifyLoginChallengeAsync(
+            new VerifyMfaChallengeCommand { ChallengeToken = "verify-tok", Code = "654321" }));
+
+        _challengeStore.Verify(s => s.TryConsumeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _userTokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), It.IsAny<VerifiedMfaSession>()), Times.Never);
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("", "")]
@@ -1424,6 +1450,43 @@ public class MfaServiceTests
     }
 
     [Fact]
+    public async Task ResetUserMfa_TargetBecomesAdminDuringVerification_RechecksPermissionBeforeReset()
+    {
+        var operatorUser = CreateUser(1, "editor", authVersion: 1);
+        var targetUser = CreateUser(2, "promoted-admin", authVersion: 4);
+        var operatorMfa = CreateEnabledMfa(1, secretCiphertext: "ENC:EDITOR", lastAcceptedTimestep: 200L);
+        var targetMfa = CreateEnabledMfa(2, secretCiphertext: "ENC:TARGET", lastAcceptedTimestep: 50L);
+        SetupUsers(operatorUser, targetUser);
+        SetupUserMfas(operatorMfa, targetMfa);
+        _secretProtector.Setup(p => p.Unprotect("ENC:EDITOR", 1)).Returns("RAW_EDITOR");
+        _totpProvider.Setup(p => p.Verify("RAW_EDITOR", "777888", FixedNow, 200L))
+            .Returns(TwoFactorVerificationResult.Matched(201L));
+        SetupMfaExecuteUpdate(operatorMfa, targetMfa);
+
+        _authorizationService.SetupSequence(a => a.CheckPermissionAsync(
+                It.Is<PermissionCheckRequest>(r => r.UserId == 2 && r.Permission == Permission.AdministerSystem),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PermissionCheckResult.Denied("not an admin yet"))
+            .ReturnsAsync(PermissionCheckResult.Authorized());
+        _authorizationService.Setup(a => a.EnsurePermissionAsync(
+                It.Is<PermissionCheckRequest>(r => r.UserId == 1 && r.Permission == Permission.AdministerSystem),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PermissionDeniedException(Permission.AdministerSystem, "operator is not an admin"));
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => _accountManagement.ResetUserMfaAsync(
+            1,
+            new ResetUserMfaCommand { UserId = 2, OperatorVerificationCode = "777888" }));
+
+        targetUser.SignInVersion.ShouldBe(4);
+        targetMfa.EnabledAt.ShouldNotBeNull();
+        _authorizationService.Verify(a => a.CheckPermissionAsync(
+            It.Is<PermissionCheckRequest>(r => r.UserId == 2 && r.Permission == Permission.AdministerSystem),
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _recoveryCodeStore.Verify(r => r.RevokeAllAsync(2, It.IsAny<CancellationToken>()), Times.Never);
+        _eventService.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task ResetUserMfa_OperatorNotEnrolled_ThrowsMfaNotEnrolledAndLeavesTargetUntouched()
     {
         var targetUser = CreateUser(2, "bob", authVersion: 4);
@@ -1486,6 +1549,29 @@ public class MfaServiceTests
             _factorVerification.ExecuteWithVerifiedActiveFactorAsync(1, "123456", _ => Task.CompletedTask));
 
         _rateLimiter.Verify(r => r.AcquireAttemptAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+        _rateLimiter.Verify(r => r.ReleaseSuccessAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyActiveFactorForSensitiveAction_FactorReplacedAfterVerification_RejectsStaleProof()
+    {
+        var verifiedSnapshot = CreateEnabledMfa(1, secretCiphertext: "ENC:OLD", lastAcceptedTimestep: 100L);
+        SetupUserMfas(verifiedSnapshot);
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:OLD", 1)).Returns("RAW_OLD");
+        _totpProvider.Setup(p => p.Verify("RAW_OLD", "123456", FixedNow, 100L))
+            .Returns(TwoFactorVerificationResult.Matched(101L));
+        SetupMfaExecuteUpdate(CreateEnabledMfa(1, secretCiphertext: "ENC:NEW", lastAcceptedTimestep: null));
+
+        var actionRan = false;
+        await Should.ThrowAsync<MfaVerificationFailedException>(() =>
+            _factorVerification.ExecuteWithVerifiedActiveFactorAsync(1, "123456", _ =>
+            {
+                actionRan = true;
+                return Task.CompletedTask;
+            }));
+
+        actionRan.ShouldBeFalse();
         _rateLimiter.Verify(r => r.ReleaseSuccessAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

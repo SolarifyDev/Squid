@@ -217,7 +217,7 @@ public sealed class MfaLoginChallengeService(
             if (result.MatchedTimestep.HasValue)
             {
                 var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
-                    repository, user.Id, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
+                    repository, user.Id, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
 
                 if (!advanced)
                     throw new MfaVerificationFailedException();

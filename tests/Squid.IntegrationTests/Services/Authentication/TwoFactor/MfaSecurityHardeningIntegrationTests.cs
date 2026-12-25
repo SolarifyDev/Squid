@@ -243,6 +243,43 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
     }
 
     [Fact]
+    public async Task ReplayTimestepAdvance_RejectsFactorChangedAfterVerificationSnapshot()
+    {
+        var userId = await AddUserAsync("factor-replaced-after-read");
+        await EnrollSelfAsync(userId);
+
+        var verifiedSnapshot = await Run<IRepository, UserAccountMfa>(r => r
+            .QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId)
+            .SingleAsync());
+        var nextTimestep = verifiedSnapshot.LastAcceptedTimestep!.Value + 1;
+
+        // Model a reset/re-enrollment completing after the caller read and verified its old factor,
+        // but before it acquires the user lock and advances the replay timestep.
+        await Run<IRepository>(r => r.ExecuteUpdateAsync<UserAccountMfa>(
+            m => m.UserAccountId == userId,
+            s => s.SetProperty(m => m.FactorType, "replacement_factor")
+                .SetProperty(m => m.SecretCiphertext, "replacement-ciphertext")
+                .SetProperty(m => m.LastAcceptedTimestep, (long?)null)));
+
+        var advanced = await Run<IRepository, bool>(r => MfaServiceSupport.TryAdvanceReplayTimestepAsync(
+            r,
+            userId,
+            verifiedSnapshot.FactorType,
+            verifiedSnapshot.SecretCiphertext,
+            nextTimestep,
+            Clock.GetUtcNow(),
+            CancellationToken.None));
+
+        advanced.ShouldBeFalse();
+        var current = await Run<IRepository, UserAccountMfa>(r => r
+            .QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId)
+            .SingleAsync());
+        current.FactorType.ShouldBe("replacement_factor");
+        current.SecretCiphertext.ShouldBe("replacement-ciphertext");
+        current.LastAcceptedTimestep.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task PolicyUpdate_NoOpDoesNotEmitFakeAudit_AndDisableClearsEnforcedAt()
     {
         await ResetGlobalSettingsAsync();

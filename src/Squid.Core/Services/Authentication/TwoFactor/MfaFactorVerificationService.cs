@@ -83,7 +83,7 @@ public sealed class MfaFactorVerificationService(
             if (result.MatchedTimestep.HasValue)
             {
                 var advanced = await MfaServiceSupport.TryAdvanceReplayTimestepAsync(
-                    repository, userId, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
+                    repository, userId, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep.Value, now, ct).ConfigureAwait(false);
 
                 if (!advanced)
                     throw new MfaVerificationFailedException();
