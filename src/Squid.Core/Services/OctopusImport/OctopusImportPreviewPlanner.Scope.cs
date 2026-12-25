@@ -25,7 +25,21 @@ public partial class OctopusImportPreviewPlanner
 
         var referenced = context.IsReferenced(resource.SourceId);
 
-        if (IsBuiltInFeed(resource)) return referenced ? Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage)) : BuiltInFeedExcluded(resource);
+        if (IsBuiltInOrReservedFeed(resource))
+        {
+            if (OctopusBuiltInFeeds.HasSquidEquivalent(resource))
+                return referenced ? null : BuiltInFeedExcluded(resource);
+
+            if (!referenced) return BuiltInFeedExcluded(resource);
+
+            var feedType = resource.GetSource<OctopusFeedDto>()?.FeedType;
+            var message = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryType(feedType)
+                          || (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(resource.SourceId) && !OctopusBuiltInFeeds.IsBuiltInType(feedType))
+                ? OctopusBuiltInFeeds.NonStandardBuiltInMessage
+                : OctopusBuiltInFeeds.ReferencedMessage;
+
+            return Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, message));
+        }
         if (IsReusedByName(resource, context)) return null;
         if (UnsupportedReason(resource) is { } reason) return referenced ? Blocked(resource, reason) : SkippedUnreferenced(resource, reason.Message);
         if (referenced) return null;
@@ -50,8 +64,10 @@ public partial class OctopusImportPreviewPlanner
         return context.IsScopeSkipped(ownerId) ? context.FindNode(ownerId) : null;
     }
 
-    private static bool IsBuiltInFeed(OctopusResourceNode resource)
-        => resource.Kind == OctopusResourceKind.Feed && OctopusBuiltInFeeds.IsBuiltInType(resource.GetSource<OctopusFeedDto>()?.FeedType);
+    private static bool IsBuiltInOrReservedFeed(OctopusResourceNode resource)
+        => resource.Kind == OctopusResourceKind.Feed
+           && (OctopusBuiltInFeeds.IsBuiltInType(resource.GetSource<OctopusFeedDto>()?.FeedType)
+               || OctopusBuiltInFeeds.IsBuiltInId(resource.SourceId));
 
     // One Squid resource with the same name is reused as-is: nothing is written, so nothing can block.
     private static bool IsReusedByName(OctopusResourceNode resource, PreviewPlanningContext context)

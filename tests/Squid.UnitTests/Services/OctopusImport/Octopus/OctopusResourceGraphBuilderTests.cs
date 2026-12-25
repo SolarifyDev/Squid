@@ -486,6 +486,64 @@ public class OctopusResourceGraphBuilderTests
         referencedTwice.Diagnostics.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("feeds-builtin", true)]
+    [InlineData("Feeds-BuiltIn", true)]
+    [InlineData("feeds-builtin-0123456789ABCDEF0123456789ABCDEF", true)]
+    [InlineData("feeds-builtin-releases", false)]
+    [InlineData("Feeds-404", false)]
+    public async Task BuiltInFeed_Synthesized_Theory(string feedId, bool expectSynthesized)
+    {
+        var processJson = """{"Id":"deploymentprocess-Projects-1","OwnerId":"Projects-1","Steps":[{"Id":"step-1","Name":"Deploy","Actions":[{"Id":"action-1","Name":"Deploy","ActionType":"Octopus.TentaclePackage","Packages":[{"Id":"pkg-1","PackageId":"App","FeedId":"__FEED__"}],"Properties":{}}],"Properties":{}}]}""".Replace("__FEED__", feedId);
+
+        var graph = _graphBuilder.Build(await BuildInventoryAsync(("deploymentprocess-Projects-1", "DeploymentProcess", "deploymentprocess-Projects-1.json", processJson)));
+
+        var feed = graph.Resources.SingleOrDefault(r => r.Kind == OctopusResourceKind.Feed);
+
+        if (!expectSynthesized)
+        {
+            feed.ShouldBeNull();
+            return;
+        }
+
+        feed.ShouldNotBeNull();
+        feed.SourceId.ShouldBe(feedId);
+        feed.Name.ShouldBe(OctopusBuiltInFeeds.BuiltInFeedName);
+        feed.SourcePath.ShouldBe($"builtin/{feedId}");
+        feed.GetSource<OctopusFeedDto>().FeedType.ShouldBe(OctopusBuiltInFeeds.BuiltInFeedType);
+        graph.Diagnostics.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task BuiltInFeed_ExportedOrReferencedTwice_IsNeverDuplicated()
+    {
+        var feedJson = """{"Id":"feeds-builtin","Name":"Octopus Server (built-in)","FeedType":"BuiltIn"}""";
+        var processJson = """{"Id":"deploymentprocess-Projects-1","OwnerId":"Projects-1","Steps":[{"Id":"step-1","Name":"Deploy","Actions":[{"Id":"action-1","Name":"Deploy","ActionType":"Octopus.TentaclePackage","Packages":[{"Id":"pkg-1","PackageId":"App","FeedId":"feeds-builtin"},{"Id":"pkg-2","PackageId":"Other","FeedId":"FEEDS-BUILTIN"}],"Properties":{}}],"Properties":{}}]}""";
+
+        var exported = _graphBuilder.Build(await BuildInventoryAsync(
+            ("deploymentprocess-Projects-1", "DeploymentProcess", "deploymentprocess-Projects-1.json", processJson),
+            ("feeds-builtin", "Feed", "feeds-builtin.json", feedJson)));
+        var synthesized = _graphBuilder.Build(await BuildInventoryAsync(
+            ("deploymentprocess-Projects-1", "DeploymentProcess", "deploymentprocess-Projects-1.json", processJson)));
+
+        exported.Resources.Single(r => r.Kind == OctopusResourceKind.Feed).SourcePath.ShouldBe("feeds-builtin.json");
+        synthesized.Resources.Count(r => r.Kind == OctopusResourceKind.Feed).ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("Octopus.Action.Package.FeedId")]
+    [InlineData("Octopus.Action.Package.NuGetFeedId")]
+    public async Task BuiltInFeed_InLegacyActionProperty_Synthesized(string propertyName)
+    {
+        var processJson = """{"Id":"deploymentprocess-Projects-1","OwnerId":"Projects-1","Steps":[{"Id":"step-1","Name":"Deploy","Actions":[{"Id":"action-1","Name":"Deploy","ActionType":"Octopus.TentaclePackage","Packages":[],"Properties":{"__PROP__":" feeds-builtin "}}],"Properties":{}}]}""".Replace("__PROP__", propertyName);
+
+        var graph = _graphBuilder.Build(await BuildInventoryAsync(("deploymentprocess-Projects-1", "DeploymentProcess", "deploymentprocess-Projects-1.json", processJson)));
+
+        var feed = graph.Resources.Single(r => r.Kind == OctopusResourceKind.Feed);
+        feed.SourceId.ShouldBe("feeds-builtin");
+        feed.GetSource<OctopusFeedDto>().FeedType.ShouldBe(OctopusBuiltInFeeds.BuiltInFeedType);
+    }
+
     [Fact]
     public async Task Deployment_HasRequiredChannelReference()
     {

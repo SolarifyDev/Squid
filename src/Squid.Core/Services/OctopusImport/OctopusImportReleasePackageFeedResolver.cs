@@ -119,8 +119,13 @@ internal sealed class OctopusImportReleasePackageFeedLookup
     private readonly ILookup<string, OctopusResourceNode> _actionsByProject;
 
     public OctopusImportReleasePackageFeedLookup(OctopusResourceGraph graph, IEnumerable<OctopusResourceNode> currentResources)
+        : this(graph.Resources, currentResources)
     {
-        foreach (var snapshot in graph.Resources.Where(resource => resource.Kind == OctopusResourceKind.DeploymentProcessSnapshot && resource.SourceId != null))
+    }
+
+    public OctopusImportReleasePackageFeedLookup(IEnumerable<OctopusResourceNode> allResources, IEnumerable<OctopusResourceNode> currentResources)
+    {
+        foreach (var snapshot in allResources.Where(resource => resource.Kind == OctopusResourceKind.DeploymentProcessSnapshot && resource.SourceId != null))
             _snapshots.TryAdd(snapshot.SourceId, snapshot);
 
         _actionsByProject = currentResources.Where(resource => resource.Kind == OctopusResourceKind.DeploymentAction).ToLookup(resource => resource.OwnerProjectId ?? string.Empty, StringComparer.OrdinalIgnoreCase);

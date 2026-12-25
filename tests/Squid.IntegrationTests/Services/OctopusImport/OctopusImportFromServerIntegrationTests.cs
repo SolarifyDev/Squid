@@ -15,10 +15,13 @@ using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.OctopusImport.History;
 using Squid.Core.Services.OctopusImport.Mapping;
+using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Core.Services.OctopusImport.SourceMap;
+using Squid.Core.Services.Packages.BuiltIn;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Events;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
@@ -450,18 +453,56 @@ public partial class OctopusImportFromServerIntegrationTests : IntegrationTestBa
         (await Run<SquidDbContext, int>(db => db.Set<ExternalFeed>().CountAsync(f => f.FeedType != "BuiltIn"))).ShouldBe(0, "the space's own built-in feed is not an imported one");
     }
 
-    // The API never serves Octopus's built-in repository, so a step that pulls from it is refused by name.
+    // The API never serves Octopus's project-release feed, so a step that pulls from it is refused by name.
     [Fact]
-    public async Task StepUsingTheBuiltInRepository_RefusedByName_NothingWritten()
+    public async Task StepUsingTheProjectReleaseFeed_RefusedByName_NothingWritten()
     {
         await using var octopus = StubOctopusServer.Start(ApiKey).WithUnusedResourcesSquidCannotImport();
-        octopus.Resources["projects/Projects-1/deploymentprocesses"] = ProcessUsingFeed("feeds-builtin");
+        octopus.Resources["projects/Projects-1/deploymentprocesses"] = ProcessUsingFeed("feeds-builtin-releases");
 
         var refused = await Should.ThrowAsync<InvalidOperationException>(() => ImportFromServerAsync(octopus));
 
         refused.Message.ShouldContain(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced);
         refused.Message.ShouldNotContain(OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
         (await CountAsync<Project>()).ShouldBe(0);
+    }
+
+    // The API never serves Octopus's built-in repository either, so a step that pulls from feeds-builtin reuses the space's Squid built-in feed.
+    [Fact]
+    public async Task StepUsingTheBuiltInRepository_ReusesSpaceBuiltInFeed()
+    {
+        var builtInFeed = await Run<SquidDbContext, ExternalFeed>(async db =>
+        {
+            var existing = await db.Set<ExternalFeed>().FirstOrDefaultAsync(f => f.SpaceId == SpaceId && f.FeedType == BuiltInFeed.FeedType);
+            if (existing != null) return existing;
+
+            var created = new ExternalFeed
+            {
+                SpaceId = SpaceId,
+                FeedType = BuiltInFeed.FeedType,
+                FeedUri = string.Empty,
+                Name = BuiltInFeedService.FeedName,
+                Slug = BuiltInFeedService.FeedSlug,
+                Properties = "{}",
+                PackageAcquisitionLocationOptions = string.Empty
+            };
+            db.Set<ExternalFeed>().Add(created);
+            await db.SaveChangesAsync();
+            return created;
+        });
+
+        await using var octopus = StubOctopusServer.Start(ApiKey).WithUnusedResourcesSquidCannotImport();
+        octopus.Resources["projects/Projects-1/deploymentprocesses"] = ProcessUsingFeed("feeds-builtin");
+
+        var imported = await ImportFromServerAsync(octopus);
+
+        ShouldHaveSucceeded(imported);
+        var feed = imported.PreviewPlan.Resources.Single(r => r.SourceId == "feeds-builtin");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        feed.DestinationId.ShouldBe(builtInFeed.Id);
+        feed.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated && d.Severity == OctopusImportCompatibilitySeverity.Warning);
+        (await Run<SquidDbContext, List<int>>(db => db.Set<ExternalFeed>().Where(f => f.FeedType == BuiltInFeed.FeedType).Select(f => f.Id).ToListAsync())).ShouldBe([builtInFeed.Id]);
+        (await Run<SquidDbContext, bool>(db => db.Set<ExternalFeed>().AnyAsync(f => f.Name == OctopusBuiltInFeeds.BuiltInFeedName))).ShouldBeFalse();
     }
 
     // ── Full flow ──────────────────────────────────────────────────────────

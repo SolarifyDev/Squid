@@ -917,7 +917,7 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
     }
 
     [Fact]
-    public async Task OctopusImport_NeverSeesTheBuiltInFeedAsADestinationFeed()
+    public async Task OctopusImport_MarksTheBuiltInFeed_AndMapsOnlyOctopusBuiltInToIt()
     {
         var setup = await SetUpAsync();
 
@@ -926,8 +926,22 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         var resources = await Run<IOctopusImportDestinationDataProvider, IReadOnlyList<OctopusImportDestinationResource>>(p => p.GetResourcesAsync(setup.SpaceId, CancellationToken.None));
         var feeds = resources.Where(r => r.Kind == Squid.Core.Services.OctopusImport.Octopus.OctopusResourceKind.Feed).ToList();
 
-        feeds.Count.ShouldBe(1);
-        feeds.Single().Id.ShouldNotBe(setup.FeedId);
+        feeds.Count.ShouldBe(2);
+        var builtIn = feeds.Single(f => f.Id == setup.FeedId);
+        var external = feeds.Single(f => f.Id != setup.FeedId);
+        builtIn.IsBuiltIn.ShouldBeTrue();
+        external.IsBuiltIn.ShouldBeFalse();
+
+        var graph = new Squid.Core.Services.OctopusImport.Octopus.OctopusResourceGraph(
+        [
+            new("feeds-builtin", "Octopus Server (built-in)", Squid.Core.Services.OctopusImport.Octopus.OctopusResourceKind.Feed, Squid.Core.Services.OctopusImport.Octopus.OctopusDocumentKind.Feed, "feeds-builtin.json", null, null, false, new Squid.Core.Services.OctopusImport.Octopus.OctopusFeedDto { Id = "feeds-builtin", Name = "Octopus Server (built-in)", FeedType = "BuiltIn" }),
+            new("Feeds-1", "Built-in feed", Squid.Core.Services.OctopusImport.Octopus.OctopusResourceKind.Feed, Squid.Core.Services.OctopusImport.Octopus.OctopusDocumentKind.Feed, "Feeds-1.json", null, null, false, new Squid.Core.Services.OctopusImport.Octopus.OctopusFeedDto { Id = "Feeds-1", Name = "Built-in feed", FeedType = "NuGet", Slug = "builtin" })
+        ], [], [], []);
+
+        var conflicts = await Run<IOctopusImportConflictDiscoveryService, OctopusImportConflictDiscoveryResult>(s => s.DiscoverAsync(setup.SpaceId, graph, CancellationToken.None));
+
+        conflicts.Conflicts.Single(c => c.Source.SourceId == "feeds-builtin").Matches.ShouldHaveSingleItem().Destination.Id.ShouldBe(setup.FeedId);
+        conflicts.Conflicts.Single(c => c.Source.SourceId == "Feeds-1").Matches.ShouldHaveSingleItem().Destination.Id.ShouldBe(external.Id);
     }
 
     [Fact]

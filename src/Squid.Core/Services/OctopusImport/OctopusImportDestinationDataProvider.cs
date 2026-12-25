@@ -10,6 +10,12 @@ namespace Squid.Core.Services.OctopusImport;
 
 public interface IOctopusImportDestinationDataProvider : IScopedDependency
 {
+    /// <summary>
+    /// Returns destination resources in the space (plus system-wide teams) for conflict discovery.
+    /// Includes the space's Squid built-in package feed (with <c>FeedUri</c> empty) flagged with <c>IsBuiltIn = true</c>;
+    /// legacy <c>BuiltIn</c>-typed feeds with a non-empty URI are excluded so they are never adopted.
+    /// Callers matching by name must exclude <c>IsBuiltIn</c> feeds.
+    /// </summary>
     Task<IReadOnlyList<OctopusImportDestinationResource>> GetResourcesAsync(
         int destinationSpaceId,
         CancellationToken cancellationToken = default);
@@ -68,10 +74,15 @@ public class OctopusImportDestinationDataProvider(IRepository repository) : IOct
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false));
 
-        // The space's own built-in feed is Squid's, not something an import can match or overwrite, whatever an Octopus feed is called.
-        resources.AddRange(await repository.QueryNoTracking<ExternalFeed>(x => x.SpaceId == destinationSpaceId && x.FeedType != Squid.Message.Constants.BuiltInFeed.FeedType)
+        // Only a canonical Squid built-in feed (empty FeedUri, matching BuiltInFeedService) carries IsBuiltIn = true;
+        // legacy BuiltIn-typed rows with a non-empty URI are excluded so they are never adopted as the space's built-in feed.
+        resources.AddRange(await repository.QueryNoTracking<ExternalFeed>(x => x.SpaceId == destinationSpaceId
+                && (x.FeedType != Squid.Message.Constants.BuiltInFeed.FeedType || x.FeedUri == null || x.FeedUri == string.Empty))
             .Select(x => new OctopusImportDestinationResource(
-                x.Id, x.SpaceId, OctopusResourceKind.Feed, x.Name, x.Slug, x.LastModifiedDate))
+                x.Id, x.SpaceId, OctopusResourceKind.Feed, x.Name, x.Slug, x.LastModifiedDate)
+            {
+                IsBuiltIn = x.FeedType == Squid.Message.Constants.BuiltInFeed.FeedType && (x.FeedUri == null || x.FeedUri == string.Empty)
+            })
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false));
 

@@ -85,6 +85,44 @@ public class OctopusImportConflictDiscoveryServiceTests
         result.Conflicts.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("feeds-builtin", "Octopus Server (built-in)")]
+    [InlineData("FEEDS-BUILTIN", "Renamed built-in")]
+    [InlineData("feeds-builtin-0123456789ABCDEF0123456789ABCDEF", "Octopus Server (built-in)")]
+    public async Task DiscoverAsync_BuiltInOctopusFeed_MatchesOnlyDestinationSpaceSquidBuiltInFeed(string sourceId, string sourceName)
+    {
+        SetupDestinations(
+        [
+            new OctopusImportDestinationResource(5, 7, OctopusResourceKind.Feed, sourceName, "external", DateTimeOffset.UtcNow) { IsBuiltIn = false },
+            new OctopusImportDestinationResource(9, 7, OctopusResourceKind.Feed, "Built-in feed", "builtin", DateTimeOffset.UtcNow) { IsBuiltIn = true },
+            new OctopusImportDestinationResource(10, 8, OctopusResourceKind.Feed, "Built-in feed", "builtin", DateTimeOffset.UtcNow) { IsBuiltIn = true }
+        ]);
+        var service = new OctopusImportConflictDiscoveryService(_dataProvider.Object);
+
+        var result = await service.DiscoverAsync(7, Graph([FeedNode(sourceId, sourceName, "BuiltIn")]));
+
+        var match = result.Conflicts.Single().Matches.ShouldHaveSingleItem();
+        match.Destination.Id.ShouldBe(9);
+        match.Destination.IsBuiltIn.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_ExternalFeedNamedLikeBuiltIn_NeverMatchesSquidBuiltInFeed()
+    {
+        SetupDestinations(
+        [
+            new OctopusImportDestinationResource(9, 7, OctopusResourceKind.Feed, "Built-in feed", "builtin", DateTimeOffset.UtcNow) { IsBuiltIn = true }
+        ]);
+        var service = new OctopusImportConflictDiscoveryService(_dataProvider.Object);
+
+        var result = await service.DiscoverAsync(7, Graph([FeedNode("Feeds-1", "Built-in feed", "NuGet")]));
+
+        result.Conflicts.ShouldBeEmpty();
+    }
+
+    private static OctopusResourceNode FeedNode(string sourceId, string name, string feedType)
+        => new(sourceId, name, OctopusResourceKind.Feed, OctopusDocumentKind.Feed, $"{sourceId}.json", null, null, false, new OctopusFeedDto { Id = sourceId, Name = name, FeedType = feedType, Slug = "builtin" });
+
     [Fact]
     public async Task DiscoverAsync_RejectsInvalidDestinationSpaceBeforeQuerying()
     {

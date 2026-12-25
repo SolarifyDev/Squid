@@ -161,8 +161,28 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 if (plannedFeeds.HasPlannedDestination(sourceFeedId))
                     continue;
 
-                if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId))
-                    AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage);
+                var feedNode = plan.FindFeedNode(sourceFeedId);
+                var mapsToSquidBuiltIn = feedNode != null
+                    ? OctopusBuiltInFeeds.HasSquidEquivalent(feedNode)
+                    : OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(sourceFeedId);
+
+                if (mapsToSquidBuiltIn)
+                {
+                    if (!IsAlreadyBlockedWithCode(plan, feedNode, OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing))
+                        AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing, OctopusBuiltInFeeds.EquivalentMissingMessage);
+                }
+                else if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId) || OctopusBuiltInFeeds.IsBuiltInType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType))
+                {
+                    if (!IsAlreadyBlockedWithCode(plan, feedNode, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced))
+                        AddReferenceDiagnostic(
+                            result,
+                            releaseResource,
+                            OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced,
+                            OctopusBuiltInFeeds.IsBuiltInPackageRepositoryType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType)
+                            || (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(feedNode?.SourceId) && !OctopusBuiltInFeeds.IsBuiltInType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType))
+                                ? OctopusBuiltInFeeds.NonStandardBuiltInMessage
+                                : OctopusBuiltInFeeds.ReferencedMessage);
+                }
                 else
                     AddReferenceDiagnostic(
                         result,
@@ -404,7 +424,12 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
 
             if (IsMissingBuiltInFeed(reference, plan))
             {
-                AddReferenceDiagnostic(result, source, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage);
+                var isBuiltInPackageRepository = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId);
+                AddReferenceDiagnostic(
+                    result,
+                    source,
+                    isBuiltInPackageRepository ? OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing : OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced,
+                    isBuiltInPackageRepository ? OctopusBuiltInFeeds.EquivalentMissingMessage : OctopusBuiltInFeeds.ReferencedMessage);
                 continue;
             }
 
@@ -519,6 +544,22 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
         public OctopusResourceNode FindResource(string sourceId)
             => sourceId != null && Current.TryGetValue(sourceId, out var resource) ? resource : null;
 
+        public OctopusResourceNode FindFeedNode(string sourceFeedId)
+        {
+            if (string.IsNullOrWhiteSpace(sourceFeedId))
+                return null;
+
+            var trimmed = sourceFeedId.Trim();
+            if (Current.TryGetValue(trimmed, out var exact) && exact.Kind == OctopusResourceKind.Feed)
+                return exact;
+
+            var prefixMatches = Current.Values
+                .Where(r => r.Kind == OctopusResourceKind.Feed && r.SourceId != null && r.SourceId.StartsWith($"{trimmed}-", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            return prefixMatches.Count == 1 ? prefixMatches[0] : null;
+        }
+
         public OctopusImportPreviewAction? PreviewAction(string sourceId)
             => sourceId != null && Previews.TryGetValue(sourceId, out var preview) ? preview.PreviewAction : null;
 
@@ -540,6 +581,12 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                && PreviewAction(sourceId) is { } action
                && OctopusImportPreviewActions.ResolvesToDestination(action);
     }
+
+    private static bool IsAlreadyBlockedWithCode(ValidationPlan plan, OctopusResourceNode feedNode, string code)
+        => feedNode != null
+           && plan.Previews.TryGetValue(feedNode.SourceId, out var preview)
+           && preview.PreviewAction == OctopusImportPreviewAction.Blocked
+           && preview.Diagnostics.Any(d => d.Severity == OctopusImportCompatibilitySeverity.Blocker && string.Equals(d.Code, code, StringComparison.OrdinalIgnoreCase));
 
     private static void AddReferenceDiagnostic(
         OctopusImportValidationResultDto result,

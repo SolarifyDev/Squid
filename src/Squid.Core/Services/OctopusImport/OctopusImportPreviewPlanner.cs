@@ -152,6 +152,7 @@ public partial class OctopusImportPreviewPlanner : IOctopusImportPreviewPlanner
         if (OctopusImportPriorMappingPolicy.Decide(resource, context.Prior, context.PreviewActionOf, context.LegacyChildIds) is { } decided)
         {
             ApplyPriorDecision(result, resource, decided, context);
+            AddAlreadyImportedFeedWarning(result, resource);
             ApplySecretFill(result, resource, context);
             return result;
         }
@@ -166,12 +167,14 @@ public partial class OctopusImportPreviewPlanner : IOctopusImportPreviewPlanner
         {
             result.PreviewAction = OctopusImportPreviewAction.Create;
             AddTeamDiagnostics(result, resource);
+            AddFeedDiagnostics(result, resource);
             AddManualConfigurationDiagnostics(result, resource);
             return result;
         }
 
         ApplyConflictAction(result, resource, conflict);
         AddTeamDiagnostics(result, resource);
+        AddFeedDiagnostics(result, resource);
         AddManualConfigurationDiagnostics(result, resource);
         return result;
     }
@@ -234,6 +237,44 @@ public partial class OctopusImportPreviewPlanner : IOctopusImportPreviewPlanner
             OctopusImportCompatibilitySeverity.Blocker,
             OctopusImportPreviewDiagnosticCodes.BuiltInTeamEquivalentMissing,
             $"Octopus built-in team '{resource.Name}' maps to the Squid built-in team '{squidTeamName}', which does not exist in the destination. Restore the Squid built-in team (it is seeded at server start-up) before importing.",
+            resource));
+    }
+
+    private static void AddFeedDiagnostics(OctopusImportResourceResultDto result, OctopusResourceNode resource)
+    {
+        if (!OctopusBuiltInFeeds.HasSquidEquivalent(resource)) return;
+
+        if (result.PreviewAction == OctopusImportPreviewAction.Create)
+        {
+            result.PreviewAction = OctopusImportPreviewAction.Blocked;
+            result.OutcomeState = OctopusImportResourceOutcomeState.Blocked;
+            result.Diagnostics.Add(Diagnostic(
+                OctopusImportCompatibilitySeverity.Blocker,
+                OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing,
+                OctopusBuiltInFeeds.EquivalentMissingMessage,
+                resource));
+            return;
+        }
+
+        if (result.PreviewAction == OctopusImportPreviewAction.ReuseExisting)
+        {
+            result.Diagnostics.Add(Diagnostic(
+                OctopusImportCompatibilitySeverity.Warning,
+                OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated,
+                OctopusBuiltInFeeds.PackagesNotMigratedMessage,
+                resource));
+        }
+    }
+
+    private static void AddAlreadyImportedFeedWarning(OctopusImportResourceResultDto result, OctopusResourceNode resource)
+    {
+        if (!OctopusBuiltInFeeds.HasSquidEquivalent(resource) || result.PreviewAction != OctopusImportPreviewAction.AlreadyImported)
+            return;
+
+        result.Diagnostics.Add(Diagnostic(
+            OctopusImportCompatibilitySeverity.Warning,
+            OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated,
+            OctopusBuiltInFeeds.PackagesNotMigratedMessage,
             resource));
     }
 

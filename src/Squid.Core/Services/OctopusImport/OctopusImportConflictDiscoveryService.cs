@@ -218,7 +218,9 @@ public class OctopusImportConflictDiscoveryService(
 
         var matches = IsBuiltInTeamWithEquivalent(source, out var squidTeamName)
             ? MatchSquidBuiltInTeam(squidTeamName, destinations)
-            : PreferDestinationSpace(MatchByIdentity(source, destinations), destinationSpaceId);
+            : IsBuiltInFeedWithEquivalent(source)
+                ? MatchSquidBuiltInFeed(destinationSpaceId, destinations)
+                : PreferDestinationSpace(MatchByIdentity(source, MatchableDestinations(source, destinations)), destinationSpaceId);
 
         return matches.Count == 0
             ? null
@@ -242,11 +244,26 @@ public class OctopusImportConflictDiscoveryService(
         return source.Kind == OctopusResourceKind.Team && OctopusBuiltInTeams.TryGetSquidEquivalent(source.SourceId, out squidTeamName);
     }
 
+    private static bool IsBuiltInFeedWithEquivalent(OctopusResourceNode source)
+        => OctopusBuiltInFeeds.HasSquidEquivalent(source);
+
+    // Normal Octopus feeds must never match the space's Squid built-in feed by name or slug.
+    private static IEnumerable<OctopusImportDestinationResource> MatchableDestinations(OctopusResourceNode source, IEnumerable<OctopusImportDestinationResource> destinations)
+        => source.Kind == OctopusResourceKind.Feed ? destinations.Where(destination => !destination.IsBuiltIn) : destinations;
+
     // A built-in Octopus team (recognised by its fixed id, whatever its display name) maps ONLY onto the
     // system-wide Squid built-in team of the equivalent name, never onto a same-named custom team.
     private static List<OctopusImportDestinationMatch> MatchSquidBuiltInTeam(string squidTeamName, IEnumerable<OctopusImportDestinationResource> destinations)
         => destinations
             .Where(destination => destination.IsBuiltIn && destination.SpaceId == 0 && IdentityEquals(squidTeamName, destination.Name))
+            .Select(destination => new OctopusImportDestinationMatch(destination, OctopusImportIdentityMatchKind.Name))
+            .ToList();
+
+    // Octopus's built-in package repository (feeds-builtin) maps ONLY onto the destination space's Squid built-in feed,
+    // never onto a same-named external feed.
+    private static List<OctopusImportDestinationMatch> MatchSquidBuiltInFeed(int destinationSpaceId, IEnumerable<OctopusImportDestinationResource> destinations)
+        => destinations
+            .Where(destination => destination.IsBuiltIn && destination.SpaceId == destinationSpaceId)
             .Select(destination => new OctopusImportDestinationMatch(destination, OctopusImportIdentityMatchKind.Name))
             .ToList();
 
