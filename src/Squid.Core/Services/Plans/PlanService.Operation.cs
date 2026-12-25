@@ -4,6 +4,7 @@ using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.Messaging;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Plans.Previewers;
@@ -226,7 +227,7 @@ public partial class PlanService
         {
             return (null, PlanDiffDto.ReadDenied);
         }
-        catch (Exception ex) when (ex is ResourceNotFoundException)
+        catch (Exception ex) when (ex is ResourceNotFoundException or IResourceNotFoundException)
         {
             return (null, PlanDiffDto.NotFound);
         }

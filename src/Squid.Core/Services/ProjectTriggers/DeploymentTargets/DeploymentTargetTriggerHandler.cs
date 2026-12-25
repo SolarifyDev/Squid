@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Enums;
 using Squid.Message.Json;
@@ -128,13 +129,13 @@ public sealed class DeploymentTargetTriggerHandler(
                 || configuration.EventCategories == null || configuration.EventCategories.Any(category => !SupportedCategories.Contains(category))
                 || configuration.Tags == null || configuration.Tags.Any(string.IsNullOrWhiteSpace)
                 || input.EnumerateObject().Any(property => !ConfigurationFields.Contains(property.Name)))
-                throw new ArgumentException("Auto-deploy requires valid machine event categories, environment IDs, and target tags.");
+                throw new ProjectTriggerConfigurationException("Auto-deploy requires valid machine event categories, environment IDs, and target tags.");
 
             return configuration;
         }
         catch (JsonException)
         {
-            throw new ArgumentException("Invalid deployment target auto-deploy configuration.");
+            throw new ProjectTriggerConfigurationException("Invalid deployment target auto-deploy configuration.");
         }
     }
 

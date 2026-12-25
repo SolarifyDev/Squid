@@ -140,21 +140,8 @@ public sealed partial class ProjectTriggerManagementService
         await _access.EnsureActionAsync(UserId, definition, resources, ct).ConfigureAwait(false);
     }
 
-    private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command)
-    {
-        if (string.IsNullOrWhiteSpace(command.Name) || command.Name.Trim().Length > 200)
-            throw new ValidationException("A trigger name of at most 200 characters is required.");
-
-        if (string.IsNullOrWhiteSpace(command.TriggerType) || command.TriggerType.Length > 64
-            || string.IsNullOrWhiteSpace(command.ActionType) || command.ActionType.Length > 64)
-            throw new ValidationException("Trigger and action types of at most 64 characters are required.");
-
-        if (command.Configuration.ValueKind != JsonValueKind.Object)
-            throw new ValidationException("A configuration object with schemaVersion 1 is required.");
-
-        return new ProjectTriggerDefinition(
-            project.Id, project.SpaceId, command.TriggerType, command.ActionType, command.Configuration.GetRawText());
-    }
+    private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command) =>
+        ProjectTriggerDefinitionValidator.BuildDefinition(project, command);
 
     private static bool SameConfiguration(string stored, JsonElement proposed)
     {
