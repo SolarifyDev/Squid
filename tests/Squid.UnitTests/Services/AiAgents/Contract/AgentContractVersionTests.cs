@@ -13,7 +13,7 @@ public class AgentContractVersionTests
     [Fact]
     public void TheCurrentVersion_IsTheNewestInTheChangelog()
     {
-        AgentContextDto.CurrentContractVersion.ShouldBe(4);
+        AgentContextDto.CurrentContractVersion.ShouldBe(5);
         AgentContextDto.ContractChanges.Keys.Max().ShouldBe(AgentContextDto.CurrentContractVersion);
         AgentContextDto.ContractChanges.Keys.Order().ShouldBe(Enumerable.Range(1, AgentContextDto.CurrentContractVersion));
     }
@@ -45,6 +45,12 @@ public class AgentContractVersionTests
     {
         AgentContextDto.ContractChanges[4].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_list_releases"]);
         AgentContextDto.ContractChanges[4].ShouldContain(e => e.StartsWith("releaseVersion on squid_plan_deploy", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Version5_AddsTheTriggerListAndCreationPreview()
+    {
+        AgentContextDto.ContractChanges[5].ShouldBe(["squid_list_triggers", "squid_plan_create_trigger"]);
     }
 
     [Fact]
