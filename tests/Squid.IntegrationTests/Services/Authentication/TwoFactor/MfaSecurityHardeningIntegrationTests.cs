@@ -22,10 +22,12 @@ using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Authentication;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Account;
+using Squid.Message.Requests.Events;
 
 namespace Squid.IntegrationTests.Services.Authentication.TwoFactor;
 
@@ -387,6 +389,18 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             .SingleAsync());
         recoveryEvent.UserId.ShouldBe(userId);
         recoveryEvent.Username.ShouldBe(user.UserName);
+
+        foreach (var recorded in new[] { enrollEvent, recoveryEvent })
+        {
+            recorded.EstablishedWith.ShouldBe(EventIdentityEstablishedWith.SignInChallenge);
+            recorded.ApiKeyId.ShouldBeNull();
+            recorded.Origin.ShouldBe(CallerOrigin.None);
+        }
+
+        var history = await Run<IEventService, GetEventsResponseData>(events =>
+            events.GetEventsAsync(new GetEventsRequest { SpaceId = 0, DocumentId = userId }));
+        history.Events.Count.ShouldBe(2);
+        history.Events.ShouldAllBe(e => e.EstablishedWithName == "Sign-in challenge" && e.ApiKeyHint == null);
     }
 
     [Fact]

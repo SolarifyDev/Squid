@@ -28,6 +28,7 @@ using Squid.E2ETests.Infrastructure;
 using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Authentication;
 using Squid.Message.Constants;
+using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
 using Squid.Message.Models.Events;
@@ -103,6 +104,36 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         disable.Status.ShouldBe(HttpStatusCode.OK, disable.Raw);
         disable.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
         (await CountPolicyChangesAsync()).ShouldBe(changes + 1);
+    }
+
+    [Fact]
+    public async Task RecoveryAudit_RecordsChallengeOwnerWithoutTheAmbientApiKey()
+    {
+        var (_, adminJwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+        var adminKey = await CreateMyApiKeyAsync(adminJwt, "audit provenance");
+        var enrollment = await LoginHttpAsync(_alice.UserName, Password);
+        var (_, _, codes) = await CompleteChallengeEnrollmentAsync(enrollment.Data["challengeToken"]!.GetValue<string>());
+        var login = await LoginHttpAsync(_alice.UserName, Password);
+
+        var recovery = await SendCoreAsync(request =>
+        {
+            request.Headers.Add(ApiKeyHeader, adminKey);
+            request.Headers.UserAgent.ParseAdd("test-browser/1.0");
+        }, HttpMethod.Post, "/api/v2/mfa-challenges/verify", new
+        {
+            challengeToken = login.Data["challengeToken"]!.GetValue<string>(),
+            recoveryCode = codes[0]
+        });
+
+        recovery.Status.ShouldBe(HttpStatusCode.OK, recovery.Raw);
+        var recorded = await _fixture.Run<IRepository, Event>(repo => repo.QueryNoTracking<Event>(
+            e => e.DocumentId == _alice.Id && e.Category == EventCategory.UserRecoveryCodeUsed).SingleAsync());
+        recorded.UserId.ShouldBe(_alice.Id);
+        recorded.Username.ShouldBe(_alice.UserName);
+        recorded.EstablishedWith.ShouldBe(EventIdentityEstablishedWith.SignInChallenge);
+        recorded.ApiKeyId.ShouldBeNull();
+        recorded.Origin.ShouldBe(CallerOrigin.None);
+        recorded.UserAgent.ShouldBe("test-browser/1.0");
     }
 
     [Fact]
