@@ -4,6 +4,8 @@ using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
@@ -226,6 +228,39 @@ public class AccountServiceTests
         signIn.AccessToken.ShouldBe(hasActiveMfa ? "mfa-renewed" : "plain-renewed");
         _tokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), verifiedMfa), hasActiveMfa ? Times.Once() : Times.Never());
         _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), hasActiveMfa ? Times.Never() : Times.Once());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangePassword_ReplacementSignInFails_DoesNotCommitAndDetachesAccount(bool failMfaLookup)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        SetupFindUser(user);
+        using var context = new DbContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var transaction = new Mock<IDbContextTransaction>();
+        var database = new Mock<DatabaseFacade>(context);
+        database.Setup(d => d.BeginTransactionAsync(It.IsAny<CancellationToken>())).ReturnsAsync(transaction.Object);
+        _repository.SetupGet(r => r.Database).Returns(database.Object);
+
+        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, DateTimeOffset.UtcNow);
+        var failure = new InvalidOperationException("Could not prepare the replacement sign-in");
+        var lookup = _repository.Setup(r => r.AnyAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()));
+        if (failMfaLookup)
+            lookup.ThrowsAsync(failure);
+        else
+        {
+            lookup.ReturnsAsync(true);
+            _tokenService.Setup(t => t.GenerateMfaToken(user, verifiedMfa)).Throws(failure);
+        }
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() =>
+            _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true, verifiedMfa));
+
+        error.ShouldBeSameAs(failure);
+        transaction.Verify(t => t.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
+        transaction.Verify(t => t.DisposeAsync(), Times.Once);
+        _repository.Verify(r => r.Detach(user), Times.Once);
     }
 
     [Fact]
