@@ -43,6 +43,13 @@ public static class EventCategoryRegistry
         [EventCategory.SecretKeptForPerson] = new("Secret kept for a person", "A value an AI agent's call made was kept for its person to view once: {Document}"),
         [EventCategory.SecretRevealedToPerson] = new("Secret shown to a person", "A value kept for a person was shown to them once: {Document}"),
 
+        [EventCategory.TwoFactorPolicyChanged] = new("Two-factor authentication policy changed", "Instance two-factor authentication policy was changed"),
+        [EventCategory.UserTwoFactorEnrolled] = new("Two-factor authentication enabled", "Two-factor authentication was enabled for {Document}"),
+        [EventCategory.UserTwoFactorDisabled] = new("Two-factor authentication disabled", "Two-factor authentication was disabled for {Document}"),
+        [EventCategory.UserTwoFactorReset] = new("Two-factor authentication reset", "Two-factor authentication was reset for {Document}"),
+        [EventCategory.UserRecoveryCodesRotated] = new("Recovery codes rotated", "Two-factor recovery codes were rotated for {Document}"),
+        [EventCategory.UserRecoveryCodeUsed] = new("Recovery code used", "A two-factor recovery code was used for {Document}"),
+
         [EventCategory.ImportedOctopusEvent] = new("Imported Octopus event", "Octopus event imported for {Release} to {Environment}")
     };
 

@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using Moq;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Caching;
 using Squid.Message.Commands.Account;
 using Squid.Message.Constants;
@@ -75,6 +77,47 @@ public class UserSessionValidatorIntegrationTests : IntegrationTestBase<UserSess
         var second = await ChangeOwnPasswordAsync(alice);
         (await IsActiveAsync(first.AccessToken)).ShouldBeFalse();
         (await IsActiveAsync(second.AccessToken)).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SelfPasswordChange_TokenIssuanceFails_RollsBackPasswordVersionAndChallenge(bool enrolled)
+    {
+        var userId = await AddUserAsync("alice");
+        var before = await Run<IRepository, UserAccount>(repo => repo.GetByIdAsync<UserAccount>(userId).AsTask());
+        var challenge = await Run<IMfaChallengeStore, IssuedMfaChallenge>(store =>
+            store.CreateAsync(userId, enrolled ? MfaChallengePurposes.LoginVerify : MfaChallengePurposes.Enrollment));
+        var failure = new InvalidOperationException("Replacement token issuance failed");
+        var tokens = new Mock<IUserTokenService>(MockBehavior.Strict);
+        VerifiedMfaSession verifiedMfa = null;
+        if (enrolled)
+        {
+            var now = DateTimeOffset.UtcNow;
+            await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+            {
+                await repo.InsertAsync(new UserAccountMfa { UserAccountId = userId, EnabledAt = now, UpdatedAt = now });
+                await uow.SaveChangesAsync();
+            });
+            verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, now);
+            tokens.Setup(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), verifiedMfa)).Throws(failure);
+        }
+        else
+            tokens.Setup(t => t.GenerateToken(It.IsAny<UserAccount>())).Throws(failure);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() =>
+            Run<IAccountService>(accounts => accounts.ChangePasswordAsync(userId, Password, "updated-password", isSelf: true, verifiedMfa),
+                builder => builder.RegisterInstance(tokens.Object).As<IUserTokenService>()));
+
+        error.ShouldBeSameAs(failure);
+        await Run<IRepository>(async repo =>
+        {
+            var after = await repo.GetByIdAsync<UserAccount>(userId);
+            after.SignInVersion.ShouldBe(before.SignInVersion);
+            after.MustChangePassword.ShouldBe(before.MustChangePassword);
+            string.Equals(after.PasswordHash, before.PasswordHash, StringComparison.Ordinal).ShouldBeTrue();
+            (await repo.GetByIdAsync<MfaAuthChallenge>(challenge.ChallengeId)).ConsumedAt.ShouldBeNull();
+        });
     }
 
     [Fact]

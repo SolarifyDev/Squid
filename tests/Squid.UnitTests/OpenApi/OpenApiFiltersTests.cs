@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.OpenApi.Any;
 using Microsoft.OpenApi.Models;
 using Squid.Api.OpenApi;
+using Squid.Message.Commands.Account;
 using Squid.Api.Routing;
 using Squid.Message.Enums;
 using Squid.Message.Requests;
@@ -83,6 +84,8 @@ public class OpenApiFiltersTests
     [Theory]
     [InlineData(typeof(UnguardedMessage), true)]
     [InlineData(typeof(SpaceOnlyMessage), false)]
+    [InlineData(typeof(ConfirmSelfMfaEnrollmentCommand), false)]
+    [InlineData(typeof(VerifyMfaChallengeCommand), false)]
     public void IdempotencyKey_IsAnOptionalHeader_OnCommandsOnly(Type message, bool documented)
     {
         var operation = Apply(new IdempotencyKeyFilter(FakeApiDescriptions.Messages()), FakeApiDescriptions.Of("POST", "api/widgets", message));

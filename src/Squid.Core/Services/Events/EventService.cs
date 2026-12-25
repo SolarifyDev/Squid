@@ -153,6 +153,7 @@ public class EventService : IEventService
         EventIdentityEstablishedWith.SessionCookie => "Session cookie",
         EventIdentityEstablishedWith.ApiKey => "API key",
         EventIdentityEstablishedWith.Cli => "Command-line or tools",
+        EventIdentityEstablishedWith.SignInChallenge => "Sign-in challenge",
         _ => "Server"
     };
 }

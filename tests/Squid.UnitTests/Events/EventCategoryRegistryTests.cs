@@ -35,6 +35,12 @@ public class EventCategoryRegistryTests
     [InlineData(EventCategory.SpaceAgentPolicyChanged, "AI agent policy changed")]
     [InlineData(EventCategory.SecretKeptForPerson, "Secret kept for a person")]
     [InlineData(EventCategory.SecretRevealedToPerson, "Secret shown to a person")]
+    [InlineData(EventCategory.TwoFactorPolicyChanged, "Two-factor authentication policy changed")]
+    [InlineData(EventCategory.UserTwoFactorEnrolled, "Two-factor authentication enabled")]
+    [InlineData(EventCategory.UserTwoFactorDisabled, "Two-factor authentication disabled")]
+    [InlineData(EventCategory.UserTwoFactorReset, "Two-factor authentication reset")]
+    [InlineData(EventCategory.UserRecoveryCodesRotated, "Recovery codes rotated")]
+    [InlineData(EventCategory.UserRecoveryCodeUsed, "Recovery code used")]
     public void Describe_ReturnsExpectedDisplayName(EventCategory category, string expectedDisplayName)
     {
         EventCategoryRegistry.Describe(category).DisplayName.ShouldBe(expectedDisplayName);
@@ -55,5 +61,11 @@ public class EventCategoryRegistryTests
         ((short)EventCategory.SpaceAgentPolicyChanged).ShouldBe((short)26);
         ((short)EventCategory.SecretKeptForPerson).ShouldBe((short)31);
         ((short)EventCategory.SecretRevealedToPerson).ShouldBe((short)32);
+        ((short)EventCategory.TwoFactorPolicyChanged).ShouldBe((short)40);
+        ((short)EventCategory.UserTwoFactorEnrolled).ShouldBe((short)41);
+        ((short)EventCategory.UserTwoFactorDisabled).ShouldBe((short)42);
+        ((short)EventCategory.UserTwoFactorReset).ShouldBe((short)43);
+        ((short)EventCategory.UserRecoveryCodesRotated).ShouldBe((short)44);
+        ((short)EventCategory.UserRecoveryCodeUsed).ShouldBe((short)45);
     }
 }

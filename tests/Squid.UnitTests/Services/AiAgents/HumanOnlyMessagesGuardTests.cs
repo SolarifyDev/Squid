@@ -21,6 +21,9 @@ public class HumanOnlyMessagesGuardTests
         "AssignRoleToTeamCommand",
         "CancelAssistantRunCommand",
         "ChangePasswordCommand",
+        "CompletePasswordChangeChallengeCommand",
+        "ConfirmMfaEnrollmentCommand",
+        "ConfirmSelfMfaEnrollmentCommand",
         "CreateAssistantConversationCommand",
         "CreateAssistantRunnerPairingCommand",
         "CreateUserCommand",
@@ -28,6 +31,7 @@ public class HumanOnlyMessagesGuardTests
         "DeleteAssistantRunnerCommand",
         "DeleteProjectRoleCommand",
         "DeleteTeamRoleAssignmentCommand",
+        "DisableSelfMfaCommand",
         "GetAssistantConversationRequest",
         "GetAssistantRunRequest",
         "ListAssistantConversationsRequest",
@@ -35,25 +39,31 @@ public class HumanOnlyMessagesGuardTests
         "RejectPlanCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
+        "ResetUserMfaCommand",
         "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
+        "RotateMfaRecoveryCodesCommand",
         "SaveSecretSlotValueCommand",
         "SendAssistantMessageCommand",
+        "StartMfaEnrollmentCommand",
+        "StartSelfMfaEnrollmentCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
         "TestAssistantModelConnectionCommand",
         "UpdateAssistantEngineSettingsCommand",
         "UpdateAssistantModelSettingsCommand",
+        "UpdateAuthenticationSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateProjectAccessCommand",
         "UpdateProjectRoleCommand",
         "UpdateRoleScopeCommand",
         "UpdateSpaceAgentPolicyCommand",
-        "UpdateUserRoleCommand"
+        "UpdateUserRoleCommand",
+        "VerifyMfaChallengeCommand"
     ];
 
     // A reveal shows a value an AI agent's call produced to its person, in the browser only; approving or rejecting a plan is the person's decision, never the agent's.
-    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "CreateAssistantConversationCommand", "CreateAssistantRunnerPairingCommand", "DeleteAssistantRunnerCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand", "SendAssistantMessageCommand"];
+    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "ConfirmSelfMfaEnrollmentCommand", "CreateAssistantConversationCommand", "CreateAssistantRunnerPairingCommand", "DeleteAssistantRunnerCommand", "DisableSelfMfaCommand", "RejectPlanCommand", "ResetUserMfaCommand", "RevealSecretSlotValueCommand", "RotateMfaRecoveryCodesCommand", "SendAssistantMessageCommand", "StartSelfMfaEnrollmentCommand", "UpdateAuthenticationSettingsCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()

@@ -4,9 +4,8 @@ namespace Squid.Message.Models.Events;
 
 /// <summary>
 /// Input to <c>IEventService.RecordAsync</c> — consolidates the event fields into
-/// a single record (the call has more than the 5-parameter cap). Provenance
-/// (user / established-with / user-agent) is resolved by the service from the
-/// ambient request context, NOT supplied here.
+/// a single record. The service resolves the actor from the request context
+/// unless a sign-in challenge established the actor before a session existed.
 /// </summary>
 public sealed record RecordEventRequest
 {
@@ -26,4 +25,21 @@ public sealed record RecordEventRequest
 
     /// <summary>Structured message arguments; serialized to the jsonb references column by the service.</summary>
     public object? References { get; init; }
+
+    /// <summary>
+    /// Optional actor user id for pre-session authentication events (such as anonymous login MFA enrollment
+    /// or recovery-code sign-in). When <see cref="PreferRequestActor"/> is <c>false</c>, used only as a fallback
+    /// when no non-internal <c>ICurrentUser</c> with a resolved <c>Id</c> is present; when <c>true</c>, used as
+    /// the authoritative actor regardless of any unrelated ambient bearer token.
+    /// </summary>
+    public int? ActorUserId { get; init; }
+
+    /// <summary>Optional actor username paired with <see cref="ActorUserId"/>.</summary>
+    public string? ActorUsername { get; init; }
+
+    /// <summary>
+    /// Set after verifying a sign-in challenge. With <see cref="ActorUserId"/> present the challenge
+    /// establishes the actor, so only the user agent is retained from the HTTP request.
+    /// </summary>
+    public bool PreferRequestActor { get; init; }
 }

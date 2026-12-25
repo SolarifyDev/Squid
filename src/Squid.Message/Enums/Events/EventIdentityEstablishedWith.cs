@@ -17,5 +17,8 @@ public enum EventIdentityEstablishedWith : short
     ApiKey = 2,
 
     /// <summary>Command-line or tools.</summary>
-    Cli = 3
+    Cli = 3,
+
+    /// <summary>Identity verified by a sign-in challenge before a session was issued.</summary>
+    SignInChallenge = 4
 }

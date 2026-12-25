@@ -8,16 +8,74 @@ using Serilog.Events;
 using Squid.Core.Middlewares.Logging;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Account;
+using Squid.Message.Commands.Authentication;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Commands.Plans;
+using Squid.Message.Models.Account;
 using Squid.Message.Models.Plans;
 using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Requests.Account;
 
 namespace Squid.UnitTests.Middlewares;
 
 public class LoggerSpecificationTests
 {
+    public static IEnumerable<object[]> MfaMessages()
+    {
+        yield return [
+            new LoginRequest { UserName = "alice", Password = "private-password" },
+            new LoginResponse { Data = new() { Stage = "mfa-required", ChallengeToken = "private-token" } },
+            "mfa-required"
+        ];
+        yield return [
+            new CompletePasswordChangeChallengeCommand { ChallengeToken = "private-token", NewPassword = "private-password" },
+            new CompletePasswordChangeChallengeResponse { Data = new() { Stage = "enrollment-required", ChallengeToken = "private-next" } },
+            "enrollment-required"
+        ];
+        yield return [
+            new StartMfaEnrollmentCommand { ChallengeToken = "private-token" },
+            new StartMfaEnrollmentResponse { Data = new() { FactorType = "totp", ManualEntryKey = "private-manual", OtpAuthUri = "private-uri" } },
+            "totp"
+        ];
+        yield return [
+            new ConfirmMfaEnrollmentCommand { ChallengeToken = "private-token", Code = "private-code" },
+            new ConfirmMfaEnrollmentResponse { Data = new() { AccessToken = "private-jwt", RecoveryCodes = ["private-first", "private-second"] } },
+            "authenticated"
+        ];
+        yield return [
+            new VerifyMfaChallengeCommand { ChallengeToken = "private-token", RecoveryCode = "private-recovery", Code = "private-code" },
+            new VerifyMfaChallengeResponse { Data = new() { AccessToken = "private-jwt" } },
+            "authenticated"
+        ];
+        yield return [
+            new RotateMfaRecoveryCodesCommand { CurrentPassword = "private-password", Code = "private-code" },
+            new RotateMfaRecoveryCodesResponse { Data = new() { RecoveryCodes = ["private-rotated"] } },
+            nameof(RotateMfaRecoveryCodesCommand)
+        ];
+        yield return [
+            new UpdateAuthenticationSettingsCommand { OperatorVerificationCode = "private-operator" },
+            new UpdateAuthenticationSettingsResponse { Data = new AuthenticationSettingsDto { SupportedFactorTypes = ["totp"] } },
+            "totp"
+        ];
+    }
+
+    [Theory]
+    [MemberData(nameof(MfaMessages))]
+    public async Task MfaMessages_KeepOperationContextWithoutLoggingSecrets(IMessage message, object response, string visible)
+    {
+        var (sink, context, sut) = CreateHarness(message);
+        context.SetupGet(c => c.Result).Returns(response);
+
+        await sut.BeforeExecute(context.Object, CancellationToken.None);
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        sink.Events.Count.ShouldBe(2);
+        var rendered = string.Join("\n", sink.Events.Select(e => e.RenderMessage()));
+        rendered.ShouldContain(visible);
+        rendered.ShouldNotContain("private-");
+    }
+
     [Fact]
     public async Task BeforeExecute_WhenUploadingOctopusArchive_DoesNotLogPasswordOrContent()
     {

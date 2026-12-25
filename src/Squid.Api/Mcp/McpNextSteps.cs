@@ -3,6 +3,7 @@ using Squid.Api.Errors;
 using Squid.Api.LiveEvents.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
@@ -18,6 +19,7 @@ using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.BuiltInPackages;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Machines;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Enums.Plans;
@@ -381,6 +383,23 @@ public static class McpNextSteps
 
         // Live streams (the plugin's command line and a person's web client; an agent meets this only through a mistaken call)
         [LiveStreamLimitReachedException.ErrorKind] = "The user already follows the most things live that one person may: read the task with squid_wait_task instead.",
+
+        // Two-factor authentication and authentication policy (interactive human sign-in and administration)
+        [TwoFactorErrorKinds.TwoFactorRequired] = TellTheUser,
+        [TwoFactorErrorKinds.SessionRevoked] = TellTheUser,
+        [MfaChallengeInvalidException.ErrorKind] = TellTheUser,
+        [MfaChallengeExpiredException.ErrorKind] = TellTheUser,
+        [MfaChallengeLockedException.ErrorKind] = TellTheUser,
+        [MfaVerificationFailedException.ErrorKind] = TellTheUser,
+        [MfaRateLimitedException.ErrorKind] = TellTheUser,
+        [MfaMasterKeyRequiredException.ErrorKind] = AdministratorFix,
+        [MfaNotEnrolledException.ErrorKind] = TellTheUser,
+        [MfaAlreadyEnrolledException.ErrorKind] = TellTheUser,
+        [MfaDisableForbiddenByPolicyException.ErrorKind] = TellTheUser,
+        [MfaUnsupportedFactorException.ErrorKind] = TellTheUser,
+        [MfaNotSupportedForAccountException.ErrorKind] = TellTheUser,
+        [MfaSelfResetNotAllowedException.ErrorKind] = TellTheUser,
+        [AuthenticationSettingsConcurrentChangeException.ErrorKind] = "Authentication settings changed at the same moment: read them again, then retry.",
 
         // Package uploads
         [PackageUploadTicketExpiredException.ErrorKind] = ResendUpload,
