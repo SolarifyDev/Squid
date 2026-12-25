@@ -27,6 +27,7 @@ using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Interruption;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.Variable;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Enums.Deployments;
@@ -36,6 +37,7 @@ using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Plans;
+using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Variable;
 using Squid.Message.Requests.Plans;
@@ -56,6 +58,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
     private const int Administrator = 7302;
 
     private static readonly RecordingCacheManager Cache = new();
+    private static readonly JsonSerializerOptions TriggerConfigurationJson = new(JsonSerializerDefaults.Web);
 
     public PlanPreviewIntegrationTests() : base("PlanPreview", "squid_it_plan_preview", Register)
     {
@@ -566,6 +569,21 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         [typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand)] = _ => new Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand { Id = 1, FeedType = "BuiltIn", Name = "guard" },
         [typeof(CreateProjectCommand)] = world => new CreateProjectCommand { Project = ProjectBody(world.Group, world.Lifecycle) },
         [typeof(UpdateProjectCommand)] = world => new UpdateProjectCommand { Id = world.Project, Project = ProjectBody(world.Group, world.Lifecycle) },
+        [typeof(CreateProjectTriggerCommand)] = world => new CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "guard",
+            TriggerType = ProjectTriggerTypes.Scheduled,
+            ActionType = ProjectTriggerActions.DeployLatestRelease,
+            Configuration = JsonSerializer.SerializeToElement(new ScheduledDeploymentTriggerConfiguration
+            {
+                SchemaVersion = 1,
+                SourceEnvironmentId = world.Environment,
+                DestinationEnvironmentId = world.Scoped,
+                TimeZoneId = "UTC",
+                Schedule = new CronDeploymentSchedule { Expression = "0 0 0 * * *" }
+            }, TriggerConfigurationJson)
+        },
         [typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.CreateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } },
         [typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } }
     };
@@ -574,6 +592,21 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
     private static IEnumerable<(string Slot, Action<object, int> Seed)> EnvironmentSlots(Type type, string path)
     {
+        // Trigger environments live inside JSON, so reflection needs the configuration's model.
+        if (type == typeof(CreateProjectTriggerCommand))
+        {
+            foreach (var (slot, seed) in EnvironmentSlots(typeof(ScheduledDeploymentTriggerConfiguration), $"{path}/Configuration"))
+            {
+                yield return (slot, (target, id) =>
+                {
+                    var command = (CreateProjectTriggerCommand)target;
+                    var configuration = command.Configuration.Deserialize<ScheduledDeploymentTriggerConfiguration>(TriggerConfigurationJson);
+                    seed(configuration, id);
+                    command.Configuration = JsonSerializer.SerializeToElement(configuration, TriggerConfigurationJson);
+                });
+            }
+        }
+
         foreach (var property in MessageScopeDeclarations.ScannableProperties(type))
         {
             var at = $"{path}/{property.Name}";
@@ -804,8 +837,18 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
     {
         if (await ScalarAsync<long>($"SELECT count(*) FROM team_member WHERE user_id = {Allowed}") > 0) return;
 
-        await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(async (teams, roles, scopedRoles) =>
+        await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider, SquidDbContext>(async (teams, roles, scopedRoles, db) =>
         {
+            db.Set<UserAccount>().Add(new UserAccount
+            {
+                Id = Allowed,
+                UserName = "plan-preview-operator",
+                NormalizedUserName = "PLAN-PREVIEW-OPERATOR",
+                DisplayName = "Plan Preview Operator",
+                PasswordHash = string.Empty
+            });
+            await db.SaveChangesAsync();
+
             var role = new UserRole { Name = "Everything but system administration", IsBuiltIn = false };
             await roles.AddAsync(role);
             await roles.SetPermissionsAsync(role.Id, Enum.GetValues<Permission>().Where(p => p != Permission.AdministerSystem).Select(p => p.ToString()).ToList());
