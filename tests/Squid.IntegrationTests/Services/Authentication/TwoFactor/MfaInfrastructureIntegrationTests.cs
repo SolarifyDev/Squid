@@ -42,6 +42,48 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
     }
 
     [Fact]
+    public async Task AtRestRewrapService_DefaultWriteFormat_RotatesMfaBeforeRetiringTheOldKey()
+    {
+        var oldKey = GenerateStrongKey(1);
+        var newKey = GenerateStrongKey(2);
+        var original = BuildEncryptionService(writeFormat: null, activeKeyId: 0, new() { ["0"] = oldKey });
+        var userId = await AddUserAsync("rotate-mfa");
+        var context = new EncryptionContext(EncryptionPurposes.TwoFactorSecret, userId);
+        var ciphertext = original.EncryptV3("enrolled", context);
+        await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+        {
+            await repo.InsertAsync(new UserAccountMfa
+            {
+                UserAccountId = userId,
+                SecretCiphertext = ciphertext,
+                EnabledAt = Clock.GetUtcNow(),
+                UpdatedAt = Clock.GetUtcNow()
+            });
+            await uow.SaveChangesAsync();
+        });
+
+        var rotation = new SecuritySetting(new ConfigurationBuilder().Build())
+        {
+            Keys = new() { ["0"] = oldKey, ["1"] = newKey },
+            ActiveKeyId = 1,
+            RewrapBatchDelayMs = 0
+        };
+        Task<AtRestRewrapSummary> RotateAsync() => Run<IAtRestRewrapService, AtRestRewrapSummary>(
+            service => service.ExecuteAsync(), builder => builder.RegisterInstance(rotation).AsSelf());
+
+        var summary = await RotateAsync();
+
+        summary.Skipped.ShouldBeFalse();
+        summary.Targets.Single().ShouldBe(new AtRestRewrapTargetResult("user_account_mfa", 1, 0));
+        var rotated = await Run<IRepository, string>(repo => repo.QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId)
+            .Select(m => m.SecretCiphertext).SingleAsync());
+        var retired = BuildEncryptionService(writeFormat: null, activeKeyId: 1, new() { ["1"] = newKey });
+        retired.IsCurrentV3Key(rotated).ShouldBeTrue();
+        retired.Decrypt(rotated, context).ShouldBe("enrolled");
+        (await RotateAsync()).Targets.Single().ShouldBe(new AtRestRewrapTargetResult("user_account_mfa", 0, 0));
+    }
+
+    [Fact]
     public async Task UserAccountMfaRewrapTarget_RewrapsDualColumnsWithCas_RefusesMalformed_AndPagesWithBudget()
     {
         var key0 = GenerateStrongKey(1);
