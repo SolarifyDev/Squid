@@ -9,8 +9,10 @@ using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi.Models;
 using Shouldly;
+using Squid.Api.OpenApi;
 using Squid.Api.Routing;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Response;
 using Swashbuckle.AspNetCore.Swagger;
 using Xunit;
@@ -131,7 +133,7 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
     {
         var untyped = CanonicalEndpointsOf(controller).Where(e => TypedSuccessResponse(e) == null).Select(Describe).ToList();
 
-        untyped.ShouldBeEmpty("declare a typed [ProducesResponseType] for the success status");
+        untyped.ShouldBeEmpty("declare a typed 200 response, or RunRunbookResponse with 202 for starting a Runbook");
     }
 
     [Fact]
@@ -227,11 +229,17 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     private ApiDescription DescriptionOf(Endpoint endpoint) => _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Single(d => d.ActionDescriptor.Id == ActionOf(endpoint).Id);
 
-    private Type TypedSuccessResponse(Endpoint endpoint) => DescriptionOf(endpoint).SupportedResponseTypes
-        .Where(r => r.StatusCode >= 200 && r.StatusCode < 300)
-        .OrderBy(r => r.StatusCode)
-        .Select(r => r.Type)
-        .FirstOrDefault(type => type != null && type != typeof(void) && type != typeof(object));
+    private Type TypedSuccessResponse(Endpoint endpoint)
+    {
+        var description = DescriptionOf(endpoint);
+        var startsRunbook = description.RouteKey() == "POST api/v2/runbooks/{id}/runs";
+        // ApiExplorer still declares 200 for creates. CreatedResponseFilter maps it to 201 in OpenAPI.
+        var expectedStatus = startsRunbook ? StatusCodes.Status202Accepted : StatusCodes.Status200OK;
+        var type = description.SupportedResponseTypes.SingleOrDefault(r => r.StatusCode == expectedStatus)?.Type;
+
+        if (startsRunbook && type != typeof(RunRunbookResponse)) return null;
+        return type == typeof(void) || type == typeof(object) ? null : type;
+    }
 
     private OpenApiOperation OperationOf(OpenApiDocument document, Endpoint endpoint)
     {

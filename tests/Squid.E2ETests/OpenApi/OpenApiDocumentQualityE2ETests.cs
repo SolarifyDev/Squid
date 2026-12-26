@@ -17,6 +17,7 @@ using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Messaging;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Attributes;
+using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Contracts;
 using Squid.Message.Requests;
 using Xunit;
@@ -129,9 +130,9 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     {
         var document = await ReadAsync(OpenApiDocuments.Full);
 
-        var untyped = Operations(document).Where(o => !HasTypedSuccess(o.Operation)).Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        var untyped = Operations(document).Where(o => !HasTypedSuccess(o.Key, o.Operation)).Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal).ToList();
 
-        untyped.ShouldBe(EmptyBody200, ignoreOrder: false, customMessage: "declare [ProducesResponseType] with the actual success status and response type");
+        untyped.ShouldBe(EmptyBody200, ignoreOrder: false, customMessage: "declare a typed 200 or 201 response, or a typed 202 for starting a Runbook");
     }
 
     [Fact]
@@ -404,9 +405,15 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
     private static OpenApiSchema TakeSchema(OpenApiDocument document, OpenApiOperation operation, Type message) => operation.Parameters.SingleOrDefault(p => string.Equals(p.Name, nameof(PagedRequest.Take), StringComparison.OrdinalIgnoreCase))?.Schema ?? document.Components.Schemas[OpenApiSchemaIds.For(message)].Properties["take"];
 
-    private static bool HasTypedSuccess(OpenApiOperation operation) => operation.Responses.Any(
-        response => int.TryParse(response.Key, out var status) && status is >= 200 and < 300
-            && response.Value.Content.Values.Any(mediaType => mediaType.Schema != null));
+    private static bool HasTypedSuccess(string key, OpenApiOperation operation)
+    {
+        if (key == "POST api/v2/runbooks/{id}/runs")
+            return operation.Responses.TryGetValue("202", out var accepted)
+                && accepted.Content.Values.Any(media => media.Schema?.Reference?.Id == OpenApiSchemaIds.For(typeof(RunRunbookResponse)));
+
+        return operation.Responses.Any(response => response.Key is "200" or "201"
+            && response.Value.Content.Values.Any(media => media.Schema != null));
+    }
 
     private static string StringExtension(OpenApiOperation operation, string name) => operation.Extensions.TryGetValue(name, out var value) ? ((OpenApiString)value).Value : null;
 
