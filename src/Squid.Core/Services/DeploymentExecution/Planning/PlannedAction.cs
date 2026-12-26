@@ -2,7 +2,7 @@ namespace Squid.Core.Services.DeploymentExecution.Planning;
 
 /// <summary>
 /// A single action inside a <see cref="PlannedStep"/>. One action fans out into multiple
-/// <see cref="PlannedTargetDispatch"/> records — one per target the step matches. A
+/// <see cref="PlannedTargetDispatch"/> records — one per target matching the step and any enabled action role filters. A
 /// step-level action (e.g. Manual Intervention) has an empty <see cref="Dispatches"/>
 /// list because it does not iterate targets.
 /// </summary>

@@ -39,5 +39,11 @@ public static class FrozenWorkedOutIds
         }
     }
 
-    private static VariableSetOwnerType OwnerOf(ResourceKind kind) => kind == ResourceKind.LibraryVariableSet ? VariableSetOwnerType.LibraryVariableSet : VariableSetOwnerType.Project;
+    private static VariableSetOwnerType OwnerOf(ResourceKind kind) => kind switch
+    {
+        ResourceKind.Project => VariableSetOwnerType.Project,
+        ResourceKind.Environment => VariableSetOwnerType.Environment,
+        ResourceKind.LibraryVariableSet => VariableSetOwnerType.LibraryVariableSet,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown variable set owner")
+    };
 }

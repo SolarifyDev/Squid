@@ -157,7 +157,7 @@ public static class RuntimeCapabilitiesInspector
         }
     }
 
-    private static string DetectOs()
+    public static string DetectOs()
     {
         // these strings are the agent half of the
         // cross-process OS-aware routing contract. The server side

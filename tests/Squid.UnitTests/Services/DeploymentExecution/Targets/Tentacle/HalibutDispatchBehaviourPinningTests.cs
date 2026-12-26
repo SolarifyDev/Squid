@@ -142,6 +142,47 @@ public class HalibutDispatchBehaviourPinningTests
         start.ShouldBeGreaterThan(record, "the in-flight pointer must be durable BEFORE the agent launches the script");
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ObserverTimeout_RetainsUnconfirmedTicketWhenCallerOwnsCleanup(bool reattach, bool retainTicket)
+    {
+        var slot = new DispatchSlot(MachineId, StepId, ActionId);
+        if (reattach)
+        {
+            _store.Seed(slot, "OLD");
+            _agent.Know("OLD");
+        }
+
+        _agent.CancelFailure = new InvalidOperationException("Tentacle did not respond to CancelScript");
+        var request = DirectRequest();
+        request.Timeout = TimeSpan.FromSeconds(-1);
+        request.RetainTicketOnTimeout = retainTicket;
+
+        var result = await Strategy().ExecuteScriptAsync(request, CancellationToken.None);
+
+        var ticket = reattach ? "OLD" : _agent.StartCommands.ShouldHaveSingleItem().ScriptTicket.TaskId;
+        result.ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+        _events.ShouldContain($"Agent.Cancel:{ticket}");
+        (await _store.TryGetTicketAsync(ServerTaskId, slot)).ShouldBe(retainTicket ? ticket : null);
+    }
+
+    [Fact]
+    public async Task PodNotFoundFromAnOlderAgent_RetainsTheTicketForVerifiedStop()
+    {
+        _agent.CompletionExitCode = ScriptExitCodes.PodNotFound;
+        var request = DirectRequest();
+        request.RetainTicketOnTimeout = true;
+
+        var result = await Strategy().ExecuteScriptAsync(request, CancellationToken.None);
+
+        result.ExitCode.ShouldBe(ScriptExitCodes.PodNotFound);
+        result.RemoteStopConfirmed.ShouldBe(false);
+        var ticket = _agent.StartCommands.ShouldHaveSingleItem().ScriptTicket.TaskId;
+        (await _store.TryGetTicketAsync(ServerTaskId, new DispatchSlot(MachineId, StepId, ActionId))).ShouldBe(ticket);
+    }
+
     [Fact]
     public async Task FreshDispatch_HandsObserverTheDispatchContext()
     {
@@ -390,6 +431,11 @@ public class HalibutDispatchBehaviourPinningTests
             return Task.CompletedTask;
         }
 
+        public Task ClearIfCurrentAsync(int serverTaskId, DispatchSlot slot, string ticket, CancellationToken ct = default)
+            => _tickets.TryGetValue(slot, out var current) && current == ticket
+                ? ClearAsync(serverTaskId, slot, ct)
+                : Task.CompletedTask;
+
         public Task<string> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
         {
             serverTaskId.ShouldBe(ServerTaskId);
@@ -414,6 +460,8 @@ public class HalibutDispatchBehaviourPinningTests
         public List<StartScriptCommand> StartCommands { get; } = new();
         public Exception ProbeFailure { get; set; }
         public Exception StatusFailure { get; set; }
+        public Exception CancelFailure { get; set; }
+        public int CompletionExitCode { get; set; }
         public Action OnGetStatus { get; set; }
 
         public void Know(string ticket) => _known.Add(ticket);
@@ -451,6 +499,8 @@ public class HalibutDispatchBehaviourPinningTests
         {
             _events.Add($"Agent.Cancel:{command.Ticket.TaskId}");
 
+            if (CancelFailure != null) throw CancelFailure;
+
             return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), 0));
         }
 
@@ -458,7 +508,7 @@ public class HalibutDispatchBehaviourPinningTests
         {
             _events.Add($"Agent.Complete:{command.Ticket.TaskId}:{command.LastLogSequence}");
 
-            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 0));
+            return Task.FromResult(new ScriptStatusResponse(command.Ticket, ProcessState.Complete, CompletionExitCode, new List<ProcessOutput>(), 0));
         }
     }
 }

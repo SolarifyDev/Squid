@@ -27,4 +27,10 @@ public sealed record ScriptDispatchSpec
     public ScriptSyntax Syntax { get; init; }
 
     public string TargetNamespace { get; init; }
+
+    public string StopFenceEpoch { get; init; }
+
+    public bool LegacyDispatchOnly { get; init; }
+
+    public bool RequireProcessTreeStop { get; init; }
 }

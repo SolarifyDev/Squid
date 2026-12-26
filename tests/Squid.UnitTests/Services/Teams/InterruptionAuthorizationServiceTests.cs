@@ -154,6 +154,10 @@ public class InterruptionAuthorizationServiceTests
         ((int)Permission.AdministerSystem).ShouldBe(54);
         ((int)Permission.InterruptionSubmitOverride).ShouldBe(55);
         ((int)Permission.ProjectAccessEdit).ShouldBe(56);
+        ((int)Permission.RunbookView).ShouldBe(57);
+        ((int)Permission.RunbookEdit).ShouldBe(58);
+        ((int)Permission.RunbookPublish).ShouldBe(59);
+        ((int)Permission.RunbookRun).ShouldBe(60);
     }
 
     // ── Operator opt-out (Rule 8) ─────────────────────────────────────────────────────────────

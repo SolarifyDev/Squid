@@ -256,6 +256,11 @@ internal sealed class VersionedFakeStore : IInFlightScriptStore
         return Task.CompletedTask;
     }
 
+    public Task ClearIfCurrentAsync(int serverTaskId, DispatchSlot slot, string ticket, CancellationToken ct = default)
+        => _records.TryGetValue(slot, out var record) && record.Ticket == ticket
+            ? ClearAsync(serverTaskId, slot, ct)
+            : Task.CompletedTask;
+
     public Task<string> TryGetTicketAsync(int serverTaskId, DispatchSlot slot, CancellationToken cancellationToken = default)
     {
         _events.Add($"Store.TryGet:{Format(slot)}");

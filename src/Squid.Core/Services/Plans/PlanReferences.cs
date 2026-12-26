@@ -1,7 +1,9 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Message.Contracts;
 using Squid.Message.Models.Plans;
 
 namespace Squid.Core.Services.Plans;
@@ -17,6 +19,33 @@ public static class PlanReferences
     public const string RefProperty = "$ref";
 
     public const string PathProperty = "path";
+
+    private static readonly ConditionalWeakTable<object, IReadOnlyList<PlanReferenceSite>> DeferredReferences = new();
+
+    /// <summary>Associates the unresolved references of a dry-run message with that message instance while it travels the pipe.</summary>
+    public static void MarkDeferred(object message, IReadOnlyList<PlanReferenceSite> references)
+    {
+        if (message == null || references == null || references.Count == 0) return;
+
+        DeferredReferences.AddOrUpdate(message, references);
+    }
+
+    public static void UnmarkDeferred(object message)
+    {
+        if (message == null) return;
+
+        DeferredReferences.Remove(message);
+    }
+
+    /// <summary>True when <paramref name="message"/> is an <see cref="IRunbookProcessScoped"/> message whose <c>RunbookId</c> holds a placeholder for an unresolved plan reference.</summary>
+    public static bool HasDeferredRunbookContext(object message) =>
+        message is IRunbookProcessScoped && DeferredReferences.TryGetValue(message, out var references) && HasDeferredRunbookId(references);
+
+    public static bool HasDeferredRunbookContext(object message, IEnumerable<PlanReferenceSite> references) =>
+        message is IRunbookProcessScoped && references != null && HasDeferredRunbookId(references);
+
+    private static bool HasDeferredRunbookId(IEnumerable<PlanReferenceSite> references) =>
+        IsAbout(references, nameof(IRunbookProcessScoped.RunbookId));
 
     public static bool IsReference(JsonNode node) => node is JsonObject obj && obj.ContainsKey(RefProperty);
 

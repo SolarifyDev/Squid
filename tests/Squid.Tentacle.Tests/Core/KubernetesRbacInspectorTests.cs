@@ -40,6 +40,7 @@ public sealed class KubernetesRbacInspectorTests
         // KubernetesAgentHealthCheckStrategy keys exactly — drift between
         // the two would silently break the health check.
         KubernetesRbacInspector.MetaCanCreatePods.ShouldBe("kubernetes.canCreatePods");
+        KubernetesRbacInspector.MetaCanPatchPods.ShouldBe("kubernetes.canPatchPods");
         KubernetesRbacInspector.MetaCanCreateConfigMaps.ShouldBe("kubernetes.canCreateConfigMaps");
         KubernetesRbacInspector.MetaCanCreateSecrets.ShouldBe("kubernetes.canCreateSecrets");
     }
@@ -105,6 +106,61 @@ public sealed class KubernetesRbacInspectorTests
         {
             var result = KubernetesRbacInspector.Inspect();
             result.ShouldBeEmpty();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", previous);
+        }
+    }
+
+    [Fact]
+    public void Inspect_InKubernetesPod_ProbesPatchPodsAndCreatePermissions()
+    {
+        var previous = Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST");
+        Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", "10.96.0.1");
+
+        try
+        {
+            var probed = new List<(string Verb, string Resource)>();
+            var result = KubernetesRbacInspector.Inspect((verb, resource) =>
+            {
+                probed.Add((verb, resource));
+                return (verb, resource) == ("patch", "pods") ? 1 : 0;
+            });
+
+            probed.ShouldContain(("create", "pods"));
+            probed.ShouldContain(("patch", "pods"));
+            probed.ShouldContain(("create", "configmaps"));
+            probed.ShouldContain(("create", "secrets"));
+
+            result[KubernetesRbacInspector.MetaCanCreatePods].ShouldBe("yes");
+            result[KubernetesRbacInspector.MetaCanPatchPods].ShouldBe("no");
+            result[KubernetesRbacInspector.MetaCanCreateConfigMaps].ShouldBe("yes");
+            result[KubernetesRbacInspector.MetaCanCreateSecrets].ShouldBe("yes");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", previous);
+        }
+    }
+
+    [Fact]
+    public void Inspect_InKubernetesPod_ProbeExceptionRecordsNo()
+    {
+        var previous = Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST");
+        Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", "10.96.0.1");
+
+        try
+        {
+            var result = KubernetesRbacInspector.Inspect((verb, resource) =>
+            {
+                if ((verb, resource) == ("patch", "pods"))
+                    throw new TimeoutException("kubectl timed out");
+                return 0;
+            });
+
+            result[KubernetesRbacInspector.MetaCanPatchPods].ShouldBe("no");
+            result[KubernetesRbacInspector.MetaCanCreatePods].ShouldBe("yes");
         }
         finally
         {

@@ -54,7 +54,48 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
         _ops.Setup(o => o.ReadPodLog(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>())).Returns(() => new MemoryStream());
-        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = "Running" } });
+        _ops.SetupTermination("Running");
+    }
+
+    [Theory]
+    [InlineData("V1", "V1")]
+    [InlineData("V1", "V2")]
+    [InlineData("V2", "V1")]
+    [InlineData("V2", "V2")]
+    public void StrictQueuedCancel_FencesDelayedStartAcrossEvictionAndRestart(string startVersion, string cancelVersion)
+    {
+        var service = NewService();
+        var holder = NewCommand(ScriptIsolationLevel.FullIsolation, "queued-stop");
+        var queued = NewCommand(ScriptIsolationLevel.FullIsolation, "queued-stop", requireProcessTreeStop: true);
+        service.StartScript(holder).State.ShouldBe(ScriptStateV2.Running);
+        Start(service, startVersion, queued).ShouldBe(ProcessState.Pending);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (cancelVersion == "V1")
+            {
+                var v1 = service.CancelScript(new CancelScriptCommand(queued.ScriptTicket, 0));
+                v1.State.ShouldBe(ProcessState.Complete);
+                v1.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+                v1.StopConfirmed.ShouldBeTrue();
+                v1.KnownTicketStopConfirmed.ShouldBeTrue();
+                continue;
+            }
+
+            var result = service.CancelScript(new CancelScriptCommandV2(queued.ScriptTicket, 0) { FenceUnknownTicket = true });
+            result.State.ShouldBe(ScriptStateV2.Completed);
+            result.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+            result.StopConfirmed.ShouldBeTrue();
+            result.KnownTicketStopConfirmed.ShouldBeTrue();
+        }
+
+        service.PendingScripts.ContainsKey(queued.ScriptTicket.TaskId).ShouldBeFalse();
+        service.MutexLocks.ContainsKey(holder.ScriptTicket.TaskId).ShouldBeTrue();
+        service.CancelScript(new CancelScriptCommandV2(holder.ScriptTicket, 0));
+        service.EvictStaleTerminalResults(TimeSpan.Zero);
+        Start(service, startVersion, queued).ShouldBe(ProcessState.Complete);
+        Start(NewService(), cancelVersion, queued).ShouldBe(ProcessState.Complete);
+        WasCreated(queued).ShouldBeFalse();
     }
 
     // ── a Start that ends up queued must not lose a Cancel that arrived during it ──
@@ -124,7 +165,10 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         parked.Entered.Wait(WaitLimit).ShouldBeTrue("the V1 Start must reach pod creation");
         service.StartScript(ScriptV2Mapping.ToV1(next)).State.ShouldBe(ProcessState.Pending);
 
-        service.CancelScript(new CancelScriptCommand(launching.ScriptTicket, 0));
+        var canceled = service.CancelScript(new CancelScriptCommand(launching.ScriptTicket, 0));
+        canceled.State.ShouldBe(ProcessState.Complete);
+        canceled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        canceled.StopConfirmed.ShouldBeFalse();
 
         service.MutexLocks.ContainsKey(launching.ScriptTicket.TaskId).ShouldBeTrue("only the launcher may release the isolation mutex it is launching under");
         _ops.Verify(o => o.CreatePod(It.Is<V1Pod>(p => p.Metadata.Name == PodOf(next)), It.IsAny<string>()), Times.Never, "the next script must not start beside a pod still being created");
@@ -135,7 +179,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         started.ExitCode.ShouldBe(ScriptExitCodes.Canceled, "the launcher honours the Cancel that met its launch");
         service.GetStatus(new ScriptStatusRequest(launching.ScriptTicket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         service.IsRunningScript(launching.ScriptTicket.TaskId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(launching), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(launching), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
         _ops.Verify(o => o.CreatePod(It.Is<V1Pod>(p => p.Metadata.Name == PodOf(next)), It.IsAny<string>()), Times.Once, "freeing the mutex after the cancelled launch starts the next script");
     }
 
@@ -171,7 +215,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         // V1 reports a cancel in its answer only (no terminal result is kept), so the pod's fate is what proves the cancel was not lost.
         service.IsRunningScript(command.ScriptTicket.TaskId).ShouldBeFalse("nobody else will ever consume a request recorded after the launcher's check");
         service.HasCancelRequestForTests(command.ScriptTicket.TaskId).ShouldBeFalse();
-        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
     // ── a published terminal result is never retracted ──────────────────────
@@ -352,10 +396,32 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
         WasCreated(next).ShouldBeTrue("the launcher frees the mutex once its cancelled pod is gone");
     }
 
-    [Theory]
-    [InlineData("Cancel")]
-    [InlineData("Complete")]
-    public void CancelOrCompleteV1_OfAnUnknownTicket_ThatAStartLaunchesMeanwhile_LeavesTheNewLaunchItsMutex(string call)
+    [Fact]
+    public void CancelV1_UnknownTicketBlocksTheRacingStartThenFencesDelayedDelivery()
+    {
+        var service = NewService();
+        var command = NewCommand(ScriptIsolationLevel.FullIsolation, "onelaunch-mx");
+        var next = NewCommand(ScriptIsolationLevel.FullIsolation, "onelaunch-mx");
+        ProcessState? racingStart = null;
+        service.AfterTicketClaimedHookForTests = () =>
+        {
+            service.AfterTicketClaimedHookForTests = null;
+            racingStart = service.StartScript(ScriptV2Mapping.ToV1(command)).State;
+        };
+
+        var cancel = service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0));
+
+        racingStart.ShouldBe(ProcessState.Pending);
+        cancel.StopConfirmed.ShouldBeTrue();
+        cancel.KnownTicketStopConfirmed.ShouldBeFalse();
+        service.StartScript(ScriptV2Mapping.ToV1(command)).State.ShouldBe(ProcessState.Complete);
+        WasCreated(command).ShouldBeFalse();
+        service.StartScript(next).State.ShouldBe(ScriptStateV2.Running);
+        service.MutexLocks.ContainsKey(next.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void CompleteV1_OfAnUnknownTicket_ThatAStartLaunchesMeanwhile_LeavesTheNewLaunchItsMutex()
     {
         var service = NewService();
         var command = NewCommand(ScriptIsolationLevel.FullIsolation, "onelaunch-mx");
@@ -368,8 +434,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
             service.StartScript(ScriptV2Mapping.ToV1(command)).State.ShouldBe(ProcessState.Running);
         };
 
-        if (call == "Cancel") service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0));
-        else service.CompleteScript(new CompleteScriptCommand(command.ScriptTicket, 0));
+        service.CompleteScript(new CompleteScriptCommand(command.ScriptTicket, 0));
 
         service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue("a call that took nothing owns no mutex: the running script keeps its isolation");
         service.StartScript(ScriptV2Mapping.ToV1(next)).State.ShouldBe(ProcessState.Pending);
@@ -391,7 +456,7 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
     {
         var park = new Park(new ManualResetEventSlim(), new ManualResetEventSlim());
 
-        _ops.Setup(o => o.DeletePod(podName, It.IsAny<string>(), It.IsAny<int?>())).Callback(() =>
+        _ops.Setup(o => o.DeletePod(podName, It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>())).Callback(() =>
         {
             park.Entered.Set();
             park.Release.Wait(WaitLimit);
@@ -429,14 +494,14 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
 
     private sealed record Park(ManualResetEventSlim Entered, ManualResetEventSlim Release);
 
-    private void SetupPodPhase(string phase) => _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = phase } });
+    private void SetupPodPhase(string phase) => _ops.SetupTermination(phase);
 
     // The pod has sat in Pending for 10 minutes: the pod monitor gives up on it.
     private void SetupStuckPendingPod(StartScriptCommandV2 command)
     {
         var pod = new V1Pod
         {
-            Metadata = new V1ObjectMeta { Name = PodOf(command), CreationTimestamp = DateTime.UtcNow.AddMinutes(-10), Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = command.ScriptTicket.TaskId } },
+            Metadata = new V1ObjectMeta { Name = PodOf(command), Uid = "uid-" + PodOf(command), CreationTimestamp = DateTime.UtcNow.AddMinutes(-10), Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = command.ScriptTicket.TaskId } },
             Status = new V1PodStatus { Phase = "Pending" }
         };
 
@@ -464,8 +529,8 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
 
     private static string PodOf(StartScriptCommandV2 command) => $"squid-script-{command.ScriptTicket.TaskId[..12]}";
 
-    private static StartScriptCommandV2 NewCommand(ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null)
-        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = "echo hi", Isolation = isolation, IsolationMutexName = mutexName, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5) };
+    private static StartScriptCommandV2 NewCommand(ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null, bool requireProcessTreeStop = false)
+        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = "echo hi", Isolation = isolation, IsolationMutexName = mutexName, RequireProcessTreeStop = requireProcessTreeStop, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5) };
 
     private Park ParkPodCreate(string podName)
     {

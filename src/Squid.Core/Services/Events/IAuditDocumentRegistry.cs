@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.PackageStorage;
+using Squid.Message.Enums;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.Core.Services.Events;
@@ -42,6 +43,7 @@ public sealed class AuditDocumentRegistry : IAuditDocumentRegistry
         [typeof(ProjectGroup)] = new("ProjectGroup", e => { var g = (ProjectGroup)e; return new AuditDocumentKeys { SpaceId = g.SpaceId, Name = g.Name }; }),
         [typeof(ExternalFeed)] = new("ExternalFeed", e => { var f = (ExternalFeed)e; return new AuditDocumentKeys { SpaceId = f.SpaceId, Name = f.Name }; }),
         [typeof(Certificate)] = new("Certificate", e => { var c = (Certificate)e; return new AuditDocumentKeys { SpaceId = c.SpaceId, Name = c.Name }; }),
+        [typeof(Runbook)] = new("Runbook", e => { var r = (Runbook)e; return new AuditDocumentKeys { SpaceId = r.SpaceId, ProjectId = r.ProjectId, Name = r.Name, IncludeProjectIdInReferences = true }; }),
         // System-wide (no space), so its events live under space 0. Only the type and name are recorded: the entity's settings and secret never reach an event.
         [typeof(PackageStore)] = new("PackageStore", e => new AuditDocumentKeys { SpaceId = 0, Name = ((PackageStore)e).Name })
     };
@@ -51,7 +53,8 @@ public sealed class AuditDocumentRegistry : IAuditDocumentRegistry
         documentType = null;
         keys = null;
 
-        if (entity is null || !Mappings.TryGetValue(entity.GetType(), out var mapping)) return false;
+        if (entity is null || entity is VariableSet { OwnerType: VariableSetOwnerType.Runbook } || !Mappings.TryGetValue(entity.GetType(), out var mapping))
+            return false;
 
         documentType = mapping.DocumentType;
         keys = mapping.Extract(entity) with { DocumentId = (entity as IEntity<int>)?.Id };

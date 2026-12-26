@@ -67,7 +67,9 @@ public class DeletedProjectAccessTests : FrozenWorldTestBase<DeletedProjectAcces
 
     private static HashSet<string> Numbers(string answer) => Number.Matches(answer).Select(match => match.Value).ToHashSet();
 
-    private static bool IsAboutTheProjectItself(string read) => ReadsOfTheProjectItself.Contains(read[..read.IndexOf(' ')]);
+    // The project's Runbooks, their processes and run history are deleted along with it.
+    private static bool IsAboutTheProjectItself(string read) => ReadsOfTheProjectItself.Contains(read[..read.IndexOf(' ')])
+        || (read.Contains("Billing", StringComparison.Ordinal) && read.Contains("Runbook", StringComparison.Ordinal));
 
     private static string Lines(IEnumerable<(string Read, string Caller, string Before, string After)> answers) => string.Join("\n", answers.Select(a => $"{a.Read} by {a.Caller}\n   before: {a.Before}\n   after:  {a.After}").Order(StringComparer.Ordinal));
 

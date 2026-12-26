@@ -37,6 +37,8 @@ public static class FrozenWorld
             ResourceKind.DeploymentProcess => 501 + Nth,
             ResourceKind.DeploymentStep => 511 + Nth,
             ResourceKind.DeploymentAction => 521 + Nth,
+            ResourceKind.Runbook => 2401 + Nth,
+            ResourceKind.RunbookRun => 2461 + (Task - 901),
             ResourceKind.Channel => 601 + Nth,
             ResourceKind.ServerTask => Task,
             ResourceKind.VariableSet => 401 + Nth,
@@ -52,6 +54,13 @@ public static class FrozenWorld
             ResourceKind.ScopedUserRole => 2001 + SpaceShelf,
             ResourceKind.LibraryVariableSet => 1901 + SpaceShelf,
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Give the new kind of resource an id in the frozen world")
+        };
+
+        public int RunbookResourceId(ResourceKind kind) => kind switch
+        {
+            ResourceKind.DeploymentProcess => 2411 + Nth,
+            ResourceKind.DeploymentStep => 2421 + Nth,
+            _ => IdOf(kind)
         };
     }
 
@@ -162,6 +171,23 @@ public static class FrozenWorld
           (907, 'Health', 'Health check of the space', {{Day}}, {{Day}}, {{Day}}, 'Success', false, 0, 0, 1, 1, {{Day}}, 'Health'),
           (908, 'Retention', 'Of no space', {{Day}}, {{Day}}, {{Day}}, 'Success', false, 0, 0, 1, 0, {{Day}}, 'Retention');
         UPDATE server_task SET server_node_id = '00000000-0000-0000-0000-000000000001', batch_id = 0, state_order = 0, weight = 0, json = '{}', data_version = '\x00', job_id = '' WHERE id BETWEEN 901 AND 908;
+        -- One Runbook per live project, with its own process and variables, and a completed run in each environment where it deployed.
+        INSERT INTO deployment_process (id, version, space_id, project_id, last_modified_date, process_kind, owner_id)
+          SELECT 2310 + id, 1, space_id, id, {{Day}}, 1, 2300 + id FROM project;
+        INSERT INTO deployment_step (id, process_id, step_order, name, step_type)
+          SELECT 2320 + id, 2310 + id, 1, name || ' maintenance', 'Action' FROM project;
+        INSERT INTO variable_set (id, owner_type, owner_id, space_id, name, version, last_modified_date)
+          SELECT 2330 + id, 4, 2300 + id, space_id, name || ' maintenance', 1, {{Day}} FROM project;
+        INSERT INTO runbook (id, project_id, space_id, name, process_id, variable_set_id)
+          SELECT 2300 + id, id, space_id, name || ' maintenance', 2310 + id, 2330 + id FROM project;
+        -- Gzip of {"Steps":[]}
+        INSERT INTO runbook_snapshot (id, runbook_id, version, published_at, published_by, snapshot_data, content_hash, uncompressed_size)
+          SELECT id + 40, id, 1, {{Day}}, 2999, decode('H4sIAAAAAAAC/6tWCi5JLShWsoqOrQUA4vCbkwwAAAA=', 'base64'), 'frozen', 12 FROM runbook;
+        UPDATE runbook SET published_snapshot_id = id + 40;
+        INSERT INTO server_task (id, name, description, queue_time, start_time, completed_time, state, has_warnings_or_errors, project_id, environment_id, duration_seconds, space_id, last_modified_date, server_task_type, server_node_id, batch_id, state_order, weight, json, data_version, job_id)
+          SELECT id + 1550, 'Runbook', description, queue_time, start_time, completed_time, state, false, project_id, environment_id, 1, space_id, last_modified_date, 'Runbook', server_node_id, 0, 0, 0, json, data_version, '' FROM server_task WHERE id BETWEEN 901 AND 906;
+        INSERT INTO runbook_run (id, runbook_id, snapshot_id, server_task_id, project_id, space_id, environment_id, initiated_by, created_date)
+          SELECT id + 10, project_id + 2300, project_id + 2340, id, project_id, space_id, environment_id, 2999, {{Day}} FROM server_task WHERE id BETWEEN 2451 AND 2456;
         INSERT INTO deployment (id, name, task_id, space_id, channel_id, project_id, release_id, environment_id, machine_id, json, deployed_by, deployed_to_machine_ids, created_date) VALUES
           (801, 'Shop to Test', 901, 1, 601, 101, 701, 201, 0, '{}', 2999, '301', {{Day}}), (802, 'Shop to Production', 902, 1, 601, 101, 701, 202, 0, '{}', 2999, '302', {{Day}}),
           (803, 'Billing to Test', 903, 1, 602, 102, 702, 201, 0, '{}', 2999, '301', {{Day}}), (804, 'Billing to Production', 904, 1, 602, 102, 702, 202, 0, '{}', 2999, '302', {{Day}}),

@@ -97,6 +97,87 @@ public class UpdateDeploymentStepCommandValidatorTests
         result.IsValid.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Invalid_RunbookId_Fails(int runbookId)
+    {
+        var command = ValidCommand();
+        command.RunbookId = runbookId;
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldContain(e => e.PropertyName == "RunbookId");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public void Valid_RunbookId_Passes(int? runbookId)
+    {
+        var command = ValidCommand();
+        command.RunbookId = runbookId;
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Invalid_ProjectId_Fails(int projectId)
+    {
+        var command = ValidCommand();
+        command.ProjectId = projectId;
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldContain(e => e.PropertyName == "ProjectId");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public void Valid_ProjectId_Passes(int? projectId)
+    {
+        var command = ValidCommand();
+        command.ProjectId = projectId;
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Invalid_ProcessId_Fails(int processId)
+    {
+        var command = ValidCommand();
+        command.ProcessId = processId;
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldContain(e => e.PropertyName == "ProcessId");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public void Valid_ProcessId_Passes(int? processId)
+    {
+        var command = ValidCommand();
+        command.ProcessId = processId;
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.ShouldBeTrue();
+    }
+
     private static UpdateDeploymentStepCommand ValidCommand() => new()
     {
         Id = 1,

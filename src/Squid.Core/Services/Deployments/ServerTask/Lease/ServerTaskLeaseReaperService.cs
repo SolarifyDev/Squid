@@ -1,6 +1,8 @@
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.ServerTask;
@@ -9,7 +11,7 @@ namespace Squid.Core.Services.Deployments.ServerTask.Lease;
 
 public interface IServerTaskLeaseReaperService : IScopedDependency
 {
-    /// <summary>Recovers every active task whose lease went stale and reports how many this call recovered.</summary>
+    /// <summary>Attempts recovery for the oldest batch of stale tasks and reports how many this call recovered.</summary>
     Task<int> ReapStaleAsync(CancellationToken ct = default);
 }
 
@@ -21,10 +23,12 @@ public interface IServerTaskLeaseReaperService : IScopedDependency
 /// Every recovery is a compare-and-swap on state, owner and staleness, so a renewal that lands first wins and the reaper no-ops.
 /// A paused task whose server stopped is then resumed automatically (the redelivery of its job, which the lease fence may already have dropped, would have
 /// done the same), at most <see cref="ServerTaskLeaseOptions.MaxAutoResumes"/> times per task so a deployment that kills its server cannot loop forever.
+/// Runbooks do not resume. Their active slot is held until any recorded Tentacle scripts are confirmed stopped.
 /// </summary>
 public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
 {
     internal const string LogSource = "ServerTaskLeaseReaper";
+    private static readonly TimeSpan StrictStopRecoveryTimeout = TimeSpan.FromSeconds(90);
 
     private readonly IServerTaskLeaseDataProvider _leases;
     private readonly IServerTaskService _serverTaskService;
@@ -33,12 +37,17 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
     private readonly IInFlightScriptCanceller _scriptCanceller;
     private readonly IServerTaskControlService _controlService;
     private readonly ServerTaskLeaseOptions _options;
+    private readonly IServerTaskLeaseKeeper _keeper;
+    private readonly IRunbookRunDataProvider _runs;
+    private readonly IDeploymentLogWriter _logWriter;
+    private readonly ILifetimeScope _scope;
 
-    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null) : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService)
+    public ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskSetting setting, ILifetimeScope scope, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null)
+        : this(leases, serverTaskService, checkpointService, interruptionService, ServerTaskLeaseOptions.From(setting), scriptCanceller, controlService, keeper, runs, logWriter, scope)
     {
     }
 
-    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null)
+    internal ServerTaskLeaseReaperService(IServerTaskLeaseDataProvider leases, IServerTaskService serverTaskService, IDeploymentCheckpointService checkpointService, IDeploymentInterruptionService interruptionService, ServerTaskLeaseOptions options, IInFlightScriptCanceller scriptCanceller = null, IServerTaskControlService controlService = null, IServerTaskLeaseKeeper keeper = null, IRunbookRunDataProvider runs = null, IDeploymentLogWriter logWriter = null, ILifetimeScope scope = null)
     {
         _controlService = controlService;
         _leases = leases;
@@ -47,6 +56,10 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         _interruptionService = interruptionService;
         _scriptCanceller = scriptCanceller;
         _options = options;
+        _keeper = keeper;
+        _runs = runs;
+        _logWriter = logWriter;
+        _scope = scope;
     }
 
     public async Task<int> ReapStaleAsync(CancellationToken ct = default)
@@ -54,8 +67,39 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         var stale = await _leases.GetStaleAsync(_options.Stale, ServerTaskLeaseOptions.ReaperBatchSize, ct).ConfigureAwait(false);
         var recovered = 0;
 
-        foreach (var task in stale)
-            recovered += await TryRecoverAsync(task, ct).ConfigureAwait(false) ? 1 : 0;
+        if (_scope == null)
+        {
+            foreach (var task in stale)
+                recovered += await TryRecoverAsync(task, ct).ConfigureAwait(false) ? 1 : 0;
+        }
+        else
+        {
+            // Remote stop confirmation can be slow. Each concurrent recovery owns its own EF context.
+            await Parallel.ForEachAsync(stale, new ParallelOptions
+            {
+                CancellationToken = ct,
+                MaxDegreeOfParallelism = ServerTaskLeaseOptions.ReaperMaxParallelRecoveries
+            }, async (task, token) =>
+            {
+                await using var taskScope = _scope.BeginLifetimeScope();
+                var reaper = taskScope.Resolve<ServerTaskLeaseReaperService>();
+                if (await reaper.TryRecoverAsync(task, token).ConfigureAwait(false))
+                    Interlocked.Increment(ref recovered);
+            }).ConfigureAwait(false);
+        }
+
+        if (_runs != null)
+        {
+            try
+            {
+                await _runs.PruneSettledCheckpointsAsync(DateTimeOffset.UtcNow - _options.Stale,
+                    ServerTaskLeaseOptions.ReaperBatchSize, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Log.Warning(ex, "[Lease] Could not clean up settled Runbook checkpoints; the next sweep will retry");
+            }
+        }
 
         return recovered;
     }
@@ -77,17 +121,78 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
 
         try
         {
+            var policy = ServerTaskExecutionPolicy.ForTaskType(task.ServerTaskType);
+            if (policy.RequireVerifiedStopProof)
+                return await ConfirmAndRecoverAsync(task, ct).ConfigureAwait(false);
+
             if (await _leases.RecoverAsync(task, target, _options.Stale, ct).ConfigureAwait(false) == 0) return false;
 
             await AfterRecoveredAsync(task, target, ct).ConfigureAwait(false);
 
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             Log.Error(ex, "[Lease] Failed to recover task {TaskId} with a stale lease (state {State})", task.Id, task.State);
 
             return false;
+        }
+    }
+
+    private async Task<bool> ConfirmAndRecoverAsync(StaleServerTask task, CancellationToken ct)
+    {
+        if (_keeper == null || _scriptCanceller == null || _runs == null)
+            throw new InvalidOperationException("Strict stop-proof recovery requires the lease keeper, script canceller, and runbook run provider.");
+
+        // Keep the active slot until the agent confirms the stop. ClaimRunning elects one reaper across pods.
+        var owner = ServerTaskLeaseOwner.NewRun();
+        if (await _leases.ClaimRunningAsync(task.Id, owner, _options.Stale, ct).ConfigureAwait(false) == 0) return false;
+
+        var recovered = false;
+        var leaseLost = false;
+        try
+        {
+            await using var lease = _keeper.Start(task.Id, owner);
+            try
+            {
+                using var completion = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
+                completion.CancelAfter(StrictStopRecoveryTimeout);
+                var stopped = await _scriptCanceller.TryCancelAllAndClearAsync(task.Id, completion.Token).ConfigureAwait(false);
+                if (!stopped) return false;
+
+                const string message = "Runbook worker stopped reporting. The script outcome is unknown and the task will not be replayed.";
+                // Both writes check the current state and lease. A cancel requested while
+                // waiting for the agent can still finish during this sweep.
+                if (!await _runs.FailExecutionAsync(task.Id, owner, message, completion.Token).ConfigureAwait(false))
+                    await _serverTaskService.TransitionStateAsync(task.Id, TaskState.Cancelling, TaskState.Cancelled, owner, completion.Token).ConfigureAwait(false);
+
+                recovered = true;
+
+                await _checkpointService.DeleteAsync(task.Id, CancellationToken.None).ConfigureAwait(false);
+                if (_logWriter != null) await _logWriter.TryCloseRunningNodesAsync(task.Id).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                leaseLost = lease.IsLost;
+            }
+        }
+        finally
+        {
+            // Dispose the lease first so no background renewal races the backdate. If recovery did not
+            // complete and we still hold the claim, make it immediately stale so the next sweep retries
+            // promptly instead of hiding the task for a full stale window.
+            if (!recovered && !leaseLost)
+            {
+                try
+                {
+                    await _leases.ReleaseStaleClaimAsync(task.Id, owner, _options.Stale, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "[Lease] Could not release stale claim for task {TaskId}; it will become eligible again after the stale window", task.Id);
+                }
+            }
         }
     }
 
@@ -103,6 +208,23 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         await WriteLogAsync(task, target, resume, ct).ConfigureAwait(false);
 
         if (resume == AutoResume.Requested) await RequestResumeAsync(task, ct).ConfigureAwait(false);
+    }
+
+    private async Task ReleaseCancelledAsync(int taskId, CancellationToken ct)
+    {
+        try
+        {
+            await _interruptionService.CancelPendingInterruptionsAsync(taskId, ct).ConfigureAwait(false);
+
+            // The dead owner can no longer cancel the agent script it was running, and the checkpoint deleted next is the only record of its ticket.
+            if (_scriptCanceller != null) await _scriptCanceller.CancelAllAsync(taskId, ct).ConfigureAwait(false);
+
+            await _checkpointService.DeleteAsync(taskId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warning(ex, "[Lease] Failed to release interruptions/checkpoint of recovered cancelled task {TaskId}", taskId);
+        }
     }
 
     internal enum AutoResume { NotApplicable, Requested, LimitReached, Disabled }
@@ -139,23 +261,6 @@ public sealed class ServerTaskLeaseReaperService : IServerTaskLeaseReaperService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Warning(ex, "[Lease] Failed to resume recovered task {TaskId} automatically; it stays Paused", task.Id);
-        }
-    }
-
-    private async Task ReleaseCancelledAsync(int taskId, CancellationToken ct)
-    {
-        try
-        {
-            await _interruptionService.CancelPendingInterruptionsAsync(taskId, ct).ConfigureAwait(false);
-
-            // The dead owner can no longer cancel the agent script it was running, and the checkpoint deleted next is the only record of its ticket.
-            if (_scriptCanceller != null) await _scriptCanceller.CancelAllAsync(taskId, ct).ConfigureAwait(false);
-
-            await _checkpointService.DeleteAsync(taskId, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.Warning(ex, "[Lease] Failed to release interruptions/checkpoint of recovered cancelled task {TaskId}", taskId);
         }
     }
 

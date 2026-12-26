@@ -144,19 +144,35 @@ public class LocalScriptServiceV2Tests : IDisposable
     // ── unknown / lost ──────────────────────────────────────────────────────
 
     [Fact]
-    public void UnknownTicket_GetStatusCancelComplete_AreExplicit_NoFakeExitCode()
+    public void UnknownTicket_OrdinaryCancelStaysUnknownAndDoesNotClaimStopProof()
+    {
+        var service = NewService();
+        var ticket = NewTicket();
+        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 13));
+        cancel.State.ShouldBe(ScriptStateV2.UnknownTicket);
+        cancel.StopConfirmed.ShouldBeFalse();
+        cancel.NextLogSequence.ShouldBe(13);
+        service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
+        service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
+    }
+
+    [Fact]
+    public void UnknownTicket_GetStatusAndComplete_AreUnknown_AndCancelFencesRetries()
     {
         var service = NewService();
         var ticket = NewTicket();
 
         var status = service.GetStatus(new ScriptStatusRequestV2(ticket, 0));
-        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
-        var complete = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
+        var completeBeforeCancel = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
+        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0) { FenceUnknownTicket = true });
+        var completeAfterCancel = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
 
         status.State.ShouldBe(ScriptStateV2.UnknownTicket);
         status.HasExitCode().ShouldBeFalse();
-        cancel.State.ShouldBe(ScriptStateV2.UnknownTicket);
-        complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
+        completeBeforeCancel.Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
+        cancel.State.ShouldBe(ScriptStateV2.Completed);
+        cancel.StopConfirmed.ShouldBeTrue();
+        completeAfterCancel.Outcome.ShouldBe(CompleteScriptOutcomeV2.AlreadyCompleted);
     }
 
     [Fact]
@@ -197,7 +213,13 @@ public class LocalScriptServiceV2Tests : IDisposable
 
         try
         {
-            NewService().GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.Running);
+            var service = NewService();
+            service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.Running);
+            var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+            cancel.State.ShouldBe(ScriptStateV2.Running);
+            cancel.StopConfirmed.ShouldBeFalse();
+            sleeper.HasExited.ShouldBeFalse();
+            service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
         }
         finally { sleeper.Kill(); }
     }

@@ -106,6 +106,7 @@ public static class SpecialVariables
         public const string ScriptBody = "Squid.Action.Script.ScriptBody";
         public const string ScriptSyntax = "Squid.Action.Script.Syntax";
         public const string ScriptSource = "Squid.Action.Script.ScriptSource";
+        public const string ScriptExecutionLocation = "Squid.Action.Script.ExecutionLocation";
         public const string PackageFeedId = "Squid.Action.Package.FeedId";
         public const string PackageId = "Squid.Action.Package.PackageId";
         public const string PackageVersion = "Squid.Action.Package.PackageVersion";
@@ -331,5 +332,13 @@ public static class SpecialVariables
 
         public static string MachineVariable(string stepName, string machineName, string variableName)
             => $"Squid.Action[{stepName}].Output[{machineName}].{variableName}";
+    }
+
+    public static class Runbook
+    {
+        public const string Id = "Squid.Runbook.Id";
+        public const string Name = "Squid.Runbook.Name";
+        public const string SnapshotId = "Squid.RunbookSnapshot.Id";
+        public const string SnapshotVersion = "Squid.RunbookSnapshot.Version";
     }
 }

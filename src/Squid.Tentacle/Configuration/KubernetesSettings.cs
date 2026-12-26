@@ -17,6 +17,8 @@ public class KubernetesSettings
     public string ScriptPodImage { get; set; } = "bitnami/kubectl:latest";
     public string ScriptPodServiceAccount { get; set; } = "squid-script-sa";
     public string TentacleNamespace { get; set; } = "default";
+    public string TentaclePodName { get; set; } = "";
+    public string TentaclePodUid { get; set; } = "";
     public int ScriptPodTimeoutSeconds { get; set; } = 1800;
     public string ScriptPodCpuRequest { get; set; } = "25m";
     public string ScriptPodMemoryRequest { get; set; } = "100Mi";

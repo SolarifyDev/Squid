@@ -32,7 +32,13 @@ public class IdempotencySpecification<TContext>(IAgentCallContext callContext, I
 
     public async Task AfterExecute(TContext context, CancellationToken cancellationToken)
     {
-        if (TicketOf(context) is { } ticket) await idempotency.CompleteAsync(ticket, context.Result, cancellationToken).ConfigureAwait(false);
+        if (TicketOf(context) is { } ticket)
+        {
+            if (context.Result is IRetryableIdempotentResponse { CanRetry: true })
+                await idempotency.AbandonAsync(ticket).ConfigureAwait(false);
+            else
+                await idempotency.CompleteAsync(ticket, context.Result, cancellationToken).ConfigureAwait(false);
+        }
 
         callContext.Exit(context.Message);
     }

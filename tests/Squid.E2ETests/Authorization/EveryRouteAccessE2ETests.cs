@@ -3,9 +3,11 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Shouldly;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
+using Squid.Message.Commands.Deployments.Process.Step;
+using Squid.Message.Commands.Deployments.Runbook;
+using Squid.Message.Contracts;
 using Xunit;
 
 namespace Squid.E2ETests.Authorization;
@@ -54,7 +56,7 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         {
             var (status, body) = await AnswerAsync(call);
 
-            if (IsRefusal(status, body) == IsExpectedToPass(call)) wrong.Add($"{call.Route.Name} | {call.Message.Name} | {call.Caller.Name}: {(int)status} {body}");
+            if (!call.Matches(status, body)) wrong.Add($"{call.Route.Name} | {call.Message.Name} | {call.Caller.Name}: {(int)status} {body}");
         });
 
         ShouldBeNone(wrong, "routes that do not decide as their message does");
@@ -69,9 +71,13 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         var changes = new List<string>();
         var before = await host.FingerprintAsync();
 
-        foreach (var route in Calls().Where(call => !IsExpectedToPass(call)).GroupBy(call => call.Route.Name))
+        foreach (var route in Calls().Where(call => call.ShouldBeRefused).GroupBy(call => call.Route.Name))
         {
-            foreach (var call in route) await AnswerAsync(call);
+            foreach (var call in route)
+            {
+                var (status, body) = await AnswerAsync(call);
+                if (!call.Matches(status, body)) changes.Add($"{route.Key} | {call.Message.Name} | {call.Caller.Name}: {(int)status} {body}");
+            }
 
             var after = await host.FingerprintAsync();
 
@@ -130,10 +136,23 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         host.Routes().Count.ShouldBe(host.ControllerEndpoints().Count, "the API description must hold every route");
     }
 
-    private bool IsExpectedToPass(Call call) => IsInTheSpace(call) && (call.Route.IsAboutTheCaller || _decisions.IsAllowed(call.Message, call.Caller));
+    [Fact]
+    public async Task CreateRunbook_CarriesEachProjectInTheBody()
+    {
+        var route = host.Routes().Single(r => r.Name == "POST api/v2/runbooks");
+        route.MessageType.ShouldBe(typeof(CreateRunbookCommand));
+        foreach (var message in FrozenMessages.CasesOf(route.MessageType))
+        {
+            using var request = route.RequestFor(message);
+            request.ShouldNotBeNull(message.Name);
+            var body = JsonNode.Parse(await request.Content.ReadAsStringAsync());
+            body["runbook"]["projectId"].GetValue<int>().ShouldBe(((CreateRunbookCommand)message.Create()).Runbook.ProjectId, message.Name);
+            body.AsObject().ContainsKey("projectId").ShouldBeFalse();
+        }
+    }
 
     // Saying a space the caller is in no team of is refused before anything else is looked at.
-    private static bool IsInTheSpace(Call call) => HttpRoute.SpaceOf(call.Message.Create()) is not { } space || call.Caller.Grants.Any(grant => grant.Space == null || grant.Space == space);
+    private static bool IsInTheSpace(FrozenMessage message, FrozenCaller caller) => HttpRoute.SpaceOf(message.Create()) is not { } space || caller.Grants.Any(grant => grant.Space == null || grant.Space == space);
 
     private IEnumerable<Call> Calls() =>
         from route in host.Routes()
@@ -141,12 +160,26 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         from message in FrozenMessages.CasesOf(route.MessageType)
         where route.RequestFor(message) != null
         from name in CallerNames
-        select new Call(route, message, FrozenCallers.All.Single(caller => caller.Name == name));
+        let caller = FrozenCallers.All.Single(caller => caller.Name == name)
+        let authorized = IsInTheSpace(message, caller) && (route.IsAboutTheCaller || _decisions.IsAllowed(message, caller))
+        select new Call(route, message, caller, authorized, authorized && IsProcessWrite(route)
+            ? ProcessRefusal.For(host, message.Create(), caller) : null);
+
+    private static bool IsProcessWrite(HttpRoute route) =>
+        (route.Method == "DELETE" && route.MessageType == typeof(DeleteDeploymentStepCommand)) ||
+        (route.Method == "PUT" && route.MessageType == typeof(UpdateDeploymentStepOrderCommand));
 
     private async Task<(HttpStatusCode Status, string Body)> AnswerAsync(Call call)
     {
         using var request = call.Route.RequestFor(call.Message);
         using var response = await host.SendAsync(call.Caller, request);
+
+        if (IsProcessWrite(call.Route) || call.Route.MessageType == typeof(CreateRunbookCommand))
+        {
+            var authorized = response.Headers.TryGetValues(FrozenWorldHost.AuthorizedMessageHeader, out var names)
+                && names.Contains(call.Message.Type.Name);
+            authorized.ShouldBe(call.Authorized, $"Message authorization: {call.Route.Name} | {call.Message.Name} | {call.Caller.Name}");
+        }
 
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
@@ -161,5 +194,47 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         if (found.Count > 0) throw new ShouldAssertException($"{found.Count} {what}:\n{string.Join("\n", found.Order(StringComparer.Ordinal).Take(ShownDifferences))}");
     }
 
-    private sealed record Call(HttpRoute Route, FrozenMessage Message, FrozenCaller Caller);
+    private sealed record Call(HttpRoute Route, FrozenMessage Message, FrozenCaller Caller, bool Authorized, ProcessRefusal ProcessCheck)
+    {
+        public bool ShouldBeRefused => !Authorized || ProcessCheck != null;
+
+        public bool Matches(HttpStatusCode status, string body) =>
+            ProcessCheck?.Matches(status, body) ?? (IsRefusal(status, body) == !Authorized);
+    }
+
+    // decisions.txt records the authorization middleware alone. These writes also check process ownership
+    // and environment coverage before the dry-run halt. Require the specific refusal, including in live calls.
+    private sealed record ProcessRefusal(HttpStatusCode Status, string Reason, string Permission = null)
+    {
+        public static ProcessRefusal For(FrozenWorldHost host, object command, FrozenCaller caller)
+        {
+            var process = command switch
+            {
+                DeleteDeploymentStepCommand delete => delete.ProcessId,
+                UpdateDeploymentStepOrderCommand order => order.ProcessId,
+                _ => throw new ArgumentException("Expected a step deletion or reorder.", nameof(command))
+            };
+            if (process is int id && !host.ProcessIds.Contains(id))
+                return new(HttpStatusCode.NotFound, $"DeploymentProcess {id} not found");
+
+            if (command is DeleteDeploymentStepCommand { Ids: [var step] } &&
+                host.StepProcesses.TryGetValue(step, out var owner) && owner != process)
+                return new(HttpStatusCode.NotFound, $"DeploymentStep {step} not found");
+
+            // The seeded Runbooks allow every environment. A grant confined to Test cannot edit them.
+            if (command is IRunbookProcessScoped { RunbookId: > 0 } && caller.Grants.All(grant => grant.Environments is { Length: > 0 }))
+                return new(HttpStatusCode.Forbidden, "Runbook edit permission does not cover all environments allowed by this Runbook.", "RunbookEdit");
+
+            return null;
+        }
+
+        public bool Matches(HttpStatusCode status, string body)
+        {
+            if (status != Status || CodeIn(body) != (int)Status) return false;
+            var error = JsonNode.Parse(body);
+            var message = error["msg"]?.GetValue<string>();
+            return error["missingPermission"]?.GetValue<string>() == Permission &&
+                (Permission == null ? message == Reason : message?.Contains(Reason, StringComparison.Ordinal) == true);
+        }
+    }
 }

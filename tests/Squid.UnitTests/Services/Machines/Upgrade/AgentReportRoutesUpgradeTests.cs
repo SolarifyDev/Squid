@@ -2,6 +2,7 @@ using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.Machines.Upgrade;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
 using Squid.Tentacle.Abstractions;
@@ -25,6 +26,14 @@ public class AgentReportRoutesUpgradeTests
         var strategies = new IMachineUpgradeStrategy[] { new LinuxTentacleUpgradeStrategy(null, null), new WindowsTentacleUpgradeStrategy(null, null) };
         var picked = strategies.Where(s => s.CanHandle(nameof(CommunicationStyle.TentaclePolling), cache.TryGet(1))).Select(s => s.GetType());
 
-        picked.ShouldBe([OperatingSystem.IsWindows() ? typeof(WindowsTentacleUpgradeStrategy) : typeof(LinuxTentacleUpgradeStrategy)], $"the agent reported os '{report.Metadata["os"]}'");
+        if (OperatingSystem.IsMacOS())
+        {
+            report.Metadata["os"].ShouldBe(AgentOperatingSystems.MacOS);
+            picked.ShouldBeEmpty("neither the Linux nor the Windows upgrade runs on macOS");
+        }
+        else
+        {
+            picked.ShouldBe([OperatingSystem.IsWindows() ? typeof(WindowsTentacleUpgradeStrategy) : typeof(LinuxTentacleUpgradeStrategy)], $"the agent reported os '{report.Metadata["os"]}'");
+        }
     }
 }

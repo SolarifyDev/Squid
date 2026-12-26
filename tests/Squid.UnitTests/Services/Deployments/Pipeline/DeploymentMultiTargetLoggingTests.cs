@@ -33,6 +33,35 @@ public class DeploymentMultiTargetLoggingTests
 
     // ========== Multi-Target Node Structure ==========
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ActionRolesOnlyRestrictDispatchWhenEnabled(bool applyActionRoles)
+    {
+        var (phase, ctx, logs, _) = CreateMultiTargetHarness(applyActionRoles, "Target-A", "Target-B", "Target-C");
+        ctx.AllTargetsContext[0].Machine.Roles = "[\"app\",\"web\"]";
+        ctx.AllTargetsContext[1].Machine.Roles = "[\"app\",\"db\"]";
+        ctx.AllTargetsContext[2].Machine.Roles = "[\"app\"]";
+        var step = MakeStep("Deploy", 1, "app");
+        var web = MakeAction("Web");
+        web.MachineRoles = ["WEB", "other"];
+        var db = MakeAction("Database", 2);
+        db.MachineRoles = ["db"];
+        step.Actions = [web, db];
+        ctx.Steps = [step];
+
+        await phase.ExecuteAsync(ctx, CancellationToken.None);
+
+        var actions = logs.Select(l => l.Message).Where(m => m.StartsWith("Running action", StringComparison.Ordinal)).Order();
+        if (applyActionRoles)
+            actions.ShouldBe(["Running action \"Database\" on Target-B", "Running action \"Web\" on Target-A"]);
+        else
+            actions.ShouldBe([
+                "Running action \"Database\" on Target-A", "Running action \"Database\" on Target-B", "Running action \"Database\" on Target-C",
+                "Running action \"Web\" on Target-A", "Running action \"Web\" on Target-B", "Running action \"Web\" on Target-C"
+            ]);
+    }
+
     [Fact]
     public async Task TwoTargets_OneStep_EachTargetGetsOwnActionNode()
     {
@@ -394,13 +423,19 @@ public class DeploymentMultiTargetLoggingTests
     // ========== Test Infrastructure ==========
 
     private static (ExecuteStepsPhase Phase, DeploymentTaskContext Ctx, ConcurrentBag<CapturedLog> Logs, ConcurrentBag<ActivityLog> Nodes) CreateMultiTargetHarness(params string[] targetNames)
+        => CreateMultiTargetHarness(false, targetNames);
+
+    private static (ExecuteStepsPhase Phase, DeploymentTaskContext Ctx, ConcurrentBag<CapturedLog> Logs, ConcurrentBag<ActivityLog> Nodes) CreateMultiTargetHarness(bool applyActionRoles, params string[] targetNames)
     {
         var strategy = new SuccessStrategy();
         var targets = targetNames.Select(name => (name, (IExecutionStrategy)strategy)).ToArray();
-        return CreateMultiTargetHarness(targets);
+        return CreateMultiTargetHarnessCore(applyActionRoles, targets);
     }
 
     private static (ExecuteStepsPhase Phase, DeploymentTaskContext Ctx, ConcurrentBag<CapturedLog> Logs, ConcurrentBag<ActivityLog> Nodes) CreateMultiTargetHarness(params (string Name, IExecutionStrategy Strategy)[] targets)
+        => CreateMultiTargetHarnessCore(false, targets);
+
+    private static (ExecuteStepsPhase Phase, DeploymentTaskContext Ctx, ConcurrentBag<CapturedLog> Logs, ConcurrentBag<ActivityLog> Nodes) CreateMultiTargetHarnessCore(bool applyActionRoles, (string Name, IExecutionStrategy Strategy)[] targets)
     {
         var logs = new ConcurrentBag<CapturedLog>();
         var nodes = new ConcurrentBag<ActivityLog>();
@@ -410,7 +445,7 @@ public class DeploymentMultiTargetLoggingTests
         var lifecycle = CreateLifecycle(logs, nodes);
         var phase = new ExecuteStepsPhase(registry, lifecycle, new Mock<Squid.Core.Services.Deployments.Interruptions.IDeploymentInterruptionService>().Object, new Mock<Squid.Core.Services.Deployments.Checkpoints.IDeploymentCheckpointService>().Object, new Mock<IServerTaskService>().Object, new Mock<ITransportRegistry>().Object, new Mock<Squid.Core.Services.Deployments.ExternalFeeds.IExternalFeedDataProvider>().Object, new Mock<Squid.Core.Services.DeploymentExecution.Packages.IPackageAcquisitionService>().Object, new Squid.Core.Services.DeploymentExecution.Script.ServiceMessages.ServiceMessageParser(), Squid.UnitTests.Services.Deployments.Execution.Rendering.TestIntentRendererRegistry.Create(), new Mock<Squid.Core.Services.Security.IVariableEncryptionService>().Object);
 
-        var ctx = CreateBaseContext();
+        var ctx = CreateBaseContext(applyActionRoles);
         ctx.AllTargetsContext = targets.Select(t => MakeTarget(t.Name, "web", new TestTransport(t.Strategy))).ToList();
         lifecycle.Initialize(ctx);
 
@@ -525,10 +560,11 @@ public class DeploymentMultiTargetLoggingTests
         return mock;
     }
 
-    private static DeploymentTaskContext CreateBaseContext()
+    private static DeploymentTaskContext CreateBaseContext(bool applyActionRoles = false)
     {
         return new DeploymentTaskContext
         {
+            ApplyActionMachineRoles = applyActionRoles,
             ServerTaskId = 1001,
             Task = new Squid.Core.Persistence.Entities.Deployments.ServerTask { Id = 1001 },
             Deployment = new Deployment

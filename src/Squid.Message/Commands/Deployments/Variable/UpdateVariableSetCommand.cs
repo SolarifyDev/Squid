@@ -27,6 +27,11 @@ public class UpdateVariableSetCommand : ICommand, ISpaceScoped
     [ResourceScope(ResourceKind.Project)]
     public int? OwnerProjectId => OwnerType == VariableSetOwnerType.Project ? OwnerId : null;
 
+    /// <summary>The owning environment when the set belongs to an environment; the scope the authorization pipeline checks.</summary>
+    [JsonIgnore]
+    [ResourceScope(ResourceKind.Environment)]
+    public int? OwnerEnvironmentId => OwnerType == VariableSetOwnerType.Environment ? OwnerId : null;
+
     /// <summary>The library variable set the set belongs to when it is a library set; it must be in the same space.</summary>
     [JsonIgnore]
     [ResourceScope(ResourceKind.LibraryVariableSet)]

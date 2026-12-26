@@ -173,3 +173,11 @@ jobs:
             FILTER=""
           fi
           dotnet test tests/Squid.IntegrationTests/Squid.IntegrationTests.csproj --configuration Release --no-build --verbosity normal $FILTER
+
+      - name: Restore Runbook E2E tests
+        run: dotnet restore tests/Squid.E2ETests/Squid.E2ETests.csproj --configfile "$NUGET_CONFIG"
+
+      - name: Run Runbook HTTP and Tentacle E2E
+        run: >-
+          dotnet test tests/Squid.E2ETests/Squid.E2ETests.csproj --configuration Release --no-restore
+          --filter 'FullyQualifiedName~RunbookApiE2ETests|FullyQualifiedName~RunbookExecutionE2ETests|FullyQualifiedName~RunbookPollingE2ETests'

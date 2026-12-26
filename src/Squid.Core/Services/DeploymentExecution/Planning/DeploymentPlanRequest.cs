@@ -13,6 +13,9 @@ public sealed record DeploymentPlanRequest
     /// <summary>Preview or Execute. See <see cref="PlanMode"/>.</summary>
     public required PlanMode Mode { get; init; }
 
+    /// <summary>Ordinary releases only use step roles, even when old snapshots contain action roles.</summary>
+    public bool ApplyActionMachineRoles { get; init; }
+
     /// <summary>The release id associated with the deployment.</summary>
     public required int ReleaseId { get; init; }
 

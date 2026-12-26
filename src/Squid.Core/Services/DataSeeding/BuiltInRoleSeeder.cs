@@ -114,6 +114,8 @@ public static class BuiltInRoles
         Permissions = new List<Permission>
         {
             Permission.ProjectView, Permission.ProcessView, Permission.ReleaseView,
+            Permission.RunbookView,
+            Permission.RunbookRun,
             Permission.DeploymentView, Permission.DeploymentCreate,
             Permission.EnvironmentView, Permission.MachineView,
             Permission.VariableView, Permission.AccountView, Permission.FeedView,
@@ -131,6 +133,7 @@ public static class BuiltInRoles
         {
             Permission.ProjectView, Permission.ProjectEdit,
             Permission.ProcessView, Permission.ProcessEdit,
+            Permission.RunbookView, Permission.RunbookEdit, Permission.RunbookPublish,
             Permission.VariableView, Permission.VariableEdit,
             Permission.ReleaseView, Permission.ReleaseCreate,
             Permission.ChannelView, Permission.ChannelCreate, Permission.ChannelEdit, Permission.ChannelDelete,
@@ -147,6 +150,7 @@ public static class BuiltInRoles
         Permissions = new List<Permission>
         {
             Permission.ProjectView, Permission.ProcessView, Permission.ReleaseView,
+            Permission.RunbookView,
             Permission.DeploymentView, Permission.EnvironmentView,
             Permission.VariableView, Permission.TaskView,
             Permission.LifecycleView, Permission.ChannelView,
@@ -225,6 +229,7 @@ public static class BuiltInRoles
         {
             Permission.ProjectView, Permission.ProjectEdit, Permission.ProjectDelete, Permission.ProjectAccessEdit,
             Permission.ProcessView, Permission.ProcessEdit,
+            Permission.RunbookView, Permission.RunbookEdit, Permission.RunbookPublish, Permission.RunbookRun,
             Permission.VariableView, Permission.VariableEdit,
             Permission.ChannelView, Permission.ChannelCreate, Permission.ChannelEdit, Permission.ChannelDelete,
             Permission.ReleaseView, Permission.ReleaseCreate, Permission.ReleaseEdit, Permission.ReleaseDelete,

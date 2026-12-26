@@ -93,23 +93,63 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         var statusResponse = initialStartResponse
             ?? new AgentScriptStatus(ticket, AgentScriptState.Pending, 0, new List<ProcessOutput>(), 0);
         var allLogs = new List<ProcessOutput>();
-        var streamFailed = false;
+        List<ScriptOutputLine> unacknowledged = null;
+        var maxLogEntries = _observerSettings.MaxLogEntries > 0 ? _observerSettings.MaxLogEntries : DefaultMaxLogEntries;
+        var retryAfter = DateTimeOffset.MinValue;
 
-        // Live streaming is best-effort: on any sink failure we set streamFailed so the bulk persist
-        // at completion runs as a fallback, guaranteeing lines are never lost (at-least-once; the
-        // fallback may duplicate already-streamed lines, which is preferable to losing them).
         async Task StreamLinesAsync(IReadOnlyList<ScriptOutputLine> lines)
         {
             if (outputSink == null || lines == null || lines.Count == 0) return;
 
+            var retrying = unacknowledged != null;
+            if (retrying) unacknowledged.AddRange(lines);
+
+            if (!ct.IsCancellationRequested && DateTimeOffset.UtcNow >= retryAfter)
+            {
+                try
+                {
+                    await outputSink(unacknowledged ?? lines, ct).ConfigureAwait(false);
+                    unacknowledged = null;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // Retry on the next batch, then back off if the store remains unavailable.
+                    if (retrying) retryAfter = DateTimeOffset.UtcNow.AddSeconds(5);
+                    unacknowledged ??= new List<ScriptOutputLine>(lines);
+                    unacknowledged.RemoveAll(line => line.Committed);
+                    Log.Warning(ex, "[Deploy] Live log streaming failed for agent {MachineName}, buffering output", machine.Name);
+                }
+            }
+
+            unacknowledged ??= new List<ScriptOutputLine>(lines);
+            var overflow = unacknowledged.Count - maxLogEntries;
+            if (overflow <= 0) return;
+
+            unacknowledged.RemoveRange(0, overflow);
+            unacknowledged.Insert(0, new ScriptOutputLine(BuildTruncationMessage(maxLogEntries), IsStdErr: false));
+        }
+
+        ScriptExecutionResult WithStreamState(ScriptExecutionResult result)
+        {
+            result.OutputStreamed = streamed && unacknowledged == null;
+            result.UnacknowledgedOutput = unacknowledged;
+            return result;
+        }
+
+        async Task TryFlushUnacknowledgedAsync()
+        {
+            if (outputSink == null || unacknowledged == null || unacknowledged.Count == 0) return;
+
             try
             {
-                await outputSink(lines, ct).ConfigureAwait(false);
+                using var flushCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await outputSink(unacknowledged, flushCts.Token).ConfigureAwait(false);
+                unacknowledged = null;
             }
             catch (Exception ex)
             {
-                streamFailed = true;
-                Log.Warning(ex, "[Deploy] Live log streaming failed for agent {MachineName}", machine.Name);
+                Log.Warning(ex, "[Deploy] Best-effort flush of {Count} unacknowledged log line(s) failed for agent {MachineName}", unacknowledged.Count, machine.Name);
             }
         }
 
@@ -120,7 +160,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             var lines = batch
                 .OrderBy(l => l.Occurred)
                 .Where(l => !string.IsNullOrEmpty(l.Text))
-                .Select(l => new ScriptOutputLine(l.Text, l.Source == ProcessOutputSource.StdErr))
+                .Select(l => new ScriptOutputLine(masker?.Mask(l.Text) ?? l.Text, l.Source == ProcessOutputSource.StdErr))
                 .ToList();
 
             return StreamLinesAsync(lines);
@@ -133,7 +173,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         async Task TruncateAndStreamMarkerAsync()
         {
             var marker = TruncateIfExceeded(allLogs);
-            if (marker != null)
+            if (marker != null && unacknowledged == null)
                 await StreamLinesAsync(new[] { new ScriptOutputLine(marker.Text, IsStdErr: false) }).ConfigureAwait(false);
         }
 
@@ -210,9 +250,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             var lost = LostScriptResult.Build(lostState, machine.Name, ticket, lines);
             await StreamLinesAsync(new[] { new ScriptOutputLine(lost.StderrLines[0], IsStdErr: true) }).ConfigureAwait(false);
 
-            lost.OutputStreamed = streamed && !streamFailed;
-
-            return lost;
+            return WithStreamState(lost);
         }
 
         AgentScriptCompletion completion;
@@ -227,7 +265,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
                     {
                         Log.Warning("[Deploy] Script execution timeout ({TimeoutMinutes}m) on agent {MachineName}, cancelling",
                             scriptTimeout.TotalMinutes, machine.Name);
-                        await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
+                        var stopped = await TryCancelScriptAsync(scriptClient, ticket, statusResponse.NextLogSequence).ConfigureAwait(false);
 
                         var collectedLogLines = allLogs
                             .OrderBy(l => l.Occurred)
@@ -239,13 +277,13 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
                         collectedLogLines.Add(timeoutLine);
                         await StreamLinesAsync(new[] { new ScriptOutputLine(timeoutLine, IsStdErr: true) }).ConfigureAwait(false);
 
-                        return new ScriptExecutionResult
+                        return WithStreamState(new ScriptExecutionResult
                         {
                             Success = false,
                             ExitCode = ScriptExitCodes.Timeout,
-                            LogLines = collectedLogLines,
-                            OutputStreamed = streamed && !streamFailed
-                        };
+                            RemoteStopConfirmed = stopped,
+                            LogLines = collectedLogLines
+                        });
                     }
 
                     try
@@ -297,11 +335,16 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
 
                 if (completion.Outcome != AgentCompleteOutcome.NotYetComplete) break;
 
-                // The agent reported Completed and then "not yet complete" (V2 only): keep observing rather than trust either answer.
+                // A completion racing a cancel can report the ticket is still active.
                 statusResponse = completion.Final is { IsTerminal: false } stillGoing ? stillGoing : statusResponse with { State = AgentScriptState.Running };
                 StartLiveness();
                 await DelayBeforeNextPollAsync().ConfigureAwait(false);
             }
+        }
+        catch
+        {
+            await TryFlushUnacknowledgedAsync().ConfigureAwait(false);
+            throw;
         }
         finally
         {
@@ -312,7 +355,8 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
 
         // Complete answered "already completed" / "unknown" after a lost response: the exit code GetStatus
         // already observed is the real outcome; only the agent-side release is unconfirmed.
-        var exitCode = completion.Outcome == AgentCompleteOutcome.Completed ? completion.Final.ExitCode : statusResponse.ExitCode;
+        var finalStatus = completion.Outcome == AgentCompleteOutcome.Completed ? completion.Final : statusResponse;
+        var exitCode = finalStatus.ExitCode;
 
         var orderedLogs = allLogs
             .OrderBy(l => l.Occurred)
@@ -334,14 +378,14 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         else
             Log.Information("[Deploy] Script completed successfully on agent {MachineName}", machine.Name);
 
-        return new ScriptExecutionResult
+        return WithStreamState(new ScriptExecutionResult
         {
             Success = success,
             LogLines = logLines,
             StderrLines = stderrLines,
             ExitCode = exitCode,
-            OutputStreamed = streamed && !streamFailed
-        };
+            RemoteStopConfirmed = finalStatus.ConfirmsStopFor(ticket) ? true : null
+        });
     }
 
     private static AgentUnreachableException FindUnreachable(Task livenessTask)
@@ -459,7 +503,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         // A marker already at the head shouldn't itself count toward the cap —
         // otherwise it would trigger a redundant re-truncation (and a duplicate
         // marker) on the next call even when no real lines need dropping.
-        var hasMarker = logs.Count > 0 && logs[0].Text.StartsWith(TruncationMarkerPrefix, StringComparison.Ordinal);
+        var hasMarker = logs.Count > 0 && logs[0].Text?.StartsWith(TruncationMarkerPrefix, StringComparison.Ordinal) == true;
         var realCount = logs.Count - (hasMarker ? 1 : 0);
 
         if (realCount <= max) return null;
@@ -477,11 +521,14 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         var anchor = logs.Count > 0 ? logs[0].Occurred : DateTimeOffset.UtcNow;
         var marker = new ProcessOutput(
             ProcessOutputSource.StdOut,
-            $"{TruncationMarkerPrefix} - this step's output exceeded the {max}-line retention buffer and the oldest lines were dropped.",
+            BuildTruncationMessage(max),
             anchor);
         logs.Insert(0, marker);
         return hasMarker ? null : marker;
     }
+
+    private static string BuildTruncationMessage(int max)
+        => $"{TruncationMarkerPrefix} - this step's output exceeded the {max}-line retention buffer and the oldest lines were dropped.";
 
     /// <summary>
     /// Cancel the remote script on an interruption — unless the caller said the interruption is only a
@@ -502,16 +549,19 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         return TryCancelScriptAsync(scriptClient, ticket, lastLogSequence);
     }
 
-    private static async Task TryCancelScriptAsync(
+    private static async Task<bool> TryCancelScriptAsync(
         IScriptAgentClient scriptClient, ScriptTicket ticket, long lastLogSequence)
     {
         try
         {
-            await scriptClient.CancelAsync(ticket, lastLogSequence).ConfigureAwait(false);
+            var reply = await scriptClient.CancelAsync(ticket, lastLogSequence).ConfigureAwait(false);
+            return reply.ConfirmsStopFor(ticket)
+                || (reply.LegacyTicketStopConfirmed && reply.State == AgentScriptState.Completed && reply.Ticket?.TaskId == ticket.TaskId);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "[Deploy] Failed to cancel script with ticket {Ticket}", ticket.TaskId);
+            return false;
         }
     }
 }

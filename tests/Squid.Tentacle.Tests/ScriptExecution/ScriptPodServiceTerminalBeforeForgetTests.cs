@@ -48,7 +48,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>())).Returns((V1Pod pod, string ns) => pod);
         _ops.Setup(o => o.ListPods(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1PodList { Items = new List<V1Pod>() });
         _ops.Setup(o => o.ReadPodLog(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>())).Returns(() => new MemoryStream());
-        _ops.Setup(o => o.ReadPodStatus(It.IsAny<string>(), It.IsAny<string>())).Returns(new V1Pod { Status = new V1PodStatus { Phase = "Pending" } });
+        _ops.SetupTermination("Pending");
     }
 
     // ── (a) the pod monitor gives up on a pod stuck in Pending ──────────────
@@ -63,7 +63,7 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         var monitor = NewMonitor(service);
         SetupStuckPendingPod(command);
 
-        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>())).Callback(() => seen.Add(ReadV2(service, command)));
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
         service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
 
         monitor.FailPendingPods();
@@ -76,7 +76,50 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     }
 
     [Fact]
-    public void FailPendingPods_TicketFinishedByAnotherCallerMeanwhile_PublishesNothing_AndKeepsTheMutex()
+    public void FailPendingPods_WithStrictStopProof_TheTicketRemainsPendingUntilPodTerminationIsConfirmed()
+    {
+        var service = NewService();
+        var command = NewCommand(requireProcessTreeStop: true);
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
+        var seen = new List<ScriptStatusResponseV2>();
+        var monitor = NewMonitor(service);
+        SetupStuckPendingPod(command);
+
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
+        service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
+
+        monitor.FailPendingPods();
+
+        seen.Count.ShouldBe(2, "the pod delete and the publish-then-forget step must both have been observed");
+        seen[0].State.ShouldBe(ScriptStateV2.Pending, "a delete request has not yet established the pod stopped");
+        seen[1].State.ShouldBe(ScriptStateV2.Completed);
+        seen[1].ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+        ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+    }
+
+    [Fact]
+    public void FailPendingPods_WhenAnotherCallerTakesTheTicketDuringDeletion_LeavesItsMutexAlone()
+    {
+        var service = NewService();
+        var command = NewCommand(ScriptIsolationLevel.FullIsolation, "monitor-race");
+        var next = NewCommand(ScriptIsolationLevel.FullIsolation, "monitor-race");
+        var ticket = command.ScriptTicket;
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
+        service.StartScript(next).State.ShouldBe(ScriptStateV2.Pending);
+        SetupStuckPendingPod(command);
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", 0, "uid-" + PodOf(command)))
+            .Callback(() => service.ActiveScripts.TryRemove(ticket.TaskId, out _));
+
+        NewMonitor(service).FailPendingPods();
+
+        service.ActiveScripts.ContainsKey(ticket.TaskId).ShouldBeFalse();
+        service.GetStatus(new ScriptStatusRequest(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.UnknownResult);
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        service.PendingScripts.ContainsKey(next.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void FailPendingPods_TicketTakenByCompleteBeforeTimeoutClaim_PublishesNothing()
     {
         var service = NewService();
         var command = NewCommand();
@@ -84,12 +127,19 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         var monitor = NewMonitor(service);
         SetupStuckPendingPod(command);
 
-        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>())).Callback(() => service.ActiveScripts.TryRemove(command.ScriptTicket.TaskId, out _));
+        var podName = PodOf(command);
+        _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(() =>
+        {
+            var pending = _ops.ReadScriptPod(podName, "Pending");
+            _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Returns(() => _ops.ReadScriptPod(podName, "Succeeded"));
+            service.CompleteScript(new CompleteScriptCommand(command.ScriptTicket, 0)).ExitCode.ShouldNotBe(ScriptExitCodes.Timeout);
+            return pending;
+        });
 
         monitor.FailPendingPods();
 
         service.GetStatus(new ScriptStatusRequest(command.ScriptTicket, 0)).ExitCode.ShouldBe(ScriptExitCodes.UnknownResult, "the monitor lost the race: it must not publish a result for a ticket someone else finished");
-        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeTrue("the mutex belongs to whoever finishes the ticket, not to the monitor that lost the race");
+        service.MutexLocks.ContainsKey(command.ScriptTicket.TaskId).ShouldBeFalse("Complete owns the mutex release");
     }
 
     // ── (b) V2 Cancel of a live pod and of a queued script ──────────────────
@@ -102,13 +152,32 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
         service.StartScript(command);
         var seen = new List<ScriptStatusResponseV2>();
 
-        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>())).Callback(() => seen.Add(ReadV2(service, command)));
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
         service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
 
         service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
 
         seen.Count.ShouldBe(2);
         seen.ShouldAllBe(s => s.State == ScriptStateV2.Completed && s.ExitCode == ScriptExitCodes.Canceled, "a status read during a Cancel must see Canceled, never lost or unknown");
+        ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+    }
+
+    [Fact]
+    public void CancelV2_LivePod_WithStrictStopProof_TheCanceledResultIsPublishedAfterTerminationAndBeforeTheTicketStopsBeingTracked()
+    {
+        var service = NewService();
+        var command = NewCommand(requireProcessTreeStop: true);
+        service.StartScript(command);
+        var seen = new List<ScriptStatusResponseV2>();
+
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", It.IsAny<int?>(), It.IsAny<string>())).Callback(() => seen.Add(ReadV2(service, command)));
+        service.BetweenPublishAndForgetHookForTests = () => seen.Add(ReadV2(service, command));
+
+        service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+
+        seen.Count.ShouldBe(2);
+        seen[0].State.ShouldBe(ScriptStateV2.Pending, "the delete request does not confirm the process exited");
+        seen[1].StopConfirmed.ShouldBeTrue("the stopped result was published before the ticket was removed");
         ReadV2(service, command).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
     }
 
@@ -250,9 +319,10 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
 
     private void SetupStuckPendingPod(StartScriptCommandV2 command)
     {
+        _ops.SetupPendingUntilDeleted(PodOf(command), "test-ns");
         var pod = new V1Pod
         {
-            Metadata = new V1ObjectMeta { Name = PodOf(command), CreationTimestamp = DateTime.UtcNow.AddMinutes(-10), Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = command.ScriptTicket.TaskId } },
+            Metadata = new V1ObjectMeta { Name = PodOf(command), Uid = "uid-" + PodOf(command), CreationTimestamp = DateTime.UtcNow.AddMinutes(-10), Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = command.ScriptTicket.TaskId } },
             Status = new V1PodStatus { Phase = "Pending" }
         };
 
@@ -265,8 +335,8 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
 
     private static string PodOf(StartScriptCommandV2 command) => $"squid-script-{command.ScriptTicket.TaskId[..12]}";
 
-    private static StartScriptCommandV2 NewCommand(ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null)
-        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = "echo hi", Isolation = isolation, IsolationMutexName = mutexName, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5) };
+    private static StartScriptCommandV2 NewCommand(ScriptIsolationLevel isolation = ScriptIsolationLevel.NoIsolation, string? mutexName = null, bool requireProcessTreeStop = false)
+        => new() { ScriptTicket = new ScriptTicket(Guid.NewGuid().ToString("N")), ScriptBody = "echo hi", Isolation = isolation, IsolationMutexName = mutexName, ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(5), RequireProcessTreeStop = requireProcessTreeStop };
 
     public void Dispose()
     {

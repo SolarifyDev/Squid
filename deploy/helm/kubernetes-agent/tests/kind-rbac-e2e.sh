@@ -55,12 +55,14 @@ for verb in get create; do can yes "$TENTACLE_SA" "$verb" poddisruptionbudgets -
 can yes "$TENTACLE_SA" get pods/log -n "$NS"
 can yes "$TENTACLE_SA" list events -n "$NS"
 can yes "$TENTACLE_SA" watch pods -n "$NS"
+can yes "$TENTACLE_SA" patch pods -n "$NS"
 can yes "$TENTACLE_SA" get "namespace/$NS"
 
 step "Tentacle no longer has cluster-wide power"
 can no "$TENTACLE_SA" list secrets -n kube-system
 can no "$TENTACLE_SA" get secrets -n team-a
 can no "$TENTACLE_SA" create pods -n default
+can no "$TENTACLE_SA" patch pods -n default
 can no "$TENTACLE_SA" list pods --all-namespaces
 can no "$TENTACLE_SA" delete configmaps -n kube-system
 can no "$TENTACLE_SA" get namespace/kube-system
@@ -69,6 +71,36 @@ step "real objects: allowed in the release namespace, forbidden elsewhere"
 kubectl --as="$TENTACLE_SA" create secret generic probe-secret -n "$NS" --from-literal=k=v >/dev/null || fail "tentacle could not create a secret in its own namespace"
 kubectl --as="$TENTACLE_SA" delete secret probe-secret -n "$NS" >/dev/null || fail "tentacle could not delete a secret in its own namespace"
 if kubectl --as="$TENTACLE_SA" create secret generic probe-secret -n team-a --from-literal=k=v 2>/dev/null; then fail "tentacle created a secret in another namespace"; fi
+
+step "Tentacle can release a deleting Pod and Kubernetes collects its activation ConfigMap"
+kubectl --as="$TENTACLE_SA" create -n "$NS" -f - >/dev/null <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: finalizer-probe
+  finalizers: [squid.io/script-stop-evidence]
+spec:
+  nodeSelector: {squid.io/rbac-test: unschedulable}
+  restartPolicy: Never
+  containers:
+    - {name: script, image: 'registry.k8s.io/pause:3.9'}
+YAML
+UID_PROBE="$(kubectl get pod finalizer-probe -n "$NS" -o jsonpath='{.metadata.uid}')"
+kubectl --as="$TENTACLE_SA" create -n "$NS" -f - >/dev/null <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: activation-probe
+  ownerReferences:
+    - {apiVersion: v1, kind: Pod, name: finalizer-probe, uid: "$UID_PROBE"}
+YAML
+kubectl --as="$TENTACLE_SA" delete pod finalizer-probe -n "$NS" --wait=false >/dev/null
+VERSION="$(kubectl get pod finalizer-probe -n "$NS" -o jsonpath='{.metadata.resourceVersion}')"
+kubectl --as="$TENTACLE_SA" patch pod finalizer-probe -n "$NS" --type=json -p "[
+  {\"op\":\"test\",\"path\":\"/metadata/uid\",\"value\":\"$UID_PROBE\"},
+  {\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"$VERSION\"},
+  {\"op\":\"remove\",\"path\":\"/metadata/finalizers/0\"}]" >/dev/null
+kubectl wait --for=delete -n "$NS" pod/finalizer-probe configmap/activation-probe --timeout=60s
 
 step "script pods keep the default cluster-wide grant (deployments can create anything), with the default image"
 can yes "$SCRIPT_SA" '*' '*' --all-namespaces
@@ -82,6 +114,7 @@ kubectl delete pod script-probe -n "$NS" >/dev/null
 step "tentacle.rbac.clusterWide=true restores the previous cluster-wide rules"
 upgrade --set tentacle.rbac.clusterWide=true
 can yes "$TENTACLE_SA" list secrets -n kube-system
+can yes "$TENTACLE_SA" patch pods -n team-a
 if kubectl get role "$REL-kubernetes-agent-tentacle" -n "$NS" >/dev/null 2>&1; then fail "tentacle Role should be gone in legacy mode"; fi
 
 step "namespaced script-pod mode: the API server accepts the Roles and scopes them"

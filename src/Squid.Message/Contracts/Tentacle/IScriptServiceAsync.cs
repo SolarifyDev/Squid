@@ -9,6 +9,9 @@ public interface IScriptServiceAsync
 {
     Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command, CancellationToken ct);
 
+    Task<ScriptStatusResponse> StartScriptWithFenceAsync(StartScriptCommand command, string epoch, CancellationToken ct)
+        => throw new NotSupportedException();
+
     Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request, CancellationToken ct);
 
     Task<ScriptStatusResponse> CompleteScriptAsync(CompleteScriptCommand command, CancellationToken ct);

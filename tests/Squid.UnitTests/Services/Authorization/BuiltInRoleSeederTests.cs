@@ -34,6 +34,32 @@ public class BuiltInRoleSeederTests
     }
 
     [Fact]
+    public void ProjectViewer_HasRunbookViewWithoutRunbookEdit()
+    {
+        BuiltInRoles.ProjectViewer.Permissions.ShouldContain(Permission.RunbookView);
+        BuiltInRoles.ProjectViewer.Permissions.ShouldNotContain(Permission.RunbookEdit);
+    }
+
+    [Fact]
+    public void ProjectDeployer_HasRunbookViewWithoutRunbookEdit()
+    {
+        BuiltInRoles.ProjectDeployer.Permissions.ShouldContain(Permission.RunbookView);
+        BuiltInRoles.ProjectDeployer.Permissions.ShouldContain(Permission.RunbookRun);
+        BuiltInRoles.ProjectDeployer.Permissions.ShouldNotContain(Permission.RunbookEdit);
+    }
+
+    [Fact]
+    public void ProjectContributor_HasRunbookViewAndEdit()
+    {
+        BuiltInRoles.ProjectContributor.Permissions.ShouldContain(Permission.RunbookView);
+        BuiltInRoles.ProjectContributor.Permissions.ShouldContain(Permission.RunbookEdit);
+        BuiltInRoles.ProjectContributor.Permissions.ShouldContain(Permission.RunbookPublish);
+        BuiltInRoles.ProjectContributor.Permissions.ShouldNotContain(Permission.RunbookRun);
+        BuiltInRoles.ProjectContributor.Permissions.ShouldContain(Permission.ProcessView);
+        BuiltInRoles.ProjectContributor.Permissions.ShouldContain(Permission.ProcessEdit);
+    }
+
+    [Fact]
     public void BuiltInRoles_NoDuplicatePermissions()
     {
         foreach (var role in BuiltInRoles.All)
@@ -77,7 +103,7 @@ public class BuiltInRoleSeederTests
     [Fact]
     public void ProjectOwner_HoldsEverythingOfAProject_AndOnlySeesWhatItUses()
     {
-        Permission[] ofTheProject = [Permission.ProjectView, Permission.ProjectEdit, Permission.ProjectDelete, Permission.ProjectAccessEdit, Permission.ProcessView, Permission.ProcessEdit, Permission.VariableView, Permission.VariableEdit, Permission.ChannelView, Permission.ChannelCreate, Permission.ChannelEdit, Permission.ChannelDelete, Permission.ReleaseView, Permission.ReleaseCreate, Permission.ReleaseEdit, Permission.ReleaseDelete, Permission.DeploymentView, Permission.DeploymentCreate, Permission.DeploymentDelete, Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel, Permission.InterruptionView, Permission.InterruptionSubmit];
+        Permission[] ofTheProject = [Permission.ProjectView, Permission.ProjectEdit, Permission.ProjectDelete, Permission.ProjectAccessEdit, Permission.ProcessView, Permission.ProcessEdit, Permission.RunbookView, Permission.RunbookEdit, Permission.RunbookPublish, Permission.RunbookRun, Permission.VariableView, Permission.VariableEdit, Permission.ChannelView, Permission.ChannelCreate, Permission.ChannelEdit, Permission.ChannelDelete, Permission.ReleaseView, Permission.ReleaseCreate, Permission.ReleaseEdit, Permission.ReleaseDelete, Permission.DeploymentView, Permission.DeploymentCreate, Permission.DeploymentDelete, Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel, Permission.InterruptionView, Permission.InterruptionSubmit];
         Permission[] usedByIt = [Permission.EnvironmentView, Permission.MachineView, Permission.FeedView, Permission.LifecycleView];
 
         BuiltInRoles.ProjectOwner.Permissions.ShouldBe([.. ofTheProject, .. usedByIt], ignoreOrder: true);
@@ -86,7 +112,7 @@ public class BuiltInRoleSeederTests
     [Fact]
     public void ProjectPublisher_IsProjectDeployerWithoutAccounts_AndSomethingAProjectOwnerMayGive()
     {
-        Permission[] expected = [Permission.ProjectView, Permission.ProcessView, Permission.ReleaseView, Permission.DeploymentView, Permission.DeploymentCreate, Permission.EnvironmentView, Permission.MachineView, Permission.VariableView, Permission.FeedView, Permission.LifecycleView, Permission.ChannelView, Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel, Permission.InterruptionView, Permission.InterruptionSubmit];
+        Permission[] expected = [Permission.ProjectView, Permission.ProcessView, Permission.ReleaseView, Permission.RunbookView, Permission.RunbookRun, Permission.DeploymentView, Permission.DeploymentCreate, Permission.EnvironmentView, Permission.MachineView, Permission.VariableView, Permission.FeedView, Permission.LifecycleView, Permission.ChannelView, Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel, Permission.InterruptionView, Permission.InterruptionSubmit];
 
         BuiltInRoles.ProjectPublisher.Permissions.ShouldBe(expected, ignoreOrder: true);
         BuiltInRoles.ProjectDeployer.Permissions.ShouldBe([.. expected, Permission.AccountView], ignoreOrder: true);

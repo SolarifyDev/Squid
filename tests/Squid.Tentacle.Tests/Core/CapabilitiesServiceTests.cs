@@ -1,6 +1,12 @@
+using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.Configuration;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Tentacle.Abstractions;
+using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Core;
+using Squid.Tentacle.Flavors.Tentacle;
 using Squid.Tentacle.ScriptExecution;
 
 namespace Squid.Tentacle.Tests.Core;
@@ -164,6 +170,32 @@ public class CapabilitiesServiceTests
 
         response.Metadata["os"].ShouldBe("CustomPlatform",
             "caller-supplied metadata must take precedence over the runtime inspector result");
+    }
+
+    [Fact]
+    public void GetCapabilities_MergedWithTentacleFlavorMetadata_PreservesCanonicalOsAndExposesOsVersion()
+    {
+        var context = new TentacleFlavorContext
+        {
+            TentacleSettings = new TentacleSettings(),
+            Configuration = new ConfigurationBuilder().Build()
+        };
+        var runtime = new TentacleFlavor().CreateRuntime(context);
+
+        var expectedOs = OperatingSystem.IsWindows() ? AgentOperatingSystems.Windows
+            : OperatingSystem.IsMacOS() ? AgentOperatingSystems.MacOS
+            : OperatingSystem.IsLinux() ? AgentOperatingSystems.Linux
+            : AgentOperatingSystems.Unknown;
+
+        runtime.Metadata.ShouldContainKeyAndValue(RuntimeCapabilitiesInspector.MetaOs, expectedOs);
+        runtime.Metadata.ShouldContainKeyAndValue(RuntimeCapabilitiesInspector.MetaOsVersion, Environment.OSVersion.ToString());
+
+        var service = new CapabilitiesService(runtime.Metadata);
+        var response = service.GetCapabilities(new CapabilitiesRequest());
+
+        response.Metadata[RuntimeCapabilitiesInspector.MetaOs].ShouldBe(expectedOs);
+        response.Metadata[RuntimeCapabilitiesInspector.MetaOs].StartsWith("Unix", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
+        response.Metadata[RuntimeCapabilitiesInspector.MetaOsVersion].ShouldBe(Environment.OSVersion.ToString());
     }
 
     // ── TailTruncateForMetadata: UTF-8 boundary safety (audit D.3 / 1.6.x fix) ─

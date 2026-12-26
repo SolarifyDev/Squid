@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using Autofac;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.EntityFrameworkCore;
@@ -11,10 +12,13 @@ using Npgsql;
 using Squid.Api.OpenApi;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Plans;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
+using Squid.Message.Models.Authorization;
 
 namespace Squid.E2ETests.Authorization;
 
@@ -51,7 +55,35 @@ public sealed class FrozenWorldHost : ApiHostE2EFixture<FrozenWorldHost>
         await AddDisabledOwnerAsync().ConfigureAwait(false);
     }
 
-    protected override void RegisterHostOverrides(ContainerBuilder builder) => builder.Register(_ => new HaltingDryRunScope(Halt)).As<IDryRunScope>().InstancePerLifetimeScope();
+    public IReadOnlySet<int> ProcessIds { get; private set; }
+    public IReadOnlyDictionary<int, int> StepProcesses { get; private set; }
+
+    protected override void RegisterHostOverrides(ContainerBuilder builder)
+    {
+        builder.Register(_ => new HaltingDryRunScope(Halt)).As<IDryRunScope>().InstancePerLifetimeScope();
+        builder.RegisterDecorator<ObservedScope, IResourceScopeContext>();
+    }
+
+    // AuthorizationSpecification enters a frame only after the message passes authorization.
+    // Record it on this response so concurrent requests and later business failures cannot mask that decision.
+    internal const string AuthorizedMessageHeader = "X-Test-Authorized-Message";
+
+    private sealed class ObservedScope(IResourceScopeContext inner, IHttpContextAccessor accessor) : IResourceScopeContext
+    {
+        public void Enter(object message, ResourceScopeFrame frame)
+        {
+            inner.Enter(message, frame);
+            if (accessor.HttpContext?.Response is not { HasStarted: false } response) return;
+            var name = message.GetType().Name;
+            response.OnStarting(() =>
+            {
+                response.Headers[AuthorizedMessageHeader] = name;
+                return Task.CompletedTask;
+            });
+        }
+
+        public void Exit(object message) => inner.Exit(message);
+    }
 
     public IReadOnlyList<HttpRoute> Routes()
     {
@@ -100,6 +132,8 @@ public sealed class FrozenWorldHost : ApiHostE2EFixture<FrozenWorldHost>
         ConnectionString = db.Database.GetConnectionString();
 
         await db.Database.ExecuteSqlRawAsync(FrozenWorld.Sql().Replace("{", "{{").Replace("}", "}}")).ConfigureAwait(false);
+        ProcessIds = await db.Set<DeploymentProcess>().Select(p => p.Id).ToHashSetAsync();
+        StepProcesses = await db.Set<DeploymentStep>().ToDictionaryAsync(s => s.Id, s => s.ProcessId);
     }
 
     // The world's users have no password: they get that of a user made the ordinary way. A service account cannot sign in, so it becomes one afterwards.

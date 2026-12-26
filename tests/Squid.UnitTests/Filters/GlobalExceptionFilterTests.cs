@@ -7,6 +7,9 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Filters;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Message.Enums.OctopusImport;
@@ -122,6 +125,19 @@ public class GlobalExceptionFilterTests
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
     }
 
+    [Fact]
+    public void OnException_WhenRunbookNameConflicts_ReturnsConflictWithErrorKindAndFieldErrors()
+    {
+        var exception = new RunbookNameConflictException("Recovery");
+
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
+        var response = Response(context);
+        response.ErrorKind.ShouldBe("runbook.name_conflict");
+        response.FieldErrors.ShouldBe([new SquidFieldError("Name", exception.Message)]);
+    }
+
     // A session past its maximum age conflicts with the request like any other closed session: start a new one.
     [Fact]
     public void OnException_ImportSessionPastMaxAge_ReturnsConflictEnvelope()
@@ -131,6 +147,31 @@ public class GlobalExceptionFilterTests
         var context = Execute(exception);
 
         AssertEnvelope(context, HttpStatusCode.Conflict, exception.Message);
+    }
+
+    [Fact]
+    public void OnException_WhenRunbookEntityIsMissing_ReturnsNotFoundEnvelope()
+    {
+        var exception = new RunbookEntityNotFoundException("Runbook", 21);
+
+        var context = Execute(exception);
+
+        AssertEnvelope(context, HttpStatusCode.NotFound, ResourceNotFoundException.PublicMessage);
+    }
+
+    [Fact]
+    public void OnException_WhenProcessContextDoesNotMatch_ReturnsBadRequestWithoutMissingPermission()
+    {
+        var exception = new ProcessContextMismatchException("Runbook and process do not match.");
+
+        var context = Execute(exception);
+
+        context.ExceptionHandled.ShouldBeTrue();
+        var response = context.Result.ShouldBeOfType<OkObjectResult>()
+            .Value.ShouldBeOfType<SquidResponse>();
+        response.Code.ShouldBe(HttpStatusCode.BadRequest);
+        response.Msg.ShouldStartWith(exception.Message);
+        response.MissingPermission.ShouldBeNull();
     }
 
     [Theory]

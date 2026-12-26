@@ -1,0 +1,59 @@
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
+using Squid.Message.Models.Deployments.Runbook;
+using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Response;
+
+namespace Squid.Message.Requests.Deployments.Runbook;
+
+[RequiresPermission(Permission.RunbookView)]
+[MessageSummary("List the runs of a Runbook.")]
+public class GetRunbookRunsRequest : IPaginatedRequest, ISpaceScoped
+{
+    [ResourceScope(ResourceKind.Runbook)]
+    public int Id { get; set; }
+
+    [ResourceScope(ResourceKind.Project)]
+    public int ProjectId { get; set; }
+
+    public int? SpaceId { get; set; }
+    int? ISpaceScoped.SpaceId => SpaceId;
+    public int PageIndex { get; set; }
+    public int PageSize { get; set; }
+}
+
+public class GetRunbookRunsResponse : SquidResponse<PagedResult<RunbookRunStatusDto>>;
+
+public class GetRunbookRunsResponseData
+{
+    public int Count { get; set; }
+    public List<RunbookRunStatusDto> Runs { get; set; } = [];
+}
+
+[RequiresPermission(Permission.RunbookView)]
+[MessageSummary("Get the status of a Runbook run.")]
+public class GetRunbookRunRequest : IRequest, ISpaceScoped
+{
+    [ResourceScope(ResourceKind.RunbookRun)]
+    public int RunId { get; set; }
+
+    public int? SpaceId { get; set; }
+}
+
+public class GetRunbookRunResponse : SquidResponse<RunbookRunStatusDto>;
+
+[RequiresPermission(Permission.RunbookView)]
+[MessageSummary("Get a page of logs for a Runbook run.")]
+public class GetRunbookRunLogsRequest : IRequest, ISpaceScoped
+{
+    [ResourceScope(ResourceKind.RunbookRun)]
+    public int RunId { get; set; }
+
+    public int? SpaceId { get; set; }
+
+    public long? AfterSequenceNumber { get; set; }
+
+    public int? Take { get; set; }
+}
+
+public class GetRunbookRunLogsResponse : SquidResponse<ServerTaskLogPageDto>;

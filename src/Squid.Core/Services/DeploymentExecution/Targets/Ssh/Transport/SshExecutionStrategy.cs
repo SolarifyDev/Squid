@@ -80,8 +80,19 @@ public class SshExecutionStrategy : IExecutionStrategy
     {
         if (string.IsNullOrEmpty(scope.HostKeyNotice)) return result;
 
+        var notice = $"[SSH] {scope.HostKeyNotice}";
         result.LogLines ??= new List<string>();
-        result.LogLines.Insert(0, $"[SSH] {scope.HostKeyNotice}");
+        result.LogLines.Insert(0, notice);
+
+        if (result.UnacknowledgedOutput != null)
+        {
+            var updated = new List<ScriptOutputLine>(result.UnacknowledgedOutput.Count + 1)
+            {
+                new(notice, IsStdErr: false)
+            };
+            updated.AddRange(result.UnacknowledgedOutput);
+            result.UnacknowledgedOutput = updated;
+        }
 
         return result;
     }
@@ -292,12 +303,22 @@ public class SshExecutionStrategy : IExecutionStrategy
 
         var result = await SshRemoteShellExecutor.ExecuteAsync(ssh, command, scriptTimeout, linkedCts.Token).ConfigureAwait(false);
 
+        var stdoutLines = SplitLines(result.Output);
+        var stderrLines = SplitLines(result.Error);
+
+        var outputLines = new List<ScriptOutputLine>(stdoutLines.Count + stderrLines.Count);
+        foreach (var line in stdoutLines)
+            outputLines.Add(new ScriptOutputLine(line, IsStdErr: false));
+        foreach (var line in stderrLines)
+            outputLines.Add(new ScriptOutputLine(line, IsStdErr: true));
+
         return new ScriptExecutionResult
         {
             Success = result.ExitCode == 0,
             ExitCode = result.ExitCode,
-            LogLines = SplitLines(result.Output),
-            StderrLines = SplitLines(result.Error)
+            LogLines = stdoutLines,
+            StderrLines = stderrLines,
+            UnacknowledgedOutput = outputLines
         };
     }
 

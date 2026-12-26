@@ -44,17 +44,50 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         _time = time;
     }
 
-    public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default)
+    public async Task CancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
+        await CancelRecordedScriptsAsync(serverTaskId, waitForStop: false, clearConfirmed: false, ct).ConfigureAwait(false);
+
+    internal Task<bool> TryCancelAllAsync(int serverTaskId, CancellationToken ct = default) =>
+        CancelRecordedScriptsAsync(serverTaskId, waitForStop: true, clearConfirmed: false, ct);
+
+    public Task<bool> TryCancelAllAndClearAsync(int serverTaskId, CancellationToken ct = default) =>
+        CancelRecordedScriptsAsync(serverTaskId, waitForStop: true, clearConfirmed: true, ct);
+
+    private async Task<bool> CancelRecordedScriptsAsync(int serverTaskId, bool waitForStop, bool clearConfirmed, CancellationToken ct)
     {
         var scripts = await ListScriptsAsync(serverTaskId, ct).ConfigureAwait(false);
 
-        if (scripts.Count == 0) return;
+        if (scripts == null) return false;
+        if (scripts.Count == 0) return true;
 
         Log.Information("[Cancel] Task {TaskId} has {Count} in-flight agent script(s); cancelling them before its checkpoint is released", serverTaskId, scripts.Count);
 
         var endpoints = await ResolveEndpointsAsync(scripts, ct).ConfigureAwait(false);
 
-        await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, ct))).ConfigureAwait(false);
+        var confirmed = await Task.WhenAll(scripts.Select(script => CancelOneAsync(serverTaskId, script, endpoints, waitForStop, ct))).ConfigureAwait(false);
+
+        // The store shares the scoped DbContext. Persist each confirmed stop serially even on partial failure,
+        // so already-stopped targets are cleared and cannot wedge future sweeps if they restart with a new epoch.
+        var allCleared = true;
+        if (clearConfirmed)
+        {
+            for (var i = 0; i < scripts.Count; i++)
+            {
+                if (!confirmed[i]) continue;
+
+                try
+                {
+                    await _store.ClearIfCurrentAsync(serverTaskId, scripts[i].Slot, scripts[i].Ticket, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    Log.Warning(ex, "[Cancel] Could not clear confirmed script {Ticket} on machine {MachineId} for task {TaskId}", scripts[i].Ticket, scripts[i].Slot.MachineId, serverTaskId);
+                    allCleared = false;
+                }
+            }
+        }
+
+        return allCleared && confirmed.All(stopped => stopped);
     }
 
     private async Task<IReadOnlyList<InFlightScript>> ListScriptsAsync(int serverTaskId, CancellationToken ct)
@@ -67,42 +100,84 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
         {
             Log.Warning(ex, "[Cancel] Could not read the in-flight scripts of task {TaskId}; their agent scripts are not cancelled", serverTaskId);
 
-            return Array.Empty<InFlightScript>();
+            return null;
         }
     }
 
     // One agent failing must not stop the others, nor the cancel itself.
-    private async Task CancelOneAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, CancellationToken ct)
+    private async Task<bool> CancelOneAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool waitForStop, CancellationToken ct)
     {
         try
         {
-            await CancelOnAgentAsync(serverTaskId, script, endpoints, ct).ConfigureAwait(false);
+            return await CancelOnAgentAsync(serverTaskId, script, endpoints, waitForStop, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             Log.Warning(ex, "[Cancel] Could not cancel script {Ticket} on machine {MachineId} for task {TaskId}; it may keep running on the agent", script.Ticket, script.Slot.MachineId, serverTaskId);
+            return false;
         }
     }
 
-    private async Task CancelOnAgentAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, CancellationToken ct)
+    private async Task<bool> CancelOnAgentAsync(int serverTaskId, InFlightScript script, IReadOnlyDictionary<int, ServiceEndPoint> endpoints, bool waitForStop, CancellationToken ct)
     {
         if (script.Protocol == null)
         {
             Log.Warning("[Cancel] Script {Ticket} of task {TaskId} was dispatched with a protocol this server does not know; not cancelling it", script.Ticket, serverTaskId);
-            return;
+            return false;
         }
 
-        if (!endpoints.TryGetValue(script.Slot.MachineId, out var endpoint))
+        ServiceEndPoint endpoint;
+        if (script.Endpoint is { } pinned)
+            endpoint = EndpointJsonHelper.CreateHalibutEndpoint(pinned.Uri, pinned.Thumbprint);
+        else if (!endpoints.TryGetValue(script.Slot.MachineId, out endpoint))
         {
-            Log.Warning("[Cancel] Machine {MachineId} is unavailable; script {Ticket} cannot be cancelled", script.Slot.MachineId, script.Ticket);
-            return;
+            Log.Warning("[Cancel] No original endpoint is recorded for script {Ticket} on machine {MachineId}; stop cannot be confirmed", script.Ticket, script.Slot.MachineId);
+            return false;
         }
 
-        var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_retry.CancelBudget + _grace);
+        var requiresStrictStopProof = script.Endpoint?.StopProofRequired == true
+            || !string.IsNullOrEmpty(script.Endpoint?.StopFenceEpoch);
+        var stopProofExplicitlyNotRequired = script.Endpoint?.StopProofRequired == false
+            && string.IsNullOrEmpty(script.Endpoint?.StopFenceEpoch);
+        var capabilities = waitForStop && !requiresStrictStopProof
+            ? await RefreshCapabilitiesAsync(script.Slot.MachineId, endpoint, deadline.Token).ConfigureAwait(false)
+            : null;
+        var legacy = waitForStop && !requiresStrictStopProof && ProtocolDowngrade.CapabilitiesAllowLegacyStopConfirmation(capabilities);
+        var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time))
+        {
+            FenceUnknownTicket = requiresStrictStopProof || waitForStop
+        };
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
-        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, new ScriptTicket(script.Ticket)), ct).ConfigureAwait(false);
+        var ticket = new ScriptTicket(script.Ticket);
+        var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, ticket), deadline.Token, waitForStop, verifyLegacyTicket: legacy).ConfigureAwait(false);
 
-        Log.Information("[Cancel] Cancelled script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId);
+        var status = outcome.Status;
+        var matchingTicket = status.Ticket?.TaskId == ticket.TaskId;
+        var matchingCompleted = status.State == AgentScriptState.Completed && matchingTicket;
+        var stopped = status.ConfirmsStopFor(ticket, script.Endpoint?.StopFenceEpoch)
+            || (legacy && outcome.LegacyTicketKnown && matchingCompleted
+                && status.ExitCode != Squid.Message.Constants.ScriptExitCodes.UnknownResult
+                && !status.StopConfirmed && !status.KnownTicketStopConfirmed && string.IsNullOrEmpty(status.StartFenceEpoch))
+            || (stopProofExplicitlyNotRequired && matchingTicket
+                && ((status.State == AgentScriptState.Completed && status.StopConfirmed && !string.IsNullOrEmpty(status.StartFenceEpoch))
+                    || ((capabilities?.IsMacOS == true || capabilities?.LacksKubernetesPodStopProof == true) && status.IsTerminal)));
+
+        if (waitForStop && !stopped && outcome.Status.IsTerminal)
+            Log.Warning("[Cancel] Agent did not provide verified stop evidence for ticket {Ticket} of task {TaskId}. The checkpoint is retained", script.Ticket, serverTaskId);
+        Log.Information("[Cancel] Script {Ticket} (protocol {Protocol}) on machine {MachineId} for task {TaskId} reported {State}", script.Ticket, outcome.Version, script.Slot.MachineId, serverTaskId, outcome.Status.State);
+        return stopped;
+    }
+
+    private async Task<MachineRuntimeCapabilities> RefreshCapabilitiesAsync(int machineId, ServiceEndPoint endpoint, CancellationToken ct)
+    {
+        if (_capabilitiesRefresher == null) return null;
+
+        // Use the original endpoint's live answer, never a version string or a cached health check.
+        // This also handles checkpoints written before the requirement was persisted.
+        return await _capabilitiesRefresher.RefreshFromAgentAsync(machineId, endpoint, ct)
+            .WaitAsync(ct).ConfigureAwait(false);
     }
 
     // Every database read happens here, one at a time: the machine provider uses the caller's single scoped DbContext, which EF refuses to use from
@@ -111,7 +186,7 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
     {
         var endpoints = new Dictionary<int, ServiceEndPoint>();
 
-        foreach (var machineId in scripts.Select(s => s.Slot.MachineId).Distinct())
+        foreach (var machineId in scripts.Where(s => s.Endpoint == null).Select(s => s.Slot.MachineId).Distinct())
         {
             var endpoint = await ResolveEndpointAsync(machineId, ct).ConfigureAwait(false);
 

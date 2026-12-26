@@ -9,8 +9,10 @@ using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi.Models;
 using Shouldly;
+using Squid.Api.OpenApi;
 using Squid.Api.Routing;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Response;
 using Swashbuckle.AspNetCore.Swagger;
 using Xunit;
@@ -127,11 +129,11 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     [Theory]
     [MemberData(nameof(CanonicalControllers))]
-    public void CanonicalController_EveryCanonicalRouteDeclaresATyped200Response(string controller)
+    public void CanonicalController_EveryCanonicalRouteDeclaresATypedSuccessResponse(string controller)
     {
-        var untyped = CanonicalEndpointsOf(controller).Where(e => Typed200Response(e) == null).Select(Describe).ToList();
+        var untyped = CanonicalEndpointsOf(controller).Where(e => TypedSuccessResponse(e) == null).Select(Describe).ToList();
 
-        untyped.ShouldBeEmpty("declare [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(XResponse))]");
+        untyped.ShouldBeEmpty("declare a typed 200 response, or RunRunbookResponse with 202 for starting a Runbook");
     }
 
     [Fact]
@@ -202,13 +204,13 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
         };
     }
 
-    private bool IsList(RouteEndpoint endpoint) => IsSuccessorOfLegacyList(endpoint) || IsCollection(EnvelopeDataType(Typed200Response(endpoint)));
+    private bool IsList(RouteEndpoint endpoint) => IsSuccessorOfLegacyList(endpoint) || IsCollection(EnvelopeDataType(TypedSuccessResponse(endpoint)));
 
     private bool IsSuccessorOfLegacyList(RouteEndpoint endpoint) => _fixture.ControllerEndpoints().Where(IsLegacy).Any(l => l.RoutePattern.RawText!.EndsWith("/list", StringComparison.Ordinal) && SuccessorOf(l) == Describe(endpoint));
 
     private bool ReturnsPagedResult(RouteEndpoint endpoint)
     {
-        var data = EnvelopeDataType(Typed200Response(endpoint));
+        var data = EnvelopeDataType(TypedSuccessResponse(endpoint));
 
         return data is { IsGenericType: true } && data.GetGenericTypeDefinition() == typeof(PagedResult<>);
     }
@@ -227,11 +229,16 @@ public class CanonicalRouteConventionE2ETests : IClassFixture<ApiHostE2EFixture<
 
     private ApiDescription DescriptionOf(Endpoint endpoint) => _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Single(d => d.ActionDescriptor.Id == ActionOf(endpoint).Id);
 
-    private Type Typed200Response(Endpoint endpoint)
+    private Type TypedSuccessResponse(Endpoint endpoint)
     {
-        var ok = DescriptionOf(endpoint).SupportedResponseTypes.SingleOrDefault(r => r.StatusCode == StatusCodes.Status200OK)?.Type;
+        var description = DescriptionOf(endpoint);
+        var startsRunbook = description.RouteKey() == "POST api/v2/runbooks/{id}/runs";
+        // ApiExplorer still declares 200 for creates. CreatedResponseFilter maps it to 201 in OpenAPI.
+        var expectedStatus = startsRunbook ? StatusCodes.Status202Accepted : StatusCodes.Status200OK;
+        var type = description.SupportedResponseTypes.SingleOrDefault(r => r.StatusCode == expectedStatus)?.Type;
 
-        return ok == null || ok == typeof(void) || ok == typeof(object) ? null : ok;
+        if (startsRunbook && type != typeof(RunRunbookResponse)) return null;
+        return type == typeof(void) || type == typeof(object) ? null : type;
     }
 
     private OpenApiOperation OperationOf(OpenApiDocument document, Endpoint endpoint)

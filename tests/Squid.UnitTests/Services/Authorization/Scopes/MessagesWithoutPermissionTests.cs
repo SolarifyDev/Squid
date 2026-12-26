@@ -71,6 +71,7 @@ public class MessagesWithoutPermissionTests
         ["PurgeSecretSlotsCommand"] = Because.SentOnlyBySquid,
         ["ReapStaleServerTasksCommand"] = Because.SentOnlyBySquid,
         ["RecoverInterruptedOctopusImportConfirmationsCommand"] = Because.SentOnlyBySquid,
+        ["RecoverUndispatchedRunbooksCommand"] = Because.SentOnlyBySquid,
         ["RejectPlanCommand"] = Because.OnlyTheCallersOwn,
         ["RevealSecretSlotValueCommand"] = Because.OnlyTheCallersOwn,
         ["SaveSecretSlotValueCommand"] = Because.OnlyTheCallersOwn,

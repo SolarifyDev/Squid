@@ -11,6 +11,10 @@ namespace Squid.Tentacle.Tests.Integration;
 [Collection(TentacleProcessIntegrationCollection.Name)]
 public class ProgramStartupSmokeTests : TentacleIntegrationTestBase
 {
+    public ProgramStartupSmokeTests() : base(TimeSpan.FromSeconds(90))
+    {
+    }
+
     [Fact]
     public async Task Program_Exits_With_Error_For_Unknown_Flavor()
     {

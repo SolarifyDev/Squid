@@ -65,6 +65,15 @@ public class SpaceDataProvider(IUnitOfWork unitOfWork, IRepository repository) :
 
     public async Task DeleteWithAsync(Space space, Func<DbTransaction, CancellationToken, Task> alsoInTransaction, CancellationToken ct = default)
     {
+        var existingTransaction = repository.Database.CurrentTransaction;
+        if (existingTransaction != null)
+        {
+            await repository.DeleteAsync(space, ct).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+            await alsoInTransaction(existingTransaction.GetDbTransaction(), ct).ConfigureAwait(false);
+            return;
+        }
+
         await using var transaction = await repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         try
