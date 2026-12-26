@@ -110,7 +110,7 @@ public class LifecycleProgressionEvaluator(
 
             result.Phases.Add(status);
 
-            if (isComplete)
+            if (isComplete && lastCompletedPhaseIndex == i - 1)
                 lastCompletedPhaseIndex = i;
 
             allPriorEnvironmentIds.UnionWith(allPhaseEnvIds);
@@ -225,7 +225,7 @@ public class LifecycleProgressionEvaluator(
         var query = from completion in repository.QueryNoTracking<DeploymentCompletion>(dc => dc.State == TaskState.Success)
                     join deployment in repository.QueryNoTracking<Deployment>()
                         on completion.DeploymentId equals deployment.Id
-                    where releaseIds.Contains(deployment.ReleaseId)
+                    where releaseIds.Contains(deployment.ReleaseId) && deployment.MachineId == 0
                     select new { deployment.ReleaseId, deployment.EnvironmentId };
 
         var deployed = await query.Distinct().ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -243,7 +243,7 @@ public class LifecycleProgressionEvaluator(
 
         var deploymentIds = completions.Select(c => c.DeploymentId).Distinct().ToList();
 
-        var deployments = await repository.QueryNoTracking<Deployment>(d => deploymentIds.Contains(d.Id))
+        var deployments = await repository.QueryNoTracking<Deployment>(d => deploymentIds.Contains(d.Id) && d.MachineId == 0)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return deployments.Select(d => d.EnvironmentId).ToHashSet();

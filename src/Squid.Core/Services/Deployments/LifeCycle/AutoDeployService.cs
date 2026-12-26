@@ -23,7 +23,7 @@ public class AutoDeployService(
     public async Task TriggerAutoDeploymentsAsync(int deploymentId, CancellationToken cancellationToken)
     {
         var deployment = await deploymentDataProvider.GetDeploymentByIdAsync(deploymentId, cancellationToken).ConfigureAwait(false);
-        if (deployment == null) return;
+        if (deployment == null || deployment.MachineId > 0) return;
 
         var release = await releaseDataProvider.GetReleaseByIdAsync(deployment.ReleaseId, cancellationToken).ConfigureAwait(false);
         if (release == null) return;
@@ -61,7 +61,7 @@ public class AutoDeployService(
                 release.Id, environmentId);
 
             backgroundJobClient.Enqueue<IDeploymentTaskExecutor>(
-                executor => executor.ProcessAsync(0, CancellationToken.None),
+                executor => executor.ProcessAsync(0, CancellationToken.None, false),
                 queue: "deployment");
         }
     }
@@ -69,7 +69,7 @@ public class AutoDeployService(
     private async Task<bool> HasExistingDeploymentAsync(int releaseId, int environmentId, CancellationToken cancellationToken)
     {
         var existing = await repository.QueryNoTracking<Deployment>(d =>
-                d.ReleaseId == releaseId && d.EnvironmentId == environmentId)
+                d.ReleaseId == releaseId && d.EnvironmentId == environmentId && d.MachineId == 0)
             .AnyAsync(cancellationToken).ConfigureAwait(false);
 
         return existing;

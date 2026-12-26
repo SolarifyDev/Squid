@@ -35,11 +35,13 @@ public sealed class FeedAvailabilityValidationRule : IDeploymentValidationRule
         var release = await _releaseDataProvider
             .GetReleaseByIdAsync(context.ReleaseId, cancellationToken).ConfigureAwait(false);
 
-        if (release == null || release.ProjectDeploymentProcessSnapshotId <= 0)
+        var snapshotId = context.ProcessSnapshotId ?? release?.ProjectDeploymentProcessSnapshotId;
+
+        if (release == null || snapshotId is not > 0)
             return;
 
         var processSnapshot = await _deploymentSnapshotService
-            .LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, cancellationToken).ConfigureAwait(false);
+            .LoadProcessSnapshotAsync(snapshotId.Value, cancellationToken).ConfigureAwait(false);
 
         var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
         var runnableActions = steps
@@ -47,6 +49,7 @@ public sealed class FeedAvailabilityValidationRule : IDeploymentValidationRule
             .SelectMany(step => step.Actions)
             .Where(action => StepEligibilityEvaluator.ShouldExecuteAction(action, context.EnvironmentId, release.ChannelId))
             .Where(action => !context.SkipActionIds.Contains(action.Id))
+            .Where(action => context.ApplicableActionIds == null || context.ApplicableActionIds.Contains(action.Id))
             .ToList();
 
         if (runnableActions.Count == 0)

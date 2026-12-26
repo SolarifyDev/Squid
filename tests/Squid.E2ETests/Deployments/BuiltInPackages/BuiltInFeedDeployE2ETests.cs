@@ -175,7 +175,7 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
         await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Paused);
 
         // The resume skips the completed acquisition batch; the step that uses the package must still be handed it.
-        await RunAsync(serverTask, _ => new ScriptExecutionResult { Success = true, ExitCode = 0 });
+        await RunAsync(serverTask, _ => new ScriptExecutionResult { Success = true, ExitCode = 0 }, resume: true);
         await AssertTaskStateAsync(serverTask.ServerTaskId, TaskState.Success);
 
         var resumed = _fixture.ExecutionCapture.CapturedRequests.Single(r => r.ScriptBody.Contains("built-in-feed-e2e-marker"));
@@ -184,12 +184,12 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
         _fixture.ExecutionCapture.PackageFiles[resumed.PackageReferences.Single().LocalPath].ShouldBe(pushed);
     }
 
-    private async Task RunAsync(Seeded serverTask, Func<ScriptExecutionRequest, ScriptExecutionResult> result)
+    private async Task RunAsync(Seeded serverTask, Func<ScriptExecutionRequest, ScriptExecutionResult> result, bool resume = false)
     {
         _fixture.ExecutionCapture.Clear();
         _fixture.ExecutionCapture.ResultFactory = result;
 
-        await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(serverTask.ServerTaskId, CancellationToken.None));
+        await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(serverTask.ServerTaskId, CancellationToken.None, resume));
     }
 
     private sealed record Deployed(string Acquired, int DeploymentId);

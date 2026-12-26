@@ -11,7 +11,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Preview;
 
 /// <summary>
 /// Integration coverage for the deployment-PREVIEW role-scoping wiring
-/// (<c>DeploymentService.GetRequiredRolesAsync</c> feeding the role-scoped
+/// (the process snapshot roles feeding the role-scoped
 /// <c>TransientDeploymentTargetEvaluator.ApplyProjectPolicy</c> overload). The deployment
 /// pipeline half of this behaviour is regression-locked; the preview half shipped untested,
 /// the coverage hole the SOTA re-audit flagged.

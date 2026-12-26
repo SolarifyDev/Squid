@@ -13,6 +13,7 @@ using Squid.Api.Errors;
 using Squid.Api.Filters;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Middlewares.DryRun;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
@@ -33,6 +34,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Packages.Versioning.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Spaces.Exceptions;
 using Squid.Core.Services.TargetTags.Exceptions;
@@ -54,6 +56,7 @@ public class SquidErrorResponsesTests
         { typeof(ValidationException), HttpStatusCode.BadRequest },
         { typeof(UnauthorizedAccessException), HttpStatusCode.Unauthorized },
         { typeof(PermissionDeniedException), HttpStatusCode.Forbidden },
+        { typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden },
         { typeof(ResourceNotFoundException), HttpStatusCode.NotFound },
         { typeof(RoleAssignmentInAnotherSpaceException), HttpStatusCode.BadRequest },
         { typeof(SystemRoleAssignmentToSpaceTeamException), HttpStatusCode.BadRequest },
@@ -74,6 +77,8 @@ public class SquidErrorResponsesTests
         { typeof(OctopusImportSessionExpiredException), HttpStatusCode.Conflict },
         { typeof(ImportedServerTaskReadOnlyException), HttpStatusCode.Conflict },
         { typeof(VariableSetVersionConflictException), HttpStatusCode.Conflict },
+        { typeof(ProjectTriggerNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ProjectTriggerRevisionConflictException), HttpStatusCode.Conflict },
         { typeof(OctopusRestException), HttpStatusCode.BadRequest },
         { typeof(OctopusImportSessionNotServerSourceException), HttpStatusCode.BadRequest },
         { typeof(OctopusImportHistoryServerMismatchException), HttpStatusCode.BadRequest },

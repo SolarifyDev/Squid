@@ -162,6 +162,18 @@ public class LifecycleProgressionEvaluatorTests
         result.AllowedEnvironmentIds.ShouldContain(30);
     }
 
+    [Fact]
+    public void LaterOptionalPhaseCannotOpenProductionBeforeDevelopmentSucceeds()
+    {
+        var phases = new List<LifecyclePhase> { MakePhase(1, "Dev", 0), MakePhase(2, "UAT", 1, isOptional: true), MakePhase(3, "Prod", 2) };
+        var environments = new List<LifecyclePhaseEnvironment> { MakeAutoEnv(1, 10), MakeAutoEnv(2, 20), MakeAutoEnv(3, 30) };
+
+        var result = LifecycleProgressionEvaluator.EvaluatePhases(phases, environments, []);
+
+        result.CurrentPhaseIndex.ShouldBe(0);
+        result.AllowedEnvironmentIds.ShouldBe(new[] { 10 });
+    }
+
     // ─── MinimumEnvironmentsBeforePromotion ───
 
     [Theory]

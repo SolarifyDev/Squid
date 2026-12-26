@@ -8,6 +8,7 @@ using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.Deployments.ServerTask;
 using Squid.Message.Response;
 
@@ -45,6 +46,9 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
 
     private static object GetSafeMessage(IMessage message)
     {
+        if (message is ProjectTriggerWriteCommand trigger)
+            return new { trigger.ProjectId, trigger.SpaceId };
+
         if (message is UploadOctopusImportCommand upload)
         {
             return new

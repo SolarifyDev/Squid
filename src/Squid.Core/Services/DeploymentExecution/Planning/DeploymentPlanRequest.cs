@@ -44,6 +44,8 @@ public sealed record DeploymentPlanRequest
     /// <summary>Actions the user manually asked to skip; matched by <c>DeploymentActionDto.Id</c>.</summary>
     public IReadOnlySet<int> SkipActionIds { get; init; } = new HashSet<int>();
 
+    public bool IsTargetAutoDeploy { get; init; }
+
     /// <summary>When <c>true</c> the Preview planner also renders <see cref="PlannedTargetDispatch.RenderedRequest"/>.</summary>
     public bool IncludeRenderedRequests { get; init; }
 

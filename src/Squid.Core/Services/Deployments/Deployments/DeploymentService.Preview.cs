@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
@@ -5,6 +6,8 @@ using Squid.Core.Services.DeploymentExecution.Planning;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.Validation;
+using Squid.Core.Services.ProjectTriggers.Actions;
+using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
@@ -30,10 +33,12 @@ public partial class DeploymentService
         return payload;
     }
 
-    private async Task<DeploymentPreviewResult> PreviewInternalAsync(DeploymentRequestPayload deploymentRequestPayload, DeploymentValidationStage stage, CancellationToken cancellationToken)
+    private async Task<DeploymentPreviewResult> PreviewInternalAsync(
+        DeploymentRequestPayload deploymentRequestPayload, DeploymentValidationStage stage, CancellationToken cancellationToken,
+        SuccessfulTriggerDeployment baseline = null)
     {
         var normalizedPayload = NormalizeRequestPayload(deploymentRequestPayload);
-        var context = BuildValidationContext(normalizedPayload);
+        var context = BuildValidationContext(normalizedPayload, baseline?.ProcessSnapshotId);
         var result = new DeploymentPreviewResult();
         var blockingReasons = new List<string>();
 
@@ -46,6 +51,9 @@ public partial class DeploymentService
             blockingReasons.Add(DeploymentPreviewReasons.ReleaseNotFound(context.ReleaseId));
             return FinalizePreview(result, blockingReasons);
         }
+
+        if (baseline != null && (baseline.ReleaseId != release.Id || context.SpecificMachineIds.Count != 1))
+            throw new TriggerActionRejectedException("Auto-deploy requires the baseline release and exactly one target machine.");
 
         var environment = await _environmentDataProvider
             .GetEnvironmentByIdAsync(context.EnvironmentId, cancellationToken).ConfigureAwait(false);
@@ -72,6 +80,11 @@ public partial class DeploymentService
 
         var selectedMachines = DeploymentTargetFinder.ApplyMachineSelection(machines, selection);
 
+        if (baseline != null)
+            selectedMachines = selectedMachines.Where(machine => machine.SpaceId == release.SpaceId
+                && !machine.IsDisabled
+                && machine.HealthStatus is MachineHealthStatus.Healthy or MachineHealthStatus.HasWarnings).ToList();
+
         result.SpecificMachines = MachinesNamed(context.SpecificMachineIds, machines);
         result.ExcludedMachines = MachinesNamed(context.ExcludedMachineIds, machines);
 
@@ -90,7 +103,25 @@ public partial class DeploymentService
         // An unavailable target in the environment that no step targets must NOT block the
         // deployment — it is not a deployment target for this release. (The plan built
         // below role-matches per step; this applies the same gate up front.)
-        var requirement = await GetTargetRoleRequirementAsync(release, cancellationToken).ConfigureAwait(false);
+        var snapshotId = baseline?.ProcessSnapshotId ?? release.ProjectDeploymentProcessSnapshotId;
+        List<DeploymentStepDto> steps = null;
+
+        try
+        {
+            if (snapshotId > 0)
+            {
+                var snapshot = await _deploymentSnapshotService.LoadProcessSnapshotAsync(snapshotId, cancellationToken).ConfigureAwait(false);
+                steps = ProcessSnapshotStepConverter.Convert(snapshot);
+            }
+        }
+        catch (Exception ex) when (baseline != null && ex is (ArgumentNullException or InvalidDataException or JsonException))
+        {
+            throw new TriggerActionRejectedException("The baseline deployment does not have a replayable process snapshot.");
+        }
+
+        var requirement = steps == null
+            ? TargetRoleRequirement.AllMachines
+            : DeploymentTargetFinder.ResolveTargetRoleRequirement(steps, _actionHandlerRegistry.ResolveScope);
         var eligibility = TransientDeploymentTargetEvaluator.ApplyProjectPolicy(selectedMachines, requirement, project?.DeploymentSettingsJson);
 
         result.ExcludedTargets = eligibility.Skipped.Concat(eligibility.FailedUnavailable).Select(MapMachineTarget).ToList();
@@ -100,13 +131,18 @@ public partial class DeploymentService
 
         await PopulateLifecycleValidationAsync(result, release, context, blockingReasons, cancellationToken).ConfigureAwait(false);
 
+        var planBlockingReasons = new List<string>();
+
+        await PopulateStepsAndBlockersFromPlanAsync(result, release, context, eligibility.Kept, planBlockingReasons,
+            snapshotId, steps, baseline != null, cancellationToken).ConfigureAwait(false);
+
         var ruleReport = await _deploymentValidationOrchestrator.ValidateAsync(stage, context, cancellationToken).ConfigureAwait(false);
 
         blockingReasons.AddRange(ruleReport.Issues.Where(issue => issue.IsBlocking).Select(issue => issue.Message));
+        blockingReasons.AddRange(planBlockingReasons);
 
-        await PopulateStepsAndBlockersFromPlanAsync(result, release, context, eligibility.Kept, blockingReasons, cancellationToken).ConfigureAwait(false);
-
-        result.PromptedVariables = await DescribePromptedVariablesAsync(release, environment, normalizedPayload, cancellationToken).ConfigureAwait(false);
+        var variableSetSnapshotId = baseline?.VariableSetSnapshotId ?? release.ProjectVariableSetSnapshotId;
+        result.PromptedVariables = await DescribePromptedVariablesAsync(release, environment, normalizedPayload, variableSetSnapshotId, cancellationToken).ConfigureAwait(false);
 
         return FinalizePreview(result, blockingReasons);
     }
@@ -128,14 +164,14 @@ public partial class DeploymentService
         }
     }
 
-    // The release's variables are the ones the run resolves (its snapshot), scoped to the deployment and checked by the same rule the run uses.
-    private async Task<List<DeploymentPromptedVariableResult>> DescribePromptedVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, DeploymentRequestPayload payload, CancellationToken cancellationToken)
+    // Use the variable snapshot the deployment will run with, including the baseline snapshot for a target catch-up.
+    private async Task<List<DeploymentPromptedVariableResult>> DescribePromptedVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, DeploymentRequestPayload payload, int variableSetSnapshotId, CancellationToken cancellationToken)
     {
-        if (release.ProjectVariableSetSnapshotId <= 0) return null;
+        if (variableSetSnapshotId <= 0) return null;
 
         try
         {
-            var applicable = await ApplicablePromptVariablesAsync(release, environment, cancellationToken).ConfigureAwait(false);
+            var applicable = await ApplicablePromptVariablesAsync(release, environment, variableSetSnapshotId, cancellationToken).ConfigureAwait(false);
 
             return PromptedFormValues.Describe(applicable, PromptedFormValues.Effective(payload.FormValues, payload.SensitiveFormValues));
         }
@@ -147,12 +183,12 @@ public partial class DeploymentService
         }
     }
 
-    // The variables of the release's snapshot that can apply to a deployment of it to the environment (its channel too): what its prompts are declared by.
-    private async Task<List<VariableDto>> ApplicablePromptVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, CancellationToken cancellationToken)
+    // The snapshot declares the prompts; the deployment's environment and channel select the ones that apply.
+    private async Task<List<VariableDto>> ApplicablePromptVariablesAsync(Persistence.Entities.Deployments.Release release, Persistence.Entities.Deployments.Environment environment, int variableSetSnapshotId, CancellationToken cancellationToken)
     {
-        if (release.ProjectVariableSetSnapshotId <= 0) return [];
+        if (variableSetSnapshotId <= 0) return [];
 
-        var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, cancellationToken).ConfigureAwait(false);
+        var snapshot = await _deploymentSnapshotService.LoadVariableSetSnapshotAsync(variableSetSnapshotId, cancellationToken).ConfigureAwait(false);
         var channel = await _prompts.Channels.GetChannelByIdAsync(release.ChannelId, cancellationToken).ConfigureAwait(false);
         var scope = new VariableScopeContext { EnvironmentId = environment.Id, EnvironmentName = environment.Name, ChannelId = release.ChannelId, ChannelName = channel?.Name };
 
@@ -167,19 +203,28 @@ public partial class DeploymentService
         DeploymentValidationContext context,
         List<Persistence.Entities.Deployments.Machine> eligibleMachines,
         List<string> blockingReasons,
-        CancellationToken cancellationToken)
+        int snapshotId, List<DeploymentStepDto> steps, bool isTargetAutoDeploy, CancellationToken cancellationToken)
     {
         DeploymentPlan plan;
 
         try
         {
-            plan = await BuildPlanAsync(release, context, eligibleMachines, cancellationToken).ConfigureAwait(false);
+            plan = await BuildPlanAsync(release, context, eligibleMachines, snapshotId, steps, isTargetAutoDeploy, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "Failed to build deployment plan for release {ReleaseId}", release.Id);
             blockingReasons.Add($"Deployment process preview failed: {ex.Message}");
             return;
+        }
+
+        if (isTargetAutoDeploy)
+        {
+            if (!plan.Steps.Any(step => step.Status == PlannedStepStatus.Applicable))
+                throw new TriggerActionRejectedException("No runnable target action applies to the machine in the baseline process.");
+
+            context.ApplicableActionIds = plan.Steps.SelectMany(step => step.Status == PlannedStepStatus.NoMatchingTargets
+                ? step.Actions.Where(action => action.IsStepLevel) : step.Actions).Select(action => action.ActionId).ToHashSet();
         }
 
         var healthByMachineId = eligibleMachines.ToDictionary(m => m.Id, m => m.HealthStatus.ToString());
@@ -224,36 +269,16 @@ public partial class DeploymentService
         HealthStatus = machine.HealthStatus.ToString()
     };
 
-    // Which targets the release's process needs (none / every machine / these roles) — the same
-    // requirement the pipeline's phase 4 resolves. Used to scope the transient-target policy to the
-    // deployment's real targets so unrelated unavailable machines can't block it, and so a process whose
-    // every step runs on the server (no targets needed) is not blocked by any machine.
-    private async Task<TargetRoleRequirement> GetTargetRoleRequirementAsync(Persistence.Entities.Deployments.Release release, CancellationToken cancellationToken)
-    {
-        if (release.ProjectDeploymentProcessSnapshotId <= 0)
-            return TargetRoleRequirement.AllMachines;
-
-        var processSnapshot = await _deploymentSnapshotService
-            .LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, cancellationToken).ConfigureAwait(false);
-
-        var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
-
-        return DeploymentTargetFinder.ResolveTargetRoleRequirement(steps, _actionHandlerRegistry.ResolveScope);
-    }
-
-    private async Task<DeploymentPlan> BuildPlanAsync(
+    private Task<DeploymentPlan> BuildPlanAsync(
         Persistence.Entities.Deployments.Release release,
         DeploymentValidationContext context,
         List<Persistence.Entities.Deployments.Machine> selectedMachines,
+        int snapshotId, List<DeploymentStepDto> steps, bool isTargetAutoDeploy,
         CancellationToken cancellationToken)
     {
-        if (release.ProjectDeploymentProcessSnapshotId <= 0)
+        if (steps == null)
             throw new InvalidOperationException($"Release {release.Id} has no deployment process snapshot.");
 
-        var processSnapshot = await _deploymentSnapshotService
-            .LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, cancellationToken).ConfigureAwait(false);
-
-        var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
         var targetContexts = BuildPreviewTargetContexts(selectedMachines);
 
         var request = new DeploymentPlanRequest
@@ -262,14 +287,15 @@ public partial class DeploymentService
             ReleaseId = release.Id,
             EnvironmentId = context.EnvironmentId,
             ChannelId = release.ChannelId,
-            DeploymentProcessSnapshotId = processSnapshot.Id,
+            DeploymentProcessSnapshotId = snapshotId,
             Steps = steps,
             Variables = Array.Empty<VariableDto>(),
             TargetContexts = targetContexts,
-            SkipActionIds = context.SkipActionIds
+            SkipActionIds = context.SkipActionIds,
+            IsTargetAutoDeploy = isTargetAutoDeploy
         };
 
-        return await _deploymentPlanner.PlanAsync(request, cancellationToken).ConfigureAwait(false);
+        return _deploymentPlanner.PlanAsync(request, cancellationToken);
     }
 
     private List<DeploymentTargetContext> BuildPreviewTargetContexts(List<Persistence.Entities.Deployments.Machine> machines)
@@ -416,12 +442,13 @@ public partial class DeploymentService
         };
     }
 
-    private static DeploymentValidationContext BuildValidationContext(DeploymentRequestPayload payload)
+    private static DeploymentValidationContext BuildValidationContext(DeploymentRequestPayload payload, int? processSnapshotId)
     {
         return new DeploymentValidationContext
         {
             ReleaseId = payload.ReleaseId,
             EnvironmentId = payload.EnvironmentId,
+            ProcessSnapshotId = processSnapshotId,
             QueueTime = payload.QueueTime,
             QueueTimeExpiry = payload.QueueTimeExpiry,
             SpecificMachineIds = NormalizePositiveIds(payload.SpecificMachineIds),

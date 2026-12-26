@@ -107,7 +107,7 @@ public sealed partial class ExecuteStepsPhase
                         finally
                         {
                             if (targetResult != null)
-                                MarkTargetCompleted(_currentBatchIndex, step.Id, tc.Machine.Id, failed: targetResult.Failed);
+                                MarkTargetCompleted(_currentBatchIndex, step.Id, tc.Machine.Id, targetResult.Failed, targetResult.ActionSucceeded);
                         }
                     }, effectiveCt).ConfigureAwait(false);
 
@@ -399,6 +399,7 @@ public sealed partial class ExecuteStepsPhase
                 if (collectedNames.Count > 0)
                     await lifecycle.EmitAsync(new OutputVariablesCapturedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine?.Name, ActionSortOrder = actionSortOrder, OutputVariableNames = collectedNames }), ct).ConfigureAwait(false);
 
+                result.ActionSucceeded = true;
                 break;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

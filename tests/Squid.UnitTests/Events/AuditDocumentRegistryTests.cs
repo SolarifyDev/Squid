@@ -34,6 +34,18 @@ public class AuditDocumentRegistryTests
     }
 
     [Fact]
+    public void ProjectTrigger_MapsToOwningProjectWithoutConfigurationContents()
+    {
+        var trigger = new ProjectTrigger { Id = 7, ProjectId = 5, SpaceId = 2, Name = "Nightly" };
+
+        _registry.TryDescribe(trigger, out var type, out var keys).ShouldBeTrue();
+        type.ShouldBe("ProjectTrigger");
+        keys.SpaceId.ShouldBe(2);
+        keys.ProjectId.ShouldBe(5);
+        keys.Name.ShouldBe("Nightly");
+    }
+
+    [Fact]
     public void Machine_MapsToMachineFeedKey()
     {
         _registry.TryDescribe(new Machine { Id = 7, SpaceId = 2, Name = "web-01" }, out var type, out var keys).ShouldBeTrue();
@@ -73,7 +85,8 @@ public class AuditDocumentRegistryTests
     private static readonly object[] EveryDocument =
     {
         new Project { Id = 101 }, new Release { Id = 102 }, new Environment { Id = 103 }, new Machine { Id = 104 }, new DeploymentAccount { Id = 105 },
-        new Channel { Id = 106 }, new VariableSet { Id = 107 }, new ProjectGroup { Id = 108 }, new ExternalFeed { Id = 109 }, new Certificate { Id = 110 }, new PackageStore { Id = 111 }
+        new Channel { Id = 106 }, new VariableSet { Id = 107 }, new ProjectGroup { Id = 108 }, new ExternalFeed { Id = 109 }, new Certificate { Id = 110 },
+        new PackageStore { Id = 111 }, new ProjectTrigger { Id = 112 }
     };
 
     [Fact]
@@ -91,7 +104,7 @@ public class AuditDocumentRegistryTests
         AuditDocumentRegistry.RegisteredDocumentTypes.ShouldBe(new[]
         {
             "Project", "Release", "Environment", "Machine", "DeploymentAccount",
-            "Channel", "VariableSet", "ProjectGroup", "ExternalFeed", "Certificate", "PackageStore"
+            "Channel", "VariableSet", "ProjectGroup", "ExternalFeed", "Certificate", "ProjectTrigger", "PackageStore"
         }, ignoreOrder: true);
     }
 }
