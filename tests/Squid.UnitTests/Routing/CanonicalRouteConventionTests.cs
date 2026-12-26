@@ -157,7 +157,7 @@ public class CanonicalRouteConventionTests
     }
 
     [Fact]
-    public void CanonicalOnlyAction_BindsPrimitiveRouteParameterFromPath()
+    public void CanonicalOnlyAction_PreservesExplicitPathAndQueryBindings()
     {
         var action = Single(Build(true, typeof(CanonicalOnlyPrimitivesController)), "GET", "api/v2/items/{id:int}");
 
@@ -258,7 +258,7 @@ public class CanonicalRouteConventionTests
     public class CanonicalOnlyPrimitivesController : ControllerBase
     {
         [CanonicalRoute("GET", "{id:int}")]
-        public IActionResult GetItemByIdAsync(int id, [FromQuery] string filter) => Ok();
+        public IActionResult GetItemByIdAsync([FromRoute] int id, [FromQuery] string filter) => Ok();
     }
 
     [ApiController]

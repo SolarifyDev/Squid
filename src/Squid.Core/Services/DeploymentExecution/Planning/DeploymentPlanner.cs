@@ -300,7 +300,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
         foreach (var target in matchedTargets)
         {
-            if (!StepRoleMatcher.MatchesAction(action, target.CommunicationStyle, target.Roles)) continue;
+            if (request.ApplyActionMachineRoles && !StepRoleMatcher.MatchesAction(action, target.CommunicationStyle, target.Roles)) continue;
             var dispatch = BuildDispatch(intent, action, target, contextsByMachineId, request, blockers);
 
             dispatches.Add(dispatch);

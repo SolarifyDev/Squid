@@ -327,6 +327,7 @@ public sealed class RunbookTaskExecutor(
             IsServerOnlyDeployment = isServerOnly,
             LeaseOwner = owner,
             RequireDispatchTicket = true,
+            ApplyActionMachineRoles = true,
             RequireStrictStopProof = true,
             PersistBatchProgress = false,
             ShouldCancelRemoteScript = () => false // Completion confirms remote stop using the persisted ticket.

@@ -91,6 +91,7 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
     private static DeploymentPlanRequest BuildPlanRequest(DeploymentTaskContext ctx) => new()
     {
         Mode = PlanMode.Preview,
+        ApplyActionMachineRoles = ctx.ApplyActionMachineRoles,
         ReleaseId = ctx.Release?.Id ?? 0,
         EnvironmentId = ctx.ExecutionEnvironmentId,
         ChannelId = ctx.ExecutionChannelId ?? 0,

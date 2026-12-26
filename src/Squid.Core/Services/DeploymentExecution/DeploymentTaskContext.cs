@@ -30,6 +30,7 @@ public class DeploymentTaskContext
     public int? ExecutionChannelId => Deployment?.ChannelId ?? Channel?.Id;
     public string TaskDisplayName { get; init; }
 
+    public bool ApplyActionMachineRoles { get; init; }
     public bool RequireDispatchTicket { get; init; }
     public bool RequireStrictStopProof { get; init; }
     public bool PersistBatchProgress { get; init; } = true;

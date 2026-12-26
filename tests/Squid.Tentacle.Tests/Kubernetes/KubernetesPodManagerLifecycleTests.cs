@@ -6,6 +6,7 @@ using k8s.Models;
 using Squid.Message.Constants;
 using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
+using Squid.Tentacle.ScriptExecution.V2;
 
 namespace Squid.Tentacle.Tests.Kubernetes;
 
@@ -240,31 +241,64 @@ public class KubernetesPodManagerLifecycleTests
     }
 
     [Theory]
-    [InlineData("Running")]
-    [InlineData("Pending")]
-    [InlineData("Succeeded")]
-    [InlineData("Failed")]
-    public void CreatePod_PodAlreadyExists_ReusesTheOriginalExecution(string phase)
+    [InlineData("Running", false)]
+    [InlineData("Pending", false)]
+    [InlineData("Succeeded", true)]
+    [InlineData("Failed", true)]
+    public void CreatePod_PodAlreadyExists_ChecksPhaseBeforeReuse(string phase, bool shouldRecreate)
     {
-        var ticketId = "abcdef123456extra";
-
-        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={ticketId}"))
-            .Returns(new V1PodList
-            {
-                Items = new List<V1Pod>
-                {
-                    new() { Metadata = new V1ObjectMeta { Name = "squid-script-existing" } }
-                }
-            });
-
-        _ops.Setup(o => o.ReadPodStatus("squid-script-existing", "test-ns"))
-            .Returns(new V1Pod { Status = new V1PodStatus { Phase = phase } });
-
-        _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns"))
-            .Returns((V1Pod pod, string ns) => pod);
+        var ticketId = SetupExistingPod(phase);
 
         var podName = _manager.CreatePod(ticketId);
 
+        if (shouldRecreate)
+        {
+            _ops.Verify(o => o.DeletePod("squid-script-existing", "test-ns", It.IsAny<int?>(), "original-uid"), Times.Once);
+            _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns"), Times.Once);
+            podName.ShouldBe(KubernetesPodManager.GetScriptPodName(ticketId));
+        }
+        else
+        {
+            AssertReused(podName);
+        }
+    }
+
+    [Theory]
+    [InlineData("Succeeded")]
+    [InlineData("Failed")]
+    public void CreatePod_StrictTicket_ReusesTerminalExecution(string phase)
+    {
+        var ticketId = SetupExistingPod(phase);
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var ledger = new ScriptTombstoneStore(directory.FullName);
+            AssertReused(_manager.CreatePod(ticketId, null, null, ledger));
+            ledger.HasLaunchIntent(ticketId).ShouldBeTrue();
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private string SetupExistingPod(string phase)
+    {
+        const string ticketId = "abcdef123456extra";
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = "squid-script-existing", Uid = "original-uid", ResourceVersion = "123",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = ticketId }
+            },
+            Status = new V1PodStatus { Phase = phase }
+        };
+        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={ticketId}")).Returns(new V1PodList { Items = [pod] });
+        _ops.Setup(o => o.ReadPodStatus("squid-script-existing", "test-ns")).Returns(pod);
+        _ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), "test-ns")).Returns((V1Pod created, string ns) => created);
+        return ticketId;
+    }
+
+    private void AssertReused(string podName)
+    {
         podName.ShouldBe("squid-script-existing");
         _ops.Verify(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()), Times.Never);
         _ops.Verify(o => o.DeletePod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string>()), Times.Never);

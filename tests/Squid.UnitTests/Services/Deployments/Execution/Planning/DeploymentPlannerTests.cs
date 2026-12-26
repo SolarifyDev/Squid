@@ -244,7 +244,25 @@ public class DeploymentPlannerTests
     [Theory]
     [InlineData(PlanMode.Preview)]
     [InlineData(PlanMode.Execute)]
-    public async Task OrdinaryDeployment_ActionRolesNarrowEachDispatchAndTheStepTargetUnion(PlanMode mode)
+    public async Task OrdinaryDeployment_HistoricalActionRolesDoNotRestrictStepTargets(PlanMode mode)
+    {
+        var step = BuildStep(10, 1, "Deploy", "app");
+        var action = BuildAction(100, 1, SpecialVariables.ActionTypes.Script, "Web");
+        action.MachineRoles = ["web"];
+        step.Actions = [action];
+        var target = BuildTargetContext(1, "first", "app,db", CommunicationStyle.KubernetesApi);
+
+        var plan = await BuildPlanner().PlanAsync(BuildRequest(mode, [step], [target]), CancellationToken.None);
+
+        plan.Steps.Single().MatchedTargets.Single().MachineId.ShouldBe(1);
+        plan.Steps.Single().Dispatches.Single().Target.MachineId.ShouldBe(1);
+        plan.BlockingReasons.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(PlanMode.Preview)]
+    [InlineData(PlanMode.Execute)]
+    public async Task EnabledActionRoles_NarrowEachDispatchAndTheStepTargetUnion(PlanMode mode)
     {
         var step = BuildStep(10, 1, "Deploy", "app");
         var web = BuildAction(100, 1, SpecialVariables.ActionTypes.Script, "Web");
@@ -261,7 +279,7 @@ public class DeploymentPlannerTests
         };
         targets[2].Transport = null; // An excluded pair must not introduce a transport blocker.
 
-        var plan = await BuildPlanner().PlanAsync(BuildRequest(mode, [step], targets), CancellationToken.None);
+        var plan = await BuildPlanner().PlanAsync(BuildRequest(mode, [step], targets) with { ApplyActionMachineRoles = true }, CancellationToken.None);
         var planned = plan.Steps.Single();
         planned.MatchedTargets.Select(t => t.MachineId).ShouldBe([1, 2]);
         planned.Actions[0].Dispatches.Single().Target.MachineId.ShouldBe(1);
@@ -278,7 +296,7 @@ public class DeploymentPlannerTests
         step.Actions = [action];
         var target = BuildTargetContext(1, "first", "app,db", CommunicationStyle.KubernetesApi);
 
-        var plan = await BuildPlanner().PlanAsync(BuildRequest(PlanMode.Preview, [step], [target]), CancellationToken.None);
+        var plan = await BuildPlanner().PlanAsync(BuildRequest(PlanMode.Preview, [step], [target]) with { ApplyActionMachineRoles = true }, CancellationToken.None);
         plan.Steps.Single().Status.ShouldBe(PlannedStepStatus.NoMatchingTargets);
         plan.Steps.Single().MatchedTargets.ShouldBeEmpty();
         plan.BlockingReasons.ShouldContain(b => b.Code == PlanBlockingReasonCodes.NoMatchingTargets && b.Message.Contains("action", System.StringComparison.OrdinalIgnoreCase));

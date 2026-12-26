@@ -27,7 +27,7 @@ public class VariableBootstrapperTests
         if (OperatingSystem.IsWindows()) return;
 
         var body = "#" + new string('x', 140_000) + "\ntest \"$(/bin/echo squid)\" = \"$APP_NAME\"\n";
-        var script = VariableBootstrapper.GenerateScriptPreamble(new Dictionary<string, string>
+        var script = VariableBootstrapper.GenerateRunbookScriptPreamble(new Dictionary<string, string>
         {
             [property] = body,
             ["APP_NAME"] = "squid"
@@ -46,7 +46,7 @@ public class VariableBootstrapperTests
         if (OperatingSystem.IsWindows()) return;
 
         const string body = "echo 'octopus compatibility'";
-        var preamble = VariableBootstrapper.GenerateScriptPreamble(new Dictionary<string, string> { [property] = body });
+        var preamble = VariableBootstrapper.GenerateRunbookScriptPreamble(new Dictionary<string, string> { [property] = body });
         (await RunBashAsync(preamble + $"/usr/bin/printenv {envName}\n", envName)).TrimEnd().ShouldBe(body);
     }
 
@@ -61,7 +61,7 @@ public class VariableBootstrapperTests
 
         const string envName = "Squid_Action_Script_ScriptBody";
         var body = new string(character, count);
-        var preamble = VariableBootstrapper.GenerateScriptPreamble(new Dictionary<string, string>
+        var preamble = VariableBootstrapper.GenerateRunbookScriptPreamble(new Dictionary<string, string>
         {
             ["Squid.Action.Script.ScriptBody"] = body
         });
@@ -82,7 +82,7 @@ public class VariableBootstrapperTests
 
         var custom = new KeyValuePair<string, string>(customName, new string('u', 32769));
         var alias = new KeyValuePair<string, string>("Squid.Action.Script.ScriptBody", new string('s', 140_000));
-        var preamble = VariableBootstrapper.GenerateScriptPreamble(customFirst ? [custom, alias] : [alias, custom]);
+        var preamble = VariableBootstrapper.GenerateRunbookScriptPreamble(customFirst ? [custom, alias] : [alias, custom]);
 
         (await RunBashAsync(preamble + $"/usr/bin/printenv {envName}\n", envName)).TrimEnd('\n').ShouldBe(custom.Value);
     }
@@ -99,9 +99,27 @@ public class VariableBootstrapperTests
 
         var custom = new KeyValuePair<string, string>(customName, "custom-user-value");
         var alias = new KeyValuePair<string, string>(aliasName, "echo 'short script body'");
-        var preamble = VariableBootstrapper.GenerateScriptPreamble(customFirst ? [custom, alias] : [alias, custom]);
+        var preamble = VariableBootstrapper.GenerateRunbookScriptPreamble(customFirst ? [custom, alias] : [alias, custom]);
 
         (await RunBashAsync(preamble + $"/usr/bin/printenv {envName}\n", envName)).TrimEnd('\n').ShouldBe(custom.Value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OrdinaryScripts_StillExportLargeBodyToChildProcesses(bool hasRunbookVariable)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var variables = new VariableSet();
+        variables.Set("Squid.Deployment.Id", "Deployments-42");
+        if (hasRunbookVariable) variables.Set("Squid.Runbook.Id", "123");
+        var body = new string('x', 32769);
+        variables.Set("Squid.Action.Script.ScriptBody", body);
+
+        const string name = "Squid_Action_Script_ScriptBody";
+        var preamble = VariableBootstrapper.GenerateScriptPreamble(variables);
+        (await RunBashAsync(preamble + $"/usr/bin/printenv {name}\n", name)).TrimEnd().ShouldBe(body);
     }
 
     [Theory]

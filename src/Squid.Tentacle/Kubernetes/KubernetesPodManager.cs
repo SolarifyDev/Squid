@@ -93,11 +93,28 @@ public partial class KubernetesPodManager
                 if (ledger != null)
                     ledger.RecordLaunchIntent(ticketId);
 
-                var existing = ledger != null || onPodAvailable != null ? ReadPodForStop(existingPod, ns) : null;
-                if (existing != null && ledger != null) ObservePod(ticketId, existing, ledger);
-                if (existing != null) onPodAvailable?.Invoke(existing);
+                V1Pod? existing;
+                try { existing = ReadPodForStop(existingPod, ns); }
+                catch (Exception ex) when (ledger == null && onPodAvailable == null)
+                {
+                    Log.Warning(ex, "Cannot check phase of existing pod {PodName}, reusing it", existingPod);
+                    return existingPod;
+                }
 
-                return existingPod;
+                // Ordinary deployments recreate a terminal Pod. A strict launch must never be replayed.
+                if (ledger == null && existing?.Status?.Phase is "Succeeded" or "Failed"
+                    && IsScriptPodFor(existing, ticketId) && !HasActivationVolume(existing)
+                    && existing.Metadata.Finalizers?.Contains(ScriptStopEvidenceFinalizer) != true)
+                {
+                    if (!DeletePod(existingPod, ns, null, existing.Metadata.Uid))
+                        throw new IOException($"Could not retire terminal script pod {existingPod} before relaunch.");
+                }
+                else
+                {
+                    if (existing != null && ledger != null) ObservePod(ticketId, existing, ledger);
+                    if (existing != null) onPodAvailable?.Invoke(existing);
+                    return existingPod;
+                }
             }
 
             var pod = BuildPodSpec(podName, ticketId, ns, additionalLabels, keySecretName, attachStopEvidenceFinalizer: ledger != null);

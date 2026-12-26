@@ -7,7 +7,7 @@ namespace Squid.Calamari.Tests.Calamari.Commands;
 public class RunScriptCommandTests
 {
     [Fact]
-    public async Task MainAndConventionScripts_KeepLargeBodyLocalAndExportCustomCollision()
+    public async Task RunbookMainAndConventionScripts_KeepLargeBodyLocalAndExportCustomCollision()
     {
         if (OperatingSystem.IsWindows()) return;
 
@@ -22,6 +22,7 @@ public class RunScriptCommandTests
             var custom = new string('u', 32769);
             File.WriteAllText(variablesPath, JsonSerializer.Serialize(new Dictionary<string, string>
             {
+                ["Squid.Runbook.Id"] = "42",
                 ["Squid-Action/Script.ScriptBody"] = custom,
                 ["Squid.Action.Script.ScriptBody"] = body,
                 ["Octopus.Action.Script.ScriptBody"] = body

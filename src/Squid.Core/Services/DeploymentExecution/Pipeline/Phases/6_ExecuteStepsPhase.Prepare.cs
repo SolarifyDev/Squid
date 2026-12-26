@@ -37,14 +37,14 @@ public sealed partial class ExecuteStepsPhase
         var stepResults = new List<PreparedAction>();
         var planned = LookupPlannedStep(step);
 
-        var targetRoles = DeploymentTargetFinder.ParseRoles(tc.Machine.Roles);
+        var targetRoles = _ctx.ApplyActionMachineRoles ? DeploymentTargetFinder.ParseRoles(tc.Machine.Roles) : null;
 
         foreach (var action in eligibleActions)
         {
             if (actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel)
                 continue;
 
-            if (!StepRoleMatcher.MatchesAction(action, tc.CommunicationStyle, targetRoles))
+            if (targetRoles != null && !StepRoleMatcher.MatchesAction(action, tc.CommunicationStyle, targetRoles))
                 continue;
 
             if (IsDispatchBlockedByCapability(planned, action.Id, tc.Machine.Id))

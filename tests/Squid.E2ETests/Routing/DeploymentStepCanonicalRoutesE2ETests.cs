@@ -79,6 +79,22 @@ public class DeploymentStepCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(Missing)]
+    public async Task OrdinaryStepLists_AbsentProcess_ReturnEmptyPages(int processId)
+    {
+        var legacy = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"/api/deployment-steps/list?processId={processId}");
+        var canonical = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Processes}/{processId}/steps");
+
+        legacy.Status.ShouldBe(HttpStatusCode.OK, legacy.Raw);
+        legacy.Data!["count"]!.GetValue<int>().ShouldBe(0);
+        legacy.Data["steps"]!.AsArray().ShouldBeEmpty();
+        canonical.Status.ShouldBe(HttpStatusCode.OK, canonical.Raw);
+        canonical.Data!["totalCount"]!.GetValue<int>().ShouldBe(0);
+        canonical.Data["items"]!.AsArray().ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData(Credential.Jwt, "GET")]
     [InlineData(Credential.ApiKey, "GET")]
     [InlineData(Credential.Jwt, "PUT")]

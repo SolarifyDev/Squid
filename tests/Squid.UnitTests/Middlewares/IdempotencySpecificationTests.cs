@@ -133,16 +133,14 @@ public class IdempotencySpecificationTests
         _service.Verify(s => s.AbandonAsync(It.IsAny<IdempotencyTicket>()), Times.Never);
     }
 
-    [Theory]
-    [InlineData(HttpStatusCode.ServiceUnavailable)]
-    [InlineData(HttpStatusCode.InternalServerError)]
-    public async Task CommandReturning5xxWithoutThrowing_AbandonsTicket_AndDoesNotPoisonCache(HttpStatusCode status)
+    [Fact]
+    public async Task RunbookDispatchFailure_AbandonsTicket_AndDoesNotPoisonCache()
     {
         var ticket = new IdempotencyTicket(11);
-        var context = Context(new TestCommand());
+        var context = Context(new RunRunbookCommand());
         var response = new RunRunbookResponse
         {
-            Code = status,
+            Code = HttpStatusCode.ServiceUnavailable,
             Msg = "Runbook execution could not be dispatched to the background queue.",
             Data = new RunbookRunDto { Id = 42 }
         };
@@ -161,7 +159,9 @@ public class IdempotencySpecificationTests
     [Theory]
     [InlineData(HttpStatusCode.Accepted)]
     [InlineData(HttpStatusCode.BadRequest)]
-    public async Task CommandReturningNon5xxSquidResponse_StillCompletesTicket(HttpStatusCode status)
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task OrdinaryCommandReturningSquidResponse_StillCompletesTicket(HttpStatusCode status)
     {
         var ticket = new IdempotencyTicket(12);
         var context = Context(new TestCommand());

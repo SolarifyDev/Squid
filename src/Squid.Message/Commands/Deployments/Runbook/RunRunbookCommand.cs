@@ -1,6 +1,8 @@
+using System.Net;
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Runbook;
+using Squid.Message.Models.Idempotency;
 using Squid.Message.Response;
 
 namespace Squid.Message.Commands.Deployments.Runbook;
@@ -28,6 +30,8 @@ public class RunRunbookCommand : ICommand, ISpaceScoped
     int? ISpaceScoped.SpaceId => SpaceId;
 }
 
-public class RunRunbookResponse : SquidResponse<RunbookRunDto>
+public class RunRunbookResponse : SquidResponse<RunbookRunDto>, IRetryableIdempotentResponse
 {
+    // A dispatch failure must not mark the plan operation as completed.
+    bool IRetryableIdempotentResponse.CanRetry => Code == HttpStatusCode.ServiceUnavailable;
 }

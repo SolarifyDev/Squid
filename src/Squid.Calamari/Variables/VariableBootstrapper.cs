@@ -1,4 +1,5 @@
 using System.Text;
+using Squid.Calamari.Constants;
 
 namespace Squid.Calamari.Variables;
 
@@ -15,12 +16,19 @@ public static class VariableBootstrapper
     public static string GeneratePreamble(IEnumerable<KeyValuePair<string, string>> variables)
         => GeneratePreamble(variables, null);
 
+    // Existing deployments export every alias, including when a user supplied a Runbook variable.
+    internal static string GenerateScriptPreamble(VariableSet variables)
+        => !variables.Contains(DeploymentVariableNames.DeploymentId)
+            && int.TryParse(variables.Get(DeploymentVariableNames.RunbookId), out var id) && id > 0
+                ? GenerateRunbookScriptPreamble(variables)
+                : GeneratePreamble(variables);
+
     /// <summary>
     /// At the script-file boundary, keep oversized body aliases visible to Bash
     /// without copying them into every child process. If an ordinary variable
     /// maps to the same Bash name, preserve that variable's export instead.
     /// </summary>
-    internal static string GenerateScriptPreamble(IEnumerable<KeyValuePair<string, string>> variables)
+    internal static string GenerateRunbookScriptPreamble(IEnumerable<KeyValuePair<string, string>> variables)
     {
         var entries = variables.ToList();
         var ordinaryEnvironmentNames = entries

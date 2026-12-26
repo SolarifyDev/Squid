@@ -366,7 +366,8 @@ public class DeploymentStepService : IDeploymentStepService
         }
         else
         {
-            await ResolveReadContextAsync(request.ProcessId, null, null, request.SpaceId, cancellationToken).ConfigureAwait(false);
+            if (!await CanListOrdinaryStepsAsync(request.ProcessId, request.SpaceId, cancellationToken).ConfigureAwait(false))
+                return new ListDeploymentStepsResponse { Data = new PagedResult<DeploymentStepDto>() };
             page = await _stepDataProvider.GetDeploymentStepPageAsync(request.ProcessId, request.Skip, request.Take, cancellationToken).ConfigureAwait(false);
         }
 
@@ -380,12 +381,10 @@ public class DeploymentStepService : IDeploymentStepService
 
     public async Task<GetDeploymentStepsResponse> GetDeploymentStepsAsync(GetDeploymentStepsRequest request, CancellationToken cancellationToken)
     {
-        await ResolveReadContextAsync(
-            request.ProcessId,
-            request.ProjectId,
-            request.RunbookId,
-            request.SpaceId,
-            cancellationToken).ConfigureAwait(false);
+        if (request.RunbookId.HasValue || request.ProjectId.HasValue)
+            await ResolveReadContextAsync(request.ProcessId, request.ProjectId, request.RunbookId, request.SpaceId, cancellationToken).ConfigureAwait(false);
+        else if (!await CanListOrdinaryStepsAsync(request.ProcessId, request.SpaceId, cancellationToken).ConfigureAwait(false))
+            return new GetDeploymentStepsResponse { Data = new GetDeploymentStepsResponseData { Steps = [] } };
 
         var (count, data) = await _stepDataProvider.GetDeploymentStepPagingAsync(
             request.ProcessId, request.PageIndex, request.PageSize, cancellationToken).ConfigureAwait(false);
@@ -424,6 +423,22 @@ public class DeploymentStepService : IDeploymentStepService
 
         var stepWithRelatedData = (await MapStepsWithRelatedDataAsync([step], cancellationToken).ConfigureAwait(false))[0];
         return new GetDeploymentStepResponse { Data = stepWithRelatedData };
+    }
+
+    // Legacy lists are empty for an absent process. Existing processes still require the full context and permission checks.
+    private async Task<bool> CanListOrdinaryStepsAsync(int processId, int? spaceId, CancellationToken ct)
+    {
+        if (processId <= 0) return false;
+
+        try
+        {
+            await ResolveReadContextAsync(processId, null, null, spaceId, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DeploymentEntityNotFoundException ex) when (ex.EntityType == nameof(DeploymentProcess) && Equals(ex.EntityId, processId))
+        {
+            return false;
+        }
     }
 
     private async Task<ProcessContext> ResolveReadContextAsync(

@@ -475,7 +475,7 @@ GetDeploymentStepRequest | Runbook of the other space | a : ProcessContextMismat
 GetDeploymentStepRequest | Runbook of the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentStepRequest | Runbook of the other space | c : PermissionDeniedException
 GetDeploymentStepsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
-GetDeploymentStepsRequest | naming nothing | a : ProcessContextMismatchException
+GetDeploymentStepsRequest | naming nothing | a : Data(Count=0 Steps[])
 GetDeploymentStepsRequest | naming nothing | b : PermissionDeniedException
 GetDeploymentStepsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 GetDeploymentStepsRequest | Shop in Test | a : Data(Count=1 Steps[511{Actions[521]}])
@@ -495,7 +495,7 @@ GetDeploymentStepsRequest | a deleted project of the other space | a : Data(Coun
 GetDeploymentStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
 GetDeploymentStepsRequest | a deleted project of the other space | c : PermissionDeniedException
 GetDeploymentStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
-GetDeploymentStepsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetDeploymentStepsRequest | ids that do not exist | a : Data(Count=0 Steps[])
 GetDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
 GetDeploymentStepsRequest | Runbook of Shop in Test : aaaaaabaaabbbabaaaaaabab
 GetDeploymentStepsRequest | Runbook of Shop in Test | a : Data(Count=1 Steps[2421])
@@ -1788,7 +1788,7 @@ ListDeploymentProcessesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaa
 ListDeploymentProcessesRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListDeploymentProcessesRequest | ids that do not exist | b : PermissionDeniedException
 ListDeploymentStepsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
-ListDeploymentStepsRequest | naming nothing | a : ProcessContextMismatchException
+ListDeploymentStepsRequest | naming nothing | a : Data(Items[] TotalCount=0)
 ListDeploymentStepsRequest | naming nothing | b : PermissionDeniedException
 ListDeploymentStepsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
 ListDeploymentStepsRequest | Shop in Test | a : Data(Items[511{Actions[521]}] TotalCount=1)
@@ -1808,7 +1808,7 @@ ListDeploymentStepsRequest | a deleted project of the other space | a : Data(Ite
 ListDeploymentStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
 ListDeploymentStepsRequest | a deleted project of the other space | c : PermissionDeniedException
 ListDeploymentStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
-ListDeploymentStepsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+ListDeploymentStepsRequest | ids that do not exist | a : Data(Items[] TotalCount=0)
 ListDeploymentStepsRequest | ids that do not exist | b : PermissionDeniedException
 ListDeploymentStepsRequest | Runbook of Shop in Test : aaaaaabaaabbbabaaaaaabab
 ListDeploymentStepsRequest | Runbook of Shop in Test | a : Data(Items[2421] TotalCount=1)
