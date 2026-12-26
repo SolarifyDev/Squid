@@ -45,6 +45,7 @@ public class MfaServiceTests
     private readonly Mock<IMfaRateLimiter> _rateLimiter = new();
     private readonly Mock<IMfaClientIpResolver> _clientIpResolver = new();
     private readonly Mock<IAuthorizationService> _authorizationService = new();
+    private readonly Mock<IRoleGivingTransaction> _roleGivingTransaction = new();
     private readonly Mock<IEventService> _eventService = new();
     private readonly TwoFactorAuthenticationSetting _setting = new() { Issuer = "Squid" };
     private readonly FakeTimeProvider _time = new(FixedNow);
@@ -121,6 +122,7 @@ public class MfaServiceTests
             _authorizationService.Object,
             _eventService.Object,
             _setting,
+            _roleGivingTransaction.Object,
             _time);
     }
 
@@ -1500,6 +1502,7 @@ public class MfaServiceTests
     [Fact]
     public async Task ResetUserMfa_TargetBecomesAdminDuringVerification_RechecksPermissionBeforeReset()
     {
+        var permissionChecks = new List<string>();
         var operatorUser = CreateUser(1, "editor", authVersion: 1);
         var targetUser = CreateUser(2, "promoted-admin", authVersion: 4);
         var operatorMfa = CreateEnabledMfa(1, secretCiphertext: "ENC:EDITOR", lastAcceptedTimestep: 200L);
@@ -1514,8 +1517,19 @@ public class MfaServiceTests
         _authorizationService.SetupSequence(a => a.CheckPermissionAsync(
                 It.Is<PermissionCheckRequest>(r => r.UserId == 2 && r.Permission == Permission.AdministerSystem),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(PermissionCheckResult.Denied("not an admin yet"))
-            .ReturnsAsync(PermissionCheckResult.Authorized());
+            .ReturnsAsync(() =>
+            {
+                permissionChecks.Add("permission");
+                return PermissionCheckResult.Denied("not an admin yet");
+            })
+            .ReturnsAsync(() =>
+            {
+                permissionChecks.Add("permission");
+                return PermissionCheckResult.Authorized();
+            });
+        _roleGivingTransaction.Setup(t => t.AcquireLockAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => permissionChecks.Add("role-lock"))
+            .Returns(Task.CompletedTask);
         _authorizationService.Setup(a => a.EnsurePermissionAsync(
                 It.Is<PermissionCheckRequest>(r => r.UserId == 1 && r.Permission == Permission.AdministerSystem),
                 It.IsAny<CancellationToken>()))
@@ -1532,6 +1546,7 @@ public class MfaServiceTests
             It.IsAny<CancellationToken>()), Times.Exactly(2));
         _recoveryCodeStore.Verify(r => r.RevokeAllAsync(2, It.IsAny<CancellationToken>()), Times.Never);
         _eventService.Verify(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        permissionChecks.ShouldBe(["permission", "role-lock", "permission"]);
     }
 
     [Fact]
