@@ -39,7 +39,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private readonly ConcurrentDictionary<string, byte> _bestEffortCanceled = new();
 
     // Tickets being launched right now (a V1/V2 Start, or a queued script leaving the pending queue), from the claim until the launch ends.
-    private readonly ConcurrentDictionary<string, byte> _startsInFlight = new();
+    private readonly ConcurrentDictionary<string, bool> _startsInFlight = new();
     // Cancels that met a ticket mid-launch: the launcher honours them once its pod is tracked, so a Cancel is never lost.
     private readonly ConcurrentDictionary<string, byte> _cancelRequests = new();
     private readonly ConcurrentDictionary<string, byte> _podStopsInProgress = new();
@@ -174,7 +174,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         if (_isolationMutex.TryAcquire(command, out var mutexLock))
         {
-            ClaimForLaunch(ticketId, mutexLock!);
+            ClaimForLaunch(ticketId, mutexLock!, command.RequireProcessTreeStop);
             return StartAdmission.Launch;
         }
 
@@ -225,10 +225,10 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     }
 
     // The ticket is in flight and owns the isolation mutex from here until LaunchClaimed ends the launch.
-    private void ClaimForLaunch(string ticketId, IDisposable mutexLock)
+    private void ClaimForLaunch(string ticketId, IDisposable mutexLock, bool strictStart)
     {
         _mutexLocks[ticketId] = mutexLock;
-        _startsInFlight[ticketId] = 0;
+        _startsInFlight[ticketId] = strictStart;
     }
 
     // A launch that did not leave a running pod (failed, or cancelled as it launched) freed the mutex: a queued script may now start.
@@ -402,9 +402,9 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     /// A ticket mid-launch has no pod to cancel yet: record the request for the launcher. Returns true when the launcher took it over; false when the
     /// pod is already tracked (the caller cancels it) or the launch already ended (nothing left to cancel).
     /// </summary>
-    private bool TryHandCancelToLauncher(string ticketId)
+    private bool TryHandCancelToLauncher(string ticketId, out bool strictStart)
     {
-        if (!_startsInFlight.ContainsKey(ticketId)) return false;
+        if (!_startsInFlight.TryGetValue(ticketId, out strictStart)) return false;
 
         BeforeCancelRequestRecordedHookForTests?.Invoke();
 
@@ -932,7 +932,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private ScriptStatusResponse CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue = true)
         => CancelPodScript(ticket, lastLogSequence, processQueue, out _, fenceUnknownTicket: true)!;
 
-    private ScriptStatusResponse? CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue, out bool resultLost, bool fenceUnknownTicket)
+    private ScriptStatusResponse? CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue, out bool resultLost, bool fenceUnknownTicket, bool v2 = false)
     {
         resultLost = false;
         var ticketId = ticket.TaskId;
@@ -941,12 +941,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         BeforeCancelCoreHookForTests?.Invoke();
         ScriptPodContext? pod;
-        bool queued;
+        PendingScript? pending;
         bool legacyFence;
         lock (_ticketLocks.For(ticketId))
         {
-            if (TryHandCancelToLauncher(ticketId))
-                return PendingPodStop(ticket, lastLogSequence);
+            if (TryHandCancelToLauncher(ticketId, out var strictStart))
+                return v2 || strictStart ? PendingPodStop(ticket, lastLogSequence) : CompletedResponse(ticket, ScriptExitCodes.Canceled);
 
             _scripts.TryGetValue(ticketId, out pod);
             var knownStop = _ticketLedger.HasKnownTicketStop(ticketId);
@@ -984,7 +984,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             if (!_podStopsInProgress.TryAdd(ticketId, 0))
                 return PendingPodStop(ticket, lastLogSequence);
 
-            queued = _pendingScripts.ContainsKey(ticketId);
+            _pendingScripts.TryGetValue(ticketId, out pending);
             if (pod != null) _podStopsRequested[ticketId] = 0;
         }
 
@@ -998,9 +998,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             var persistedStateExists = stateStore.Exists();
             var tombstone = Tombstones.TryRead(ticketId);
             var isBestEffortCanceled = _bestEffortCanceled.ContainsKey(ticketId);
+            var queued = pending != null;
             var hasNormalArtifact = pod != null || queued || stateFile != null || persistedStateExists
                 || tombstone != null || isBestEffortCanceled;
-            var requireStrictStop = pod?.RequireProcessTreeStop == true
+            // Before launch only the queued command carries the stop policy.
+            var requireStrictStop = pending?.Command.RequireProcessTreeStop == true
+                || pod?.RequireProcessTreeStop == true
                 || stateFile?.RequireProcessTreeStop == true
                 || _ticketLedger.HasLaunchIntent(ticketId)
                 || _ticketLedger.HasPodActivationIntent(ticketId)
@@ -1345,7 +1348,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 || _ticketLedger.HasLaunchIntent(ticketId)) return false;
             if (!_pendingScripts.TryGetValue(ticketId, out var current) || !ReferenceEquals(current, pending)) return false;
 
-            ClaimForLaunch(ticketId, mutexLock);
+            ClaimForLaunch(ticketId, mutexLock, pending.Command.RequireProcessTreeStop);
 
             BetweenStartMarkAndDequeueHookForTests?.Invoke();
 

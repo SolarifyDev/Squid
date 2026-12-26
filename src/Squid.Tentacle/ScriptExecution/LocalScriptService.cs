@@ -42,7 +42,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private readonly ScriptTombstoneStore _ticketLedger;
     private readonly TicketLockStripes _ticketLocks = new();
     // Tickets being started right now (V1 or V2 Start), from the claim under the ticket lock until the script is tracked or the launch failed.
-    private readonly ConcurrentDictionary<string, byte> _startsInFlight = new();
+    private readonly ConcurrentDictionary<string, bool> _startsInFlight = new();
     private enum CancelOrigin { V1, V2 }
     // Cancels that met a ticket being started: its starter carries them out once the script is tracked, so a Cancel is never lost.
     private readonly ConcurrentDictionary<string, CancelOrigin> _cancelRequests = new();
@@ -221,7 +221,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             // A legacy V1 caller may reuse a completed ticket. Its previous
             // process-group receipt cannot prove exit of a new launch.
             _ticketLedger.ClearLocalProcessGroupExit(ticketId);
-            _startsInFlight[ticketId] = 0;
+            _startsInFlight[ticketId] = command.RequireProcessTreeStop;
         }
 
         return launchClaimed();
@@ -292,11 +292,11 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// A ticket being started has nothing this Cancel may take yet: record the request for the starter. True when the starter took the cancel
     /// over; false when no start is in flight (the caller cancels whatever is tracked itself).
     /// </summary>
-    private bool TryHandCancelToStarter(ScriptTicket ticket, CancelOrigin origin = CancelOrigin.V1)
+    private bool TryHandCancelToStarter(ScriptTicket ticket, CancelOrigin origin, out bool strictStart)
     {
         var ticketId = ticket.TaskId;
 
-        if (!_startsInFlight.ContainsKey(ticketId)) return false;
+        if (!_startsInFlight.TryGetValue(ticketId, out strictStart)) return false;
 
         // The starter may be waiting for the isolation mutex or writing files: the soft-cancel token cuts that short.
         _cancellationRegistry.Cancel(ticket);
@@ -1063,20 +1063,17 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private ScriptStatusResponse? CancelLocal(ScriptTicket ticket, long lastLogSequence, bool reportNaturalExit, out bool resultLost, bool fenceUnknownTicket)
     {
         resultLost = false;
-        if (TryHandCancelToStarter(ticket)) return PendingStop(ticket, lastLogSequence);
+        var origin = reportNaturalExit ? CancelOrigin.V2 : CancelOrigin.V1;
+        if (TryHandCancelToStarter(ticket, origin, out var strictStart))
+            return CancelDuringStart(ticket, lastLogSequence, origin, strictStart);
 
         RunningScript running;
         int? naturalExitCode;
         lock (_ticketLocks.For(ticket.TaskId))
         {
             // A Start may have claimed the ticket immediately after the handoff check.
-            if (_startsInFlight.ContainsKey(ticket.TaskId))
-            {
-                _cancellationRegistry.Cancel(ticket);
-                _cancelRequests[ticket.TaskId] = reportNaturalExit ? CancelOrigin.V2 : CancelOrigin.V1;
-                if (_startsInFlight.ContainsKey(ticket.TaskId)) return PendingStop(ticket, lastLogSequence);
-                _cancelRequests.TryRemove(ticket.TaskId, out _);
-            }
+            if (TryHandCancelToStarter(ticket, origin, out strictStart))
+                return CancelDuringStart(ticket, lastLogSequence, origin, strictStart);
 
             // A previous attempt can have written only part of the fence. A tracked
             // process still needs its cancellation and isolation cleanup to finish.
@@ -1334,6 +1331,12 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
             return false;
         }
     }
+
+    // Ordinary V1 acknowledges the handoff. Only the starter owns cleanup and can confirm an exit.
+    private static ScriptStatusResponse CancelDuringStart(ScriptTicket ticket, long next, CancelOrigin origin, bool strictStart)
+        => origin == CancelOrigin.V1 && !strictStart
+            ? CompletedResponse(ticket, ScriptExitCodes.Canceled)
+            : PendingStop(ticket, next);
 
     private static ScriptStatusResponse PendingStop(ScriptTicket ticket, long next)
         => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), next);

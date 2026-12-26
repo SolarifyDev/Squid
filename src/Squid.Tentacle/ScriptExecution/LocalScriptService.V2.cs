@@ -102,7 +102,7 @@ public partial class LocalScriptService
     {
         var ticket = command.Ticket;
 
-        if (TryHandCancelToStarter(ticket, CancelOrigin.V2))
+        if (TryHandCancelToStarter(ticket, CancelOrigin.V2, out _))
             return ScriptV2Mapping.Pending(ticket, command.LastLogSequence);
 
         if (_scripts.TryGetValue(ticket.TaskId, out var live) && !live.RequireProcessTreeStop)

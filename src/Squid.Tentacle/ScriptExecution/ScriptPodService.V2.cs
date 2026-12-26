@@ -74,7 +74,7 @@ public partial class ScriptPodService : IScriptServiceV2
         AwaitLaunchSettledV2(command.Ticket.TaskId);
         BeforeCancelLockHookForTests?.Invoke();
 
-        var response = CancelPodScript(command.Ticket, command.LastLogSequence, processQueue: true, out var resultLost, command.FenceUnknownTicket);
+        var response = CancelPodScript(command.Ticket, command.LastLogSequence, processQueue: true, out var resultLost, command.FenceUnknownTicket, v2: true);
         if (response == null) return ScriptV2Mapping.Unknown(command.Ticket, command.LastLogSequence);
         if (response.State != ProcessState.Complete)
             return ScriptV2Mapping.Pending(command.Ticket, command.LastLogSequence);

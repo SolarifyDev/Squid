@@ -123,6 +123,23 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
     }
 
     [Fact]
+    public void V1Cancel_DuringStrictStart_DoesNotAcknowledgeBeforeTheStarterStops()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var ticket = NewTicket();
+        ScriptStatusResponse? cancel = null;
+        service.AfterFilesWrittenHookForTests = Once(() => cancel = service.CancelScript(new CancelScriptCommand(ticket, 0)));
+
+        StartIsTerminal(service, StartProtocol.V1, ticket, "exec sleep 30", requireProcessTreeStop: true).ShouldBeTrue();
+        cancel.ShouldNotBeNull();
+        cancel.State.ShouldBe(ProcessState.Pending);
+        cancel.StopConfirmed.ShouldBeFalse();
+        service.IsRunningScript(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Fact]
     public void V1Cancel_LandingBetweenFilesWrittenAndTracking_KillsTheProcess_AndKeepsTheStartersState()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -142,7 +159,8 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
         var started = service.StartScript(command);
 
         cancelAnswer.ShouldNotBeNull("the cancel must land inside the start, between its file writes and its process start");
-        cancelAnswer.State.ShouldBe(ProcessState.Pending);
+        cancelAnswer.State.ShouldBe(ProcessState.Complete);
+        cancelAnswer.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
         cancelAnswer.StopConfirmed.ShouldBeFalse();
         stateKept.ShouldBeTrue("a Cancel meeting a start must not delete the Starting state the starter is about to use");
         started.State.ShouldBe(ProcessState.Complete, "the starter must carry out the cancel handed to it instead of reporting the script Running");
