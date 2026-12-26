@@ -276,14 +276,17 @@ public class McpToolInvokerTests
         source.AsObject().ContainsKey("required").ShouldBeFalse("a default requirement is not written");
     }
 
-    [Fact]
-    public async Task TheWaitTool_BindsTheCursorAndWait_AndDefaultsTakeToTheLogTail()
+    // How many lines it carries when the call does not say depends on what it waits for (200, or the last 30 of a wait for the end), so the tool fills in none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheWaitTool_BindsTheCursorAndWait_AndLeavesTheNumberOfLinesToTheWait(bool untilDone)
     {
-        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5 });
+        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5, untilDone });
 
         var sent = (WaitServerTaskProgressRequest)_host.Mediator.Sent.Single();
 
-        (sent.TaskId, sent.AfterSequenceNumber, sent.WaitSeconds, sent.Take).ShouldBe((42, 7L, 5, McpSetting.DefaultLogTailLines));
+        (sent.TaskId, sent.AfterSequenceNumber, sent.WaitSeconds, sent.UntilDone, sent.Take).ShouldBe((42, 7L, 5, untilDone, null));
     }
 
     [Fact]
@@ -420,6 +423,8 @@ public class McpToolInvokerTests
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
         McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask or McpTools.ListInterruptions => new { taskId = 1 },
+        McpTools.WaitUpgrade => new { machineId = 1 },
+        McpTools.WaitImport => new { sessionId = "0f8fad5b-d9cb-469f-a165-70867728950e" },
         McpTools.DescribeStepType => new { type = "Squid.Script" },
         McpTools.DescribeResourceType => new { kind = "accounts" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },

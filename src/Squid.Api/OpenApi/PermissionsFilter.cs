@@ -8,7 +8,7 @@ namespace Squid.Api.OpenApi;
 /// <summary>
 /// <c>x-squid-permissions</c>: every permission the Mediator pipe demands of the operation's message (its <c>[RequiresPermission]</c>
 /// attributes), each with its scope, and <c>unlessSelf: true</c> on a permission the pipe waives when the request is about the caller's own
-/// resources. Empty when the message demands none; absent when the message is unknown (<see cref="OperationMessages"/>).
+/// resources, or <c>unlessNamed</c> with the field that waives it when the request sets it. Empty when the message demands none; absent when the message is unknown (<see cref="OperationMessages"/>).
 /// </summary>
 public sealed class PermissionsFilter(OperationMessages messages) : IOperationFilter
 {
@@ -20,16 +20,17 @@ public sealed class PermissionsFilter(OperationMessages messages) : IOperationFi
 
         var permissions = new OpenApiArray();
 
-        permissions.AddRange(message.RequiredPermissions.Select(p => Describe(p, message.WaivedForSelf.Contains(p))));
+        permissions.AddRange(message.RequiredPermissions.Select(p => Describe(p, message.WaivedForSelf.Contains(p), message.UnlessNamed(p))));
 
         operation.Extensions[Extension] = permissions;
     }
 
-    private static IOpenApiAny Describe(Permission permission, bool unlessSelf)
+    private static IOpenApiAny Describe(Permission permission, bool unlessSelf, string unlessNamed)
     {
         var described = new OpenApiObject { ["name"] = new OpenApiString(permission.ToString()), ["scope"] = new OpenApiString(permission.GetScope().ToString()) };
 
         if (unlessSelf) described["unlessSelf"] = new OpenApiBoolean(true);
+        if (unlessNamed != null) described["unlessNamed"] = new OpenApiString(unlessNamed);
 
         return described;
     }

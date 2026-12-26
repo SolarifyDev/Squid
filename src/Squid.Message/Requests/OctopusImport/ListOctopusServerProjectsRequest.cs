@@ -7,7 +7,7 @@ namespace Squid.Message.Requests.OctopusImport;
 
 /// <summary>Lists an Octopus space's projects and project groups (no per-project request), so the user can choose what to import before anything is read. Creates no session.</summary>
 [RequiresPermission(Permission.ProjectCreate)]
-[SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
+[SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes", ActsOnEveryProject = true)]
 [MessageSummary("List the projects of a space on an Octopus server.")]
 public class ListOctopusServerProjectsRequest : IRequest, ISpaceScoped
 {

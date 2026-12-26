@@ -99,7 +99,7 @@ public class TargetConnectionTester(ITransportRegistry transportRegistry, IMachi
         if (transport?.HealthChecker == null) return Build(false, null, $"No health check exists for {style} targets.");
 
         var timeout = coordinator.ProbeTimeoutFor(style, null);
-        var result = await coordinator.RunProbeAsync(token => transport.HealthChecker.CheckHealthAsync(machine, null, token), ct, timeout).ConfigureAwait(false);
+        var result = await coordinator.RunProbeAsync(token => transport.HealthChecker.CheckHealthAsync(machine, null, token, askAgent: true), ct, timeout).ConfigureAwait(false);
 
         return Build(result.Healthy, result.Cause, result.Detail);
     }

@@ -1,3 +1,5 @@
+using Squid.Core.Services.LiveEvents;
+
 namespace Squid.Core.Services.OctopusImport;
 
 /// <summary>
@@ -23,16 +25,18 @@ public sealed class OctopusImportConfirmationProgress : IOctopusImportConfirmati
     private readonly ILifetimeScope _lifetimeScope;
     private readonly TimeProvider _time;
     private readonly OctopusImportConfirmationResilienceOptions _options;
+    private readonly ILiveSignal _live;
 
-    public OctopusImportConfirmationProgress(ILifetimeScope lifetimeScope) : this(lifetimeScope, TimeProvider.System, OctopusImportConfirmationResilienceOptions.FromEnvironment())
+    public OctopusImportConfirmationProgress(ILifetimeScope lifetimeScope, ILiveSignal live) : this(lifetimeScope, TimeProvider.System, OctopusImportConfirmationResilienceOptions.FromEnvironment(), live)
     {
     }
 
-    internal OctopusImportConfirmationProgress(ILifetimeScope lifetimeScope, TimeProvider time, OctopusImportConfirmationResilienceOptions options)
+    internal OctopusImportConfirmationProgress(ILifetimeScope lifetimeScope, TimeProvider time, OctopusImportConfirmationResilienceOptions options, ILiveSignal live = null)
     {
         _lifetimeScope = lifetimeScope;
         _time = time;
         _options = options;
+        _live = live;
     }
 
     public IOctopusImportConfirmationProgressRun Start(Guid sessionId, OctopusImportConfirmationProgressTracker tracker) => new Run(this, sessionId, tracker);
@@ -48,6 +52,8 @@ public sealed class OctopusImportConfirmationProgress : IOctopusImportConfirmati
 
             await scope.Resolve<IOctopusImportSessionDataProvider>().WriteConfirmationProgressAsync(sessionId, attemptId, progressJson, ct).ConfigureAwait(false);
 
+            TellChanged(sessionId);
+
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -57,6 +63,8 @@ public sealed class OctopusImportConfirmationProgress : IOctopusImportConfirmati
             return false;
         }
     }
+
+    private void TellChanged(Guid sessionId) => _live?.Changed(LiveTopic.OctopusImport(sessionId));
 
     // ── Run ──────────────────────────────────────────────────────────────────────────────
 
@@ -87,6 +95,9 @@ public sealed class OctopusImportConfirmationProgress : IOctopusImportConfirmati
             await FlushAsync(timeout.Token).ConfigureAwait(false);
 
             _stop.Dispose();
+
+            // The attempt has ended and its outcome is committed, also when there was no newer progress to write or writing it failed.
+            _owner.TellChanged(_sessionId);
         }
 
         private async Task StopLoopAsync()

@@ -150,7 +150,8 @@ public partial class ProjectService
 
         var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => projectIds.Contains(d.ProjectId)), ct).ConfigureAwait(false);
 
-        var deployments = await query.ToListAsync(ct).ConfigureAwait(false);
+        var discreteProjectIds = projects.Where(p => p.DiscreteChannelRelease).Select(p => p.Id).ToHashSet();
+        var deployments = SelectLatestDeployments(await LoadLatestDeploymentPerChannelAsync(query, ct).ConfigureAwait(false), discreteProjectIds);
 
         if (deployments.Count == 0) return new();
 
@@ -183,14 +184,21 @@ public partial class ProjectService
         var taskMap = tasks.ToDictionary(t => t.Id);
         var releaseMap = releases.ToDictionary(r => r.Id);
         var channelMap = channels.ToDictionary(c => c.Id);
-        var discreteProjectIds = projects.Where(p => p.DiscreteChannelRelease).Select(p => p.Id).ToHashSet();
 
-        var latestDeployments = SelectLatestDeployments(deployments, discreteProjectIds);
-
-        return latestDeployments
+        return deployments
             .Where(d => d.TaskId.HasValue && taskMap.ContainsKey(d.TaskId.Value) && releaseMap.ContainsKey(d.ReleaseId))
             .Select(d => BuildDashboardItem(d, taskMap[d.TaskId.Value], releaseMap[d.ReleaseId], channelMap))
             .ToList();
+    }
+
+    // The database picks the newest deployment per channel (DISTINCT-ON style ROW_NUMBER): the dashboard shows a handful per project and is
+    // refreshed every few seconds, while the history behind it can hold many thousands. The newest of a whole environment is one of these too.
+    private static async Task<List<Deployment>> LoadLatestDeploymentPerChannelAsync(IQueryable<Deployment> deployments, CancellationToken ct)
+    {
+        return await deployments
+            .GroupBy(d => new { d.ProjectId, d.EnvironmentId, d.ChannelId })
+            .Select(g => g.OrderByDescending(d => d.CreatedDate).ThenByDescending(d => d.Id).First())
+            .ToListAsync(ct).ConfigureAwait(false);
     }
 
     private static List<Deployment> SelectLatestDeployments(List<Deployment> deployments, HashSet<int> discreteProjectIds)
@@ -198,12 +206,12 @@ public partial class ProjectService
         var discrete = deployments
             .Where(d => discreteProjectIds.Contains(d.ProjectId))
             .GroupBy(d => (d.ProjectId, d.EnvironmentId, d.ChannelId))
-            .Select(g => g.OrderByDescending(d => d.CreatedDate).First());
+            .Select(g => g.OrderByDescending(d => d.CreatedDate).ThenByDescending(d => d.Id).First());
 
         var standard = deployments
             .Where(d => !discreteProjectIds.Contains(d.ProjectId))
             .GroupBy(d => (d.ProjectId, d.EnvironmentId))
-            .Select(g => g.OrderByDescending(d => d.CreatedDate).First());
+            .Select(g => g.OrderByDescending(d => d.CreatedDate).ThenByDescending(d => d.Id).First());
 
         return discrete.Concat(standard).ToList();
     }

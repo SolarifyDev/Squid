@@ -9,6 +9,8 @@ public sealed class EnvironmentScopeResolver(IRepository repository) : LocatingR
 {
     public override ResourceKind Kind => ResourceKind.Environment;
 
+    public override bool IsInsideAProject => false;
+
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();

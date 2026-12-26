@@ -31,7 +31,6 @@ public sealed class FakeAzureServer : IAsyncDisposable
     private readonly X509Certificate2 _tls = FakeEksApiServer.SelfSignedCertificate();
     private readonly RSA _signingKey = RSA.Create(2048);
     private readonly object _signingLock = new(); // an RSA instance is not safe for concurrent use
-    private readonly int _httpsPort;
 
     public sealed record App(string TenantId, string ClientId, string Secret = null, string FederatedToken = null, bool Disabled = false, bool MayListClusterCredentials = true);
 
@@ -41,21 +40,16 @@ public sealed class FakeAzureServer : IAsyncDisposable
     {
         Apps = apps;
 
-        var httpPort = FakeEksApiServer.FreePort();
-        _httpsPort = FakeEksApiServer.FreePort();
         var builder = WebApplication.CreateSlimBuilder();
 
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            kestrel.Listen(IPAddress.Loopback, httpPort);
-            kestrel.Listen(IPAddress.Loopback, _httpsPort, listen => listen.UseHttps(_tls));
+            kestrel.Listen(IPAddress.Loopback, 0);
+            kestrel.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(_tls));
         });
 
         _app = builder.Build();
         _app.Run(ServeAsync);
-
-        Url = $"http://127.0.0.1:{httpPort}/";
-        ApiServerUrl = $"https://127.0.0.1:{_httpsPort}";
     }
 
     public static async Task<FakeAzureServer> StartAsync(params App[] apps)
@@ -63,6 +57,8 @@ public sealed class FakeAzureServer : IAsyncDisposable
         var server = new FakeAzureServer(apps);
 
         await server._app.StartAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        server.Url = server._app.Urls.Single(url => url.StartsWith("http:")) + "/";
+        server.ApiServerUrl = server._app.Urls.Single(url => url.StartsWith("https:"));
 
         return server;
     }
@@ -70,9 +66,9 @@ public sealed class FakeAzureServer : IAsyncDisposable
     public IReadOnlyList<App> Apps { get; }
 
     /// <summary>Entra ID's authority host and Resource Manager's endpoint: one local HTTP server answers both.</summary>
-    public string Url { get; }
+    public string Url { get; private set; }
 
-    public string ApiServerUrl { get; }
+    public string ApiServerUrl { get; private set; }
 
     /// <summary>The resource a Resource Manager token is issued for: <see cref="Url"/> without its trailing slash.</summary>
     public string ArmResource => Url.TrimEnd('/');
@@ -105,7 +101,7 @@ public sealed class FakeAzureServer : IAsyncDisposable
 
     private Task ServeAsync(HttpContext context)
     {
-        if (context.Connection.LocalPort == _httpsPort) return ApiServerAsync(context);
+        if (context.Request.IsHttps) return ApiServerAsync(context);
 
         if (context.Request.Path.StartsWithSegments("/subscriptions")) return ResourceManagerAsync(context);
 

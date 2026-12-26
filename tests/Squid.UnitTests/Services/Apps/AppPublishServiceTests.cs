@@ -4,6 +4,7 @@ using Mediator.Net.Contracts;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps;
 using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Publishing;
@@ -26,6 +27,7 @@ public class AppPublishServiceTests
     private readonly Mock<IAppPlacementDataProvider> _data = new();
     private readonly Mock<IPublishedProjectDataProvider> _projects = new();
     private readonly Mock<IPublishService> _publishing = new();
+    private readonly Mock<IResourceScopeFilter> _scope = new();
     private readonly Mock<IMediator> _mediator = new();
     private readonly Machine _server = AppServerRulesTests.Server(ServerId);
     private PublishPackageCommand _published;
@@ -41,7 +43,7 @@ public class AppPublishServiceTests
             .ReturnsAsync(new PublishPackageResponseData { ProjectId = AppId, ReleaseId = 700, DeploymentId = 800, TaskId = 900 });
     }
 
-    private Task<PublishAppResponseData> PublishAsync(PublishAppCommand command) => new AppPublishService(_data.Object, _projects.Object, _publishing.Object, _mediator.Object).PublishAsync(command, CancellationToken.None);
+    private Task<PublishAppResponseData> PublishAsync(PublishAppCommand command) => new AppPublishService(_data.Object, _projects.Object, _publishing.Object, _scope.Object, _mediator.Object).PublishAsync(command, CancellationToken.None);
 
     private static PublishAppCommand NewApp() => new() { SpaceId = SpaceId, Name = "Shop", MachineId = ServerId, PackageId = "acme.shop", Version = "1.0.0" };
 
@@ -63,7 +65,7 @@ public class AppPublishServiceTests
         var result = await PublishAsync(NewApp());
 
         _published.ShouldSatisfyAllConditions(c => c.SpaceId.ShouldBe(SpaceId), c => c.PackageId.ShouldBe("acme.shop"), c => c.Version.ShouldBe("1.0.0"), c => c.ProjectName.ShouldBe("Shop"), c => c.EnvironmentId.ShouldBe(5), c => c.LifecycleId.ShouldBe(60), c => c.TargetRoles.ShouldBe(["web"]), c => c.Inputs.ShouldBeEmpty());
-        _placement.MachineIds.ShouldBe([ServerId]);
+        (_placement.MachineIds.Single(), _placement.ProjectId).ShouldBe((ServerId, null));
         result.ShouldSatisfyAllConditions(r => r.ProjectId.ShouldBe(AppId), r => r.EnvironmentId.ShouldBe(5), r => r.DeploymentId.ShouldBe(800), r => r.TaskId.ShouldBe(900));
         _mediator.VerifyNoOtherCalls();
     }
@@ -101,7 +103,7 @@ public class AppPublishServiceTests
         await PublishAsync(NewVersion());
 
         _published.ShouldSatisfyAllConditions(c => c.EnvironmentId.ShouldBe(6), c => c.TargetRoles.ShouldBe(["frontend"]), c => c.Inputs.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8080", ["healthPath"] = "/up" }, ignoreOrder: true));
-        _placement.MachineIds.ShouldBe([ServerId]);
+        (_placement.MachineIds.Single(), _placement.ProjectId).ShouldBe((ServerId, AppId), "it goes to this app or nowhere");
     }
 
     [Fact]
@@ -146,12 +148,18 @@ public class AppPublishServiceTests
         await ShouldRefuseAsync<RecipeInputInvalidException>(command);
     }
 
-    [Fact]
-    public async Task ANewApp_FromAPackageThatIsAlreadyOne_IsRefused_SoItsRunningVersionIsNotReplaced()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]    // the refusal is the same, but the app's name stays with those who may see it
+    public async Task ANewApp_FromAPackageThatIsAlreadyOne_IsRefused_SoItsRunningVersionIsNotReplaced(bool callerSeesIt)
     {
+        _scope.Setup(f => f.FilterAsync(It.IsAny<IEnumerable<Project>>(), It.IsAny<CancellationToken>())).ReturnsAsync((IEnumerable<Project> found, CancellationToken _) => callerSeesIt ? found.ToList() : []);
         _projects.Setup(p => p.FindByPackageAsync(SpaceId, "acme.shop", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = AppId, Name = "Shop" });
 
-        await ShouldRefuseAsync<AppAlreadyExistsException>(NewApp());
+        var refusal = await ShouldRefuseAsync<AppAlreadyExistsException>(NewApp());
+
+        refusal.AppName.ShouldBe(callerSeesIt ? "Shop" : null);
+        refusal.Message.Contains("Shop", StringComparison.Ordinal).ShouldBe(callerSeesIt);
     }
 
     [Fact]

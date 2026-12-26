@@ -7,18 +7,18 @@ using Xunit;
 namespace Squid.E2ETests.OpenApi;
 
 /// <summary>
-/// High fidelity: the real API host (Program host builder + Startup) in the Development environment on a TestServer over real Postgres and
-/// Redis. The Development Swagger UI and its document stay anonymous and keep their single <c>Bearer</c> prompt, while the served documents
+/// High fidelity: the real API host (Program host builder + Startup) with <c>Swagger:Enabled=true</c> on a TestServer over real Postgres and
+/// Redis. The Swagger UI and its document stay anonymous and keep their single <c>Bearer</c> prompt, while the served documents
 /// still require a signed-in caller and carry the real schemes.
 /// </summary>
 [Trait("Category", "E2E")]
-public class DevelopmentSwaggerE2ETests : IClassFixture<DevelopmentApiHostE2EFixture<DevelopmentSwaggerE2ETests>>
+public class DevelopmentSwaggerE2ETests : IClassFixture<SwaggerEnabledApiHostE2EFixture<DevelopmentSwaggerE2ETests>>
 {
     private const string SwaggerJsonPath = "/swagger/v1/swagger.json";
 
-    private readonly DevelopmentApiHostE2EFixture<DevelopmentSwaggerE2ETests> _fixture;
+    private readonly SwaggerEnabledApiHostE2EFixture<DevelopmentSwaggerE2ETests> _fixture;
 
-    public DevelopmentSwaggerE2ETests(DevelopmentApiHostE2EFixture<DevelopmentSwaggerE2ETests> fixture)
+    public DevelopmentSwaggerE2ETests(SwaggerEnabledApiHostE2EFixture<DevelopmentSwaggerE2ETests> fixture)
     {
         _fixture = fixture;
     }
@@ -57,5 +57,26 @@ public class DevelopmentSwaggerE2ETests : IClassFixture<DevelopmentApiHostE2EFix
 
         anonymous.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         served.Components.SecuritySchemes.Keys.ShouldBe([OpenApiSecuritySchemes.BearerAuth, OpenApiSecuritySchemes.ApiKeyAuth], ignoreOrder: true);
+    }
+}
+
+[Trait("Category", "E2E")]
+public class DevelopmentSwaggerDefaultHiddenE2ETests : IClassFixture<DevelopmentApiHostE2EFixture<DevelopmentSwaggerDefaultHiddenE2ETests>>
+{
+    private readonly DevelopmentApiHostE2EFixture<DevelopmentSwaggerDefaultHiddenE2ETests> _fixture;
+
+    public DevelopmentSwaggerDefaultHiddenE2ETests(DevelopmentApiHostE2EFixture<DevelopmentSwaggerDefaultHiddenE2ETests> fixture)
+    {
+        _fixture = fixture;
+    }
+
+    [Theory]
+    [InlineData("/swagger/v1/swagger.json")]
+    [InlineData("/swagger/index.html")]
+    public async Task Swagger_IsHiddenByDefault_EvenInDevelopment(string path)
+    {
+        using var response = await _fixture.Client.SendAsync(OpenApiHttp.Get(path, jwt: _fixture.Credentials.Jwt));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound, $"GET {path} must not be served unless Swagger:Enabled is true");
     }
 }

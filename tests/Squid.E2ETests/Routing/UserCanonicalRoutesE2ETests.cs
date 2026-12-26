@@ -145,11 +145,11 @@ public class UserCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<UserC
     }
 
     [Theory]
-    [InlineData(Credential.Jwt, "/auth/me")]
-    [InlineData(Credential.Jwt, Base + "/me")]
-    [InlineData(Credential.Jwt, Base + "/me/permissions")]
-    [InlineData(Credential.ApiKey, Base + "/me")]
-    public async Task DisablingAUser_EndsTheAccessTheyAlreadyHold_AndEnablingGivesItBack(Credential credential, string path)
+    [InlineData(Credential.Jwt, "/auth/me", HttpStatusCode.Unauthorized)]
+    [InlineData(Credential.Jwt, Base + "/me", HttpStatusCode.Unauthorized)]
+    [InlineData(Credential.Jwt, Base + "/me/permissions", HttpStatusCode.Unauthorized)]
+    [InlineData(Credential.ApiKey, Base + "/me", HttpStatusCode.OK)]
+    public async Task DisablingAUser_EndsTheAccessTheyAlreadyHold_AndEnablingGivesBackOnlyAnApiKey(Credential credential, string path, HttpStatusCode enabledAgain)
     {
         var before = await _person.SendAsync(_fixture.Client, credential, HttpMethod.Get, path, spaceId: null);
 
@@ -165,7 +165,7 @@ public class UserCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<UserC
         before.Status.ShouldBe(HttpStatusCode.OK, before.Raw);
         disabled.Status.ShouldBe(HttpStatusCode.Unauthorized, "a sign-in from before the account was disabled must stop working at once, not when its token expires");
         others.Status.ShouldBe(HttpStatusCode.OK, "nobody else's sign-in ends");
-        enabled.Status.ShouldBe(HttpStatusCode.OK, enabled.Raw);
+        enabled.Status.ShouldBe(enabledAgain, enabled.Raw);
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public class UserCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<UserC
         changed.Status.ShouldBe(HttpStatusCode.OK, changed.Raw);
         (await _fixture.LoginAsync(_personName, "changed-1")).UserAccount.Id.ShouldBe(_personId);
 
-        await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, $"{Base}/me/password", $$"""{"currentPassword":"changed-1","newPassword":"{{IdentityTestUsers.Password}}"}""", spaceId: null);
+        await _person.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Post, $"{Base}/me/password", $$"""{"currentPassword":"changed-1","newPassword":"{{IdentityTestUsers.Password}}"}""", spaceId: null);
     }
 
     [Fact]

@@ -68,22 +68,28 @@ public class LocalCalamariSensitivePasswordDeliveryTests
         string scriptText = null;
         string arguments = null;
         Dictionary<string, string> environment = null;
+        ScriptOutputSink shownTo = null;
+        var request = PackagedRequest(syntax);
+        request.OutputSink = (_, _) => Task.CompletedTask;
         var runner = new Mock<ILocalProcessRunner>();
 
         runner
-            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, args, workDir, _, _, _, env) =>
+            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<ScriptOutputSink>()))
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>, ScriptOutputSink>((_, args, workDir, _, _, _, env, sink) =>
             {
                 arguments = args;
                 scriptText = File.ReadAllText(Path.Combine(workDir, scriptName));
                 environment = env;
+                shownTo = sink;
             })
             .ReturnsAsync(new ScriptExecutionResult { Success = true });
 
         var builder = new Mock<ICalamariPayloadBuilder>();
         builder.Setup(b => b.Build(It.IsAny<ScriptExecutionRequest>(), It.IsAny<ScriptSyntax>())).Returns(Payload(template));
 
-        await new LocalProcessExecutionStrategy(builder.Object, runner.Object).ExecuteScriptAsync(PackagedRequest(syntax), CancellationToken.None);
+        await new LocalProcessExecutionStrategy(builder.Object, runner.Object).ExecuteScriptAsync(request, CancellationToken.None);
+
+        shownTo.ShouldBeSameAs(request.OutputSink);
 
         scriptText.ShouldNotContain(Password);
         arguments.ShouldNotContain(Password);

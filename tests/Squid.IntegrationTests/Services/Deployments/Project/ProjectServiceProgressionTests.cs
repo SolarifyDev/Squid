@@ -1,10 +1,18 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Deployments.Project;
+using Squid.Core.Services.Deployments.Release;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Teams;
+using Mediator.Net.Contracts;
 using Squid.IntegrationTests.Helpers;
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Squid.Message.Enums;
 using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Requests.Deployments.Release;
 
 namespace Squid.IntegrationTests.Services.Deployments.Project;
 
@@ -367,6 +375,108 @@ public class ProjectServiceProgressionTests : IntegrationTestBase<ProjectService
         // After Dev deployed → both Dev and Prod should be allowed
         releaseDto.NextDeployments.ShouldContain(seed.DevEnvId);
         releaseDto.NextDeployments.ShouldContain(seed.ProdEnvId);
+    }
+
+    // The dashboard used to ask for each release's own progression to know where it can go; both must keep saying the same.
+    [Fact]
+    public async Task GetProgression_DeployableEnvironments_AreEachReleasesOwn_AsItsProgressionSays()
+    {
+        var seed = await SeedProjectWithLifecycleAsync().ConfigureAwait(false);
+        int promotedId = 0, freshId = 0, failedId = 0, otherChannelId = 0;
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var channel = await builder.CreateChannelAsync(seed.ProjectId, seed.LifecycleId, "Default").ConfigureAwait(false);
+            var hotfixLifecycle = await builder.CreateLifecycleAsync("Hotfix Lifecycle").ConfigureAwait(false);
+            await builder.CreateLifecyclePhaseAsync(hotfixLifecycle.Id, seed.ProdEnvId, "Prod First").ConfigureAwait(false);
+            await builder.CreateLifecyclePhaseAsync(hotfixLifecycle.Id, seed.DevEnvId, "Dev After").ConfigureAwait(false);
+            var hotfix = await builder.CreateChannelAsync(seed.ProjectId, hotfixLifecycle.Id, "Hotfix").ConfigureAwait(false);
+
+            promotedId = (await builder.CreateReleaseAsync(seed.ProjectId, channel.Id, "1.0.0").ConfigureAwait(false)).Id;
+            freshId = (await builder.CreateReleaseAsync(seed.ProjectId, channel.Id, "1.0.1").ConfigureAwait(false)).Id;
+            failedId = (await builder.CreateReleaseAsync(seed.ProjectId, channel.Id, "1.0.2").ConfigureAwait(false)).Id;
+            otherChannelId = (await builder.CreateReleaseAsync(seed.ProjectId, hotfix.Id, "1.0.3").ConfigureAwait(false)).Id;
+
+            foreach (var (releaseId, channelId, state) in new[] { (promotedId, channel.Id, "Success"), (failedId, channel.Id, "Failed"), (otherChannelId, hotfix.Id, "Failed") })
+            {
+                var task = await builder.CreateServerTaskAsync(state).ConfigureAwait(false);
+                var deployment = await builder.CreateDeploymentAsync(seed.ProjectId, seed.DevEnvId, releaseId, task.Id, channelId).ConfigureAwait(false);
+
+                await builder.CreateDeploymentCompletionAsync(deployment.Id, state).ConfigureAwait(false);
+            }
+        }).ConfigureAwait(false);
+
+        var progression = await Run<IProjectService, GetProjectProgressionResponse>(service => service.GetProjectProgressionAsync(new GetProjectProgressionRequest { ProjectId = seed.ProjectId }, CancellationToken.None)).ConfigureAwait(false);
+        var deployable = progression.Data.Releases.ToDictionary(r => r.Release.Id, r => r.DeployableEnvironments);
+
+        deployable[promotedId].ShouldBe([seed.DevEnvId, seed.ProdEnvId]);
+        deployable[freshId].ShouldBe([seed.DevEnvId]);
+        deployable[failedId].ShouldBe([seed.DevEnvId]);
+        deployable[otherChannelId].ShouldBe([seed.ProdEnvId], "its own channel's lifecycle starts with Production");
+
+        foreach (var (releaseId, environmentIds) in deployable)
+        {
+            var own = await Run<IReleaseService, GetReleaseProgressionResponse>(service => service.GetReleaseProgressionAsync(new GetReleaseProgressionRequest { ReleaseId = releaseId }, CancellationToken.None)).ConfigureAwait(false);
+
+            own.Data.Phases.SelectMany(p => p.Environments).Where(e => e.CanDeploy).Select(e => e.EnvironmentId).ShouldBe(environmentIds);
+        }
+    }
+
+    // Where a release can go tells how far it got, which its own progression only answers to a caller holding ReleaseView for the project.
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task GetProgression_DeployableEnvironments_AreLeftOutForACallerWhoMayNotViewTheReleases(bool holdsReleaseView, bool onlyInAnotherProject, bool isShown)
+    {
+        var seed = await SeedProjectWithLifecycleAsync().ConfigureAwait(false);
+        var userId = 700000 + seed.ProjectId * 10 + (holdsReleaseView ? 1 : 0) + (onlyInAnotherProject ? 2 : 0);
+        var releaseId = 0;
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var channel = await builder.CreateChannelAsync(seed.ProjectId, seed.LifecycleId).ConfigureAwait(false);
+
+            releaseId = (await builder.CreateReleaseAsync(seed.ProjectId, channel.Id).ConfigureAwait(false)).Id;
+        }).ConfigureAwait(false);
+
+        await GrantAsync(userId, Permission.ProjectView, []).ConfigureAwait(false);
+        if (holdsReleaseView) await GrantAsync(userId, Permission.ReleaseView, onlyInAnotherProject ? [seed.ProjectId + 100000] : []).ConfigureAwait(false);
+
+        var progression = await AskAsAsync<GetProjectProgressionRequest, GetProjectProgressionResponse>(userId, new GetProjectProgressionRequest { SpaceId = 1, ProjectId = seed.ProjectId }).ConfigureAwait(false);
+        var own = await Record.ExceptionAsync(() => AskAsAsync<GetReleaseProgressionRequest, GetReleaseProgressionResponse>(userId, new GetReleaseProgressionRequest { SpaceId = 1, ReleaseId = releaseId })).ConfigureAwait(false);
+
+        var release = progression.Data.Releases.Single();
+        release.NextDeployments.ShouldBe([seed.DevEnvId], "the rest of the dashboard is the same for everyone who may view the project");
+        release.DeployableEnvironments.ShouldBe(isShown ? [seed.DevEnvId] : null);
+        (own == null).ShouldBe(isShown, "the dashboard shows it exactly when the release's own progression would");
+    }
+
+    private Task GrantAsync(int userId, Permission permission, List<int> onlyProjectIds) => Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(async (teams, roles, scopedRoles) =>
+    {
+        var team = new Team { Name = $"{permission}-{userId}", SpaceId = 1 };
+        await teams.AddAsync(team).ConfigureAwait(false);
+        await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = userId }).ConfigureAwait(false);
+
+        var role = new UserRole { Name = $"{permission}-{userId}", IsBuiltIn = false };
+        await roles.AddAsync(role).ConfigureAwait(false);
+        await roles.SetPermissionsAsync(role.Id, [permission.ToString()]).ConfigureAwait(false);
+
+        var scoped = new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = 1 };
+        await scopedRoles.AddAsync(scoped).ConfigureAwait(false);
+
+        if (onlyProjectIds.Count > 0) await scopedRoles.SetProjectScopeAsync(scoped.Id, onlyProjectIds).ConfigureAwait(false);
+    });
+
+    private Task<TResponse> AskAsAsync<TRequest, TResponse>(int userId, TRequest request) where TRequest : class, IRequest where TResponse : class, IResponse => Run<IMediator, TResponse>(mediator => mediator.RequestAsync<TRequest, TResponse>(request), builder => builder.RegisterInstance<ICurrentUser>(new Viewer(userId)).SingleInstance());
+
+    private sealed class Viewer(int id) : ICurrentUser
+    {
+        public int? Id => id;
+        public string Name => $"viewer-{id}";
+        public bool IsInternal => false;
     }
 
     [Fact]
@@ -933,7 +1043,12 @@ public class ProjectServiceProgressionTests : IntegrationTestBase<ProjectService
 
         await ctx.Database.ExecuteSqlRawAsync("INSERT INTO server_task (name, description, queue_time, start_time, completed_time, state, has_warnings_or_errors, server_node_id, project_id, environment_id, duration_seconds, batch_id, json, space_id, concurrency_tag, error_message, business_process_state) SELECT {0} || g, '', now(), now(), now(), CASE WHEN g % 7 = 0 THEN 'Failed' ELSE 'Success' END, false, {2}, 0, 0, 1, 0, {3}, 1, '', '', '' FROM generate_series(1, {1}) g", marker, deploymentCount, Guid.Empty, "{}").ConfigureAwait(false);
 
+        // Without statistics PostgreSQL takes these tables for nearly empty and reads them row by row; a running server's autovacuum gathers them by itself.
+        await ctx.Database.ExecuteSqlRawAsync("ANALYZE release, server_task").ConfigureAwait(false);
+
         await ctx.Database.ExecuteSqlRawAsync("INSERT INTO deployment (name, task_id, space_id, channel_id, project_id, release_id, environment_id, machine_id, json, deployed_by, deployed_to_machine_ids, created_date) SELECT 'bulk', t.id, 1, r.channel_id, {1}, r.id, ({2})[1 + t.n % 3], 0, {3}, 0, '', r.created_date + make_interval(mins => 1 + (t.n - 1) / {4}) FROM (SELECT id, CAST(substring(name FROM length({0}) + 1) AS int) AS n FROM server_task WHERE name LIKE {0} || '%') t JOIN (SELECT id, channel_id, created_date, CAST(substring(version FROM length({0}) + 1) AS int) AS g FROM release WHERE project_id = {1}) r ON r.g = ((t.n - 1) % {4}) + 1", marker, seed.ProjectId, seed.EnvironmentIds, "{}", releaseCount).ConfigureAwait(false);
+
+        await ctx.Database.ExecuteSqlRawAsync("ANALYZE deployment").ConfigureAwait(false);
     }
 
     private async Task<List<int>> QueryCurrentDeploymentIdsAsync(int projectId)

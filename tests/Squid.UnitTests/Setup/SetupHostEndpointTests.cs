@@ -3,7 +3,6 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -29,14 +28,13 @@ public sealed class SetupHostEndpointTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(_contentRoot, "wwwroot", "index.html"), "<html>squid-spa</html>");
 
         var configuration = _dir.Configuration(new() { ["EmbeddedServices:Postgres:BinDirectory"] = Path.Combine(_dir.Path, "no-pg"), ["EmbeddedServices:Redis:ServerPath"] = Path.Combine(_dir.Path, "no-redis"), ["Halibut:Polling:Port"] = "10943" });
-        var port = FreePort();
 
         _session = new SetupSession(configuration, new EmbeddedServiceHost(new ProcessRunner(), _dir.Path), SetupToken.LoadOrCreate(new DataDirectorySetting(configuration)));
-        _app = SetupHost.Build(Array.Empty<string>(), configuration, _session, _contentRoot, b => b.WebHost.UseUrls($"http://127.0.0.1:{port}"));
+        _app = SetupHost.Build(Array.Empty<string>(), configuration, _session, _contentRoot, b => b.WebHost.UseUrls("http://127.0.0.1:0"));
 
         await _app.StartAsync();
 
-        _client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 
     public async Task DisposeAsync()
@@ -288,15 +286,5 @@ public sealed class SetupHostEndpointTests : IAsyncLifetime
         }
 
         throw new TimeoutException($"Setup progress never reached the expected state; last: {JsonSerializer.Serialize(_session.Tracker.Snapshot())}");
-    }
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-
-        return port;
     }
 }

@@ -36,6 +36,9 @@ public sealed record AgentScriptStatus(ScriptTicket Ticket, AgentScriptState Sta
 {
     /// <summary>True once polling cannot learn anything more: the script finished, or the agent says it never had / lost it.</summary>
     public bool IsTerminal => State is AgentScriptState.Completed or AgentScriptState.UnknownTicket or AgentScriptState.ResultLost;
+
+    /// <summary>The agent held the call until there was something new or the wait was over, so it can be asked again at once. False from every agent that cannot wait.</summary>
+    public bool Waited { get; init; }
 }
 
 /// <summary>Protocol-neutral outcome of a Complete call. V1 only ever produces <see cref="Completed"/>.</summary>

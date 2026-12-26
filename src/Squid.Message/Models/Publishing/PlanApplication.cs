@@ -12,6 +12,9 @@ public class PlanApplication
 
     public string PackageId { get; set; }
 
+    /// <summary>The project the plan has to be applied to: when the package's project is another one, or is gone, the plan is refused. Null: the package's project, or a new one.</summary>
+    public int? ProjectId { get; set; }
+
     /// <summary>The version being published. When the project already has a release of it, the process is left as that release was made with it.</summary>
     public string PackageVersion { get; set; }
 
