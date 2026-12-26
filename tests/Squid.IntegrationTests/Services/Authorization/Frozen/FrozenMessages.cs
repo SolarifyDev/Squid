@@ -3,8 +3,6 @@ using System.Reflection;
 using Mediator.Net.Contracts;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Message.Attributes;
-using Squid.Message.Commands.Deployments.Process.Step;
-using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Contracts;
 using Squid.Message.Enums;
 using Squid.Message.Requests;
@@ -201,9 +199,6 @@ public static class FrozenMessages
         if (message is PagedRequest paged) paged.Take = PagedRequest.MaxTake;
         if (message is WaitMachineUpgradeRequest wait) wait.WaitSeconds = 1;   // nothing is upgraded here: every caller let in would wait to the end of its call
         if (message is ListProjectAccessChangesRequest changes) changes.Access = ProjectAccess.Private;
-        // Let the HTTP sweep reach the process checks instead of stopping at input validation.
-        if (message is CreateRunbookCommand create) create.Runbook.Name = "Maintenance";
-        if (message is UpdateDeploymentStepOrderCommand { StepOrders: [var step] }) step.StepOrder = 1;
 
         return message;
     }

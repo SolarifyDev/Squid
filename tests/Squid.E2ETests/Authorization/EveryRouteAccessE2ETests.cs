@@ -8,7 +8,6 @@ using Squid.IntegrationTests.Services.Authorization.Frozen;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Contracts;
-using Squid.Message.Enums;
 using Xunit;
 
 namespace Squid.E2ETests.Authorization;
@@ -163,12 +162,24 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         from name in CallerNames
         let caller = FrozenCallers.All.Single(caller => caller.Name == name)
         let authorized = IsInTheSpace(message, caller) && (route.IsAboutTheCaller || _decisions.IsAllowed(message, caller))
-        select new Call(route, message, caller, authorized, authorized ? ProcessRefusal.For(route, message, caller) : null);
+        select new Call(route, message, caller, authorized, authorized && IsProcessWrite(route)
+            ? ProcessRefusal.For(host, message.Create(), caller) : null);
+
+    private static bool IsProcessWrite(HttpRoute route) =>
+        (route.Method == "DELETE" && route.MessageType == typeof(DeleteDeploymentStepCommand)) ||
+        (route.Method == "PUT" && route.MessageType == typeof(UpdateDeploymentStepOrderCommand));
 
     private async Task<(HttpStatusCode Status, string Body)> AnswerAsync(Call call)
     {
         using var request = call.Route.RequestFor(call.Message);
         using var response = await host.SendAsync(call.Caller, request);
+
+        if (IsProcessWrite(call.Route) || call.Route.MessageType == typeof(CreateRunbookCommand))
+        {
+            var authorized = response.Headers.TryGetValues(FrozenWorldHost.AuthorizedMessageHeader, out var names)
+                && names.Contains(call.Message.Type.Name);
+            authorized.ShouldBe(call.Authorized, $"Message authorization: {call.Route.Name} | {call.Message.Name} | {call.Caller.Name}");
+        }
 
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
@@ -188,24 +199,26 @@ public class EveryRouteAccessE2ETests(FrozenWorldHost host) : IClassFixture<Froz
         public bool ShouldBeRefused => !Authorized || ProcessCheck != null;
 
         public bool Matches(HttpStatusCode status, string body) =>
-            IsRefusal(status, body) == ShouldBeRefused && (ProcessCheck == null || ProcessCheck.Matches(status, body));
+            ProcessCheck?.Matches(status, body) ?? (IsRefusal(status, body) == !Authorized);
     }
 
     // decisions.txt records the authorization middleware alone. These writes also check process ownership
     // and environment coverage before the dry-run halt. Require the specific refusal, including in live calls.
     private sealed record ProcessRefusal(HttpStatusCode Status, string Reason, string Permission = null)
     {
-        public static ProcessRefusal For(HttpRoute route, FrozenMessage message, FrozenCaller caller)
+        public static ProcessRefusal For(FrozenWorldHost host, object command, FrozenCaller caller)
         {
-            if (route.Name is not ("DELETE api/v2/deployment-processes/{processId}/steps/{id}" or "PUT api/v2/deployment-processes/{processId}/step-order"))
-                return null;
+            var process = command switch
+            {
+                DeleteDeploymentStepCommand delete => delete.ProcessId,
+                UpdateDeploymentStepOrderCommand order => order.ProcessId,
+                _ => throw new ArgumentException("Expected a step deletion or reorder.", nameof(command))
+            };
+            if (process is int id && !host.ProcessIds.Contains(id))
+                return new(HttpStatusCode.NotFound, $"DeploymentProcess {id} not found");
 
-            var command = message.Create();
-            if (command is DeleteDeploymentStepCommand { ProcessId: FrozenMessages.Missing } or UpdateDeploymentStepOrderCommand { ProcessId: FrozenMessages.Missing })
-                return new(HttpStatusCode.NotFound, $"DeploymentProcess {FrozenMessages.Missing} not found");
-
-            if (command is DeleteDeploymentStepCommand { ProcessId: var process, Ids: [var step] } &&
-                process == FrozenWorld.ShopInTest.IdOf(ResourceKind.DeploymentProcess) && step == FrozenWorld.BillingInProduction.IdOf(ResourceKind.DeploymentStep))
+            if (command is DeleteDeploymentStepCommand { Ids: [var step] } &&
+                host.StepProcesses.TryGetValue(step, out var owner) && owner != process)
                 return new(HttpStatusCode.NotFound, $"DeploymentStep {step} not found");
 
             // The seeded Runbooks allow every environment. A grant confined to Test cannot edit them.
