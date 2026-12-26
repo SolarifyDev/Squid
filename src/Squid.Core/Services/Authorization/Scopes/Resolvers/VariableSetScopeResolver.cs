@@ -9,6 +9,8 @@ public sealed class VariableSetScopeResolver(IRepository repository) : LocatingR
 {
     public override ResourceKind Kind => ResourceKind.VariableSet;
 
+    public override bool IsInsideAProject => true;
+
     // A project's set sits in its project, an environment's set in its environment; a library set is shared across the space.
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {

@@ -13,6 +13,9 @@ public static class AssistantRunnerProtocol
 
     public const string RunTokenHeader = "X-Squid-Run-Token";
 
+    /// <summary>Sent as <c>1</c> with the run token by a runner that passes on what comes before the answer of a tool call. An older one hands the harness the first message as the answer, so without it nothing may come first.</summary>
+    public const string RelaysProgressHeader = "X-Squid-Relays-Progress";
+
     public const string RunnerTokenPrefix = "sqr_";
 
     public const string RunTokenPrefix = "sqt_";

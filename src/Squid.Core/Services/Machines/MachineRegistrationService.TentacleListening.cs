@@ -14,7 +14,7 @@ public partial class MachineRegistrationService
 
         var existing = await _dataProvider.GetMachineByEndpointUriAsync(command.Uri, cancellationToken).ConfigureAwait(false);
 
-        EnsureExistingMachineInCallersSpace(existing);
+        await EnsureExistingMachineInCallersSpaceAsync(existing, cancellationToken).ConfigureAwait(false);
 
         Machine machine;
 

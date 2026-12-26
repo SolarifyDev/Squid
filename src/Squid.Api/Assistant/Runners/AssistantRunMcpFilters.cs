@@ -1,6 +1,8 @@
 using ModelContextProtocol.Server;
 using Squid.Api.Authentication.AssistantRunner;
+using Squid.Api.Mcp;
 using Squid.Core.Services.Assistant.Runners;
+using Squid.Message.Models.Assistant.Runners;
 
 namespace Squid.Api.Assistant.Runners;
 
@@ -25,8 +27,17 @@ public static class AssistantRunMcpFilters
     {
         if (RunOf(request.Services) is not { } run) return await next(request, ct).ConfigureAwait(false);
 
-        return await request.Services.GetRequiredService<AssistantRunToolCalls>().CallAsync(run, request.Params?.Name, request.Params?.Arguments, ct).ConfigureAwait(false);
+        return await request.Services.GetRequiredService<AssistantRunToolCalls>().CallAsync(run, request.Params?.Name, request.Params?.Arguments, ProgressListenerOf(request), ct).ConfigureAwait(false);
     };
 
-    private static AssistantRunIdentity RunOf(IServiceProvider services) => AssistantRunnerClaims.RunOf(services?.GetService<IHttpContextAccessor>()?.HttpContext?.User);
+    private static Func<string, CancellationToken, Task> ProgressListenerOf(RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams> request)
+    {
+        var relaysProgress = HttpContextOf(request.Services)?.Request.Headers[AssistantRunnerProtocol.RelaysProgressHeader].ToString() == "1";
+
+        return relaysProgress ? SquidMcpTool.ProgressListenerOf(request) : null;
+    }
+
+    private static AssistantRunIdentity RunOf(IServiceProvider services) => AssistantRunnerClaims.RunOf(HttpContextOf(services)?.User);
+
+    private static HttpContext HttpContextOf(IServiceProvider services) => services?.GetService<IHttpContextAccessor>()?.HttpContext;
 }

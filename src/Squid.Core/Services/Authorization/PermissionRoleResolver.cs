@@ -50,6 +50,9 @@ public static class PermissionRoleResolver
         {
             if (!role.Permissions.Contains(permission)) continue;
             if (role.IsReservedForSystem && !includeSystemReserved) continue;
+            // Everything else Project Owner holds comes with a narrower role, all of Project Publisher with Project Deployer, and refusals keep naming the roles they always named.
+            if (role == BuiltInRoles.ProjectOwner && permission != Permission.ProjectAccessEdit) continue;
+            if (role == BuiltInRoles.ProjectPublisher) continue;
 
             matches.Add(role.Name);
         }

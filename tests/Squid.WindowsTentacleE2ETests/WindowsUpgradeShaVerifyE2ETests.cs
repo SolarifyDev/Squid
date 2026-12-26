@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Squid.WindowsTentacleE2ETests.Infrastructure;
 
 namespace Squid.WindowsTentacleE2ETests;
 
@@ -363,14 +364,8 @@ exit 0
 
         public ShaFixtureHttpServer()
         {
-            // Pick a random port by binding 0; HttpListener doesn't expose
-            // the assigned port directly so we use a TCP probe to find one.
-            var port = GetAvailablePort();
+            _listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
             BaseUrl = $"http://127.0.0.1:{port}";
-
-            _listener = new HttpListener();
-            _listener.Prefixes.Add($"{BaseUrl}/");
-            _listener.Start();
 
             _ = Task.Run(() => ServeLoopAsync(_cts.Token));
         }
@@ -413,15 +408,6 @@ exit 0
                     try { ctx.Response.OutputStream.Close(); } catch { }
                 }
             }
-        }
-
-        private static int GetAvailablePort()
-        {
-            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-            listener.Start();
-            var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            return port;
         }
 
         public void Dispose()

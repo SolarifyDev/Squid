@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Exceptions;
+using Squid.Core.Settings.LiveEvents;
 using Squid.Message.Constants;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
@@ -21,7 +22,7 @@ public partial class OctopusImportRetryableConfirmationIntegrationTests : Integr
     private const int SpaceId = 7;
     private const string ExportPassword = "fake-export-password-for-tests";
 
-    public OctopusImportRetryableConfirmationIntegrationTests() : base("OctopusImportRetryableConfirmation", "squid_it_octopus_import_retryable_confirmation")
+    public OctopusImportRetryableConfirmationIntegrationTests() : base("OctopusImportRetryableConfirmation", "squid_it_octopus_import_retryable_confirmation", builder => builder.RegisterInstance(new LiveEventSetting { FallbackReadMilliseconds = 60_000 }))
     {
     }
 

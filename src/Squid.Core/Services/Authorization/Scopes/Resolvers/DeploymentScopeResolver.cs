@@ -9,6 +9,8 @@ public sealed class DeploymentScopeResolver(IRepository repository) : LocatingRe
 {
     public override ResourceKind Kind => ResourceKind.Deployment;
 
+    public override bool IsInsideAProject => true;
+
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();

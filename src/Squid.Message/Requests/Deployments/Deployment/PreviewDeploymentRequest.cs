@@ -4,7 +4,7 @@ using Squid.Message.Models.Deployments.Deployment;
 
 namespace Squid.Message.Requests.Deployments.Deployment;
 
-[RequiresPermission(Permission.DeploymentView)]
+[RequiresPermission(Permission.DeploymentView, ThroughRoleOnly = true)]
 [MessageSummary("Preview what deploying a release to an environment would do.")]
 public class PreviewDeploymentRequest : IRequest, ISpaceScoped
 {

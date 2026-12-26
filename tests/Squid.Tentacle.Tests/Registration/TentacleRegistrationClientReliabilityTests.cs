@@ -5,6 +5,7 @@ using Squid.Tentacle.Registration;
 using Squid.Tentacle.Tests.Support;
 using Squid.Tentacle.Tests.Support.Collections;
 using Squid.Tentacle.Tests.Support.Environment;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.Tentacle.Tests.Registration;
 
@@ -138,12 +139,10 @@ public class TentacleRegistrationClientReliabilityTests : TimedTestBase
         private string _lastRequestBody = string.Empty;
         private Dictionary<string, string> _lastRequestHeaders = new();
 
-        private ScriptedRegistrationServer(int port)
+        private ScriptedRegistrationServer()
         {
+            _listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
             BaseAddress = new Uri($"http://127.0.0.1:{port}/");
-            _listener = new HttpListener();
-            _listener.Prefixes.Add(BaseAddress.ToString());
-            _listener.Start();
             _loopTask = LoopAsync(_cts.Token);
         }
 
@@ -153,7 +152,7 @@ public class TentacleRegistrationClientReliabilityTests : TimedTestBase
         public Dictionary<string, string> LastRequestHeaders => _lastRequestHeaders;
 
         public static ScriptedRegistrationServer Start()
-            => new(TcpPortAllocator.GetEphemeralPort());
+            => new();
 
         public void Enqueue(HttpStatusCode statusCode, string body)
             => _responses.Enqueue((statusCode, body));

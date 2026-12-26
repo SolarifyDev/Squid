@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
@@ -16,7 +17,7 @@ public interface IOctopusImportConfirmationJob : IScopedDependency
     Task RunAsOwnerAsync(Guid sessionId, int spaceId, int ownerUserId, byte[] admittedDataVersion, CancellationToken ct);
 }
 
-public sealed class OctopusImportConfirmationJob(ILifetimeScope lifetimeScope) : IOctopusImportConfirmationJob
+public sealed class OctopusImportConfirmationJob(ILifetimeScope lifetimeScope, ILiveSignal live = null) : IOctopusImportConfirmationJob
 {
     public Task RunAsOwnerAsync(Guid sessionId, int spaceId, int ownerUserId, CancellationToken ct) => RunAsOwnerAsync(sessionId, spaceId, ownerUserId, null, ct);
 
@@ -27,6 +28,8 @@ public sealed class OctopusImportConfirmationJob(ILifetimeScope lifetimeScope) :
         if (rejection == null) return;
 
         await RecordRejectionAsync(sessionId, spaceId, ownerUserId, rejection).ConfigureAwait(false);
+
+        live?.Changed(LiveTopic.OctopusImport(sessionId));
     }
 
     private async Task<OctopusImportDiagnosticDto> RunCapturingRejectionAsync(Guid sessionId, int spaceId, int ownerUserId, byte[] admittedDataVersion, CancellationToken ct)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Squid.Tentacle.Flavors.KubernetesAgent;
 using Squid.Tentacle.ScriptExecution;
 
@@ -58,7 +59,12 @@ public class DiskSpaceReadinessProbeTests
 
         try
         {
-            for (var i = 0; i < 10; i++) probe.IsReady().ShouldBeFalse();
+            probe.IsReady().ShouldBeFalse();
+
+            // On a busy machine the check gets its pool thread later than the 100 ms the probe waits for it.
+            SpinWait.SpinUntil(() => Volatile.Read(ref started) == 1, TimeSpan.FromSeconds(30)).ShouldBeTrue("the check never began: no free pool thread within 30 s");
+
+            for (var i = 0; i < 9; i++) probe.IsReady().ShouldBeFalse();
 
             started.ShouldBe(1, "a hung hard-mounted volume must strand ONE thread, not one per probe");
         }
@@ -99,20 +105,23 @@ public class DiskSpaceReadinessProbeTests
     [Fact]
     public async Task IsReady_AJoinerWaitsOnlyForTheRemainingBudgetOfTheInFlightCheck_NotAFullTimeoutOfItsOwn()
     {
+        var timeout = TimeSpan.FromSeconds(3);
+        using var checking = new ManualResetEventSlim(false);
         using var release = new ManualResetEventSlim(false);
-        var probe = new DiskSpaceReadinessProbe("/ws", TimeSpan.FromSeconds(3), _ => { release.Wait(); return true; });
+        var probe = new DiskSpaceReadinessProbe("/ws", timeout, _ => { checking.Set(); release.Wait(); return true; });
 
         try
         {
             var first = Task.Run(probe.IsReady);
 
-            await Task.Delay(1500);
+            checking.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+            await Task.Delay(TimeSpan.FromSeconds(2.5));
 
-            var started = DateTime.UtcNow;
+            var joined = Stopwatch.StartNew();
 
             probe.IsReady().ShouldBeFalse();
 
-            (DateTime.UtcNow - started).ShouldBeLessThan(TimeSpan.FromMilliseconds(2400), "the check has already used half its budget; a joiner may not wait a fresh full timeout");
+            joined.Elapsed.ShouldBeLessThan(timeout, "the check has already used most of its budget; a joiner that waits a full timeout of its own waits at least this long");
             (await first.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeFalse();
         }
         finally
