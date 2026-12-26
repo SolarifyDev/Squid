@@ -60,6 +60,7 @@ public class ProjectTriggerTypeCatalogServiceTests
         spec.ActionType.ShouldBe(expectedActionType);
         spec.SchemaVersion.ShouldBe(1);
         spec.RequiredPermissions.ShouldContain("ProjectEdit");
+        spec.RequiredPermissions.ShouldContain("ProjectView");
         spec.Fields.ShouldNotBeEmpty();
         spec.ConfigurationSchema.ShouldNotBeNull();
         spec.ConfigurationSchema.Value.ValueKind.ShouldBe(JsonValueKind.Object);
@@ -76,10 +77,26 @@ public class ProjectTriggerTypeCatalogServiceTests
         _service.Get(triggerType, actionType).ShouldBeNull();
     }
 
-    // Guard: every capability registered in ProjectTriggerRegistry has a descriptor, and every example validates against the real handler.
+    // Guard: every handler in Squid.Core is covered here, every registered capability has a descriptor, and every example validates against the real handler.
     [Fact]
     public async Task EveryRegisteredCapability_HasADescriptor_AndEveryExampleValidatesAgainstItsHandler()
     {
+        var handlerTypes = typeof(IProjectTriggerHandler).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IProjectTriggerHandler).IsAssignableFrom(t))
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToList();
+
+        handlerTypes.ShouldBe(
+            [typeof(DeploymentTargetTriggerHandler), typeof(ScheduledDeploymentTriggerHandler)],
+            "register any new IProjectTriggerHandler in this guard and add a matching IProjectTriggerTypeDescriptor");
+
+        var descriptorTypes = typeof(IProjectTriggerTypeDescriptor).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IProjectTriggerTypeDescriptor).IsAssignableFrom(t))
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToList();
+
+        descriptorTypes.ShouldBe([typeof(DeploymentTargetTriggerTypeDescriptor), typeof(ScheduledDeploymentTriggerTypeDescriptor)]);
+
         var handlers = new IProjectTriggerHandler[]
         {
             CreateScheduledHandler(),
@@ -92,7 +109,12 @@ public class ProjectTriggerTypeCatalogServiceTests
             var spec = _service.Get(capability.TriggerType, capability.ActionType);
 
             spec.ShouldNotBeNull($"missing descriptor for {capability}");
+            spec.RequiredPermissions.ShouldContain("ProjectEdit");
+            spec.RequiredPermissions.ShouldContain("ProjectView");
             spec.Examples.ShouldNotBeEmpty();
+
+            if (capability.TriggerType == ProjectTriggerTypes.Scheduled)
+                spec.Fields.Single(f => f.Path == "schedule.every").Default.ShouldBeNull();
 
             var allExamples = spec.Examples.Select(e => e.Configuration).Append(spec.Example).ToList();
 
@@ -119,6 +141,15 @@ public class ProjectTriggerTypeCatalogServiceTests
                 }
             }
         }
+    }
+
+    [Fact]
+    public void DuplicateDescriptorRegistration_ThrowsInvalidOperationException()
+    {
+        var registry = new ProjectTriggerRegistry([CreateScheduledHandler(), CreateDeploymentTargetHandler()]);
+
+        Should.Throw<InvalidOperationException>(() =>
+            new ProjectTriggerTypeCatalogService(registry, [new DeploymentTargetTriggerTypeDescriptor(), new DeploymentTargetTriggerTypeDescriptor()]));
     }
 
     private static ProjectTriggerTypeCatalogService CreateService()

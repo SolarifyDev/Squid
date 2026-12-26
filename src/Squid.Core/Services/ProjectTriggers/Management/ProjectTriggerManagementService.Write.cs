@@ -143,20 +143,8 @@ public sealed partial class ProjectTriggerManagementService
     private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command) =>
         ProjectTriggerDefinitionValidator.BuildDefinition(project, command);
 
-    private static bool SameConfiguration(string stored, JsonElement proposed)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(stored);
-
-            return JsonElement.DeepEquals(document.RootElement, proposed);
-        }
-        catch (JsonException)
-        {
-            // Older jsonb payloads may exceed the current parser depth. A validated replacement repairs them.
-            return false;
-        }
-    }
+    private static bool SameConfiguration(string stored, JsonElement proposed) =>
+        ProjectTriggerDefinitionValidator.SameConfiguration(stored, proposed);
 
     private async Task<ProjectTriggerChangeDto> SaveRevisionAsync(
         ProjectTrigger trigger, bool resetState, CancellationToken ct)

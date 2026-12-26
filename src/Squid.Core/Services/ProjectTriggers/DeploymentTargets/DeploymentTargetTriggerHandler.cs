@@ -24,12 +24,27 @@ public sealed class DeploymentTargetTriggerHandler(
     {
         var configuration = ReadConfiguration(definition.ConfigurationJson);
 
-        return Task.FromResult(new TriggerResourceScope(
+        return Task.FromResult(BuildScope(configuration));
+    }
+
+    public TriggerResourceScope TryExtractScope(ProjectTriggerDefinition definition)
+    {
+        try
+        {
+            return BuildScope(ReadConfiguration(definition.ConfigurationJson));
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static TriggerResourceScope BuildScope(DeploymentTargetTriggerConfiguration configuration) =>
+        new(
             DestinationEnvironmentIds: configuration.EnvironmentIds,
             AllDestinationEnvironments: configuration.EnvironmentIds.Length == 0,
             RequiresDestinationHistoryRead: true,
-            RequiresUntenantedProject: true));
-    }
+            RequiresUntenantedProject: true);
 
     public void EnrichHistoryItem(ProjectTriggerRunDto model, string evidenceJson, string actionPlanJson)
     {
@@ -168,20 +183,10 @@ public sealed class DeploymentTargetTriggerHandler(
         => healthStatus is MachineHealthStatus.Healthy or MachineHealthStatus.HasWarnings;
 
     private static readonly string[] AvailabilityCategories =
-    [
-        DeploymentTargetTriggerConfiguration.MachineEnabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundHealthy,
-        DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings
-    ];
+        DeploymentTargetTriggerConfiguration.DefaultEventCategories.ToArray();
 
     private static readonly HashSet<string> SupportedCategories =
-    [
-        ..AvailabilityCategories,
-        DeploymentTargetTriggerConfiguration.MachineCreated,
-        DeploymentTargetTriggerConfiguration.MachineDeploymentRelatedPropertyModified,
-        DeploymentTargetTriggerConfiguration.MachineDisabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundUnavailable
-    ];
+        new(DeploymentTargetTriggerConfiguration.AllEventCategories, StringComparer.Ordinal);
 
     private static readonly HashSet<string> ConfigurationFields = new(StringComparer.OrdinalIgnoreCase)
     {

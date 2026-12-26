@@ -2,6 +2,7 @@ using System.Linq;
 using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
@@ -14,6 +15,7 @@ using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -24,6 +26,7 @@ public class ProjectTriggerPreviewerTests
     private readonly Mock<IProjectTriggerDataProvider> _data = new();
     private readonly Mock<IProjectTriggerAccess> _access = new();
     private readonly Mock<ITriggerActionDataProvider> _actionData = new();
+    private readonly Mock<IAuthorizationService> _authorization = new();
     private readonly Mock<ICurrentUser> _user = new();
     private readonly Project _project = new() { Id = 41, SpaceId = 1, Name = "Web App" };
 
@@ -31,6 +34,9 @@ public class ProjectTriggerPreviewerTests
     {
         _user.SetupGet(u => u.Id).Returns(7);
         _user.SetupGet(u => u.IsInternal).Returns(false);
+
+        _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([RoleScopeGrant.Unrestricted]);
 
         _access.Setup(a => a.EnsureProjectAsync(7, 41, null, Permission.ProjectEdit, It.IsAny<CancellationToken>()))
             .ReturnsAsync(_project);
@@ -277,6 +283,191 @@ public class ProjectTriggerPreviewerTests
         blocker.Message.ShouldBe("Select an environment in the first phase of the channel lifecycle.");
     }
 
+    [Fact]
+    public async Task DeferredReferences_SkipStamping_AndAllowConfigurationRefsWithoutBlocking()
+    {
+        var command = new CreateProjectTriggerCommand
+        {
+            ProjectId = 41,
+            Name = "Deferred Trigger",
+            TriggerType = ProjectTriggerTypes.Scheduled,
+            ActionType = ProjectTriggerActions.DeployNewRelease,
+            Configuration = JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                channelId = 5,
+                destinationEnvironmentId = (int?)null,
+                timeZoneId = "UTC",
+                schedule = new { type = "CronExpression", expression = "0 0 2 * * *" }
+            })
+        };
+
+        var preview = new PlanOperationPreviewDto
+        {
+            Deferred = [new PlanIssueDto { Code = PlanIssueCodes.UnresolvedReference, Field = "/configuration/destinationEnvironmentId" }]
+        };
+
+        var previewer = new CreateProjectTriggerPreviewer(BuildService());
+        var touched = await previewer.PreviewAsync(command, preview, CancellationToken.None);
+
+        touched.ShouldBeEmpty();
+        preview.Blockers.ShouldBeEmpty();
+        preview.Details.ShouldContain(d => d.Contains("Deferred Trigger") && d.Contains("validated when the plan is applied"));
+
+        var configRefStamp = await previewer.StampAsync(command, [new PlanReferenceSite("/configuration/destinationEnvironmentId", "env", "/id")], CancellationToken.None);
+        var projectRefStamp = await previewer.StampAsync(command, [new PlanReferenceSite("/projectId", "proj", "/id")], CancellationToken.None);
+
+        configRefStamp.ShouldBeNull();
+        projectRefStamp.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task UnscopedAutoDeploy_OnlyReportsEnvironmentsCallerIsAuthorizedToAccess()
+    {
+        var stagingOnly = new RoleScopeGrant(ProjectIds: new HashSet<int>(), ProjectGroupIds: new HashSet<int>(), EnvironmentIds: new HashSet<int> { 10 });
+        _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([stagingOnly]);
+
+        var command = new CreateProjectTriggerCommand
+        {
+            ProjectId = 41,
+            Name = "Auto deploy staging only",
+            TriggerType = ProjectTriggerTypes.DeploymentTarget,
+            ActionType = ProjectTriggerActions.AutoDeploy,
+            Configuration = JsonSerializer.SerializeToElement(new { schemaVersion = 1 })
+        };
+
+        var preview = new PlanOperationPreviewDto();
+        var touched = await new CreateProjectTriggerPreviewer(BuildService()).PreviewAsync(command, preview, CancellationToken.None);
+
+        touched.ShouldBe([10]);
+    }
+
+    [Fact]
+    public async Task DisableAndDelete_FallBackToParsedScope_WhenLiveLifecycleRuleNoLongerMatches()
+    {
+        _actionData.Setup(a => a.IsFirstPhaseEnvironmentAsync(1, 41, 5, 20, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var trigger = new ProjectTrigger
+        {
+            Id = 12,
+            ProjectId = 41,
+            SpaceId = 1,
+            Revision = 2,
+            IsDisabled = false,
+            Name = "Moved Phase Trigger",
+            TriggerType = ProjectTriggerTypes.Scheduled,
+            ActionType = ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+            ConfigurationJson = JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                channelId = 5,
+                destinationEnvironmentId = 20,
+                timeZoneId = "UTC",
+                schedule = new { type = "CronExpression", expression = "0 0 2 * * *" }
+            })
+        };
+        _data.Setup(d => d.GetNoTrackingAsync(_project, 12, It.IsAny<CancellationToken>())).ReturnsAsync(trigger);
+
+        var disableTouched = await new DisableProjectTriggerPreviewer(BuildService())
+            .PreviewAsync(new DisableProjectTriggerCommand { ProjectId = 41, TriggerId = 12, ExpectedRevision = 2 }, new PlanOperationPreviewDto(), CancellationToken.None);
+        var deleteTouched = await new DeleteProjectTriggerPreviewer(BuildService())
+            .PreviewAsync(new DeleteProjectTriggerCommand { ProjectId = 41, TriggerId = 12, ExpectedRevision = 2 }, new PlanOperationPreviewDto(), CancellationToken.None);
+
+        disableTouched.ShouldBe([20]);
+        deleteTouched.ShouldBe([20]);
+    }
+
+    [Fact]
+    public async Task UpdateTrigger_DetectsLongDescriptionChange_NormalizesShouldRedeploy_AndSurfacesRawJsonExecutionReset()
+    {
+        var prefix = new string('a', 130);
+        var storedTrigger = new ProjectTrigger
+        {
+            Id = 15,
+            ProjectId = 41,
+            SpaceId = 1,
+            Revision = 1,
+            Name = "Promote",
+            Description = prefix + "old",
+            TriggerType = ProjectTriggerTypes.Scheduled,
+            ActionType = ProjectTriggerActions.DeployLatestRelease,
+            ConfigurationJson = JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                channelId = 5,
+                sourceEnvironmentId = 10,
+                destinationEnvironmentId = 20,
+                timeZoneId = "UTC",
+                schedule = new { type = "Daily", daysOfWeek = new[] { "Monday" }, interval = "Once", startTime = "09:00" }
+            })
+        };
+        _data.Setup(d => d.GetNoTrackingAsync(_project, 15, It.IsAny<CancellationToken>())).ReturnsAsync(storedTrigger);
+
+        var updateDescAndRedeploy = new UpdateProjectTriggerCommand
+        {
+            ProjectId = 41,
+            TriggerId = 15,
+            ExpectedRevision = 1,
+            Name = "Promote",
+            Description = prefix + "new",
+            TriggerType = ProjectTriggerTypes.Scheduled,
+            ActionType = ProjectTriggerActions.DeployLatestRelease,
+            Configuration = JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                channelId = 5,
+                sourceEnvironmentId = 10,
+                destinationEnvironmentId = 20,
+                shouldRedeploy = false,
+                timeZoneId = "UTC",
+                schedule = new { type = "Daily", daysOfWeek = new[] { "Monday" }, interval = "Once", startTime = "09:00" }
+            })
+        };
+
+        var preview1 = new PlanOperationPreviewDto();
+        await new UpdateProjectTriggerPreviewer(BuildService()).PreviewAsync(updateDescAndRedeploy, preview1, CancellationToken.None);
+
+        preview1.Details.ShouldContain(d => d.StartsWith("Change — Description:"));
+        preview1.Details.ShouldAllBe(d => !d.Contains("(not applicable)"));
+
+        var autoTrigger = new ProjectTrigger
+        {
+            Id = 16,
+            ProjectId = 41,
+            SpaceId = 1,
+            Revision = 1,
+            Name = "Auto",
+            TriggerType = ProjectTriggerTypes.DeploymentTarget,
+            ActionType = ProjectTriggerActions.AutoDeploy,
+            ConfigurationJson = JsonSerializer.Serialize(new { schemaVersion = 1, environmentIds = new[] { 10 } })
+        };
+        _data.Setup(d => d.GetNoTrackingAsync(_project, 16, It.IsAny<CancellationToken>())).ReturnsAsync(autoTrigger);
+
+        var explicitDefaults = new UpdateProjectTriggerCommand
+        {
+            ProjectId = 41,
+            TriggerId = 16,
+            ExpectedRevision = 1,
+            Name = "Auto",
+            TriggerType = ProjectTriggerTypes.DeploymentTarget,
+            ActionType = ProjectTriggerActions.AutoDeploy,
+            Configuration = JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                environmentIds = new[] { 10 },
+                eventCategories = DeploymentTargetTriggerConfiguration.DefaultEventCategories
+            })
+        };
+
+        var preview2 = new PlanOperationPreviewDto();
+        await new UpdateProjectTriggerPreviewer(BuildService()).PreviewAsync(explicitDefaults, preview2, CancellationToken.None);
+
+        preview2.Details.ShouldNotContain("No configuration changes (revision update only)");
+        preview2.Details.ShouldContain(d => d.Contains("resets trigger state"));
+    }
+
     private ProjectTriggerPreviewService BuildService()
     {
         var registry = new ProjectTriggerRegistry(
@@ -285,6 +476,6 @@ public class ProjectTriggerPreviewerTests
             new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>(), Mock.Of<IDeploymentTargetAutoDeploy>())
         ]);
 
-        return new ProjectTriggerPreviewService(_data.Object, _access.Object, registry, _user.Object);
+        return new ProjectTriggerPreviewService(_data.Object, _access.Object, registry, _authorization.Object, _user.Object);
     }
 }

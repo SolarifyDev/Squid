@@ -6,27 +6,13 @@ namespace Squid.Core.Services.ProjectTriggers.Catalog;
 
 public sealed class DeploymentTargetTriggerTypeDescriptor : IProjectTriggerTypeDescriptor
 {
-    private static readonly string[] DefaultEventCategories =
-    [
-        DeploymentTargetTriggerConfiguration.MachineEnabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundHealthy,
-        DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings
-    ];
-
-    private static readonly string[] AllEventCategories =
-    [
-        DeploymentTargetTriggerConfiguration.MachineEnabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundHealthy,
-        DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings,
-        DeploymentTargetTriggerConfiguration.MachineCreated,
-        DeploymentTargetTriggerConfiguration.MachineDeploymentRelatedPropertyModified,
-        DeploymentTargetTriggerConfiguration.MachineDisabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundUnavailable
-    ];
+    private static readonly IReadOnlyList<ProjectTriggerTypeSpec> Specs = BuildAll();
 
     public string TriggerType => ProjectTriggerTypes.DeploymentTarget;
 
-    public IReadOnlyList<ProjectTriggerTypeSpec> DescribeAll()
+    public IReadOnlyList<ProjectTriggerTypeSpec> DescribeAll() => Specs;
+
+    private static IReadOnlyList<ProjectTriggerTypeSpec> BuildAll()
     {
         var examples = BuildExamples();
 
@@ -39,7 +25,7 @@ public sealed class DeploymentTargetTriggerTypeDescriptor : IProjectTriggerTypeD
                 DisplayName = "Deployment Target: Auto-Deploy",
                 Summary = "Automatically deploy the latest successful release to deployment targets when they become available.",
                 SchemaVersion = 1,
-                RequiredPermissions = ["ProjectEdit", "DeploymentCreate", "DeploymentView", "EnvironmentView"],
+                RequiredPermissions = ["ProjectEdit", "ProjectView", "DeploymentCreate", "DeploymentView", "EnvironmentView"],
                 Constraints =
                 [
                     "Requires schemaVersion = 1.",
@@ -71,8 +57,8 @@ public sealed class DeploymentTargetTriggerTypeDescriptor : IProjectTriggerTypeD
                     {
                         Path = "eventCategories",
                         Type = "string[]",
-                        Default = $"[{string.Join(", ", DefaultEventCategories)}]",
-                        AllowedValues = AllEventCategories,
+                        Default = $"[{string.Join(", ", DeploymentTargetTriggerConfiguration.DefaultEventCategories)}]",
+                        AllowedValues = DeploymentTargetTriggerConfiguration.AllEventCategories,
                         Help = "Machine event categories that trigger auto-deploy. Empty defaults to MachineEnabled, MachineFoundHealthy, and MachineFoundWithWarnings."
                     },
                     new ProjectTriggerConfigFieldSpec
@@ -112,7 +98,7 @@ public sealed class DeploymentTargetTriggerTypeDescriptor : IProjectTriggerTypeD
         {
             ["schemaVersion"] = new JsonObject { ["type"] = "integer", ["enum"] = new JsonArray(1) },
             ["eventType"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(DeploymentTargetTriggerConfiguration.MachineBecameAvailable), ["default"] = DeploymentTargetTriggerConfiguration.MachineBecameAvailable },
-            ["eventCategories"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string", ["enum"] = ToArray(AllEventCategories) } },
+            ["eventCategories"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string", ["enum"] = ToArray(DeploymentTargetTriggerConfiguration.AllEventCategories) } },
             ["environmentIds"] = new JsonObject { ["type"] = "array", ["uniqueItems"] = true, ["items"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 } },
             ["tags"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 } },
             ["shouldRedeploy"] = new JsonObject { ["type"] = "boolean", ["default"] = false }
@@ -127,7 +113,7 @@ public sealed class DeploymentTargetTriggerTypeDescriptor : IProjectTriggerTypeD
         {
             ["schemaVersion"] = 1,
             ["eventType"] = DeploymentTargetTriggerConfiguration.MachineBecameAvailable,
-            ["eventCategories"] = ToArray(DefaultEventCategories),
+            ["eventCategories"] = ToArray(DeploymentTargetTriggerConfiguration.DefaultEventCategories),
             ["environmentIds"] = new JsonArray(1),
             ["tags"] = new JsonArray("web"),
             ["shouldRedeploy"] = false

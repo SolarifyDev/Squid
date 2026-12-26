@@ -64,6 +64,26 @@ public sealed class ScheduledDeploymentTriggerHandler(
                 && config.ShouldRedeploy != true);
     }
 
+    public TriggerResourceScope TryExtractScope(ProjectTriggerDefinition definition)
+    {
+        try
+        {
+            var config = ReadConfiguration(definition.ConfigurationJson);
+
+            return new TriggerResourceScope(
+                ChannelId: config.ChannelId is > 0 ? config.ChannelId : null,
+                SourceEnvironmentId: config.SourceEnvironmentId is > 0 ? config.SourceEnvironmentId : null,
+                DestinationEnvironmentId: config.DestinationEnvironmentId > 0 ? config.DestinationEnvironmentId : null,
+                RequiresReleaseView: definition.ActionType == ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+                RequiresDestinationHistoryRead: definition.ActionType is ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment
+                    && config.ShouldRedeploy != true);
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     public ProjectTriggerState CreateInitialState(ProjectTrigger trigger)
     {
         if (trigger.IsDisabled) return null;

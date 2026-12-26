@@ -12,15 +12,19 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
     private static readonly string[] MonthlyOns = ["SpecificDate", "SpecificDayOfWeek"];
     private static readonly string[] WeekdayOrdinals = ["First", "Second", "Third", "Fourth", "Last"];
 
+    private static readonly IReadOnlyList<ProjectTriggerTypeSpec> Specs = BuildAll();
+
     public string TriggerType => ProjectTriggerTypes.Scheduled;
 
-    public IReadOnlyList<ProjectTriggerTypeSpec> DescribeAll() =>
+    public IReadOnlyList<ProjectTriggerTypeSpec> DescribeAll() => Specs;
+
+    private static IReadOnlyList<ProjectTriggerTypeSpec> BuildAll() =>
     [
         BuildSpec(
             actionType: ProjectTriggerActions.DeployLatestRelease,
             displayName: "Scheduled: Deploy Latest Release from Environment",
             summary: "On a schedule, promote the latest successful release from a source environment to a destination environment.",
-            requiredPermissions: ["ProjectEdit", "DeploymentCreate", "DeploymentView", "EnvironmentView"],
+            requiredPermissions: ["ProjectEdit", "ProjectView", "DeploymentCreate", "DeploymentView", "EnvironmentView"],
             constraints:
             [
                 "Requires schemaVersion = 1.",
@@ -48,7 +52,7 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
             actionType: ProjectTriggerActions.DeployNewRelease,
             displayName: "Scheduled: Deploy New Release",
             summary: "On a schedule, create a new release in a channel using latest packages and deploy it to a destination environment.",
-            requiredPermissions: ["ProjectEdit", "ReleaseCreate", "DeploymentCreate"],
+            requiredPermissions: ["ProjectEdit", "ProjectView", "ReleaseCreate", "DeploymentCreate"],
             constraints:
             [
                 "Requires schemaVersion = 1.",
@@ -77,7 +81,7 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
             actionType: ProjectTriggerActions.DeployLatestReleaseToEnvironment,
             displayName: "Scheduled: Deploy Latest Release in Channel",
             summary: "On a schedule, deploy the latest release of a channel to a first-phase destination environment.",
-            requiredPermissions: ["ProjectEdit", "ReleaseView", "DeploymentCreate", "DeploymentView", "EnvironmentView"],
+            requiredPermissions: ["ProjectEdit", "ProjectView", "ReleaseView", "DeploymentCreate", "DeploymentView", "EnvironmentView"],
             constraints:
             [
                 "Requires schemaVersion = 1.",
@@ -144,7 +148,7 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
         Field("schedule.daysOfWeek", "string[]", ProjectTriggerFieldRequirement.When, requiredWhen: "schedule.type=Daily", allowedValues: Weekdays, help: "Non-empty distinct weekday names for a Daily schedule."),
         Field("schedule.interval", "string", ProjectTriggerFieldRequirement.When, requiredWhen: "schedule.type=Daily", allowedValues: DailyIntervals, help: "Daily cadence: Once (uses startTime) or Hours/Minutes (uses every, runAfter, runUntil)."),
         Field("schedule.startTime", "string", ProjectTriggerFieldRequirement.When, requiredWhen: "schedule.type=Daily,schedule.interval=Once|schedule.type=DaysPerMonth", help: "Local wall time formatted as HH:mm or HH:mm:ss. Forbidden when Daily interval is Hours or Minutes."),
-        Field("schedule.every", "integer", ProjectTriggerFieldRequirement.Optional, defaultValue: "1", help: "Positive repeat interval (>= 1) for Daily Hours or Minutes schedules. Forbidden when interval is Once."),
+        Field("schedule.every", "integer", ProjectTriggerFieldRequirement.Optional, help: "Positive repeat interval (>= 1, defaults to 1 when omitted) for Daily Hours or Minutes schedules. Forbidden when interval is Once."),
         Field("schedule.runAfter", "string", ProjectTriggerFieldRequirement.When, requiredWhen: "schedule.type=Daily,schedule.interval=Hours|Minutes", help: "Window start time (HH:mm or HH:mm:ss) for Daily Hours or Minutes schedules."),
         Field("schedule.runUntil", "string", ProjectTriggerFieldRequirement.When, requiredWhen: "schedule.type=Daily,schedule.interval=Hours|Minutes", help: "Window end time (HH:mm or HH:mm:ss, >= runAfter) for Daily Hours or Minutes schedules."),
         Field("schedule.on", "string", ProjectTriggerFieldRequirement.When, requiredWhen: "schedule.type=DaysPerMonth", allowedValues: MonthlyOns, help: "Monthly matching mode: SpecificDate or SpecificDayOfWeek."),
@@ -176,6 +180,7 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
         properties["schedule"] = new JsonObject
         {
             ["type"] = "object",
+            ["description"] = "Polymorphic schedule discriminated by type; only supply fields belonging to the chosen schedule.type and Daily interval.",
             ["required"] = new JsonArray("type"),
             ["properties"] = new JsonObject
             {

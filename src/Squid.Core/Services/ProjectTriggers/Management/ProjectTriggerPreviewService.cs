@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
@@ -12,6 +14,7 @@ using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Management;
@@ -35,15 +38,9 @@ public sealed class ProjectTriggerPreviewService(
     IProjectTriggerDataProvider data,
     IProjectTriggerAccess access,
     IProjectTriggerRegistry registry,
+    IAuthorizationService authorization,
     ICurrentUser currentUser) : IProjectTriggerPreviewService
 {
-    private static readonly string[] DefaultAvailabilityCategories =
-    [
-        DeploymentTargetTriggerConfiguration.MachineEnabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundHealthy,
-        DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings
-    ];
-
     private int UserId => currentUser.IsInternal ? 0 : currentUser.Id.GetValueOrDefault();
 
     public async Task<ProjectTriggerPreviewResult> PreviewCreateAsync(CreateProjectTriggerCommand command, CancellationToken ct)
@@ -60,10 +57,12 @@ public sealed class ProjectTriggerPreviewService(
             description: command.Description,
             isDisabled: command.IsDisabled,
             alreadyInTargetState: false,
+            requireExecutionPermissions: true,
             definition: definition,
             scope: scope,
             storedScope: null,
             storedTouchedEnvironments: [],
+            proposedConfiguration: null,
             ct: ct).ConfigureAwait(false);
     }
 
@@ -80,7 +79,7 @@ public sealed class ProjectTriggerPreviewService(
 
         var storedDefinition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
         var storedScope = await TryValidateScopeAsync(storedDefinition, ct).ConfigureAwait(false);
-        var storedTouched = await TouchedEnvironmentsAsync(project.SpaceId, storedScope, ct).ConfigureAwait(false);
+        var storedTouched = await TouchedEnvironmentsAsync(project, storedScope, requireExecutionPermissions: false, ct).ConfigureAwait(false);
 
         return await BuildPreviewAsync(
             operation: "Update",
@@ -90,10 +89,12 @@ public sealed class ProjectTriggerPreviewService(
             description: command.Description,
             isDisabled: trigger.IsDisabled,
             alreadyInTargetState: false,
+            requireExecutionPermissions: true,
             definition: definition,
             scope: scope,
             storedScope: storedScope,
             storedTouchedEnvironments: storedTouched,
+            proposedConfiguration: command.Configuration,
             ct: ct).ConfigureAwait(false);
     }
 
@@ -112,10 +113,12 @@ public sealed class ProjectTriggerPreviewService(
             description: trigger.Description,
             isDisabled: false,
             alreadyInTargetState: !trigger.IsDisabled,
+            requireExecutionPermissions: true,
             definition: definition,
             scope: scope,
             storedScope: null,
             storedTouchedEnvironments: [],
+            proposedConfiguration: null,
             ct: ct).ConfigureAwait(false);
     }
 
@@ -134,10 +137,12 @@ public sealed class ProjectTriggerPreviewService(
             description: trigger.Description,
             isDisabled: true,
             alreadyInTargetState: trigger.IsDisabled,
+            requireExecutionPermissions: false,
             definition: definition,
             scope: scope,
             storedScope: null,
             storedTouchedEnvironments: [],
+            proposedConfiguration: null,
             ct: ct).ConfigureAwait(false);
     }
 
@@ -156,10 +161,12 @@ public sealed class ProjectTriggerPreviewService(
             description: trigger.Description,
             isDisabled: true,
             alreadyInTargetState: false,
+            requireExecutionPermissions: false,
             definition: definition,
             scope: scope,
             storedScope: null,
             storedTouchedEnvironments: [],
+            proposedConfiguration: null,
             ct: ct).ConfigureAwait(false);
     }
 
@@ -187,16 +194,19 @@ public sealed class ProjectTriggerPreviewService(
 
     private async Task<TriggerResourceScope> TryValidateScopeAsync(ProjectTriggerDefinition definition, CancellationToken ct)
     {
+        if (!ProjectTriggerDefinitionValidator.IsAvailable(registry, definition.TriggerType, definition.ActionType))
+            return null;
+
         try
         {
-            if (!ProjectTriggerDefinitionValidator.IsAvailable(registry, definition.TriggerType, definition.ActionType))
-                return null;
-
             return await ProjectTriggerDefinitionValidator.ValidateScopeAsync(registry, definition, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ArgumentException or ValidationException or JsonException or KeyNotFoundException or FormatException)
         {
-            return null;
+            // Fall back to pure config parsing so Disable/Delete/Update still surface protected environments even if live rules (e.g. lifecycle phases) changed.
+            return registry.TryResolve(definition.TriggerType, definition.ActionType, out var handler)
+                ? handler.TryExtractScope(definition)
+                : null;
         }
     }
 
@@ -208,13 +218,15 @@ public sealed class ProjectTriggerPreviewService(
         string description,
         bool isDisabled,
         bool alreadyInTargetState,
+        bool requireExecutionPermissions,
         ProjectTriggerDefinition definition,
         TriggerResourceScope scope,
         TriggerResourceScope storedScope,
         IReadOnlyList<int> storedTouchedEnvironments,
+        JsonElement? proposedConfiguration,
         CancellationToken ct)
     {
-        var touched = await TouchedEnvironmentsAsync(project.SpaceId, scope, ct).ConfigureAwait(false);
+        var touched = await TouchedEnvironmentsAsync(project, scope, requireExecutionPermissions, ct).ConfigureAwait(false);
         var allTouched = touched.Concat(storedTouchedEnvironments).Where(id => id > 0).Distinct().Order().ToList();
 
         var channelName = scope?.ChannelId is int channelId
@@ -256,7 +268,7 @@ public sealed class ProjectTriggerPreviewService(
             Tags = tags,
             ShouldRedeploy = shouldRedeploy,
             Changes = operation == "Update" && trigger != null
-                ? await BuildUpdateChangesAsync(project, trigger, storedScope, description, channelName, previewChannelId: scope?.ChannelId, envNames, new PreviewSnapshot(name, description, definition.TriggerType, definition.ActionType, scope?.ChannelId, channelName, scope?.SourceEnvironmentId, scope?.SourceEnvironmentId is int sId ? envNames.GetValueOrDefault(sId) : null, scope == null ? [] : scope.Destinations.Select(id => new ProjectTriggerPreviewEnvironmentDto(id, envNames.GetValueOrDefault(id, $"#{id}"))).ToList(), scope?.AllDestinationEnvironments ?? false, timeZoneId, scheduleSummary, eventType, eventCategories, tags, shouldRedeploy), ct).ConfigureAwait(false)
+                ? await BuildUpdateChangesAsync(project, trigger, storedScope, description, channelName, previewChannelId: scope?.ChannelId, envNames, new PreviewSnapshot(name, description, definition.TriggerType, definition.ActionType, scope?.ChannelId, channelName, scope?.SourceEnvironmentId, scope?.SourceEnvironmentId is int sId ? envNames.GetValueOrDefault(sId) : null, scope == null ? [] : scope.Destinations.Select(id => new ProjectTriggerPreviewEnvironmentDto(id, envNames.GetValueOrDefault(id, $"#{id}"))).ToList(), scope?.AllDestinationEnvironments ?? false, timeZoneId, scheduleSummary, eventType, eventCategories, tags, shouldRedeploy), proposedConfiguration, ct).ConfigureAwait(false)
                 : null,
             StateStamp = BuildStateStamp(operation, project, trigger, definition, channelName, envNames, allTouched)
         };
@@ -291,6 +303,7 @@ public sealed class ProjectTriggerPreviewService(
         int? previewChannelId,
         IReadOnlyDictionary<int, string> proposedEnvNames,
         PreviewSnapshot after,
+        JsonElement? proposedConfiguration,
         CancellationToken ct)
     {
         var storedDefinition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
@@ -331,8 +344,8 @@ public sealed class ProjectTriggerPreviewService(
             shouldRedeploy);
 
         var changes = new List<ProjectTriggerPreviewChangeDto>();
-        AddChange(changes, "Name", V(before.Name), V(after.Name));
-        AddChange(changes, "Description", V(TextOrNone(before.Description)), V(TextOrNone(proposedDescription)));
+        AddRawChange(changes, "Name", before.Name, after.Name);
+        AddRawChange(changes, "Description", TextOrNone(before.Description), TextOrNone(proposedDescription));
         AddChange(changes, "Trigger & action", DescribeTriggerAction(before.TriggerType, before.ActionType), DescribeTriggerAction(after.TriggerType, after.ActionType));
 
         if (before.ChannelId != after.ChannelId)
@@ -357,7 +370,18 @@ public sealed class ProjectTriggerPreviewService(
         if (before.ShouldRedeploy != after.ShouldRedeploy)
             AddChange(changes, "Redeploy if already deployed", FormatOptionalBool(before.ShouldRedeploy), FormatOptionalBool(after.ShouldRedeploy));
 
+        if (changes.Count == 0
+            && proposedConfiguration.HasValue
+            && !ProjectTriggerDefinitionValidator.SameConfiguration(trigger.ConfigurationJson, proposedConfiguration.Value))
+            changes.Add(new ProjectTriggerPreviewChangeDto("Configuration", "existing JSON", "updated JSON (resets trigger state and rebinds execution user)"));
+
         return changes;
+    }
+
+    private static void AddRawChange(List<ProjectTriggerPreviewChangeDto> changes, string field, string rawBefore, string rawAfter)
+    {
+        if (!string.Equals(rawBefore, rawAfter, StringComparison.Ordinal))
+            changes.Add(new ProjectTriggerPreviewChangeDto(field, V(rawBefore), V(rawAfter)));
     }
 
     private static void AddChange(List<ProjectTriggerPreviewChangeDto> changes, string field, string before, string after)
@@ -366,7 +390,7 @@ public sealed class ProjectTriggerPreviewService(
             changes.Add(new ProjectTriggerPreviewChangeDto(field, before, after));
     }
 
-    private async Task<IReadOnlyList<int>> TouchedEnvironmentsAsync(int spaceId, TriggerResourceScope scope, CancellationToken ct)
+    private async Task<IReadOnlyList<int>> TouchedEnvironmentsAsync(Project project, TriggerResourceScope scope, bool requireExecutionPermissions, CancellationToken ct)
     {
         if (scope == null) return [];
 
@@ -378,11 +402,47 @@ public sealed class ProjectTriggerPreviewService(
 
         if (scope.AllDestinationEnvironments)
         {
-            foreach (var envId in await data.GetSpaceEnvironmentIdsAsync(spaceId, ct).ConfigureAwait(false))
+            var spaceEnvs = await data.GetSpaceEnvironmentIdsAsync(project.SpaceId, ct).ConfigureAwait(false);
+            var allowedEnvs = await FilterAuthorizedEnvironmentsAsync(project, spaceEnvs, requireExecutionPermissions, ct).ConfigureAwait(false);
+
+            foreach (var envId in allowedEnvs)
                 ids.Add(envId);
         }
 
         return ids.Order().ToList();
+    }
+
+    private async Task<IEnumerable<int>> FilterAuthorizedEnvironmentsAsync(
+        Project project, IReadOnlyList<int> spaceEnvironmentIds, bool requireExecutionPermissions, CancellationToken ct)
+    {
+        if (spaceEnvironmentIds.Count == 0) return [];
+
+        Permission[] required = requireExecutionPermissions
+            ? [Permission.EnvironmentView, Permission.DeploymentView, Permission.DeploymentCreate]
+            : [Permission.EnvironmentView];
+
+        var grantSets = new List<IReadOnlyList<RoleScopeGrant>>(required.Length);
+
+        foreach (var permission in required)
+        {
+            var grants = await authorization.GetScopeGrantsAsync(new ResourceScopeRequest
+            {
+                UserId = UserId,
+                SpaceId = project.SpaceId,
+                Permission = permission
+            }, ct).ConfigureAwait(false);
+
+            if (grants.Count == 0) return [];
+
+            grantSets.Add(grants);
+        }
+
+        return spaceEnvironmentIds.Where(envId =>
+        {
+            var target = new ResourceScopeTarget(project.Id, project.ProjectGroupId, envId);
+
+            return grantSets.All(grants => ResourceScopeRules.Covers(grants, [target]));
+        });
     }
 
     private static (string TimeZoneId, string ScheduleSummary, DateTimeOffset? NextDueAt, string EventType, List<string> EventCategories, List<string> Tags, bool? ShouldRedeploy) DescribeConfiguration(
@@ -394,8 +454,11 @@ public sealed class ProjectTriggerPreviewService(
             {
                 var config = ScheduledDeploymentTriggerHandler.ReadConfiguration(definition.ConfigurationJson);
                 var nextDue = includeNextDue ? new ScheduledDeploymentClock(config).Next(DateTimeOffset.UtcNow) : null;
+                bool? shouldRedeploy = definition.ActionType == ProjectTriggerActions.DeployNewRelease
+                    ? null
+                    : config.ShouldRedeploy ?? false;
 
-                return (config.TimeZoneId, FormatSchedule(config.Schedule), nextDue, null, null, null, config.ShouldRedeploy);
+                return (config.TimeZoneId, FormatSchedule(config.Schedule), nextDue, null, null, null, shouldRedeploy);
             }
 
             if (string.Equals(definition.TriggerType, ProjectTriggerTypes.DeploymentTarget, StringComparison.OrdinalIgnoreCase))
@@ -403,7 +466,7 @@ public sealed class ProjectTriggerPreviewService(
                 var config = DeploymentTargetTriggerHandler.ReadConfiguration(definition.ConfigurationJson);
                 var categories = config.EventCategories.Length > 0
                     ? config.EventCategories.ToList()
-                    : DefaultAvailabilityCategories.ToList();
+                    : DeploymentTargetTriggerConfiguration.DefaultEventCategories.ToList();
 
                 return (null, null, null, config.EventType, categories, config.Tags.ToList(), config.ShouldRedeploy);
             }
@@ -422,7 +485,7 @@ public sealed class ProjectTriggerPreviewService(
             $"Every {FormatDays(daily.DaysOfWeek)} at {daily.StartTime}",
         DailyDeploymentSchedule daily =>
             $"Every {FormatDays(daily.DaysOfWeek)}, every {daily.Every ?? 1} {FormatIntervalUnit(daily.Interval, daily.Every ?? 1)} between {daily.RunAfter} and {daily.RunUntil}",
-        MonthlyDeploymentSchedule monthly when monthly.On == "SpecificDate" && string.Equals(monthly.Date, "Last", StringComparison.OrdinalIgnoreCase) =>
+        MonthlyDeploymentSchedule monthly when monthly.On == "SpecificDate" && monthly.Date == "Last" =>
             $"On the last day of every month at {monthly.StartTime}",
         MonthlyDeploymentSchedule monthly when monthly.On == "SpecificDate" =>
             $"On day {monthly.Date} of every month at {monthly.StartTime}",

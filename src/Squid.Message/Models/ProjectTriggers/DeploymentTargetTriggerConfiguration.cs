@@ -13,6 +13,24 @@ public sealed class DeploymentTargetTriggerConfiguration
     public const string MachineDisabled = "MachineDisabled";
     public const string MachineFoundUnavailable = "MachineFoundUnavailable";
 
+    public static readonly IReadOnlyList<string> DefaultEventCategories =
+    [
+        MachineEnabled,
+        MachineFoundHealthy,
+        MachineFoundWithWarnings
+    ];
+
+    public static readonly IReadOnlyList<string> AllEventCategories =
+    [
+        MachineEnabled,
+        MachineFoundHealthy,
+        MachineFoundWithWarnings,
+        MachineCreated,
+        MachineDeploymentRelatedPropertyModified,
+        MachineDisabled,
+        MachineFoundUnavailable
+    ];
+
     [JsonPropertyName("schemaVersion")]
     public int SchemaVersion { get; init; }
     [JsonPropertyName("eventType")]

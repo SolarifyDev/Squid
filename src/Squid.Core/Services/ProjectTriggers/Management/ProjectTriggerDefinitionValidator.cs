@@ -39,6 +39,21 @@ internal static class ProjectTriggerDefinitionValidator
         return await ValidateHandlerScopeAsync(registry, definition, ct).ConfigureAwait(false);
     }
 
+    public static bool SameConfiguration(string stored, JsonElement proposed)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(stored);
+
+            return JsonElement.DeepEquals(document.RootElement, proposed);
+        }
+        catch (JsonException)
+        {
+            // Older jsonb payloads may exceed the current parser depth. A validated replacement repairs them.
+            return false;
+        }
+    }
+
     private static void ValidateConfiguration(string configurationJson)
     {
         try

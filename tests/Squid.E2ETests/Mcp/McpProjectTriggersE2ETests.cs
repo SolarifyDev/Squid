@@ -12,6 +12,7 @@ using Shouldly;
 using Squid.Api.Mcp;
 using Squid.Core.Persistence;
 using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Plans.Exceptions;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
 using Squid.Message.Enums.Account;
@@ -72,6 +73,21 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
 
         var op = Data(await CallAsync(client, McpTools.DescribeOperation, new { operationId = "ProjectTrigger_CreateProjectTrigger" }));
         op["see"]!.GetValue<string>().ShouldContain(McpTools.DescribeProjectTriggerType);
+
+        // REST catalog endpoints: list, filter, describe, 404, invalid paging
+        var restList = await SendRestAsync(HttpMethod.Get, "/api/v2/project-trigger-types?triggerType=Scheduled");
+        restList.Status.ShouldBe(HttpStatusCode.OK, restList.Raw);
+        restList.Body!["data"]!["totalCount"]!.GetValue<int>().ShouldBe(3);
+
+        var restGet = await SendRestAsync(HttpMethod.Get, "/api/v2/project-trigger-types/DeploymentTarget/AutoDeploy");
+        restGet.Status.ShouldBe(HttpStatusCode.OK, restGet.Raw);
+        restGet.Body!["data"]!["requiredPermissions"]!.AsArray().Select(p => p!.GetValue<string>()).ShouldContain("ProjectView");
+
+        var restMissing = await SendRestAsync(HttpMethod.Get, "/api/v2/project-trigger-types/Scheduled/Nope");
+        restMissing.Status.ShouldBe(HttpStatusCode.NotFound, restMissing.Raw);
+
+        var restBadPaging = await SendRestAsync(HttpMethod.Get, "/api/v2/project-trigger-types?take=0");
+        restBadPaging.Status.ShouldBe(HttpStatusCode.BadRequest, restBadPaging.Raw);
     }
 
     [Fact]
@@ -111,17 +127,15 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
         var createOp = Data(createScheduled.Result)["operations"]![0]!;
         createOp["outcome"]!.GetValue<string>().ShouldBe("Ready");
         createOp["completeness"]!.GetValue<string>().ShouldBe("Rich");
-        createOp["details"]!.AsArray().Select(d => d!.GetValue<string>()).ShouldContain(d => d.Contains("Nightly release") && d.Contains("next run:"));
+        var createDetails = createOp["details"]!.AsArray().Select(d => d!.GetValue<string>()).ToList();
+        createDetails.ShouldContain(d => d.Contains("Nightly release"));
+        createDetails.ShouldContain(d => d.Contains("next run:"));
 
-        var confirmation = Error(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(createScheduled), expectError: true));
-        confirmation["errorKind"]!.GetValue<string>().ShouldBe("PlanConfirmationRequired");
-        var planId = confirmation["data"]!["planId"]!.GetValue<string>();
-
-        var appliedCreate = Data(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(createScheduled, planId)));
+        var appliedCreate = await ConfirmAndApplyAsync(client, createScheduled);
         appliedCreate["status"]!.GetValue<string>().ShouldBe("Applied");
         var triggerId = appliedCreate["operations"]![0]!["data"]!["id"]!.GetValue<int>();
 
-        // 2. Preview updating it -> verify Diff.Available == true and changed fields appear
+        // 2. Preview AND apply updating it -> verify Diff.Available == true and revision advances to 2
         var updatePlan = await PreviewAsync(client, McpTools.PreviewPlan, new
         {
             operations = new[]
@@ -156,6 +170,10 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
         updateOp["diff"]!["available"]!.GetValue<bool>().ShouldBeTrue();
         updateOp["diff"]!["changes"]!.AsArray().Select(c => c!["path"]!.GetValue<string>()).ShouldContain("/name");
 
+        var appliedUpdate = await ConfirmAndApplyAsync(client, updatePlan);
+        appliedUpdate["status"]!.GetValue<string>().ShouldBe("Applied");
+        appliedUpdate["operations"]![0]!["data"]!["revision"]!.GetValue<int>().ShouldBe(2);
+
         // 3. Stale revision blocks preview with Conflict
         var stale = Data(await CallAsync(client, McpTools.PreviewPlan, new
         {
@@ -173,7 +191,78 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
         stale["operations"]![0]!["outcome"]!.GetValue<string>().ShouldBe("Blocked");
         stale["operations"]![0]!["blockers"]![0]!["code"]!.GetValue<string>().ShouldBe("Conflict");
 
-        // 4. Invalid config blocks preview with ValidationFailed
+        // 4. Disable -> Enable -> Delete full lifecycle + Drift detection
+        var disablePlan = await PreviewAsync(client, McpTools.PreviewPlan, new
+        {
+            operations = new[]
+            {
+                new
+                {
+                    @ref = "dis",
+                    operationId = "ProjectTrigger_DisableProjectTrigger",
+                    routeValues = new { id = triggerId },
+                    body = new { projectId = _world.ProjectId, expectedRevision = 2 }
+                }
+            }
+        });
+        var secondDisablePlan = await PreviewAsync(client, McpTools.PreviewPlan, new
+        {
+            operations = new[]
+            {
+                new
+                {
+                    @ref = "dis2",
+                    operationId = "ProjectTrigger_DisableProjectTrigger",
+                    routeValues = new { id = triggerId },
+                    body = new { projectId = _world.ProjectId, expectedRevision = 2 }
+                }
+            }
+        });
+
+        var appliedDisable = await ConfirmAndApplyAsync(client, disablePlan);
+        appliedDisable["status"]!.GetValue<string>().ShouldBe("Applied");
+        appliedDisable["operations"]![0]!["data"]!["isDisabled"]!.GetValue<bool>().ShouldBeTrue();
+
+        // Applying the earlier plan after the trigger revision changed must fail as drifted
+        var drifted = Error(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(secondDisablePlan), expectError: true));
+        drifted["errorKind"]!.GetValue<string>().ShouldBe(PlanDriftedException.ErrorKind);
+
+        var enablePlan = await PreviewAsync(client, McpTools.PreviewPlan, new
+        {
+            operations = new[]
+            {
+                new
+                {
+                    @ref = "en",
+                    operationId = "ProjectTrigger_EnableProjectTrigger",
+                    routeValues = new { id = triggerId },
+                    body = new { projectId = _world.ProjectId, expectedRevision = 3 }
+                }
+            }
+        });
+        var appliedEnable = await ConfirmAndApplyAsync(client, enablePlan);
+        appliedEnable["status"]!.GetValue<string>().ShouldBe("Applied");
+        appliedEnable["operations"]![0]!["data"]!["isDisabled"]!.GetValue<bool>().ShouldBeFalse();
+
+        var deletePlan = await PreviewAsync(client, McpTools.PreviewPlan, new
+        {
+            operations = new[]
+            {
+                new
+                {
+                    @ref = "del",
+                    operationId = "ProjectTrigger_DeleteProjectTrigger",
+                    routeValues = new { id = triggerId },
+                    body = new { projectId = _world.ProjectId, expectedRevision = 4 }
+                }
+            }
+        });
+        Data(deletePlan.Result)["operations"]![0]!["diff"]!["available"]!.GetValue<bool>().ShouldBeTrue();
+        var appliedDelete = await ConfirmAndApplyAsync(client, deletePlan);
+        appliedDelete["status"]!.GetValue<string>().ShouldBe("Applied");
+        appliedDelete["operations"]![0]!["data"]!["isDeleted"]!.GetValue<bool>().ShouldBeTrue();
+
+        // 5. Invalid config blocks preview with ValidationFailed
         var invalid = Data(await CallAsync(client, McpTools.PreviewPlan, new
         {
             operations = new[]
@@ -196,7 +285,7 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
         invalid["operations"]![0]!["outcome"]!.GetValue<string>().ShouldBe("Blocked");
         invalid["operations"]![0]!["blockers"]![0]!["code"]!.GetValue<string>().ShouldBe("ValidationFailed");
 
-        // 5. Auto-deploy trigger touching protected environment reports riskReason
+        // 6. Auto-deploy trigger touching protected environment reports riskReason and applies
         await ExecuteAsync($"UPDATE environment SET is_protected = true WHERE id = {_world.EnvironmentId}");
         var autoPlan = await PreviewAsync(client, McpTools.PreviewPlan, new
         {
@@ -218,6 +307,122 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
             }
         });
         Data(autoPlan.Result)["operations"]![0]!["riskReasons"]!.AsArray().Select(r => r!["environmentId"]!.GetValue<int>()).ShouldContain(_world.EnvironmentId);
+        var appliedAuto = await ConfirmAndApplyAsync(client, autoPlan);
+        appliedAuto["status"]!.GetValue<string>().ShouldBe("Applied");
+    }
+
+    [Fact]
+    public async Task AnAgent_CanChainTriggerCreation_WithDeferredReferencesToProjectAndEnvironment()
+    {
+        await using var client = await ConnectAsync(_agentKey);
+
+        var (groupId, lifecycleId) = await _fixture.Run<SquidDbContext, (int GroupId, int LifecycleId)>(async db =>
+        {
+            var project = await db.Set<Squid.Core.Persistence.Entities.Deployments.Project>().SingleAsync(p => p.Id == _world.ProjectId);
+            return (project.ProjectGroupId, project.LifecycleId);
+        });
+
+        // 1. Chain CreateProject -> CreateProjectTrigger (projectId is $ref)
+        var projectTriggerPlan = await PreviewAsync(client, McpTools.PreviewPlan, new
+        {
+            operations = new object[]
+            {
+                new
+                {
+                    @ref = "proj",
+                    operationId = "Project_CreateProject",
+                    body = new
+                    {
+                        project = new
+                        {
+                            name = $"Ref Project {Guid.NewGuid():N}",
+                            projectGroupId = groupId,
+                            lifecycleId
+                        }
+                    }
+                },
+                new
+                {
+                    @ref = "trig",
+                    operationId = "ProjectTrigger_CreateProjectTrigger",
+                    body = new
+                    {
+                        projectId = new Dictionary<string, string> { ["$ref"] = "proj", ["path"] = "/id" },
+                        name = "Auto-deploy on new project",
+                        triggerType = ProjectTriggerTypes.DeploymentTarget,
+                        actionType = ProjectTriggerActions.AutoDeploy,
+                        configuration = new { schemaVersion = 1, environmentIds = new[] { _world.EnvironmentId } }
+                    }
+                }
+            }
+        });
+
+        var projTriggerPreview = Data(projectTriggerPlan.Result)["operations"]![1]!;
+        projTriggerPreview["outcome"]!.GetValue<string>().ShouldBe("Deferred");
+        var appliedProjectPlan = await ConfirmAndApplyAsync(client, projectTriggerPlan);
+        appliedProjectPlan["status"]!.GetValue<string>().ShouldBe("Applied");
+        appliedProjectPlan["operations"]![1]!["data"]!["id"]!.GetValue<int>().ShouldBeGreaterThan(0);
+
+        // 2. Chain CreateEnvironment -> CreateProjectTrigger (configuration.destinationEnvironmentId is $ref)
+        var envSlug = $"ref-env-{Guid.NewGuid():N}";
+        var envTriggerPlan = await PreviewAsync(client, McpTools.PreviewPlan, new
+        {
+            operations = new object[]
+            {
+                new
+                {
+                    @ref = "env",
+                    operationId = "Environment_CreateEnvironment",
+                    body = new { name = envSlug, slug = envSlug }
+                },
+                new
+                {
+                    @ref = "sched",
+                    operationId = "ProjectTrigger_CreateProjectTrigger",
+                    body = new
+                    {
+                        projectId = _world.ProjectId,
+                        name = "Scheduled for new env",
+                        triggerType = ProjectTriggerTypes.Scheduled,
+                        actionType = ProjectTriggerActions.DeployNewRelease,
+                        configuration = new
+                        {
+                            schemaVersion = 1,
+                            channelId = _world.ChannelId,
+                            destinationEnvironmentId = new Dictionary<string, string> { ["$ref"] = "env", ["path"] = "/environment/id" },
+                            timeZoneId = "UTC",
+                            schedule = new { type = "CronExpression", expression = "0 0 4 * * *" }
+                        }
+                    }
+                }
+            }
+        });
+
+        var envTriggerPreview = Data(envTriggerPlan.Result)["operations"]![1]!;
+        envTriggerPreview["outcome"]!.GetValue<string>().ShouldBe("Deferred");
+        var appliedEnvPlan = await ConfirmAndApplyAsync(client, envTriggerPlan);
+        appliedEnvPlan["status"]!.GetValue<string>().ShouldBe("Applied", appliedEnvPlan.ToJsonString());
+        appliedEnvPlan["operations"]![1]!["data"]!["id"]!.GetValue<int>().ShouldBeGreaterThan(0);
+    }
+
+    private static async Task<JsonNode> ConfirmAndApplyAsync(McpClient client, Preview plan)
+    {
+        var confirmation = Error(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan), expectError: true));
+        confirmation["errorKind"]!.GetValue<string>().ShouldBe(PlanConfirmationRequiredException.ErrorKind);
+        var planId = confirmation["data"]!["planId"]!.GetValue<string>();
+
+        return Data(await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan, planId)));
+    }
+
+    private async Task<(HttpStatusCode Status, JsonNode Body, string Raw)> SendRestAsync(HttpMethod method, string path)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _owner.Jwt);
+
+        using var response = await _fixture.Client.SendAsync(request);
+        var raw = await response.Content.ReadAsStringAsync();
+
+        return (response.StatusCode, string.IsNullOrWhiteSpace(raw) ? null : JsonNode.Parse(raw), raw);
     }
 
     private sealed record Preview(CallToolResult Result, JsonObject ApplyWith);

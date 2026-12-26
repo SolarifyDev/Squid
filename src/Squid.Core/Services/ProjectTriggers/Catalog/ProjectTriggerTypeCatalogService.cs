@@ -30,7 +30,8 @@ public sealed class ProjectTriggerTypeCatalogService : IProjectTriggerTypeCatalo
 
             if (!registry.Capabilities.Contains(capability)) continue;
 
-            byCapability.TryAdd(capability, spec);
+            if (!byCapability.TryAdd(capability, spec))
+                throw new InvalidOperationException($"Duplicate project trigger type descriptor registration: {capability}.");
         }
 
         _specs = byCapability;

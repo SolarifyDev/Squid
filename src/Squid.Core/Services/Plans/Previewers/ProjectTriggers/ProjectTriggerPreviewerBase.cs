@@ -4,6 +4,7 @@ using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -23,6 +24,15 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
 
     protected override async Task<IReadOnlyCollection<int>> PreviewCommandAsync(TCommand command, PlanOperationPreviewDto preview, CancellationToken ct)
     {
+        var references = ReferencesOf(preview);
+
+        if (HasDeferredTriggerReference(references))
+        {
+            preview.Details.Add(DeferredDetail(command));
+
+            return [];
+        }
+
         try
         {
             var result = await PreviewOnceAsync(command, ct).ConfigureAwait(false);
@@ -34,7 +44,7 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
         }
         catch (Exception ex) when (IsRefusal(ex))
         {
-            preview.Blockers.AddRange(PlanIssues.Of(ex, []).Blockers);
+            preview.Blockers.AddRange(PlanIssues.Of(ex, references).Blockers);
 
             return [];
         }
@@ -42,7 +52,7 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
 
     public async Task<string> StampAsync(object message, IReadOnlyList<PlanReferenceSite> references, CancellationToken ct)
     {
-        if (HasUnresolvedScopeReference(references)) return "deferred:ref";
+        if (references is { Count: > 0 }) return null;
 
         try
         {
@@ -112,9 +122,39 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
         return result;
     }
 
-    private static bool HasUnresolvedScopeReference(IReadOnlyList<PlanReferenceSite> references) =>
+    private static IReadOnlyList<PlanReferenceSite> ReferencesOf(PlanOperationPreviewDto preview) =>
+        preview.Deferred.Where(d => d.Code == PlanIssueCodes.UnresolvedReference)
+            .Select(d => new PlanReferenceSite(d.Field, null, null))
+            .ToList();
+
+    private static bool HasDeferredTriggerReference(IReadOnlyList<PlanReferenceSite> references) =>
         references is { Count: > 0 }
-        && (PlanReferences.IsAbout(references, "ProjectId") || PlanReferences.IsAbout(references, "TriggerId"));
+        && (PlanReferences.IsAbout(references, "ProjectId")
+            || PlanReferences.IsAbout(references, "TriggerId")
+            || references.Any(IsConfigurationReference));
+
+    private static bool IsConfigurationReference(PlanReferenceSite site) =>
+        site.Field != null
+        && (site.Field.Equals("/configuration", StringComparison.OrdinalIgnoreCase)
+            || site.Field.StartsWith("/configuration/", StringComparison.OrdinalIgnoreCase));
+
+    private static string DeferredDetail(TCommand command)
+    {
+        var operation = command switch
+        {
+            CreateProjectTriggerCommand => "Create",
+            UpdateProjectTriggerCommand => "Update",
+            EnableProjectTriggerCommand => "Enable",
+            DisableProjectTriggerCommand => "Disable",
+            DeleteProjectTriggerCommand => "Delete",
+            _ => "Modify"
+        };
+
+        if (command is ProjectTriggerWriteCommand write && !string.IsNullOrWhiteSpace(write.Name))
+            return $"{operation} project trigger \"{V(write.Name.Trim())}\" (references an earlier operation; validated when the plan is applied)";
+
+        return $"{operation} project trigger (references an earlier operation; validated when the plan is applied)";
+    }
 
     private static string HeaderLine(ProjectTriggerPreviewDto preview)
     {
