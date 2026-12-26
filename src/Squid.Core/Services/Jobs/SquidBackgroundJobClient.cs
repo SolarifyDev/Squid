@@ -28,7 +28,8 @@ public interface ISquidBackgroundJobClient : IScopedDependency
         
     string ContinueJobWith<T>(string parentJobId, Expression<Func<T,Task>> methodCall, string queue = HangfireConstants.DefaultQueue);
     
-    void AddOrUpdateRecurringJob<T>(string recurringJobId, Expression<Func<T, Task>> methodCall, string cronExpression, TimeZoneInfo timeZone = null, string queue = HangfireConstants.DefaultQueue);
+    void AddOrUpdateRecurringJob<T>(string recurringJobId, Expression<Func<T, Task>> methodCall, string cronExpression,
+        TimeZoneInfo timeZone = null, string queue = HangfireConstants.DefaultQueue, bool recoverUnscheduled = false);
     
     bool DeleteJob(string jobId);
 
@@ -43,11 +44,14 @@ public class SquidBackgroundJobClient : ISquidBackgroundJobClient
 {
     private readonly Func<IBackgroundJobClient> _backgroundJobClientFunc;
     private readonly Func<IRecurringJobManager> _recurringJobManagerFunc;
+    private readonly JobStorage _jobStorage;
     
-    public SquidBackgroundJobClient(Func<IBackgroundJobClient> backgroundJobClientFunc, Func<IRecurringJobManager> recurringJobManagerFunc)
+    public SquidBackgroundJobClient(Func<IBackgroundJobClient> backgroundJobClientFunc,
+        Func<IRecurringJobManager> recurringJobManagerFunc, JobStorage jobStorage = null)
     {
         _backgroundJobClientFunc = backgroundJobClientFunc;
         _recurringJobManagerFunc = recurringJobManagerFunc;
+        _jobStorage = jobStorage;
     }
 
     public string Enqueue(Expression<Func<Task>> methodCall, string queue = HangfireConstants.DefaultQueue)
@@ -100,12 +104,25 @@ public class SquidBackgroundJobClient : ISquidBackgroundJobClient
         return _backgroundJobClientFunc()?.ContinueJobWith(parentJobId, methodCall, new EnqueuedState(queue));
     }
 
-    public void AddOrUpdateRecurringJob<T>(string recurringJobId, Expression<Func<T, Task>> methodCall, string cronExpression, TimeZoneInfo timeZone = null, string queue = HangfireConstants.DefaultQueue)
+    public void AddOrUpdateRecurringJob<T>(string recurringJobId, Expression<Func<T, Task>> methodCall, string cronExpression,
+        TimeZoneInfo timeZone = null, string queue = HangfireConstants.DefaultQueue, bool recoverUnscheduled = false)
     {
-        _recurringJobManagerFunc()?.AddOrUpdate(recurringJobId, queue, methodCall, cronExpression, new RecurringJobOptions
-        {
-            TimeZone = timeZone ?? TimeZoneInfo.Utc
-        });
+        var manager = _recurringJobManagerFunc();
+        if (manager == null) return;
+
+        using var connection = recoverUnscheduled ? (_jobStorage ?? JobStorage.Current).GetConnection() : null;
+        using var registrationLock = connection?.AcquireDistributedLock($"squid:register-recurring-job:{recurringJobId}", TimeSpan.FromSeconds(30));
+        var options = new RecurringJobOptions { TimeZone = timeZone ?? TimeZoneInfo.Utc };
+        manager.AddOrUpdate(recurringJobId, queue, methodCall, cronExpression, options);
+
+        // Hangfire 1.8.3 keeps an empty next execution when AddOrUpdate receives the same schedule.
+        var existing = connection?.GetRecurringJobs([recurringJobId]).SingleOrDefault();
+        if (existing is not { Removed: false, NextExecution: null }) return;
+
+        Log.Warning("Restoring recurring job {JobId} with no next execution. Last execution: {LastExecution}",
+            recurringJobId, existing.LastExecution);
+        manager.RemoveIfExists(recurringJobId);
+        manager.AddOrUpdate(recurringJobId, queue, methodCall, cronExpression, options);
     }
 
     public bool DeleteJob(string jobId)

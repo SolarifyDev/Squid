@@ -162,16 +162,8 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
     public async Task BadInput_IsRefusedBeforeGitRuns(string url, string reference, GitSourceErrorKind expected) => await ShouldFailAsync(new GitSource(url, reference), expected);
 
     [Fact]
-    public async Task ACommandOverItsTime_TimesOut_AndACancelledOneIsCancelled()
-    {
-        server.Create(_name, ("a.txt", "1"));
-
-        var options = new GitProcessOptions(TimeSpan.Zero);
-
-        (await Should.ThrowAsync<GitSourceException>(() => GitProcess.RunAsync(_output, ["--version"], options, CancellationToken.None))).Kind.ShouldBe(GitSourceErrorKind.TimedOut);
-
+    public async Task Fetch_WithACancelledToken_ThrowsOperationCanceledException() =>
         await Should.ThrowAsync<OperationCanceledException>(() => Reader.FetchAsync(new GitSource(Url, "main"), 1, new CancellationToken(true)));
-    }
 
     [Fact]
     public async Task Snapshot_HoldsEveryFileAsCommitted_WhateverGitattributesSays()

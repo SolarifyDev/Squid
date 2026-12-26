@@ -98,6 +98,7 @@ internal sealed partial record FeedVersion(long Major, long Minor, long Patch, l
         return !match.Groups[group].Success || long.TryParse(match.Groups[group].Value, out value);
     }
 
-    [GeneratedRegex(@"^(?<major>\d+)\.(?<minor>\d+)(\.(?<patch>\d+)(\.(?<revision>\d+))?)?(-(?<pre>.+))?$")]
+    // SemVer 2.0 build metadata (+build.45) is accepted and ignored; it never changes precedence and must not leak into the pre-release tag.
+    [GeneratedRegex(@"^(?<major>\d+)\.(?<minor>\d+)(\.(?<patch>\d+)(\.(?<revision>\d+))?)?(-(?<pre>.+?))?(\+(?<meta>[0-9A-Za-z.-]+))?$")]
     private static partial Regex Pattern();
 }

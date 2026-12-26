@@ -109,7 +109,7 @@ public class ScheduledDeploymentTriggerTests
 
         result.Occurrences.Select(item => item.OccurrenceKey).Distinct().Count().ShouldBe(4);
         result.NextDueAt.ShouldBe(now.AddSeconds(15));
-        _packages.Verify(p => p.PrepareAsync(definition, It.Is<TriggerActionPlan>(a => a.ChannelId == 5 && a.EnvironmentId == 6), default),
+        _packages.Verify(p => p.PrepareAsync(definition, It.Is<TriggerActionPlan>(a => a.ChannelId == 5 && a.EnvironmentId == 6), default, null),
             Times.Once);
         (await handler.EvaluateAsync(definition, poll, result.NextCursor, default)).Occurrences.ShouldBeEmpty();
 

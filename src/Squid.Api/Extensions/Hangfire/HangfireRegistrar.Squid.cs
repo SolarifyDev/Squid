@@ -2,6 +2,7 @@ using Hangfire;
 using Hangfire.Throttling;
 using Squid.Core.Constants;
 using Squid.Core.Jobs;
+using Squid.Core.Jobs.RecurringJobs;
 using Squid.Core.Services.Jobs;
 
 namespace Squid.Api.Extensions.Hangfire;
@@ -53,7 +54,8 @@ public class SquidHangfireRegistrar : HangfireRegistrarBase
                 continue;
             }
             
-            backgroundJobClient.AddOrUpdateRecurringJob<IJobSafeRunner>(job.JobId, r => r.Run(job.JobId, type), job.CronExpression, job.TimeZone);
+            backgroundJobClient.AddOrUpdateRecurringJob<IJobSafeRunner>(job.JobId, r => r.Run(job.JobId, type), job.CronExpression, job.TimeZone,
+                recoverUnscheduled: job is ProjectTriggerRecurringJob);
         }
     }
 

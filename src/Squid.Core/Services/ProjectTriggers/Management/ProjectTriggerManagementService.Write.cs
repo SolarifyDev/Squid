@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
@@ -12,16 +13,21 @@ public sealed partial class ProjectTriggerManagementService
 {
     public async Task<ProjectTriggerChangeDto> CreateAsync(CreateProjectTriggerCommand command, CancellationToken ct)
     {
-        var project = await ProjectAsync(command, Permission.ProjectEdit, ct).ConfigureAwait(false);
-        var definition = Definition(project, command);
-
-        await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
-
-        var trigger = BuildTrigger(project, definition, command);
+        var (definition, _) = await ValidateCreateAsync(command, ct).ConfigureAwait(false);
+        var trigger = BuildTrigger(definition, command);
 
         await _projectTriggerDataProvider.AddAsync(trigger, ct).ConfigureAwait(false);
 
         return Change(trigger);
+    }
+
+    public async Task<(ProjectTriggerDefinition Definition, TriggerResourceScope Resources)> ValidateCreateAsync(CreateProjectTriggerCommand command, CancellationToken ct)
+    {
+        var project = await ProjectAsync(command, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var definition = Definition(project, command);
+        var resources = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+
+        return (definition, resources);
     }
 
     public async Task<ProjectTriggerChangeDto> UpdateAsync(UpdateProjectTriggerCommand command, CancellationToken ct)
@@ -86,13 +92,12 @@ public sealed partial class ProjectTriggerManagementService
         return await SaveRevisionAsync(trigger, resetState: false, ct).ConfigureAwait(false);
     }
 
-    private ProjectTrigger BuildTrigger(
-        Project project, ProjectTriggerDefinition definition, CreateProjectTriggerCommand command)
+    private ProjectTrigger BuildTrigger(ProjectTriggerDefinition definition, CreateProjectTriggerCommand command)
     {
         return new ProjectTrigger
         {
-            ProjectId = project.Id,
-            SpaceId = project.SpaceId,
+            ProjectId = definition.ProjectId,
+            SpaceId = definition.SpaceId,
             Name = command.Name.Trim(),
             Description = command.Description,
             TriggerType = definition.TriggerType,
@@ -133,11 +138,30 @@ public sealed partial class ProjectTriggerManagementService
         return trigger;
     }
 
-    private async Task EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    private async Task<TriggerResourceScope> EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
     {
         var resources = await ValidatedScopeAsync(definition, ct).ConfigureAwait(false);
 
         await _access.EnsureActionAsync(UserId, definition, resources, ct).ConfigureAwait(false);
+
+        if (_registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator)
+        {
+            try
+            {
+                await validator.ValidateForWriteAsync(definition, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not PermissionDeniedException
+                && ex is ArgumentException or InvalidOperationException or JsonException or KeyNotFoundException or FormatException)
+            {
+                // Stale/deleted resources are a bad configuration (400); a real permission denial keeps its 403. Keep the handler's
+                // reason so an unusable binding (such as a Helm OCI feed) is actionable instead of a generic failure.
+                throw new ValidationException(string.IsNullOrWhiteSpace(ex.Message)
+                    ? "The configuration references resources that are unavailable for this trigger."
+                    : ex.Message);
+            }
+        }
+
+        return resources;
     }
 
     private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command)

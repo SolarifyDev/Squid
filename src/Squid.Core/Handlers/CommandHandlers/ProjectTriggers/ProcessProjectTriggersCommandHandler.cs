@@ -11,7 +11,12 @@ public sealed class ProcessProjectTriggersCommandHandler(IProjectTriggerDueScann
     {
         const int batchSize = ProjectTriggerRunPolicy.MaxBatchSize;
 
-        await Task.WhenAll(scanner.ScanDueAsync(batchSize, cancellationToken), ProcessRunsAsync(batchSize, cancellationToken)).ConfigureAwait(false);
+        var scan = scanner.ScanDueAsync(batchSize, cancellationToken);
+        await Task.WhenAll(scan, ProcessRunsAsync(batchSize, cancellationToken)).ConfigureAwait(false);
+
+        // The first drain may have completed before the scan committed newly discovered versions.
+        if (await scan.ConfigureAwait(false) > 0)
+            await ProcessRunsAsync(batchSize, cancellationToken).ConfigureAwait(false);
 
         return new ProcessProjectTriggersResponse();
     }

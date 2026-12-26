@@ -7,12 +7,12 @@ using Squid.Message.Models.Deployments.Snapshots;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
 
-internal sealed record TriggerPackageReference(string ActionName, string PackageReferenceName, string PackageId, int FeedId);
+public sealed record TriggerPackageReference(string ActionName, string PackageReferenceName, string PackageId, int FeedId);
 
 internal static class TriggerPackageReferences
 {
     internal static List<TriggerPackageReference> ReadAction(
-        string action, IReadOnlyDictionary<string, string> properties, string actionType = null)
+        string action, IReadOnlyDictionary<string, string> properties, string actionType = null, bool skipDynamic = false)
     {
         var references = new List<TriggerPackageReference>();
         var package = properties.GetValueOrDefault(SpecialVariables.Action.PackageId);
@@ -20,16 +20,18 @@ internal static class TriggerPackageReferences
 
         if (string.Equals(actionType, SpecialVariables.ActionTypes.TentaclePackage, StringComparison.OrdinalIgnoreCase)
             || !string.IsNullOrWhiteSpace(package) || !string.IsNullOrWhiteSpace(feed))
-            references.Add(Bind(action, package, package, feed));
+        {
+            if (Bind(action, package, package, feed, skipDynamic) is { } reference) references.Add(reference);
+        }
 
         var containers = properties.GetValueOrDefault(KubernetesProperties.Containers);
 
-        if (!string.IsNullOrWhiteSpace(containers)) ReadContainers(action, containers, references);
+        if (!string.IsNullOrWhiteSpace(containers)) ReadContainers(action, containers, references, skipDynamic);
 
         return references;
     }
 
-    private static void ReadContainers(string action, string json, List<TriggerPackageReference> references)
+    private static void ReadContainers(string action, string json, List<TriggerPackageReference> references, bool skipDynamic)
     {
         try
         {
@@ -39,7 +41,7 @@ internal static class TriggerPackageReferences
                 throw new JsonException();
 
             foreach (var container in document.RootElement.EnumerateArray())
-                ReadContainer(action, container, references);
+                ReadContainer(action, container, references, skipDynamic);
         }
         catch (JsonException)
         {
@@ -48,7 +50,7 @@ internal static class TriggerPackageReferences
     }
 
     private static void ReadContainer(
-        string action, JsonElement container, List<TriggerPackageReference> references)
+        string action, JsonElement container, List<TriggerPackageReference> references, bool skipDynamic)
     {
         if (container.ValueKind != JsonValueKind.Object)
             throw new JsonException();
@@ -58,8 +60,8 @@ internal static class TriggerPackageReferences
 
         if (string.IsNullOrWhiteSpace(package) && string.IsNullOrWhiteSpace(feed)) return;
 
-        references.Add(Bind(
-            action, GetValue(container, KubernetesContainerPayloadProperties.Name) ?? string.Empty, package, feed));
+        if (Bind(action, GetValue(container, KubernetesContainerPayloadProperties.Name) ?? string.Empty, package, feed, skipDynamic) is { } reference)
+            references.Add(reference);
     }
 
     private static string GetValue(JsonElement container, string property)
@@ -75,8 +77,13 @@ internal static class TriggerPackageReferences
         };
     }
 
-    private static TriggerPackageReference Bind(string action, string name, string package, string feed)
+    private static TriggerPackageReference Bind(string action, string name, string package, string feed, bool skipDynamic)
     {
+        // The external-feed trigger watches named, static bindings only: a sibling step using #{Package.Id} is not monitored and must not
+        // make the whole configuration unreadable. Other trigger types keep rejecting it, because they pin the package for a release.
+        if (skipDynamic && !string.IsNullOrWhiteSpace(package) && package.Contains("#{", StringComparison.Ordinal))
+            return null;
+
         if (string.IsNullOrWhiteSpace(action) || string.IsNullOrWhiteSpace(package)
             || package.Contains("#{", StringComparison.Ordinal)
             || !int.TryParse(feed, NumberStyles.None, CultureInfo.InvariantCulture, out var feedId) || feedId <= 0)
@@ -96,12 +103,12 @@ internal static class TriggerPackageReferences
     }
 
     internal static void ValidateSnapshot(
-        DeploymentProcessSnapshotDto snapshot, int channelId, string preparedFingerprint)
+        DeploymentProcessSnapshotDto snapshot, int channelId, string preparedFingerprint, bool skipDynamic = false)
     {
         var references = snapshot.Data.StepSnapshots.Where(s => !s.IsDisabled)
             .SelectMany(s => s.ActionSnapshots)
             .Where(a => !a.IsDisabled && (a.Channels.Count == 0 || a.Channels.Contains(channelId)))
-            .SelectMany(a => ReadAction(a.Name, a.Properties, a.ActionType)).ToList();
+            .SelectMany(a => ReadAction(a.Name, a.Properties, a.ActionType, skipDynamic)).ToList();
 
         EnsureFingerprint(references, preparedFingerprint);
     }

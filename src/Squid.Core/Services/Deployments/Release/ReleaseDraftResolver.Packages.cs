@@ -17,7 +17,7 @@ public sealed partial class ReleaseDraftResolver
     {
         var selections = _ctx.Command.SelectedPackages ?? [];
 
-        if (_ctx.Command.IsHistoricalImport || _ctx.Channel == null)
+        if (_ctx.Command.IsHistoricalImport || _ctx.Options.UseFrozenPackageSelections || _ctx.Channel == null)
         {
             _ctx.Preview.Packages.AddRange(selections.Select(s => Selected(s, null)));
             _ctx.Preview.PackagesFromEarlierOperation = _ctx.Channel == null && !_ctx.Command.IsHistoricalImport;
