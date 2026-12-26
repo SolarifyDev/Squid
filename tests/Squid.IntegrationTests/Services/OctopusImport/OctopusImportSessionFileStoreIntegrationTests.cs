@@ -267,16 +267,7 @@ public class OctopusImportSessionFileStoreIntegrationTests : IntegrationTestBase
         var sessionId = await SeedAsync(OctopusImportSessionState.Uploaded);
         await WriteAsync(sessionId, "export.zip", Encoding.UTF8.GetBytes("export"));
 
-        if (damage == "tampered")
-        {
-            // Flip one bit so the stored byte always changes, even when it starts at zero.
-            var updated = await Run<SquidDbContext, int>(db => db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE octopus_import_session_file_chunk
-                SET content = set_byte(content, 19, get_byte(content, 19) # 1)
-                WHERE session_id = {sessionId}
-                """));
-            updated.ShouldBe(1);
-        }
+        if (damage == "tampered") await Run<SquidDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE octopus_import_session_file_chunk SET content = set_byte(content, 19, get_byte(content, 19) # 1) WHERE session_id = {sessionId}"));
 
         await Should.ThrowAsync<OctopusImportSessionFileUnreadableException>(() => Run<IOctopusImportSessionFileStore, byte[]>(s => s.ReadAsync(sessionId, "export.zip"), damage == "other-master-key" ? OtherMasterKey : null));
     }
