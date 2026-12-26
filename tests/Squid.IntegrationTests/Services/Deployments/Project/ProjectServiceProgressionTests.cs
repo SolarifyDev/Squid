@@ -8,6 +8,14 @@ using Squid.Message.Requests.Deployments.Project;
 
 namespace Squid.IntegrationTests.Services.Deployments.Project;
 
+// The large-history test measures elapsed time against the shared PostgreSQL server.
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ProjectProgressionCollection
+{
+    public const string Name = "Project progression";
+}
+
+[Collection(ProjectProgressionCollection.Name)]
 public class ProjectServiceProgressionTests : IntegrationTestBase<ProjectServiceProgressionTests>
 {
     public ProjectServiceProgressionTests()
