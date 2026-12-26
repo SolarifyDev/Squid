@@ -225,6 +225,20 @@ public partial class KubernetesPodManager
         }
     }
 
+    // A failed list cannot corroborate a 404. Ask the API directly before releasing isolation.
+    internal bool ConfirmNoPodForTicket(string ticketId)
+    {
+        try
+        {
+            return _ops.ListPods(_settings.TentacleNamespace, $"squid.io/ticket-id={ticketId}")?.Items?.Count == 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not verify absence of the script pod for ticket {TicketId}", ticketId);
+            return false;
+        }
+    }
+
     public string? GetPodPhase(string podName, string? targetNamespace = null)
     {
         var ns = ResolveNamespace(targetNamespace);
@@ -607,8 +621,21 @@ public partial class KubernetesPodManager
         return DeleteStoppedPod(pod, ResolveNamespace(pod.Metadata.NamespaceProperty), 0);
     }
 
+    internal static bool HasUncertainExit(V1Pod pod)
+    {
+        var exit = pod.Status?.ContainerStatuses?.FirstOrDefault(container => container.Name == "script")?.State?.Terminated;
+        if (exit?.Reason is "ContainerStatusUnknown" or "NodeLost") return true;
+
+        // A disconnected node can keep executing the script even when Kubernetes reports
+        // Failed. Only the script's own exit can resolve that ambiguity for a Never pod.
+        return pod.Status?.Reason == "NodeLost" && (exit == null || pod.Spec?.RestartPolicy != "Never");
+    }
+
     private static bool HasStopped(V1Pod pod)
-        => pod.Status?.Phase == "Succeeded"
+    {
+        if (HasUncertainExit(pod)) return false;
+
+        return pod.Status?.Phase == "Succeeded"
             || (pod.Status?.Phase == "Failed" && string.IsNullOrEmpty(pod.Spec?.NodeName))
             // The scheduler cannot bind a still-unassigned Pod once deletion starts.
             || (pod.Status?.Phase == "Pending" && pod.Metadata?.DeletionTimestamp != null
@@ -620,7 +647,8 @@ public partial class KubernetesPodManager
             || (pod.Status?.Phase == "Failed" && pod.Spec?.RestartPolicy == "Never" && (
                 pod.Status.InitContainerStatuses?.Any(
                     init => init.State?.Terminated is { ExitCode: not 0, Reason: not "ContainerStatusUnknown" }) == true
-                || (pod.Status.Reason is not "NodeLost" && HasNeverStartedScriptContainer(pod))));
+                || HasNeverStartedScriptContainer(pod)));
+    }
 
     private static bool HasNeverStartedPermanentStartupFailure(V1Pod pod)
     {

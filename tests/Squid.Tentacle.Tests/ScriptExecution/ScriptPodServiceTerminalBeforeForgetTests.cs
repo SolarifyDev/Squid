@@ -98,6 +98,27 @@ public class ScriptPodServiceTerminalBeforeForgetTests : IDisposable
     }
 
     [Fact]
+    public void FailPendingPods_WhenAnotherCallerTakesTheTicketDuringDeletion_LeavesItsMutexAlone()
+    {
+        var service = NewService();
+        var command = NewCommand(ScriptIsolationLevel.FullIsolation, "monitor-race");
+        var next = NewCommand(ScriptIsolationLevel.FullIsolation, "monitor-race");
+        var ticket = command.ScriptTicket;
+        service.StartScript(command).State.ShouldBe(ScriptStateV2.Running);
+        service.StartScript(next).State.ShouldBe(ScriptStateV2.Pending);
+        SetupStuckPendingPod(command);
+        _ops.Setup(o => o.DeletePod(PodOf(command), "test-ns", 0, "uid-" + PodOf(command)))
+            .Callback(() => service.ActiveScripts.TryRemove(ticket.TaskId, out _));
+
+        NewMonitor(service).FailPendingPods();
+
+        service.ActiveScripts.ContainsKey(ticket.TaskId).ShouldBeFalse();
+        service.GetStatus(new ScriptStatusRequest(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.UnknownResult);
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        service.PendingScripts.ContainsKey(next.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
     public void FailPendingPods_TicketTakenByCompleteBeforeTimeoutClaim_PublishesNothing()
     {
         var service = NewService();

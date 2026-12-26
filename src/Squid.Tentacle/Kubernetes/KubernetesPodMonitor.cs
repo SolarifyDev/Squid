@@ -23,6 +23,7 @@ public class KubernetesPodMonitor
     private readonly int _orphanGracePeriod;
     private readonly TimeSpan _pendingCheckInterval;
     private readonly TimeSpan _orphanCleanupInterval;
+    private readonly HashSet<string> _reportedUncertainPods = new(StringComparer.Ordinal);
 
     public KubernetesPodMonitor(
         KubernetesPodManager podManager,
@@ -155,6 +156,7 @@ public class KubernetesPodMonitor
 
         var activeTickets = _scriptPodService.ActiveScripts;
         var liveTickets = new HashSet<string>(StringComparer.Ordinal);
+        var uncertainPods = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var pod in pods)
         {
@@ -167,6 +169,16 @@ public class KubernetesPodMonitor
                 liveTickets.Add(ticketId);
                 if (_scriptPodService.RetireBlockedScriptPod(pod, ticketId)
                     || _scriptPodService.RetryVerifiedPodRetirement(pod, ticketId)) continue;
+
+                if (pod.Metadata.Finalizers?.Contains(KubernetesPodManager.ScriptStopEvidenceFinalizer) == true
+                    && KubernetesPodManager.HasUncertainExit(pod))
+                {
+                    uncertainPods.Add(pod.Metadata.Uid);
+                    if (_reportedUncertainPods.Add(pod.Metadata.Uid))
+                        Log.Warning("Cannot confirm script exit for {Namespace}/{PodName} (UID {PodUid}, node {Node}, ticket {TicketId}). Keeping stop-evidence finalizer. See deploy/k8s-script-pod-recovery.md",
+                            pod.Metadata.NamespaceProperty, podName, pod.Metadata.Uid, pod.Spec?.NodeName, ticketId);
+                    continue;
+                }
             }
 
             var phase = pod.Status?.Phase;
@@ -182,6 +194,7 @@ public class KubernetesPodMonitor
             CleanupStaleRunningPod(pod, podName, ticketId, activeTickets);
         }
 
+        _reportedUncertainPods.IntersectWith(uncertainPods);
         _scriptPodService.PrunePodStopEvidence(liveTickets);
     }
 

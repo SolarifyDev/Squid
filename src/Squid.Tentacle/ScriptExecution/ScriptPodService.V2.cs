@@ -153,7 +153,7 @@ public partial class ScriptPodService : IScriptServiceV2
     // Stops the log stream, waits (bounded) for the tracked pod to terminate and reads its exit code. Must run without the ticket lock.
     private AwaitedPodV2? AwaitPodTerminationV2(string ticketId)
     {
-        if (!_scripts.TryGetValue(ticketId, out var ctx)) return null;
+        if (!_scripts.TryGetValue(ticketId, out var ctx) || !CanCompletePod(ctx)) return null;
 
         StopLogStream(ctx);
         _podManager.WaitForPodTermination(ctx.PodName, PodTerminationWait);

@@ -228,6 +228,111 @@ public class ScriptPodServiceV2Tests : IDisposable
         _ops.Verify(o => o.DeletePod(It.IsAny<string>(), "test-ns", It.IsAny<int?>(), It.IsAny<string>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("Running", "node-1")]
+    [InlineData("ContainerStatusUnknown", "node-1")]
+    [InlineData("ContainerStatusUnknown", null)]
+    [InlineData("InitFailed", "node-1")]
+    public void NodeLost_StrictStopWaitsForTheOriginalScriptExitEvenAfterTheMissingPodGracePeriod(string reason, string? node)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var manager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
+        var service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, manager) { ClockForTests = () => now };
+        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "lost-node", requireProcessTreeStop: true);
+        var next = NewCommand("echo next", ScriptIsolationLevel.FullIsolation, "lost-node", requireProcessTreeStop: true);
+        var ticket = running.ScriptTicket;
+        service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
+        service.StartScript(next).State.ShouldBe(ScriptStateV2.Pending);
+        var pod = LostNodePod(ticket, reason, node);
+
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).State.ShouldBe(ScriptStateV2.Pending);
+        now += TimeSpan.FromHours(1);
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed.ShouldBeFalse();
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        service.PendingScripts.ContainsKey(next.ScriptTicket.TaskId).ShouldBeTrue();
+        _ops.Verify(o => o.RemovePodFinalizer(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+
+        pod.Status.ContainerStatuses = [new V1ContainerStatus { Name = "script", State = new V1ContainerState
+            { Terminated = new V1ContainerStateTerminated { Reason = "Error", ExitCode = 137 } } }];
+        service.RetryPendingPodStops();
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).KnownTicketStopConfirmed.ShouldBeTrue();
+        _ops.Verify(o => o.RemovePodFinalizer(pod.Metadata.Name, "test-ns", pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer), Times.Once);
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeFalse();
+        service.ActiveScripts.ContainsKey(next.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false, "ContainerStatusUnknown")]
+    [InlineData(true, "Running")]
+    public void NodeLost_StatusAndCompleteCannotBypassStrictStopProof(bool restart, string reason)
+    {
+        var service = NewService();
+        var running = NewCommand("sleep 999", ScriptIsolationLevel.FullIsolation, "lost-node", requireProcessTreeStop: true);
+        var ticket = running.ScriptTicket;
+        service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
+        var pod = LostNodePod(ticket, reason, "node-1");
+        if (restart)
+        {
+            var manager = new KubernetesPodManager(_ops.Object, _kubernetesSettings);
+            service = new ScriptPodService(_tentacleSettings, _kubernetesSettings, manager);
+            new ScriptRecoveryService().RecoverScripts(_workspace, service, manager, service.IsolationMutex).ShouldBe(1);
+        }
+
+        service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.Running);
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
+        service.CompleteScript(new CompleteScriptCommand(ticket, 0)).State.ShouldBe(ProcessState.Pending);
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeTrue();
+        _ops.Verify(o => o.RemovePodFinalizer(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+
+        pod.Status.ContainerStatuses = [new V1ContainerStatus { Name = "script", State = new V1ContainerState
+            { Terminated = new V1ContainerStateTerminated { Reason = "Error", ExitCode = 137 } } }];
+        service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.Completed);
+        service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).FinalStatus!.ExitCode.ShouldBe(137);
+        service.MutexLocks.ContainsKey(ticket.TaskId).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void NodeLost_OrphanCleanupRetainsTheFinalizerUntilTheScriptExitIsKnown()
+    {
+        var ticket = NewCommand("sleep 999", requireProcessTreeStop: true);
+        NewService().StartScript(ticket).State.ShouldBe(ScriptStateV2.Running);
+        var pod = LostNodePod(ticket.ScriptTicket, "ContainerStatusUnknown", "node-1");
+        pod.Metadata.DeletionTimestamp = DateTime.UtcNow.AddDays(-2);
+        _ops.Setup(o => o.ListPods("test-ns", It.IsAny<string>())).Returns(new V1PodList { Items = [pod] });
+        var manager = new KubernetesPodManager(_ops.Object, _kubernetesSettings);
+        var monitor = new KubernetesPodMonitor(manager, NewService(), _tentacleSettings, _kubernetesSettings);
+
+        monitor.RunOrphanCleanup();
+        monitor.RunOrphanCleanup();
+        _ops.Verify(o => o.RemovePodFinalizer(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+
+        pod.Status.ContainerStatuses[0].State.Terminated.Reason = "Error";
+        monitor.RunOrphanCleanup();
+        _ops.Verify(o => o.RemovePodFinalizer(pod.Metadata.Name, "test-ns", pod.Metadata.Uid, KubernetesPodManager.ScriptStopEvidenceFinalizer), Times.Once);
+    }
+
+    private V1Pod LostNodePod(ScriptTicket ticket, string reason, string? node)
+    {
+        var name = KubernetesPodManager.GetScriptPodName(ticket.TaskId);
+        var pod = _ops.ReadScriptPod(name, "Failed", acknowledgeTermination: false);
+        pod.Metadata.DeletionTimestamp = DateTime.UtcNow;
+        pod.Spec.NodeName = node;
+        pod.Status.Reason = "NodeLost";
+        var state = reason == "ContainerStatusUnknown"
+            ? new V1ContainerState { Terminated = new V1ContainerStateTerminated { Reason = reason, ExitCode = 137 } }
+            : new V1ContainerState { Running = new V1ContainerStateRunning() };
+        pod.Status.ContainerStatuses = [new V1ContainerStatus { Name = "script", State = state }];
+        if (reason == "InitFailed")
+            pod.Status.InitContainerStatuses = [new V1ContainerStatus { Name = "init", State = new V1ContainerState
+                { Terminated = new V1ContainerStateTerminated { Reason = "Error", ExitCode = 1 } } }];
+        _ops.Setup(o => o.ReadPodStatus(name, "test-ns")).Returns(pod);
+        _ops.Setup(o => o.WatchPodsAsync("test-ns", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>()))
+            .Returns(Watch(null));
+        return pod;
+    }
+
     [Fact]
     public void Cancel_AnAcceptedDeleteDoesNotReleaseTheMutexWhileThePodIsRunning()
     {
@@ -522,8 +627,10 @@ public class ScriptPodServiceV2Tests : IDisposable
         Directory.Exists(tombstones).ShouldBeTrue("the pod monitor's age-based orphan sweep must not delete the completion tombstones");
     }
 
-    [Fact]
-    public void GetStatus_ExternallyForceDeletedPod_StaysPendingDuringGraceWindowThenSettlesAsPodNotFoundAndReleasesMutex()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetStatus_ExternallyForceDeletedPod_StaysPendingDuringGraceWindowThenSettlesAsPodNotFoundAndReleasesMutex(bool sawEndMarker)
     {
         var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
         var podManager = new KubernetesPodManager(_ops.Object, _kubernetesSettings) { ClockForTests = () => now };
@@ -533,18 +640,23 @@ public class ScriptPodServiceV2Tests : IDisposable
 
         service.StartScript(running).State.ShouldBe(ScriptStateV2.Running);
         service.StartScript(queued).State.ShouldBe(ScriptStateV2.Pending);
+        service.ActiveScripts[running.ScriptTicket.TaskId].EosDetected = sawEndMarker;
 
         var podName = $"squid-script-{running.ScriptTicket.TaskId[..12]}";
         _ops.Setup(o => o.ReadPodStatus(podName, "test-ns")).Throws(PodApiError(System.Net.HttpStatusCode.NotFound));
-        _ops.Setup(o => o.ListPods("test-ns", $"squid.io/ticket-id={running.ScriptTicket.TaskId}"))
+        _ops.SetupSequence(o => o.ListPods("test-ns", $"squid.io/ticket-id={running.ScriptTicket.TaskId}"))
+            .Throws(new IOException("API unavailable"))
             .Returns(new V1PodList { Items = [] });
 
         // During the grace window, transient 404 stays Pending and holds the mutex.
         service.GetStatus(new ScriptStatusRequestV2(running.ScriptTicket, 0)).State.ShouldBe(ScriptStateV2.Pending);
         service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
 
-        // After the 30s grace window, the missing pod settles as PodNotFound and releases the mutex.
+        // After the grace period a failed lookup still leaves the pod's whereabouts unknown.
         now += TimeSpan.FromSeconds(31);
+        service.GetStatus(new ScriptStatusRequestV2(running.ScriptTicket, 0)).State.ShouldBe(ScriptStateV2.Pending);
+        service.MutexLocks.ContainsKey(running.ScriptTicket.TaskId).ShouldBeTrue();
+
         var settled = service.GetStatus(new ScriptStatusRequestV2(running.ScriptTicket, 0));
         settled.State.ShouldBe(ScriptStateV2.Completed);
         settled.ExitCode.ShouldBe(ScriptExitCodes.PodNotFound);

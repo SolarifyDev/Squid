@@ -353,6 +353,30 @@ public class ScriptPodServiceOneLaunchPathTests : IDisposable
     }
 
     [Fact]
+    public void CancelV1_UnknownTicketBlocksTheRacingStartThenFencesDelayedDelivery()
+    {
+        var service = NewService();
+        var command = NewCommand(ScriptIsolationLevel.FullIsolation, "onelaunch-mx");
+        var next = NewCommand(ScriptIsolationLevel.FullIsolation, "onelaunch-mx");
+        ProcessState? racingStart = null;
+        service.AfterTicketClaimedHookForTests = () =>
+        {
+            service.AfterTicketClaimedHookForTests = null;
+            racingStart = service.StartScript(ScriptV2Mapping.ToV1(command)).State;
+        };
+
+        var cancel = service.CancelScript(new CancelScriptCommand(command.ScriptTicket, 0));
+
+        racingStart.ShouldBe(ProcessState.Pending);
+        cancel.StopConfirmed.ShouldBeTrue();
+        cancel.KnownTicketStopConfirmed.ShouldBeFalse();
+        service.StartScript(ScriptV2Mapping.ToV1(command)).State.ShouldBe(ProcessState.Complete);
+        WasCreated(command).ShouldBeFalse();
+        service.StartScript(next).State.ShouldBe(ScriptStateV2.Running);
+        service.MutexLocks.ContainsKey(next.ScriptTicket.TaskId).ShouldBeTrue();
+    }
+
+    [Fact]
     public void CompleteV1_OfAnUnknownTicket_ThatAStartLaunchesMeanwhile_LeavesTheNewLaunchItsMutex()
     {
         var service = NewService();

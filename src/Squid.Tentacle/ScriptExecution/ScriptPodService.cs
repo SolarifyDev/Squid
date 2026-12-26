@@ -494,6 +494,9 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         // arrives. Idempotent (TryRemove), so the later Complete/Cancel release is a no-op.
         if (status.State == ProcessState.Complete)
         {
+            if (!status.StopConfirmed && !CanCompletePod(ctx!))
+                return new ScriptStatusResponse(request.Ticket, ProcessState.Running, 0, status.Logs, status.NextLogSequence);
+
             if (!TryReleaseMutexForTicket(ticketId)) return PendingPodStop(request.Ticket, request.LastLogSequence);
         }
 
@@ -661,9 +664,6 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         var logs = DrainLogs(ctx);
 
-        if (ctx.EosDetected)
-            return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ctx.EosExitCode, logs, ctx.LogSequence);
-
         // An API object can disappear before kubelet has stopped its process.
         // Leave the ticket and mutex for verified cancellation/recovery during
         // the bounded grace window, then settle cleanly if still absent (e.g.
@@ -674,12 +674,13 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             ctx.FirstNotFoundAt ??= now;
 
             if (now - ctx.FirstNotFoundAt.Value >= MissingPodGracePeriod
-                && _podManager.FindPodByTicket(ctx.TicketId) == null)
+                && _podManager.ConfirmNoPodForTicket(ctx.TicketId))
             {
                 Log.Warning("Script pod {PodName} for ticket {TicketId} has been missing (404 NotFound) for {ElapsedSeconds:F0}s — settling as PodNotFound",
                     ctx.PodName, ctx.TicketId, (now - ctx.FirstNotFoundAt.Value).TotalSeconds);
                 logs.Add(new ProcessOutput(ProcessOutputSource.StdErr,
                     $"Script pod {ctx.PodName} was not found in the Kubernetes API (externally deleted or evicted)."));
+                ctx.ReadyForCompletion = true;
                 return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ScriptExitCodes.PodNotFound, logs, ctx.LogSequence);
             }
 
@@ -687,6 +688,9 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         }
 
         ctx.FirstNotFoundAt = null;
+
+        if (ctx.EosDetected)
+            return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ctx.EosExitCode, logs, ctx.LogSequence);
 
         var state = containerTermination != null
             ? ProcessState.Complete
@@ -754,7 +758,23 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         return new ScriptStatusResponse(request.Ticket, state, exitCode, logs, ctx.LogSequence);
     }
 
-    public ScriptStatusResponse CompleteScript(CompleteScriptCommand command) => CompleteScriptCore(command, null, out _);
+    // Check outside the ticket lock. A terminal phase, an EOS line or a Complete RPC can
+    // arrive while the node is disconnected and the script is still running.
+    private bool CanCompletePod(ScriptPodContext ctx)
+    {
+        if (!ctx.RequireProcessTreeStop || ctx.ReadyForCompletion) return true;
+        if (!_podManager.TryRecordStoppedPodByName(ctx.TicketId, ctx.PodName, _ticketLedger, out _)) return false;
+        ctx.ReadyForCompletion = true;
+        return true;
+    }
+
+    public ScriptStatusResponse CompleteScript(CompleteScriptCommand command)
+    {
+        if (_scripts.TryGetValue(command.Ticket.TaskId, out var ctx) && !CanCompletePod(ctx))
+            return PendingPodStop(command.Ticket, command.LastLogSequence);
+
+        return CompleteScriptCore(command, null, out _);
+    }
 
     /// <summary>
     /// V2's part in a Complete, which runs under the shared ticket lock. Before taking the lock V2 stopped the log stream, awaited the pod's termination
@@ -887,7 +907,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     {
         lock (_ticketLocks.For(ticketId))
         {
-            if (_podStopsRequested.ContainsKey(ticketId) || _podStopsInProgress.ContainsKey(ticketId))
+            if (_podStopsRequested.ContainsKey(ticketId) || _podStopsInProgress.ContainsKey(ticketId)
+                || (_scripts.TryGetValue(ticketId, out var current) && current.RequireProcessTreeStop && !current.ReadyForCompletion))
             {
                 launching = true;
                 terminal = PendingPodStop(new ScriptTicket(ticketId), 0);

@@ -127,7 +127,9 @@ public class ScriptRecoveryService
         }
 
         var timeout = service.ReadPendingPodTimeout(state.TicketId);
-        if (timeout != null)
+        // A strict pod may have a synthetic Failed phase after losing its node. Reattach
+        // and reacquire isolation until the normal status/stop path verifies its exit.
+        if (timeout != null || state.RequireProcessTreeStop)
         {
             RestoreScriptContext(state, workDir, service, mutex, timeout);
             return;
