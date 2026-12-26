@@ -19,6 +19,7 @@ using Squid.E2ETests.Infrastructure;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Contracts;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests;
 using Xunit;
 
@@ -306,6 +307,16 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         integerEnums.ShouldNotBeEmpty();
 
         foreach (var (id, schema) in integerEnums) ((OpenApiArray)schema.Extensions[EnumNamesSchemaFilter.Extension]).Count.ShouldBe(schema.Enum.Count, id);
+    }
+
+    [Fact]
+    public async Task RunbookRetentionMode_ListsTheNamesAcceptedByTheApi()
+    {
+        var document = await ReadAsync(OpenApiDocuments.Full);
+        var schema = document.Components.Schemas[OpenApiSchemaIds.For(typeof(RunbookRunRetentionMode))];
+
+        schema.Type.ShouldBe("string");
+        schema.Enum.Cast<OpenApiString>().Select(value => value.Value).ShouldBe(["Default", "Forever", "Runs", "Days"]);
     }
 
     [Fact]

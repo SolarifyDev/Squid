@@ -111,6 +111,47 @@ public class RunbookApiE2ETests(RunbookApiE2EFixture fixture)
     }
 
     [Fact]
+    public async Task RetentionMode_DefaultsToItsNameOnCreate()
+    {
+        var owner = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+        var project = await PinnedProject.CreateAsync(fixture, owner.Jwt, $"retention-{Guid.NewGuid():N}");
+
+        var created = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, BasePath,
+            new { runbook = new { projectId = project.ProjectId, name = "Default retention" } });
+
+        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
+        created.Data!["runRetentionPolicy"]!["mode"]!.GetValue<string>().ShouldBe("Default");
+    }
+
+    [Theory]
+    [InlineData("Forever", null, "Forever")]
+    [InlineData("Runs", 20, "Runs")]
+    [InlineData("Days", 14, "Days")]
+    [InlineData(2, 20, "Runs")]
+    public async Task RetentionMode_AcceptsNamesAndLegacyNumbersAndReturnsNames(object mode, int? quantity, string expected)
+    {
+        var owner = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+        var project = await PinnedProject.CreateAsync(fixture, owner.Jwt, $"retention-{Guid.NewGuid():N}");
+        var projectId = project.ProjectId;
+        const string name = "Retention";
+        var created = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, BasePath,
+            new { runbook = new { projectId, name } });
+        created.Status.ShouldBe(HttpStatusCode.OK, created.Raw);
+        var id = created.Data!["id"]!.GetValue<int>();
+
+        var updated = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Put, $"{BasePath}/{id}",
+            new { projectId, runbook = new { name, runRetentionPolicy = new { mode, quantity } } });
+        updated.Status.ShouldBe(HttpStatusCode.OK, updated.Raw);
+        updated.Data!["runRetentionPolicy"]!["mode"]!.GetValue<string>().ShouldBe(expected);
+
+        var read = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Get, $"{BasePath}/{id}?projectId={projectId}");
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        var policy = read.Data!["runRetentionPolicy"]!;
+        policy["mode"]!.GetValue<string>().ShouldBe(expected);
+        (policy["quantity"]?.GetValue<int>()).ShouldBe(quantity);
+    }
+
+    [Fact]
     public async Task ExecutionLifecycleEndpoints_PublishEligibleRunReplayHistoryLogsAndCancel()
     {
         var owner = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
@@ -337,6 +378,7 @@ public class RunbookApiE2ETests(RunbookApiE2EFixture fixture)
         var applied = await owner.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, "/api/v2/plans/apply", new { token, operations = planOps });
         applied.Status.ShouldBe(HttpStatusCode.OK, applied.Raw);
         var runbookId = applied.Data!["operations"]![0]!["data"]!["id"]!.GetValue<int>();
+        applied.Data["operations"]![0]!["data"]!["runRetentionPolicy"]!["mode"]!.GetValue<string>().ShouldBe("Default");
         var processId = applied.Data["operations"]![0]!["data"]!["processId"]!.GetValue<int>();
         var stepId = applied.Data["operations"]![1]!["data"]!["id"]!.GetValue<int>();
 
@@ -350,7 +392,7 @@ public class RunbookApiE2ETests(RunbookApiE2EFixture fixture)
                     @ref = "upd-rb",
                     operationId = "Runbook_Update",
                     routeValues = new { id = runbookId },
-                    body = new { projectId = project.ProjectId, runbook = new { name = $"{rbName} v2" } }
+                    body = new { projectId = project.ProjectId, runbook = new { name = $"{rbName} v2", runRetentionPolicy = new { mode = "Runs", quantity = 20 } } }
                 },
                 new
                 {
