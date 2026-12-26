@@ -13,6 +13,7 @@ using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.UnitTests.Services.Deployments.Execution;
@@ -265,7 +266,7 @@ public class AcquirePackagesPhaseTests : IDisposable
             var ctx = (evt as dynamic).Context as DeploymentEventContext;
             ctx.ShouldNotBeNull();
             ctx.Packages.ShouldNotBeNull();
-            ctx.Packages.SelectedPackages.ShouldBeSameAs(_ctx.SelectedPackages);
+            ctx.Packages.SelectedPackages.ShouldBe(_ctx.SelectedPackages);
         }
     }
 
@@ -521,6 +522,114 @@ public class AcquirePackagesPhaseTests : IDisposable
     }
 
     [Fact]
+    public async Task AcquirePackages_SamePackageId_KeepsEachReleaseSelection()
+    {
+        _ctx.SelectedPackages = MakePackages((10, "scripts", "1.0.0"), (11, "scripts", "2.0.0"));
+        _ctx.Steps = [MakeAcquirePackagesStep()];
+
+        _feedProviderMock.Setup(f => f.GetExternalFeedsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ExternalFeed> { MakeFeed(10), MakeFeed(11) });
+        _acquisitionMock.Setup(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), "scripts", "1.0.0", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("scripts", "1.0.0"));
+        _acquisitionMock.Setup(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), "scripts", "2.0.0", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("scripts", "2.0.0"));
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _ctx.AcquiredReleasePackages[_ctx.SelectedPackages[0]].Version.ShouldBe("1.0.0");
+        _ctx.AcquiredReleasePackages[_ctx.SelectedPackages[1]].Version.ShouldBe("2.0.0");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ActionTypes.KubernetesDeployContainers, "Docker")]
+    [InlineData(SpecialVariables.ActionTypes.HelmChartUpgrade, "Helm")]
+    public async Task AcquirePackages_MixedRelease_OnlyDownloadsTheRunScriptArchive(string registryAction, string feedType)
+    {
+        _ctx.SelectedPackages = MakePackages((10, "scripts", "1.0.0"), (11, "registry-version", "2.0.0"));
+        _ctx.Steps = [MakeAcquirePackagesStep(), new DeploymentStepDto
+        {
+            Id = 2, StepOrder = 2, Actions =
+            [
+                new() { Name = "Action1", ActionType = SpecialVariables.ActionTypes.Script },
+                new() { Name = "Action2", ActionType = registryAction }
+            ]
+        }];
+        _ctx.ResumeFromBatchIndex = 1;
+        _feedProviderMock.Setup(f => f.GetExternalFeedsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ExternalFeed> { MakeFeed(10), new() { Id = 11, FeedType = feedType } });
+        _acquisitionMock.Setup(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), "scripts", "1.0.0", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("scripts", "1.0.0"));
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _ctx.AcquiredReleasePackages.Keys.ShouldBe([_ctx.SelectedPackages[0]]);
+        _ctx.SelectedPackages.Count.ShouldBe(2);
+        _acquisitionMock.Verify(a => a.AcquireAsync(It.Is<ExternalFeed>(feed => feed.Id == 11), It.IsAny<string>(), It.IsAny<string>(), 1, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AcquirePackages_FeedFromAnotherSpace_IsRefused()
+    {
+        _ctx.Deployment = new Deployment { Id = 1, SpaceId = 1 };
+        _ctx.SelectedPackages = MakePackages((10, "scripts", "1.0.0"));
+        _ctx.Steps = [MakeAcquirePackagesStep()];
+
+        var foreign = MakeFeed(10);
+        foreign.SpaceId = 2;
+        _feedProviderMock.Setup(f => f.GetExternalFeedsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([foreign]);
+
+        var ex = await Should.ThrowAsync<DeploymentAbortedException>(() => _phase.ExecuteAsync(_ctx, CancellationToken.None));
+
+        ex.Message.ShouldContain("Feed 10 not found");
+        _acquisitionMock.Verify(a => a.AcquireAsync(It.IsAny<ExternalFeed>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("scripts")]
+    [InlineData("#{ScriptPackage}")]
+    public async Task AcquirePackages_SharedActionName_AcquiresOnlyTheArchiveSelection(string packageId)
+    {
+        _ctx.SelectedPackages = MakePackages((10, "scripts", "1.0.0"), (11, "scripts", "2.0.0"));
+        _ctx.SelectedPackages.ForEach(package => package.ActionName = "Shared");
+        _ctx.Steps =
+        [
+            MakeAcquirePackagesStep(),
+            new DeploymentStepDto
+            {
+                Id = 2,
+                StepOrder = 2,
+                Actions =
+                [
+                    new()
+                    {
+                        Name = "Shared",
+                        ActionType = SpecialVariables.ActionTypes.Script,
+                        Properties =
+                        [
+                            new DeploymentActionPropertyDto { PropertyName = SpecialVariables.Action.ScriptSource, PropertyValue = SpecialVariables.ScriptSources.Package },
+                            new DeploymentActionPropertyDto { PropertyName = SpecialVariables.Action.ScriptFileName, PropertyValue = "deploy.sh" },
+                            new DeploymentActionPropertyDto { PropertyName = SpecialVariables.Action.PackageId, PropertyValue = packageId }
+                        ]
+                    },
+                    new() { Name = "Shared", ActionType = SpecialVariables.ActionTypes.KubernetesDeployContainers.ToLowerInvariant() }
+                ]
+            }
+        ];
+        _ctx.ResumeFromBatchIndex = 1;
+        _feedProviderMock.Setup(f => f.GetExternalFeedsByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeFeed(10), new() { Id = 11, FeedType = "Docker" }]);
+        _acquisitionMock.Setup(a => a.AcquireScriptPackageAsync(It.Is<ExternalFeed>(feed => feed.Id == 10), "scripts", "1.0.0", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("scripts", "1.0.0"));
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _ctx.AcquiredReleasePackages.Keys.ShouldBe([_ctx.SelectedPackages[0]]);
+        _acquisitionMock.Verify(a => a.AcquireAsync(It.Is<ExternalFeed>(feed => feed.Id == 11), It.IsAny<string>(), It.IsAny<string>(), 1, It.IsAny<CancellationToken>()), Times.Never);
+        _acquisitionMock.Verify(a => a.AcquireScriptPackageAsync(It.Is<ExternalFeed>(feed => feed.Id == 11), It.IsAny<string>(), It.IsAny<string>(), 1, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task AcquirePackages_InvalidFeedId_AcquiredPackagesNotStored()
     {
         _ctx.SelectedPackages = MakePackages((0, "nginx", "1.21.0"));
@@ -581,9 +690,9 @@ public class AcquirePackagesPhaseTests : IDisposable
         acquiring.ShouldNotBeNull();
 
         // Backward-compatible flat field
-        acquiring.Context.SelectedPackages.ShouldBeSameAs(_ctx.SelectedPackages);
+        acquiring.Context.SelectedPackages.ShouldBe(_ctx.SelectedPackages);
         // P1 nested context
-        acquiring.Context.Packages.SelectedPackages.ShouldBeSameAs(_ctx.SelectedPackages);
+        acquiring.Context.Packages.SelectedPackages.ShouldBe(_ctx.SelectedPackages);
         acquiring.Context.SelectedPackages.ShouldBeSameAs(acquiring.Context.Packages.SelectedPackages);
     }
 

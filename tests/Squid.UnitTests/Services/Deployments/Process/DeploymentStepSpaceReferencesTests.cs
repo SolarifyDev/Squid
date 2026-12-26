@@ -3,8 +3,10 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Spaces;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Process;
 
@@ -79,6 +81,137 @@ public class DeploymentStepSpaceReferencesTests
         _validator.VerifyNoOtherCalls();
         _repository.VerifyNoOtherCalls();
     }
+
+    [Theory]
+    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "http://example.com/scripts.git", "HTTPS repository")]
+    [InlineData(SpecialVariables.Action.GitRepositoryUrl, "https://example.com/scripts.git?key=value", "HTTPS repository")]
+    [InlineData(SpecialVariables.Action.GitReference, "refs/heads/main", "branch, tag or commit SHA")]
+    [InlineData(SpecialVariables.Action.ScriptPath, "/scripts/deploy.sh", "relative path")]
+    public async Task RunScriptSave_RejectsInvalidLiteralGitConfiguration(string key, string value, string message)
+    {
+        var action = Script(SpecialVariables.ScriptSources.GitRepository, (key, value));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain(message);
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RunScriptSave_LeavesGitHostPolicyToTheReader()
+    {
+        var action = Script(SpecialVariables.ScriptSources.GitRepository,
+            (SpecialVariables.Action.GitRepositoryUrl, "https://localhost/scripts.git"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
+
+        _validator.VerifyNoOtherCalls();
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ScriptSources.Inline)]
+    [InlineData(SpecialVariables.ScriptSources.Package)]
+    [InlineData("#{Source}")]
+    public async Task RunScriptSave_RejectsAFeedFromAnotherSpace_WhicheverSourceIsSaved(string source)
+    {
+        Seed(new ExternalFeed { Id = 41, SpaceId = Space + 1, FeedType = "NuGet" });
+        var action = Script(source,
+            (SpecialVariables.Action.PackageFeedId, "41"),
+            (SpecialVariables.Action.ScriptBody, "echo inline"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain("space");
+    }
+
+    [Fact]
+    public async Task RunScriptSave_RejectsConflictingFeedPropertiesWithDifferentKeyCasing()
+    {
+        var action = Script(SpecialVariables.ScriptSources.Inline,
+            (SpecialVariables.Action.PackageFeedId, "15"),
+            (SpecialVariables.Action.PackageFeedId.ToLowerInvariant(), "16"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain(SpecialVariables.Action.PackageFeedId);
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("deploy.sh")]
+    [InlineData("#{ScriptFile}")]
+    public async Task RunScriptSave_RejectsRegistryFeedForAVariablePackageSource(string file)
+    {
+        Seed(new ExternalFeed { Id = 16, SpaceId = Space, FeedType = "Docker" });
+        var action = Script("#{Source}",
+            (SpecialVariables.Action.ScriptFileName, file),
+            (SpecialVariables.Action.PackageFeedId, "16"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain("Docker");
+    }
+
+    [Fact]
+    public async Task RunScriptSave_AcceptsAnArchiveFeedForAVariablePackageSource()
+    {
+        Seed(new ExternalFeed { Id = 17, SpaceId = Space, FeedType = "NuGet" });
+        var action = Script("#{Source}",
+            (SpecialVariables.Action.ScriptFileName, "deploy.sh"),
+            (SpecialVariables.Action.PackageFeedId, "17"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData("Docker")]
+    [InlineData("Helm")]
+    public async Task RunScriptSave_RejectsRegistryFeedForPackageScript(string feedType)
+    {
+        Seed(new ExternalFeed { Id = 15, SpaceId = Space, FeedType = feedType });
+        var action = Script(SpecialVariables.ScriptSources.Package, (SpecialVariables.Action.PackageFeedId, "15"));
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None));
+
+        exception.Message.ShouldContain(feedType);
+    }
+
+    [Fact]
+    public async Task RunScriptSave_AcceptsVariableGitSettingsWithoutLookingThemUp()
+    {
+        var action = Script(SpecialVariables.ScriptSources.GitRepository,
+            (SpecialVariables.Action.GitRepositoryUrl, "#{RepositoryUrl}"),
+            (SpecialVariables.Action.GitReference, "#{Reference}"),
+            (SpecialVariables.Action.ScriptPath, "#{ScriptPath}"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
+
+        _repository.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RunScriptSave_KeepsLegacyBodyWithAnUnusedPackageSource()
+    {
+        Seed(new ExternalFeed { Id = 15, SpaceId = Space, FeedType = "Docker" });
+        var action = Script(SpecialVariables.ScriptSources.Package,
+            (SpecialVariables.Action.ScriptBody, "echo legacy"),
+            (SpecialVariables.Action.PackageFeedId, "15"));
+
+        await _sut.EnsureInProcessSpaceAsync(ProcessId, [action], CancellationToken.None);
+    }
+
+    private static CreateOrUpdateDeploymentActionModel Script(string source, params (string Name, string Value)[] properties) => new()
+    {
+        ActionType = SpecialVariables.ActionTypes.Script,
+        Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptSource, PropertyValue = source },
+            .. properties.Select(property => new ActionPropertyModel { PropertyName = property.Name, PropertyValue = property.Value })]
+    };
 
     private void VerifyChecked(ResourceKind kind, int[] ids, int[] stored) => _validator.Verify(v => v.EnsureInSpaceAsync(Space, kind, It.Is<IEnumerable<int>>(actual => actual.OrderBy(i => i).SequenceEqual(ids)), It.Is<IEnumerable<int>>(actual => actual.OrderBy(i => i).SequenceEqual(stored)), It.IsAny<CancellationToken>()), Times.Once);
 

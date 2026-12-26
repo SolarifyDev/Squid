@@ -26,6 +26,7 @@ namespace Squid.IntegrationTests.Services.Deployments.Packages;
 /// </summary>
 public class ResumeReacquiresPackagesIntegrationTests : IntegrationTestBase<ResumeReacquiresPackagesIntegrationTests>, IDisposable
 {
+    private const int DefaultSpaceId = 1;
     private const string ActionName = "Deploy";
     private const string PackageId = "Acme.Web";
 
@@ -64,28 +65,21 @@ public class ResumeReacquiresPackagesIntegrationTests : IntegrationTestBase<Resu
 
         await Run<IPackageStoreService, PackageStoreDto>(s => s.SetDefaultAsync(store.Id, CancellationToken.None));
 
-        var spaceId = 0;
-
         await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
-            var slug = $"s{Guid.NewGuid():N}"[..12];
-            var space = new Space { Name = slug, Slug = slug, Json = "{}" };
-
-            await repository.InsertAsync(space);
+            await repository.InsertAsync(new Space { Id = DefaultSpaceId, Name = "Default", Slug = "default", Json = "{}" });
             await unitOfWork.SaveChangesAsync();
-
-            spaceId = space.Id;
         });
 
-        await Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(spaceId, CancellationToken.None));
-        await Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(p => p.PushAsync(new PushBuiltInPackageCommand { SpaceId = spaceId, FileName = "package.zip", PackageId = PackageId, Version = "1.0.0", Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
+        await Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(DefaultSpaceId, CancellationToken.None));
+        await Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(p => p.PushAsync(new PushBuiltInPackageCommand { SpaceId = DefaultSpaceId, FileName = "package.zip", PackageId = PackageId, Version = "1.0.0", Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
 
-        return (await Run<IBuiltInFeedLocator, ExternalFeed>(l => l.GetAsync(spaceId, CancellationToken.None))).Id;
+        return (await Run<IBuiltInFeedLocator, ExternalFeed>(l => l.GetAsync(DefaultSpaceId, CancellationToken.None))).Id;
     }
 
-    private async Task<(int TaskId, int DeploymentId)> SeedPausedDeploymentAsync(int completedBatchIndex)
+    private async Task<(int TaskId, Deployment Deployment)> SeedPausedDeploymentAsync(int completedBatchIndex)
     {
-        (int, int) seeded = default;
+        (int TaskId, Deployment Deployment) seeded = default;
 
         await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
@@ -93,10 +87,10 @@ public class ResumeReacquiresPackagesIntegrationTests : IntegrationTestBase<Resu
             var task = await builder.CreateServerTaskAsync(TaskState.Paused);
             var deployment = await builder.CreateDeploymentAsync(projectId: 1, environmentId: 1, releaseId: 1, taskId: task.Id);
 
-            seeded = (task.Id, deployment.Id);
+            seeded = (task.Id, deployment);
         });
 
-        await Run<IDeploymentCheckpointService>(c => c.SaveAsync(new DeploymentExecutionCheckpoint { ServerTaskId = seeded.Item1, DeploymentId = seeded.Item2, LastCompletedBatchIndex = completedBatchIndex, BatchStatesJson = "{}" }, CancellationToken.None));
+        await Run<IDeploymentCheckpointService>(c => c.SaveAsync(new DeploymentExecutionCheckpoint { ServerTaskId = seeded.TaskId, DeploymentId = seeded.Deployment.Id, LastCompletedBatchIndex = completedBatchIndex, BatchStatesJson = "{}" }, CancellationToken.None));
 
         return seeded;
     }
@@ -122,14 +116,14 @@ public class ResumeReacquiresPackagesIntegrationTests : IntegrationTestBase<Resu
     {
         var bytes = Zip();
         var feedId = await SeedFeedWithPackageAsync(bytes);
-        var (taskId, deploymentId) = await SeedPausedDeploymentAsync(completedBatchIndex: 0);
+        var (taskId, deployment) = await SeedPausedDeploymentAsync(completedBatchIndex: 0);
 
-        _deploymentId = deploymentId;
+        _deploymentId = deployment.Id;
 
         var ctx = new DeploymentTaskContext
         {
             ServerTaskId = taskId,
-            Deployment = new Deployment { Id = deploymentId, TaskId = taskId },
+            Deployment = deployment,
             Steps = [AcquisitionStep()],
             SelectedPackages = [new ReleaseSelectedPackage { ReleaseId = 1, FeedId = feedId, ActionName = ActionName, PackageReferenceName = PackageId, Version = "1.0.0" }],
             Variables = new List<VariableDto>()

@@ -1,10 +1,12 @@
 using System.Collections.Generic;
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.UnitTests.Services.Deployments.Process;
@@ -132,6 +134,35 @@ public class DeploymentStepServiceActionAssociationTests
         mocks.ActionEnvironment.Verify(p => p.AddActionEnvironmentsAsync(It.Is<List<ActionEnvironment>>(list => list.Count == 1), It.IsAny<CancellationToken>()), Times.Once);
         mocks.ActionExcludedEnvironment.Verify(p => p.AddActionExcludedEnvironmentsAsync(It.Is<List<ActionExcludedEnvironment>>(list => list.Count == 1), It.IsAny<CancellationToken>()), Times.Once);
         mocks.ActionChannel.Verify(p => p.AddActionChannelsAsync(It.Is<List<ActionChannel>>(list => list.Count == 1), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ========== Insert action: package Run Script order ==========
+
+    [Theory]
+    [InlineData(SpecialVariables.ScriptSources.Package)]
+    [InlineData("#{ScriptSource}")]
+    public async Task InsertAction_PackageRunScriptIntoABeforeAcquisitionStep_IsRejected(string source)
+    {
+        var (service, mocks) = CreateServiceWithMocks();
+        mocks.Step.Setup(p => p.GetDeploymentStepByIdAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DeploymentStep { Id = 1, Name = "Step 1", PackageRequirement = SpecialVariables.PackageRequirements.BeforePackageAcquisition });
+
+        var action = new CreateOrUpdateDeploymentActionModel
+        {
+            Name = "Run Script",
+            ActionType = SpecialVariables.ActionTypes.Script,
+            Properties =
+            [
+                new() { PropertyName = SpecialVariables.Action.ScriptSource, PropertyValue = source },
+                new() { PropertyName = SpecialVariables.Action.ScriptFileName, PropertyValue = "deploy.sh" },
+                new() { PropertyName = SpecialVariables.Action.PackageId, PropertyValue = "scripts" },
+                new() { PropertyName = SpecialVariables.Action.PackageFeedId, PropertyValue = "5" }
+            ]
+        };
+
+        await Should.ThrowAsync<DeploymentValidationException>(() => service.InsertActionAsync(1, action, 1, CancellationToken.None));
+
+        mocks.Action.Verify(a => a.AddDeploymentActionAsync(It.IsAny<DeploymentAction>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ========== Test Infrastructure ==========

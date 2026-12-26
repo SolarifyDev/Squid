@@ -14,4 +14,7 @@ public interface IFeedPackageSource : IScopedDependency
     bool CanHandle(string feedType);
 
     Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct);
+
+    Task<PackageFetchResult> FetchArchiveAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct)
+        => FetchAsync(feed, packageId, version, ct);
 }

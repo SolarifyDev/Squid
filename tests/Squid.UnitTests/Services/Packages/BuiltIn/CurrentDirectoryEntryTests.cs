@@ -101,6 +101,24 @@ public class CurrentDirectoryEntryTests : IDisposable
         result.Files.Keys.OrderBy(k => k).ShouldBe(["base/deployment.yaml", "manifests/a.yaml", "overlay/deployment.yaml"]);
     }
 
+    [Fact]
+    public async Task ExternalHttpFeed_ArchiveOnlyDownloadLeavesThePackageUnexpanded()
+    {
+        var bytes = TestArchives.TarGz(("package/manifest.yaml", "a: 1"), ("package/deploy.sh", "echo ready"));
+        var factory = new Mock<Squid.Core.Services.Http.ISquidHttpClientFactory>();
+        factory.Setup(f => f.CreateClient(It.IsAny<TimeSpan?>(), It.IsAny<bool>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(() => new System.Net.Http.HttpClient(new StubHandler(bytes)));
+        var feed = new Squid.Core.Persistence.Entities.Deployments.ExternalFeed { Id = 1, FeedType = "GitHub", FeedUri = "https://feed.example" };
+
+        var downloader = new FeedPackageDownloader(factory.Object);
+        var sources = new IFeedPackageSource[] { new Squid.Core.Services.DeploymentExecution.Packages.Sources.GitHub.GitHubFeedPackageSource(downloader) };
+        var fetcher = new RoutingPackageContentFetcher(sources, new Squid.Core.Services.DeploymentExecution.Packages.Sources.Generic.GenericFeedPackageSource(downloader));
+        var result = await fetcher.FetchArchiveAsync(feed, "team/scripts", "1.0.0", CancellationToken.None);
+
+        result.Files.ShouldBeEmpty();
+        result.RawBytes.ShouldBe(bytes);
+    }
+
     private static Squid.Core.Services.DeploymentExecution.Packages.IPackageContentFetcher PackageContentFetchWiring(Squid.Core.Services.Http.ISquidHttpClientFactory factory)
     {
         var downloader = new FeedPackageDownloader(factory);

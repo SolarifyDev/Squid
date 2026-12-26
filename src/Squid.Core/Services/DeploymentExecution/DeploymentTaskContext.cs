@@ -37,6 +37,7 @@ public class DeploymentTaskContext
     public List<DeploymentStepDto> Steps { get; set; }
     public List<ReleaseSelectedPackage> SelectedPackages { get; set; } = new();
     public Dictionary<string, PackageAcquisitionResult> AcquiredPackages { get; set; } = new();
+    internal Dictionary<ReleaseSelectedPackage, PackageAcquisitionResult> AcquiredReleasePackages { get; } = new();
     public bool FailureEncountered { get; set; }
     public bool UseGuidedFailure { get; set; }
 

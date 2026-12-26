@@ -43,6 +43,7 @@ public class ReleaseServiceCreateReleaseExceptionTests
     private ReleaseService CreateSut()
     {
         _packageReferences.Setup(x => x.GetPackageReferencesAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<PackageReferenceDto>());
+        _repository.Setup(x => x.QueryNoTracking<ExternalFeed>(null)).Returns(Array.Empty<ExternalFeed>().BuildMock());
 
         _mapper.Setup(x => x.Map<ReleaseEntity>(It.IsAny<CreateReleaseCommand>()))
             .Returns(new ReleaseEntity());
@@ -62,7 +63,7 @@ public class ReleaseServiceCreateReleaseExceptionTests
             _environmentDataProvider.Object,
             _repository.Object,
             new Mock<IResourceScopeFilter>().Object,
-            new ReleaseDraftResolver(_projectDataProvider.Object, _channelDataProvider.Object, _releaseDataProvider.Object, _packageReferences.Object, _feedVersions.Object, _channelVersionRuleDataProvider.Object, _channelVersionRuleValidator.Object),
+            new ReleaseDraftResolver(_projectDataProvider.Object, _channelDataProvider.Object, _releaseDataProvider.Object, _packageReferences.Object, _feedVersions.Object, _channelVersionRuleDataProvider.Object, _channelVersionRuleValidator.Object, _repository.Object),
             _origin.Object,
             _callContext.Object);
     }

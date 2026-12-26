@@ -1,3 +1,5 @@
+using Squid.Core.Extensions;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -97,7 +99,8 @@ public sealed partial class ExecuteStepsPhase
                         ActionName = sp.ActionName,
                         PackageReferenceName = sp.PackageReferenceName,
                         Version = sp.Version
-                    }).ToList() ?? new()
+                    }).ToList() ?? new(),
+                AcquiredPackagePaths = BuildAcquiredPackagePaths(expandedAction)
             };
 
             stepResults.Add(new PreparedAction(actionVariables, handler, context, variableDictionary));
@@ -106,9 +109,14 @@ public sealed partial class ExecuteStepsPhase
         return stepResults;
     }
 
-    private List<PackageAcquisitionResult> BuildPackageReferences(string? actionName)
+    private List<PackageAcquisitionResult> BuildPackageReferences(DeploymentActionDto action)
     {
-        if (string.IsNullOrEmpty(actionName) || _ctx.SelectedPackages.Count == 0)
+        if (string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+            && RunScriptSourceConfiguration.GetConfiguredSource(action) == SpecialVariables.ScriptSources.Package)
+            return FindAcquiredScriptPackages(action).Select(package => _ctx.AcquiredReleasePackages[package]).Distinct().ToList();
+
+        var actionName = action.Name;
+        if (string.IsNullOrEmpty(actionName) || _ctx.SelectedPackages is not { Count: > 0 })
             return new List<PackageAcquisitionResult>();
 
         var selectedActionNames = _ctx.SelectedPackages
@@ -122,12 +130,15 @@ public sealed partial class ExecuteStepsPhase
             actionName,
             selectedActionNames);
 
-        var resolved = _ctx.SelectedPackages
-            .Where(p => string.Equals(p.ActionName, actionName, StringComparison.OrdinalIgnoreCase))
-            .Select(p => p.PackageReferenceName)
-            .Where(packageReferenceName => !string.IsNullOrWhiteSpace(packageReferenceName))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(FindAcquiredPackage)
+        var selected = _ctx.SelectedPackages
+            .Where(p => string.Equals(p.ActionName, actionName, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(p.PackageReferenceName))
+            .DistinctBy(p => p.PackageReferenceName, StringComparer.OrdinalIgnoreCase);
+
+        var resolved = selected
+            .Select(package => _ctx.AcquiredReleasePackages.Count == 0
+                ? FindAcquiredPackage(package.PackageReferenceName)
+                : _ctx.AcquiredReleasePackages.GetValueOrDefault(package))
             .Where(package => package != null)
             .ToList();
 
@@ -150,6 +161,43 @@ public sealed partial class ExecuteStepsPhase
         return _ctx.AcquiredPackages
             .FirstOrDefault(kv => string.Equals(kv.Key, packageReferenceName, StringComparison.OrdinalIgnoreCase))
             .Value;
+    }
+
+    private Dictionary<string, string> BuildAcquiredPackagePaths(DeploymentActionDto action)
+    {
+        var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+            || RunScriptSourceConfiguration.GetConfiguredSource(action) != SpecialVariables.ScriptSources.Package)
+            return paths;
+
+        var packageId = action.GetProperty(SpecialVariables.Action.PackageId);
+
+        foreach (var selected in FindAcquiredScriptPackages(action))
+        {
+            var acquired = _ctx.AcquiredReleasePackages[selected];
+
+            if (!paths.TryAdd(selected.PackageReferenceName, acquired.LocalPath) && paths[selected.PackageReferenceName] != acquired.LocalPath)
+                throw new DeploymentValidationException($"RunScript action '{action.Name}' has more than one selected archive for package '{packageId}'.");
+        }
+
+        return paths;
+    }
+
+    private List<ReleaseSelectedPackage> FindAcquiredScriptPackages(DeploymentActionDto action)
+    {
+        var packageId = action.GetProperty(SpecialVariables.Action.PackageId);
+        var candidates = (_ctx.SelectedPackages ?? []).Where(package =>
+            string.Equals(package.ActionName, action.Name, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(package.PackageReferenceName, packageId, StringComparison.OrdinalIgnoreCase)
+            && _ctx.AcquiredReleasePackages.TryGetValue(package, out var acquired) && !string.IsNullOrWhiteSpace(acquired.LocalPath)).ToList();
+
+        // A single Release selection may override the configured feed. The configured feed disambiguates shared names.
+        if (candidates.Count <= 1 || !int.TryParse(action.GetProperty(SpecialVariables.Action.PackageFeedId), out var feedId)) return candidates;
+
+        var configuredFeed = candidates.Where(package => package.FeedId == feedId).ToList();
+
+        return configuredFeed.Count > 0 ? configuredFeed : candidates;
     }
 
     private static SensitiveValueMasker BuildSensitiveMasker(List<VariableDto> variables)

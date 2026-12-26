@@ -1,3 +1,4 @@
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.ExternalFeeds;
@@ -41,7 +42,7 @@ public interface IReleaseDraftResolver : IScopedDependency
     Task<ReleaseDraft> ResolveAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken ct);
 }
 
-public sealed partial class ReleaseDraftResolver(IProjectDataProvider projects, IChannelDataProvider channels, IReleaseDataProvider releases, IDeploymentPackageReferenceService packageReferences, IExternalFeedPackageVersionService feedVersions, IChannelVersionRuleDataProvider ruleData, IChannelVersionRuleValidator rules) : IReleaseDraftResolver
+public sealed partial class ReleaseDraftResolver(IProjectDataProvider projects, IChannelDataProvider channels, IReleaseDataProvider releases, IDeploymentPackageReferenceService packageReferences, IExternalFeedPackageVersionService feedVersions, IChannelVersionRuleDataProvider ruleData, IChannelVersionRuleValidator rules, IRepository repository) : IReleaseDraftResolver
 {
     private Context _ctx;
 

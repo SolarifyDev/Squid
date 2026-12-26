@@ -7,6 +7,9 @@ namespace Squid.Core.Services.DeploymentExecution.Packages;
 public interface IPackageAcquisitionService : IScopedDependency
 {
     Task<PackageAcquisitionResult> AcquireAsync(ExternalFeed feed, string packageId, string version, int deploymentId, CancellationToken ct);
+
+    Task<PackageAcquisitionResult> AcquireScriptPackageAsync(ExternalFeed feed, string packageId, string version, int deploymentId, CancellationToken ct)
+        => AcquireAsync(feed, packageId, version, deploymentId, ct);
 }
 
 public static class PackageAcquisitionServiceExtensions

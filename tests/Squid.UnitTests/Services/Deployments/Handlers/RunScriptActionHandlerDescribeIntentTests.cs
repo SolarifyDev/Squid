@@ -1,7 +1,9 @@
 using System.Collections.Generic;
+using System.Linq;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Intents;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Process;
@@ -18,7 +20,7 @@ namespace Squid.UnitTests.Services.Deployments.Handlers;
 /// </summary>
 public class RunScriptActionHandlerDescribeIntentTests
 {
-    private readonly RunScriptActionHandler _handler = new();
+    private readonly RunScriptActionHandler _handler = new(new FakeGitScriptSourceReader());
 
     private static DeploymentActionDto CreateAction(
         string actionName = "run-web",
@@ -239,5 +241,239 @@ public class RunScriptActionHandlerDescribeIntentTests
 
         intent.Assets.ShouldBeEmpty();
         intent.Packages.ShouldBeEmpty();
+    }
+
+    // ── ScriptSource = GitRepository / Package ────────────────────────────────
+    //
+    // The body is resolved during DescribeIntentAsync, so every transport (Server, SSH, Tentacle, Kubernetes) receives
+    // the same concrete text and none of the renderers needs to know where it came from.
+
+    [Fact]
+    public async Task DescribeIntentAsync_GitSource_UsesTheConfiguredFileAndInfersItsSyntax()
+    {
+        var reader = new FakeGitScriptSourceReader { Body = "echo from-git" };
+        var handler = new RunScriptActionHandler(reader, new FakePackageScriptSourceReader());
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
+            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
+            (SpecialVariables.Action.GitReference, "release/1.0"),
+            (SpecialVariables.Action.ScriptPath, "scripts/deploy.py"),
+            (SpecialVariables.Action.ScriptBody, "echo stale inline body"));
+
+        var intent = (RunScriptIntent)await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.ScriptBody.ShouldBe("echo from-git");
+        intent.Syntax.ShouldBe(ScriptSyntax.Python);
+        reader.LastRepositoryUrl.ShouldBe("https://example.com/team/scripts.git");
+        reader.LastReference.ShouldBe("release/1.0");
+        reader.LastScriptPath.ShouldBe("scripts/deploy.py");
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_GitSource_DefaultsReferenceToMain()
+    {
+        var reader = new FakeGitScriptSourceReader();
+        var handler = new RunScriptActionHandler(reader, new FakePackageScriptSourceReader());
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
+            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
+            (SpecialVariables.Action.ScriptPath, "deploy.sh"));
+
+        await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        reader.LastReference.ShouldBe("main");
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_GitSource_ExplicitSyntaxWins()
+    {
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), new FakePackageScriptSourceReader());
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
+            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
+            (SpecialVariables.Action.ScriptPath, "deploy.ps1"),
+            (SpecialVariables.Action.ScriptSyntax, ScriptSyntax.Bash.ToString()));
+
+        var intent = (RunScriptIntent)await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.Syntax.ShouldBe(ScriptSyntax.Bash);
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_GitSource_MissingUrl_Throws()
+    {
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), new FakePackageScriptSourceReader());
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
+            (SpecialVariables.Action.ScriptPath, "deploy.sh"));
+
+        var ex = await Should.ThrowAsync<DeploymentValidationException>(
+            () => ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None));
+
+        ex.Message.ShouldContain(SpecialVariables.Action.GitRepositoryUrl);
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_GitSource_MissingScriptPath_Throws()
+    {
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), new FakePackageScriptSourceReader());
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
+            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"));
+
+        var ex = await Should.ThrowAsync<DeploymentValidationException>(
+            () => ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None));
+
+        ex.Message.ShouldContain(SpecialVariables.Action.ScriptPath);
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_PackageSource_ReadsScriptFromAcquiredPackage()
+    {
+        var reader = new FakePackageScriptSourceReader { Body = "Write-Host from-package" };
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), reader);
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.Package),
+            (SpecialVariables.Action.PackageId, "scripts"),
+            (SpecialVariables.Action.ScriptFileName, "scripts/deploy.ps1"));
+        ctx.AcquiredPackagePaths["scripts"] = "/tmp/scripts-1.0.0.zip";
+
+        var intent = (RunScriptIntent)await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.ScriptBody.ShouldBe("Write-Host from-package");
+        intent.Syntax.ShouldBe(ScriptSyntax.PowerShell);
+        reader.LastPackageFilePath.ShouldBe("/tmp/scripts-1.0.0.zip");
+        reader.LastScriptFileName.ShouldBe("scripts/deploy.ps1");
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_PackageSource_NotAcquired_Throws()
+    {
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), new FakePackageScriptSourceReader());
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.Package),
+            (SpecialVariables.Action.PackageId, "scripts"),
+            (SpecialVariables.Action.ScriptFileName, "deploy.sh"));
+
+        var ex = await Should.ThrowAsync<DeploymentValidationException>(
+            () => ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None));
+
+        ex.Message.ShouldContain("scripts");
+        ex.Message.ShouldContain("not acquired");
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_UnknownSource_Throws()
+    {
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader(), new FakePackageScriptSourceReader());
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, "SomethingElse"));
+
+        var ex = await Should.ThrowAsync<DeploymentValidationException>(
+            () => ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None));
+
+        ex.Message.ShouldContain("SomethingElse");
+    }
+
+    [Fact]
+    public async Task DescribeIntentAsync_LegacySourceWithInlineBody_RunsInline()
+    {
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, "LegacySource"),
+            (SpecialVariables.Action.ScriptBody, "echo hi"));
+
+        var intent = await ((IActionHandler)_handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo hi");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ScriptSources.GitRepository, "")]
+    [InlineData(SpecialVariables.ScriptSources.Package, " \n")]
+    public async Task DescribeIntentAsync_ExternalScriptFileIsBlank_RejectsIt(string source, string body)
+    {
+        var handler = new RunScriptActionHandler(new FakeGitScriptSourceReader { Body = body }, new FakePackageScriptSourceReader { Body = body });
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, source),
+            (SpecialVariables.Action.GitRepositoryUrl, "https://example.com/team/scripts.git"),
+            (SpecialVariables.Action.ScriptPath, "git/deploy.sh"),
+            (SpecialVariables.Action.PackageId, "scripts"),
+            (SpecialVariables.Action.ScriptFileName, "package/deploy.sh"));
+        ctx.AcquiredPackagePaths["scripts"] = "/tmp/scripts.zip";
+
+        var exception = await Should.ThrowAsync<DeploymentValidationException>(
+            () => ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None));
+
+        exception.Message.ShouldContain("empty or whitespace-only script file");
+        exception.Message.ShouldContain(source == SpecialVariables.ScriptSources.GitRepository ? "git/deploy.sh" : "package/deploy.sh");
+    }
+
+    [Theory]
+    [InlineData(SpecialVariables.ScriptSources.GitRepository)]
+    [InlineData(SpecialVariables.ScriptSources.Package)]
+    public async Task DescribeIntentAsync_LegacyExternalSourceWithoutFileKey_RunsStoredBody(string source)
+    {
+        var ctx = CreateContextWithProperties(
+            (SpecialVariables.Action.ScriptSource, source),
+            (SpecialVariables.Action.ScriptBody, "echo legacy"));
+        var git = new FakeGitScriptSourceReader();
+        var package = new FakePackageScriptSourceReader();
+        var handler = new RunScriptActionHandler(git, package);
+
+        var intent = await ((IActionHandler)handler).DescribeIntentAsync(ctx, CancellationToken.None);
+
+        intent.ShouldBeOfType<RunScriptIntent>().ScriptBody.ShouldBe("echo legacy");
+        git.LastScriptPath.ShouldBeNull();
+        package.LastScriptFileName.ShouldBeNull();
+    }
+
+    private static ActionExecutionContext CreateContextWithProperties(params (string Name, string Value)[] properties)
+    {
+        var action = new DeploymentActionDto
+        {
+            Name = "run-script",
+            ActionType = SpecialVariables.ActionTypes.Script,
+            Properties = properties
+                .Select(p => new DeploymentActionPropertyDto { PropertyName = p.Name, PropertyValue = p.Value })
+                .ToList()
+        };
+
+        return new ActionExecutionContext
+        {
+            Step = new DeploymentStepDto { Name = "Deploy" },
+            Action = action
+        };
+    }
+
+    private sealed class FakeGitScriptSourceReader : IGitScriptSourceReader
+    {
+        public string Body { get; init; } = "echo git";
+        public string LastRepositoryUrl { get; private set; }
+        public string LastReference { get; private set; }
+        public string LastScriptPath { get; private set; }
+
+        public Task<string> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct)
+        {
+            LastRepositoryUrl = repositoryUrl;
+            LastReference = reference;
+            LastScriptPath = scriptPath;
+
+            return Task.FromResult(Body);
+        }
+    }
+
+    private sealed class FakePackageScriptSourceReader : IPackageScriptSourceReader
+    {
+        public string Body { get; init; } = "echo package";
+        public string LastPackageFilePath { get; private set; }
+        public string LastScriptFileName { get; private set; }
+
+        public string Read(string packageFilePath, string scriptFileName)
+        {
+            LastPackageFilePath = packageFilePath;
+            LastScriptFileName = scriptFileName;
+
+            return Body;
+        }
     }
 }

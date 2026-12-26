@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
@@ -29,6 +31,7 @@ public class ReleaseDraftResolverTests
     private readonly Mock<IDeploymentPackageReferenceService> _references = new();
     private readonly Mock<IExternalFeedPackageVersionService> _feeds = new();
     private readonly Mock<IChannelVersionRuleDataProvider> _ruleData = new();
+    private readonly Mock<IRepository> _repository = new();
 
     private readonly List<PackageReferenceDto> _refs = [];
     private readonly List<ChannelVersionRule> _rules = [];
@@ -39,10 +42,11 @@ public class ReleaseDraftResolverTests
         _channels.Setup(x => x.GetDefaultChannelByProjectIdAsync(ProjectId, It.IsAny<CancellationToken>())).ReturnsAsync(new Channel { Id = DefaultChannelId, Name = "Default", ProjectId = ProjectId, SpaceId = 1, IsDefault = true });
         _references.Setup(x => x.GetPackageReferencesAsync(ProjectId, It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_refs);
         _ruleData.Setup(x => x.GetRulesByChannelIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(_rules);
+        _repository.Setup(x => x.QueryNoTracking<ExternalFeed>(null)).Returns(Array.Empty<ExternalFeed>().BuildMock());
         LatestRelease(null);
     }
 
-    private ReleaseDraftResolver Sut() => new(_projects.Object, _channels.Object, _releases.Object, _references.Object, _feeds.Object, _ruleData.Object, new ChannelVersionRuleValidator());
+    private ReleaseDraftResolver Sut() => new(_projects.Object, _channels.Object, _releases.Object, _references.Object, _feeds.Object, _ruleData.Object, new ChannelVersionRuleValidator(), _repository.Object);
 
     // ── Channel and version ─────────────────────────────────────────────────
 
@@ -114,6 +118,24 @@ public class ReleaseDraftResolverTests
     }
 
     // ── Packages ────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFeedFromAnotherSpaceIsRejectedBeforeListingVersions(bool selected)
+    {
+        _repository.Setup(x => x.QueryNoTracking<ExternalFeed>(null))
+            .Returns(new[] { new ExternalFeed { Id = FeedId, SpaceId = 2 } }.BuildMock());
+        var command = new CreateReleaseCommand { ProjectId = ProjectId, Version = "1.0.0" };
+        if (selected)
+            command.SelectedPackages = [new() { FeedId = FeedId, ActionName = "Run", PackageReferenceName = "scripts", Version = "1.0.0" }];
+        else
+            Reference("Run", "scripts");
+
+        await Should.ThrowAsync<DeploymentValidationException>(() => Sut().ResolveAsync(command, null, CancellationToken.None));
+
+        _feeds.VerifyNoOtherCalls();
+    }
 
     [Fact]
     public async Task APackageStepWithoutSelection_GetsTheLatestReleasedVersionInItsFeed()
@@ -223,6 +245,21 @@ public class ReleaseDraftResolverTests
 
         preview.Packages.Select(p => (p.ActionName, p.Version, p.Source)).ShouldBe([("deploy WEB", "0.9.0", ReleasePackageVersionSource.Selected), ("Deploy api", "4.0.0", ReleasePackageVersionSource.LatestInFeed)]);
         preview.Problems.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReferencesWithTheSameActionAndPackageName_UseTheirOwnFeedSelections()
+    {
+        Reference("Shared", "scripts");
+        Reference("Shared", "scripts");
+        _refs[1].FeedId = FeedId + 1;
+
+        var preview = await ResolveAsync(
+            new CreateReleaseSelectedPackageDto { ActionName = "Shared", PackageReferenceName = "scripts", FeedId = FeedId, Version = "1.0.0" },
+            new CreateReleaseSelectedPackageDto { ActionName = "Shared", PackageReferenceName = "scripts", FeedId = FeedId + 1, Version = "2.0.0" });
+
+        preview.Packages.Select(p => (p.FeedId, p.Version)).ShouldBe([(FeedId, "1.0.0"), (FeedId + 1, "2.0.0")]);
+        _feeds.VerifyNoOtherCalls();
     }
 
     [Fact]

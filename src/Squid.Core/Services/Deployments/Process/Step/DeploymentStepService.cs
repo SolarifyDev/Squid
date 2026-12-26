@@ -1,8 +1,10 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Security;
 using Squid.Message.Commands.Deployments.Process.Step;
+using Squid.Message.Constants;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Requests.Deployments.Process.Step;
@@ -92,6 +94,8 @@ public class DeploymentStepService : IDeploymentStepService
     {
         await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
+        ValidateRunScriptPackageOrder(command.Step);
+
         var stepOrder = await ResolveNextStepOrderAsync(command.ProcessId, cancellationToken).ConfigureAwait(false);
 
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -101,6 +105,8 @@ public class DeploymentStepService : IDeploymentStepService
     {
         await _spaceReferences.EnsureInProcessSpaceAsync(command.ProcessId, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
+        ValidateRunScriptPackageOrder(command.Step);
+
         await _stepDataProvider.OpenStepOrderGapAsync(command.ProcessId, stepOrder, cancellationToken).ConfigureAwait(false);
 
         return await AddDeploymentStepAsync(command, stepOrder, cancellationToken).ConfigureAwait(false);
@@ -109,6 +115,10 @@ public class DeploymentStepService : IDeploymentStepService
     public async Task<int> InsertActionAsync(int stepId, CreateOrUpdateDeploymentActionModel action, int actionOrder, CancellationToken cancellationToken)
     {
         await _spaceReferences.EnsureInStepSpaceAsync(stepId, [action], cancellationToken).ConfigureAwait(false);
+
+        var step = await _stepDataProvider.GetDeploymentStepByIdAsync(stepId, cancellationToken).ConfigureAwait(false);
+
+        ValidateRunScriptPackageOrder(step?.PackageRequirement, [action]);
 
         _actionSpecCheck.PrepareForSave([action], "Actions", agentCall: false);
 
@@ -155,6 +165,8 @@ public class DeploymentStepService : IDeploymentStepService
 
         await _spaceReferences.EnsureInStepSpaceAsync(step.Id, command.Step?.Actions, cancellationToken).ConfigureAwait(false);
 
+        ValidateRunScriptPackageOrder(command.Step);
+
         var agentCall = _actionSpecCheck.IsAgentCall(command);
 
         await EnsureAgentUpdateAcceptedAsync(agentCall, step.Id, command.Step.Actions, cancellationToken).ConfigureAwait(false);
@@ -181,6 +193,21 @@ public class DeploymentStepService : IDeploymentStepService
         var stepWithRelatedData = await GetStepWithRelatedDataAsync(step.Id, cancellationToken).ConfigureAwait(false);
 
         return new DeploymentStepUpdatedEvent { Data = stepWithRelatedData, Warnings = warnings };
+    }
+
+    private static void ValidateRunScriptPackageOrder(CreateOrUpdateDeploymentStepModel step) =>
+        ValidateRunScriptPackageOrder(step?.PackageRequirement, step?.Actions);
+
+    private static void ValidateRunScriptPackageOrder(string packageRequirement, List<CreateOrUpdateDeploymentActionModel> actions)
+    {
+        if (!string.Equals(packageRequirement, SpecialVariables.PackageRequirements.BeforePackageAcquisition, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var usesPackageScript = actions?.Any(action => string.Equals(action?.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+            && RunScriptSourceConfiguration.MayReadPackage(action));
+
+        if (usesPackageScript == true)
+            throw new DeploymentValidationException("A Run Script step that uses a package must run after package acquisition.");
     }
 
     // An AI agent's replacement must match the specs except where the stored step already did not (UpdateDeploymentStepPreviewer runs the same check).
