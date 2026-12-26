@@ -343,7 +343,7 @@ public class IntegrationTriggerTaskExecution : TriggerDeploymentFixtureBase
         public Task Cancelled => _cancelled.Task;
 
         public async Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir,
-            CancellationToken ct, TimeSpan? timeout, SensitiveValueMasker masker, Dictionary<string, string> environmentVariables)
+            CancellationToken ct, TimeSpan? timeout, SensitiveValueMasker masker, Dictionary<string, string> environmentVariables, ScriptOutputSink outputSink)
         {
             LastToken = ct;
             Interlocked.Increment(ref _starts);
