@@ -106,4 +106,7 @@ public enum Permission
     // Interruption (appended — permissions persist by name, but ordinals stay stable for any int consumer)
     // Approve / take responsibility for a manual intervention on behalf of its responsible teams.
     [PermissionScope(PermissionScope.SpaceOnly)] InterruptionSubmitOverride,
+
+    // Project (appended). Decide who else gets into a project.
+    [PermissionScope(PermissionScope.SpaceOnly)] ProjectAccessEdit,
 }

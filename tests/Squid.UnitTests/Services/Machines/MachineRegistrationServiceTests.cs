@@ -1,3 +1,4 @@
+using Squid.UnitTests.Services.Authorization;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
@@ -84,7 +85,7 @@ public class MachineRegistrationServiceTests
     [Fact]
     public async Task RegisterAgent_NamingNoSpace_BindsTheEnvironmentsFoundInAnySpace()
     {
-        var guard = new ResourceScopeFilter(Mock.Of<Squid.Core.Persistence.Db.IRepository>());
+        var guard = new ResourceScopeFilter(Mock.Of<Squid.Core.Persistence.Db.IRepository>(), ProjectAccessMocks.Reader());
         guard.Enter(new object(), new ResourceScopeFrame([new PermissionGrants(Permission.MachineCreate, [RoleScopeGrant.Unrestricted]) { SpaceId = 1 }]));
         _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), 0, It.IsAny<CancellationToken>())).ReturnsAsync([new DeploymentEnvironment { Id = 1, Name = "Test", SpaceId = 1 }, new DeploymentEnvironment { Id = 2, Name = "Prd", SpaceId = 2 }]);
         _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((Machine)null);
@@ -107,7 +108,7 @@ public class MachineRegistrationServiceTests
     [InlineData(2, true)]
     public async Task RegisterAgent_ReRegistration_OfAMachineOfNoSpace_IsNeverRefused(int existingSpaceId, bool refused)
     {
-        var guard = new ResourceScopeFilter(Mock.Of<Squid.Core.Persistence.Db.IRepository>());
+        var guard = new ResourceScopeFilter(Mock.Of<Squid.Core.Persistence.Db.IRepository>(), ProjectAccessMocks.Reader());
         guard.Enter(new object(), new ResourceScopeFrame([new PermissionGrants(Permission.MachineCreate, [RoleScopeGrant.Unrestricted]) { SpaceId = 1 }]));
         _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync("sub-123", It.IsAny<CancellationToken>())).ReturnsAsync(new Machine { Id = 42, SpaceId = existingSpaceId, Endpoint = "{}" });
         var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, scopeGuard: guard);
@@ -122,13 +123,13 @@ public class MachineRegistrationServiceTests
     public async Task RegisterAgent_NamedEnvironments_AreCheckedAgainstTheCallersScope_BeforeTheMachineIsSaved()
     {
         var guard = new Mock<IResourceScopeGuard>();
-        guard.Setup(g => g.Ensure(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new PermissionDeniedException(Permission.MachineCreate, "out of scope"));
+        guard.Setup(g => g.EnsureAsync(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>(), It.IsAny<CancellationToken>())).Throws(new PermissionDeniedException(Permission.MachineCreate, "out of scope"));
         _environmentDataProvider.Setup(x => x.GetEnvironmentsByNamesAsync(It.IsAny<List<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([new DeploymentEnvironment { Id = 1, Name = "Test" }, new DeploymentEnvironment { Id = 2, Name = "Prd" }]);
         var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, scopeGuard: guard.Object);
 
         await Should.ThrowAsync<PermissionDeniedException>(() => service.RegisterKubernetesAgentAsync(CreateCommand(environments: "Test,Prd"), CancellationToken.None));
 
-        guard.Verify(g => g.Ensure(It.IsAny<int>(), It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Select(x => x.EnvironmentId).SequenceEqual(new int?[] { 1, 2 }))), Times.Once);
+        guard.Verify(g => g.EnsureAsync(It.IsAny<int>(), It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Select(x => x.EnvironmentId).SequenceEqual(new int?[] { 1, 2 })), It.IsAny<CancellationToken>()), Times.Once);
         _machineDataProvider.Verify(x => x.AddMachineAsync(It.IsAny<Machine>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -183,7 +184,7 @@ public class MachineRegistrationServiceTests
     public async Task RegisterAgent_ReRegistration_IsCheckedAgainstTheExistingMachinesSpace_BeforeItIsUpdated()
     {
         var guard = new Mock<IResourceScopeGuard>();
-        guard.Setup(g => g.Ensure(7, It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(new ResourceInUngrantedSpaceException(7, 1));
+        guard.Setup(g => g.EnsureAsync(7, It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>(), It.IsAny<CancellationToken>())).Throws(new ResourceInUngrantedSpaceException(7, 1));
         _machineDataProvider.Setup(x => x.GetMachineBySubscriptionIdAsync("sub-123", It.IsAny<CancellationToken>())).ReturnsAsync(new Machine { Id = 42, SpaceId = 7, Endpoint = "{}" });
         var service = new MachineRegistrationService(_machineDataProvider.Object, _policyDataProvider.Object, _environmentDataProvider.Object, _trustDistributor.Object, _selfCertSetting, new SpaceResourcesFake().Validator, scopeGuard: guard.Object);
 

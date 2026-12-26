@@ -37,7 +37,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -64,6 +64,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
         await ApplyPlanAsync(ct).ConfigureAwait(false);
+        await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await EnsureReleaseAsync(ct).ConfigureAwait(false);
         await EnsureDeployableAsync(ct).ConfigureAwait(false);
     }
@@ -136,6 +137,14 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         _ctx.Applied = await applier.ApplyAsync(BuildApplication(), ct).ConfigureAwait(false);
     }
 
+    // Only the Apps page and its API place a publish themselves; a package published any other way is a project like every other, and whoever made it gets no role with it.
+    private async Task GiveNewAppToItsPublisherAsync(CancellationToken ct)
+    {
+        if (_ctx.Placement == null || !_ctx.Applied.ProjectCreated) return;
+
+        await ownership.GiveAsync(_ctx.Applied.ProjectId, ct).ConfigureAwait(false);
+    }
+
     private PlanApplication BuildApplication()
     {
         return new PlanApplication
@@ -146,6 +155,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             PackageId = _ctx.Package.PackageId,
             PackageVersion = _ctx.Package.Version,
             RecipeKind = _ctx.Recipe.Kind,
+            ProjectId = _ctx.Placement?.ProjectId,
             ProjectName = _ctx.Command.ProjectName,
             ProjectGroupId = _ctx.Command.ProjectGroupId,
             LifecycleId = _ctx.Command.LifecycleId,

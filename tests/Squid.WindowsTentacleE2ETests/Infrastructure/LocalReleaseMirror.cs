@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -145,10 +144,7 @@ public sealed class LocalReleaseMirror : IDisposable
     /// <summary>Starts the mirror on a unique loopback port.</summary>
     public static LocalReleaseMirror Start()
     {
-        var port = GetEphemeralPort();
-        var listener = new HttpListener();
-        listener.Prefixes.Add($"http://localhost:{port}/");
-        listener.Start();
+        var listener = LoopbackHttpListener.Start("localhost", out var port);
 
         var cts = new CancellationTokenSource();
         return new LocalReleaseMirror(listener, port, cts);
@@ -609,15 +605,4 @@ public sealed class LocalReleaseMirror : IDisposable
 
     private static byte[] DefaultBinaryShim()
         => Encoding.UTF8.GetBytes("# fake binary shim — install-script E2E test only\n");
-
-    // ── Helpers ─────────────────────────────────────────────────────────────
-
-    private static int GetEphemeralPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 }

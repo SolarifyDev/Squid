@@ -6,6 +6,7 @@ using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Machines.Upgrade.Methods;
+using Squid.Message.Constants;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
@@ -282,6 +283,8 @@ public sealed class LinuxTentacleUpgradeStrategy : IMachineUpgradeStrategy, IUpg
 
             var result = await _observer.ObserveAndCompleteAsync(machine, scriptClient, command.ScriptTicket, UpgradeScriptTimeout, ct, masker: null, initialStartResponse: startResponse, endpoint: endpoint).ConfigureAwait(false);
 
+            if (result.ExitCode == ScriptExitCodes.UnknownResult) return InterpretLostResult(machine);
+
             return InterpretScriptResult(result, targetVersion);
         }
         catch (HalibutClientException ex) when (dispatchAcked)
@@ -376,6 +379,21 @@ public sealed class LinuxTentacleUpgradeStrategy : IMachineUpgradeStrategy, IUpg
             Status = MachineUpgradeStatus.Initiated,
             Detail = "Upgrade dispatched to transient scope; agent disconnected mid-script as expected during restart. Outcome confirmed on next health check via reported version.",
             AgentVersionMayHaveChanged = true   // scope survives restart and will complete swap → version most likely changed
+        };
+    }
+
+    /// <summary>
+    /// The agent accepted the script and no longer knows it: it restarted and was back before it was asked again. The same restart as a mid-script disconnect, only seen later, so not a failure.
+    /// </summary>
+    private static MachineUpgradeOutcome InterpretLostResult(Machine machine)
+    {
+        Log.Information("[Upgrade] {Machine} restarted mid-upgrade and no longer knows the script; the next health check confirms the outcome", machine.Name);
+
+        return new MachineUpgradeOutcome
+        {
+            Status = MachineUpgradeStatus.Initiated,
+            Detail = "Upgrade dispatched to transient scope; agent restarted as expected and no longer knows the script. Outcome confirmed on next health check via reported version.",
+            AgentVersionMayHaveChanged = true
         };
     }
 

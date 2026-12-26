@@ -23,15 +23,12 @@ public sealed class FakeAwsServer : IAsyncDisposable
 
     private FakeAwsServer()
     {
-        var port = FakeEksApiServer.FreePort();
         var builder = WebApplication.CreateSlimBuilder();
 
-        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, port));
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
 
         _app = builder.Build();
         _app.Run(ServeAsync);
-
-        Url = $"http://127.0.0.1:{port}";
     }
 
     public static async Task<FakeAwsServer> StartAsync()
@@ -39,11 +36,12 @@ public sealed class FakeAwsServer : IAsyncDisposable
         var server = new FakeAwsServer();
 
         await server._app.StartAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        server.Url = server._app.Urls.Single();
 
         return server;
     }
 
-    public string Url { get; }
+    public string Url { get; private set; }
 
     public string HostAndPort => new Uri(Url).Authority;
 

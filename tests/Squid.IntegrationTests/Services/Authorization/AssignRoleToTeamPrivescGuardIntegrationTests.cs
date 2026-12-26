@@ -128,11 +128,11 @@ public class AssignRoleToTeamPrivescGuardIntegrationTests : IntegrationTestBase<
     {
         // Counterpoint — the guard must NOT break the legitimate "TeamEdit holder
         // assigns a space-level role" workflow. Only SystemOnly-containing roles
-        // invoke the AdministerSystem check.
+        // invoke the AdministerSystem check. The caller holds the role they give.
         var teamId = 0;
         var projectViewerRoleId = 0;
 
-        await Run<ITeamDataProvider, IUserRoleDataProvider>(async (teamProvider, roleProvider) =>
+        await Run<ITeamDataProvider, IUserRoleDataProvider, IScopedUserRoleDataProvider>(async (teamProvider, roleProvider, scopedProvider) =>
         {
             var team = new Team { Name = "DevTeam", SpaceId = 1 };
             await teamProvider.AddAsync(team).ConfigureAwait(false);
@@ -142,6 +142,11 @@ public class AssignRoleToTeamPrivescGuardIntegrationTests : IntegrationTestBase<
             await roleProvider.AddAsync(role).ConfigureAwait(false);
             await roleProvider.SetPermissionsAsync(role.Id, new List<string> { nameof(Permission.ProjectView) }).ConfigureAwait(false);
             projectViewerRoleId = role.Id;
+
+            var callerTeam = new Team { Name = "CallerTeam", SpaceId = 1 };
+            await teamProvider.AddAsync(callerTeam).ConfigureAwait(false);
+            await teamProvider.AddMemberAsync(new TeamMember { TeamId = callerTeam.Id, UserId = 42 }).ConfigureAwait(false);
+            await scopedProvider.AddAsync(new ScopedUserRole { TeamId = callerTeam.Id, UserRoleId = role.Id, SpaceId = 1 }).ConfigureAwait(false);
         }).ConfigureAwait(false);
 
         await Run<IUserRoleService>(

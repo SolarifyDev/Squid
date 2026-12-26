@@ -16,10 +16,22 @@ public sealed class ScopedUserRoleScopeResolver(IRepository repository) : SpaceO
     protected override async Task<List<SpaceOwner>> ReadSpacesAsync(List<int> ids, CancellationToken ct)
     {
         var rows = await (from assignment in repository.QueryNoTracking<ScopedUserRole>(r => ids.Contains(r.Id))
-            join team in TeamPlacement.Of(repository, repository.QueryNoTracking<Team>()) on assignment.TeamId equals team.TeamId
+            join team in TeamPlacement.Of(repository, repository.QueryNoTracking<Team>()) on assignment.TeamId equals (int?)team.TeamId
             select new { assignment.Id, Team = team }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
 
-        return rows.Select(r => Owner(r.Id, r.Team)).ToList();
+        var owners = rows.Select(r => Owner(r.Id, r.Team)).ToList();
+
+        if (owners.Count < ids.Count) owners.AddRange(await ReadPersonGrantSpacesAsync(ids, ct).ConfigureAwait(false));
+
+        return owners;
+    }
+
+    // A role held by one person belongs to the space it is held in.
+    private async Task<List<SpaceOwner>> ReadPersonGrantSpacesAsync(List<int> ids, CancellationToken ct)
+    {
+        var rows = await repository.QueryNoTracking<ScopedUserRole>(r => ids.Contains(r.Id) && r.UserId != null).Select(r => new { r.Id, r.SpaceId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);
+
+        return rows.Select(r => new SpaceOwner(r.Id, r.SpaceId, SpaceIsFixed: true)).ToList();
     }
 
     private static SpaceOwner Owner(int id, TeamPlacement.Facts facts)

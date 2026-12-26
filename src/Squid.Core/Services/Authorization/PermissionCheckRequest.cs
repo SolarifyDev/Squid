@@ -14,4 +14,7 @@ public class PermissionCheckRequest
 
     /// <summary>Every resource placement the request acts on; each one must be covered by a role that grants the permission.</summary>
     public IReadOnlyList<ResourceScopeTarget> Targets { get; set; } = [];
+
+    /// <summary>The request acts on every project of the space, private ones included, without naming them.</summary>
+    public bool ActsOnEveryProject { get; set; }
 }

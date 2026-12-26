@@ -56,9 +56,9 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
     private readonly ISquidBackgroundJobClient _backgroundJobClient;
     private readonly IUpgradeDispatchMetadataStore _dispatchMetadata;
     private readonly IInFlightScriptStore _inFlightScriptStore;
-    private readonly IUpgradeEventTimelineStore _upgradeEventStore;
+    private readonly IUpgradeTracePersistence _upgradeTraces;
 
-    public MachineUpgradeService(IMachineDataProvider machineDataProvider, IMachineRuntimeCapabilitiesCache runtimeCache, ITentacleVersionRegistry versionRegistry, IEnumerable<IMachineUpgradeStrategy> strategies, IRedisSafeRunner redisLock, ISquidBackgroundJobClient backgroundJobClient, IMachineCapabilitiesStoreAccess capabilitiesStore = null, IUpgradeDispatchMetadataStore dispatchMetadata = null, IInFlightScriptStore inFlightScriptStore = null, IUpgradeEventTimelineStore upgradeEventStore = null)
+    public MachineUpgradeService(IMachineDataProvider machineDataProvider, IMachineRuntimeCapabilitiesCache runtimeCache, ITentacleVersionRegistry versionRegistry, IEnumerable<IMachineUpgradeStrategy> strategies, IRedisSafeRunner redisLock, ISquidBackgroundJobClient backgroundJobClient, IMachineCapabilitiesStoreAccess capabilitiesStore = null, IUpgradeDispatchMetadataStore dispatchMetadata = null, IInFlightScriptStore inFlightScriptStore = null, IUpgradeTracePersistence upgradeTraces = null)
     {
         _machineDataProvider = machineDataProvider;
         _runtimeCache = runtimeCache;
@@ -69,7 +69,7 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
         _backgroundJobClient = backgroundJobClient;
         _dispatchMetadata = dispatchMetadata;
         _inFlightScriptStore = inFlightScriptStore;
-        _upgradeEventStore = upgradeEventStore;
+        _upgradeTraces = upgradeTraces;
     }
 
     public async Task<UpgradeMachineResponseData> UpgradeAsync(UpgradeMachineCommand command, CancellationToken ct)
@@ -525,6 +525,8 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
                 "was NOT dispatched — restarting the agent now would kill the in-flight deployment script. " +
                 "Retry the upgrade once the deployment completes.");
 
+        var previousStartedAt = await ReadLastRunStartAsync(machine.Id, ct).ConfigureAwait(false);
+
         if (_dispatchMetadata != null)
         {
             try
@@ -533,7 +535,8 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
                 {
                     DispatchedAt = DateTimeOffset.UtcNow,
                     TargetVersion = targetVersion,
-                    CurrentVersion = currentVersion ?? string.Empty
+                    CurrentVersion = currentVersion ?? string.Empty,
+                    PreviousStartedAt = previousStartedAt
                 }, LockExpiry, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -550,7 +553,24 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
 
         try
         {
-            return await RunStrategyAsync(machine, strategy, targetVersion, currentVersion, ct).ConfigureAwait(false);
+            // Start upgrade-progress polling BEFORE the strategy dispatch so
+            // the server-side upgrade-events timeline fills up during the observer
+            // wait (50–180s for LinuxTentacle — scope detach + systemctl restart +
+            // Halibut reconnect). Previously this was called AFTER the dispatch
+            // returned, meaning the FE polled /upgrade-events and saw "empty" for
+            // the entire observer-wait window — looked exactly like a broken API
+            // even though the agent was actively running the upgrade script.
+            //
+            // Fire-and-forget via Hangfire. If the strategy then fails before the
+            // script runs, the run is never seen in flight and polling stops at
+            // UpgradeProgressPoller.DefaultCeiling, the same budget as before.
+            UpgradeProgressPoller.Start(_backgroundJobClient, machine.Id, UpgradeProgressPoller.CeilingFor(strategy), previousStartedAt);
+
+            var response = await RunStrategyAsync(machine, strategy, targetVersion, currentVersion, ct).ConfigureAwait(false);
+
+            response.PreviousStartedAt = previousStartedAt;
+
+            return response;
         }
         finally
         {
@@ -623,19 +643,6 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
 
     private async Task<UpgradeMachineResponseData> RunStrategyAsync(Persistence.Entities.Deployments.Machine machine, IMachineUpgradeStrategy strategy, string targetVersion, string currentVersion, CancellationToken ct)
     {
-        // Start upgrade-progress polling BEFORE the strategy dispatch so
-        // the server-side upgrade-events timeline fills up during the observer
-        // wait (50–180s for LinuxTentacle — scope detach + systemctl restart +
-        // Halibut reconnect). Previously this was called AFTER the dispatch
-        // returned, meaning the FE polled /upgrade-events and saw "empty" for
-        // the entire observer-wait window — looked exactly like a broken API
-        // even though the agent was actively running the upgrade script.
-        //
-        // Fire-and-forget via Hangfire. If the strategy then fails before the
-        // script runs, the run is never seen in flight and polling stops at
-        // UpgradeProgressPoller.DefaultCeiling, the same budget as before.
-        ScheduleProgressPolling(machine.Id, strategy);
-
         var outcome = await strategy.UpgradeAsync(machine, targetVersion, ct).ConfigureAwait(false);
 
         await InvalidateCacheIfChangedAsync(machine.Id, outcome).ConfigureAwait(false);
@@ -694,14 +701,22 @@ public sealed class MachineUpgradeService : IMachineUpgradeService
         }
     }
 
-    /// <summary>
-    /// Starts the upgrade-progress polling that keeps the server-side upgrade timeline fresh while the agent upgrades
-    /// (see <see cref="UpgradeProgressPoller"/>). Called BEFORE strategy dispatch so the UI's /upgrade-events polling sees
-    /// live data during the observer wait. Polling runs until the agent reports this run's terminal status, bounded by
-    /// the strategy's worst case. The status the agent reported before this dispatch is the baseline that tells a
-    /// previous run's terminal status apart from this one's. Fire-and-forget: a failed schedule is cosmetic.
-    /// </summary>
-    private void ScheduleProgressPolling(int machineId, IMachineUpgradeStrategy strategy) => UpgradeProgressPoller.Start(_backgroundJobClient, machineId, UpgradeProgressPoller.CeilingFor(strategy), _upgradeEventStore?.GetStatus(machineId)?.StartedAt);
+    // Tells the status of the run before apart from this one's. Without it polling only ends later, so a failed read must not fail the upgrade.
+    private async Task<DateTimeOffset?> ReadLastRunStartAsync(int machineId, CancellationToken ct)
+    {
+        if (_upgradeTraces == null) return null;
+
+        try
+        {
+            return (await _upgradeTraces.LoadAsync(machineId, null, ct).ConfigureAwait(false))?.Snapshot.Status?.StartedAt;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Log.Warning(ex, "[UpgradeAudit] The previous upgrade of machine {MachineId} could not be read before this one", machineId);
+
+            return null;
+        }
+    }
 
     // ── Response shaping ─────────────────────────────────────────────────────
 

@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using Halibut;
 using Halibut.Diagnostics;
+using Squid.Core.Halibut;
 using Squid.Core.Halibut.Resilience;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Packages;
@@ -47,6 +48,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     private readonly IInFlightScriptStore _inFlightStore;
     private readonly RpcRetryHandler _rpcRetry;
     private readonly IScriptDispatcherSelector _dispatcherSelector;
+    private readonly IMachineRuntimeCapabilitiesCache _capabilitiesCache;
+    private readonly TimeSpan _statusWait;
     private readonly IMachineCapabilitiesRefresher _capabilitiesRefresher;
     private readonly TimeProvider _time;
     private readonly ISensitiveVariableFormatResolver _formatResolver;
@@ -71,6 +74,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         _observer = observer;
         _breakerRegistry = breakerRegistry;
         _inFlightStore = inFlightStore;
+        _capabilitiesCache = capabilitiesCache;
         _capabilitiesRefresher = capabilitiesRefresher;
         _time = time;
         _rpcRetry = rpcRetry ?? new RpcRetryHandler(halibutSetting.RpcRetry);
@@ -78,8 +82,12 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         // Composed without a selector (tests, V1-only wiring): V1 is the only dispatcher, which is also what
         // every cold-cache machine gets. Production injects the selector with every registered dispatcher.
         _dispatcherSelector = dispatcherSelector ?? new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(halibutClientFactory) }, capabilitiesCache);
+        _statusWait = StatusWaitWithin(TimeSpan.FromMilliseconds(halibutSetting.Observer.StatusWaitMs), HalibutModule.BuildTimeoutsAndLimits().TcpClientReceiveResponseTimeout);
         _defaultScriptTimeout = TimeSpan.FromMinutes(Math.Max(1, halibutSetting.Polling.ScriptTimeoutMinutes));
     }
+
+    // Halibut gives up on an answer that takes longer than its receive limit, which an installation can lower: a call held for longer looks like a lost agent, and the deployment pauses.
+    internal static TimeSpan StatusWaitWithin(TimeSpan wait, TimeSpan receiveLimit) => wait < receiveLimit / 2 ? wait : receiveLimit / 2;
 
     public async Task<ScriptExecutionResult> ExecuteScriptAsync(ScriptExecutionRequest request, CancellationToken ct)
     {
@@ -223,7 +231,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         };
 
         var dispatcher = _dispatcherSelector.ForMachine(request.Machine.Id);
-        var context = new ScriptSessionContext(_rpcRetry, spec.Timeout, ct, _observer, new CancelDowngradeFallback(_dispatcherSelector, _capabilitiesRefresher, HalibutInFlightScriptCanceller.DefaultCancelGrace, _time));
+        var context = new ScriptSessionContext(_rpcRetry, spec.Timeout, ct, _observer, new CancelDowngradeFallback(_dispatcherSelector, _capabilitiesRefresher, HalibutInFlightScriptCanceller.DefaultCancelGrace, _time)) { StatusWait = StatusWaitFor(request.Machine.Id) };
         var session = dispatcher.Open(endpoint, context);
         var start = session.PrepareStart(spec);
 
@@ -231,6 +239,8 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
         return new DispatchContext(request, endpoint, spec, context, session, start);
     }
+
+    private TimeSpan StatusWaitFor(int machineId) => _capabilitiesCache?.TryGet(machineId)?.SupportsStatusWait == true ? _statusWait : TimeSpan.Zero;
 
     /// <summary>One dispatch: the request, the endpoint, the protocol-neutral spec, the session opened for the chosen version and its prepared start call.</summary>
     private sealed record DispatchContext(ScriptExecutionRequest Request, ServiceEndPoint Endpoint, ScriptDispatchSpec Spec, ScriptSessionContext Context, IScriptAgentSession Session, Func<Task<AgentScriptStatus>> Start);

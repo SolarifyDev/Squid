@@ -38,21 +38,15 @@ public class ChannelDataProviderListTests : IntegrationTestBase<ChannelDataProvi
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM channel AS c
-            WHERE c.project_id = @__projectId_Value_0 AND c.space_id = @__spaceId_Value_1 AND c.name LIKE @__keyword_2_contains AND (c.project_id <= 0 OR c.project_id = 301)
+            WHERE c.project_id = @__projectId_Value_0 AND c.space_id = @__spaceId_Value_1 AND c.name LIKE @__keyword_2_contains AND (c.project_id <= 0 OR c.project_id = ANY (@__listed_3))
             ---
             SELECT c.id, c.created_by, c.created_date, c.description, c.is_default, c.last_modified_by, c.last_modified_date, c.lifecycle_id, c.name, c.project_id, c.slug, c.space_id
             FROM channel AS c
-            WHERE c.project_id = @__projectId_Value_0 AND c.space_id = @__spaceId_Value_1 AND c.name LIKE @__keyword_2_contains AND (c.project_id <= 0 OR c.project_id = 301)
+            WHERE c.project_id = @__projectId_Value_0 AND c.space_id = @__spaceId_Value_1 AND c.name LIKE @__keyword_2_contains AND (c.project_id <= 0 OR c.project_id = ANY (@__listed_3))
             ORDER BY c.id DESC
-            LIMIT @__p_3 OFFSET @__p_3
+            LIMIT @__p_4 OFFSET @__p_4
             """
         }
     };

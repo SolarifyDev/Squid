@@ -18,14 +18,16 @@ namespace Squid.E2ETests.Authentication;
 /// (<c>api/v2</c>) team routes with a JWT and an API key. Every request carries <c>X-Space-Id: 1</c>. A system team (space 0) holds System
 /// Administrator. A Space Owner of space 1 cannot change it — its members, its role assignments (also when the legacy route names the
 /// caller's own team and only the assignment is the system team's), its name, or delete it — nor create a team of no space: legacy routes
-/// answer the existing permission-denied envelope (HTTP 200, code 403), canonical routes HTTP 403, and nothing is written. A non-administrator
-/// holding the team permissions at system level, and a system administrator, change it as before; the Space Owner keeps changing its own
-/// space's team.
+/// answer the existing permission-denied envelope (HTTP 200, code 403), canonical routes HTTP 403, and nothing is written. A system
+/// administrator changes it in every way. A non-administrator holding the team permissions at system level does too, except that they let
+/// nobody hold what they do not hold themselves: adding a member to the administrators and assigning Project Viewer are refused in the same
+/// envelope, and both are done by somebody who holds Project Viewer as well, on a system team that holds no more. The Space Owner keeps
+/// changing its own space's team.
 /// </summary>
 [Trait("Category", "E2E")]
 public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<SystemTeamChangeApiE2ETests>>, IAsyncLifetime
 {
-    public enum Caller { SpaceOwner, SystemTeamEditor, Administrator }
+    public enum Caller { SpaceOwner, SystemTeamEditor, SystemTeamEditorWhoViews, Administrator }
 
     private sealed record SystemTeam(int TeamId, int AssignmentId, int MemberId);
 
@@ -47,6 +49,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
         _callers[Caller.Administrator] = await IdentityTestUsers.CreateAdministratorAsync(_fixture, $"admin-{Guid.NewGuid():N}");
         _callers[Caller.SpaceOwner] = await CallerAsync(Caller.SpaceOwner);
         _callers[Caller.SystemTeamEditor] = await CallerAsync(Caller.SystemTeamEditor);
+        _callers[Caller.SystemTeamEditorWhoViews] = await CallerAsync(Caller.SystemTeamEditorWhoViews);
 
         await _fixture.Run<IUserRoleDataProvider>(async roles => _projectViewerRoleId = (await roles.GetByNameAsync(BuiltInRoles.ProjectViewer.Name)).Id);
     }
@@ -95,6 +98,33 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
     }
 
     [Theory]
+    [MemberData(nameof(EveryChangeThatGives))]
+    public async Task SystemTeamEditor_LetsNobodyHoldWhatTheyDoNotHold(TeamChange change, bool canonical, Credential credential)
+    {
+        var team = await SeedSystemTeamAsync();
+
+        var answer = await SendAsync(Caller.SystemTeamEditor, credential, AttemptOn(team.TeamId, team, change, canonical));
+
+        ShouldBeDenied(answer, canonical, $"{change} on system team");
+        await ShouldBeUnchangedAsync(team);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryChangeThatGives))]
+    public async Task SystemTeamEditorWhoViews_LetsOthersViewThroughASystemTeam(TeamChange change, bool canonical, Credential credential)
+    {
+        var team = await SeedTeamAsync(spaceId: 0, BuiltInRoles.ProjectViewer);
+
+        var answer = await SendAsync(Caller.SystemTeamEditorWhoViews, credential, AttemptOn(team.TeamId, team, change, canonical));
+
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        answer.Code.ShouldBe(200, answer.Raw);
+
+        if (change == TeamChange.AddMember) (await MembersOfAsync(team.TeamId)).ShouldBe([team.MemberId, _spaceOwnerId], ignoreOrder: true);
+        else (await AssignmentsOfAsync(team.TeamId)).Select(a => a.UserRoleId).ShouldBe([_projectViewerRoleId, _projectViewerRoleId]);
+    }
+
+    [Theory]
     [MemberData(nameof(EveryChange))]
     public async Task SpaceOwner_KeepsChangingItsOwnSpacesTeam(TeamChange change, bool canonical, Credential credential)
     {
@@ -127,7 +157,13 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
     public static IEnumerable<object[]> EveryChangeBySystemLevelCaller() =>
         from caller in new[] { Caller.SystemTeamEditor, Caller.Administrator }
         from row in EveryChange()
+        where caller == Caller.Administrator || !Gives(row)
         select new object[] { caller }.Concat(row).ToArray();
+
+    public static IEnumerable<object[]> EveryChangeThatGives() => EveryChange().Where(Gives);
+
+    // The changes through which somebody comes to hold a role.
+    private static bool Gives(object[] row) => row[0] is TeamChange.AddMember or TeamChange.AssignRole;
 
     // ── Requests ─────────────────────────────────────────────────────────────────────────────────
 
@@ -145,14 +181,15 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
     private async Task ShouldBeUnchangedAsync(SystemTeam team)
     {
         var stored = await _fixture.Run<ITeamDataProvider, Team>(teams => teams.GetByIdAsync(team.TeamId));
-        var members = await _fixture.Run<ITeamDataProvider, List<TeamMember>>(teams => teams.GetMembersByTeamIdAsync(team.TeamId));
 
         stored.ShouldNotBeNull("the system team must not be deleted");
         stored.Name.ShouldStartWith("system-team-");
-        members.Select(m => m.UserId).ShouldBe([team.MemberId]);
+        (await MembersOfAsync(team.TeamId)).ShouldBe([team.MemberId]);
         (await AssignmentsOfAsync(team.TeamId)).Select(a => (a.Id, a.SpaceId)).ShouldBe([(team.AssignmentId, (int?)null)]);
         (await AssignmentScopeAsync(team.AssignmentId)).ShouldBeEmpty("the system team's assignment must keep its scope");
     }
+
+    private async Task<List<int>> MembersOfAsync(int teamId) => (await _fixture.Run<ITeamDataProvider, List<TeamMember>>(teams => teams.GetMembersByTeamIdAsync(teamId))).Select(m => m.UserId).ToList();
 
     private Task<List<ScopedUserRole>> AssignmentsOfAsync(int teamId) => _fixture.Run<IScopedUserRoleDataProvider, List<ScopedUserRole>>(scopedRoles => scopedRoles.GetByTeamIdsAsync([teamId]));
 
@@ -160,10 +197,10 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
     // ── World ────────────────────────────────────────────────────────────────────────────────────
 
-    private Task<SystemTeam> SeedSystemTeamAsync() => SeedTeamAsync(spaceId: 0);
+    private Task<SystemTeam> SeedSystemTeamAsync() => SeedTeamAsync(spaceId: 0, BuiltInRoles.SystemAdministrator);
 
-    // A team holding System Administrator (system level, as the built-in administrators team does) for space 0, or Project Viewer in its space.
-    private async Task<SystemTeam> SeedTeamAsync(int spaceId)
+    // A team holding Project Viewer in its space, or, for space 0, the named role at system level, as the built-in administrators team does.
+    private async Task<SystemTeam> SeedTeamAsync(int spaceId, BuiltInRoleDefinition held = null)
     {
         var member = await _fixture.CreateUserAsync($"member-{Guid.NewGuid():N}", IdentityTestUsers.Password);
         SystemTeam seeded = null;
@@ -174,7 +211,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
             await teams.AddAsync(team);
             await teams.AddMemberAsync(new TeamMember { TeamId = team.Id, UserId = member.UserAccount.Id });
 
-            var role = await roles.GetByNameAsync(spaceId == 0 ? BuiltInRoles.SystemAdministrator.Name : BuiltInRoles.ProjectViewer.Name);
+            var role = await roles.GetByNameAsync((held ?? BuiltInRoles.ProjectViewer).Name);
             var assignment = new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = spaceId == 0 ? null : spaceId };
             await scopedRoles.AddAsync(assignment);
 
@@ -197,7 +234,7 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
         return login;
     }
 
-    // The Space Owner holds the built-in role in space 1; the system team editor holds only the team permissions, assigned without a space.
+    // The Space Owner holds the built-in role in space 1; the system team editors hold the team permissions, one of them Project Viewer too, assigned without a space.
     private async Task<int> GrantAsync(int userId, Caller caller)
     {
         var teamId = 0;
@@ -210,6 +247,8 @@ public class SystemTeamChangeApiE2ETests : IClassFixture<ApiHostE2EFixture<Syste
 
             var role = caller == Caller.SpaceOwner ? await roles.GetByNameAsync(BuiltInRoles.SpaceOwner.Name) : await TeamEditorRoleAsync(roles);
             await scopedRoles.AddAsync(new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = caller == Caller.SpaceOwner ? 1 : null });
+
+            if (caller == Caller.SystemTeamEditorWhoViews) await scopedRoles.AddAsync(new ScopedUserRole { TeamId = team.Id, UserRoleId = (await roles.GetByNameAsync(BuiltInRoles.ProjectViewer.Name)).Id, SpaceId = null });
 
             teamId = team.Id;
         });
