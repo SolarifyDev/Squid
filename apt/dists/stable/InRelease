@@ -5,44 +5,44 @@ Origin: Squid Tentacle
 Label: Squid Tentacle APT repository
 Suite: stable
 Codename: stable
-Date: Thu, 12 Nov 2026 03:29:14 UTC
+Date: Sat, 26 Dec 2026 05:38:39 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Squid Tentacle Linux deployment agent
 MD5Sum:
- 6fbc40e1c6e48afb9c342cf992e3efe7 633 main/binary-amd64/Packages
- 9f3665d8244cb908f557b2cde773fa15 435 main/binary-amd64/Packages.gz
+ 4090efae7d72fb26a94b6a3f74fb3a3e 635 main/binary-amd64/Packages
+ 8fec9d124858e0d15212d9f5d57964e4 438 main/binary-amd64/Packages.gz
  77c9fb903e2d2d0341524664761d840d 163 main/binary-amd64/Release
- f036de40c672540a0442fa7af9f60fd9 633 main/binary-arm64/Packages
- 19e4b930f5a7d8fba2d704783b6b79cc 436 main/binary-arm64/Packages.gz
+ b663eeeab21822b3e680ff9fd5ec7200 635 main/binary-arm64/Packages
+ cb3fd0d52f6cbd6eaf8c9e9e058c16b2 439 main/binary-arm64/Packages.gz
  07ab0e95f799fed75362392c39787fa0 163 main/binary-arm64/Release
 SHA1:
- 9a9987cd0d85eba1596ef9f32ddff592dd321157 633 main/binary-amd64/Packages
- b44b4dcb25c1cc0422d882ba102ead7e7b6422da 435 main/binary-amd64/Packages.gz
+ 905d0e96f344d55d7063e8e7f91b68ce22e853e2 635 main/binary-amd64/Packages
+ c213e7dcd81510e77c5093e3fa91832989e42c48 438 main/binary-amd64/Packages.gz
  af55fdfe8138ba277651884a53adfcd10ef32c01 163 main/binary-amd64/Release
- 4e46e1a4e4498a0afb95bdc7f5f2145cff73c352 633 main/binary-arm64/Packages
- 5910fd58878730651f0b63c4bf450f94acb6be96 436 main/binary-arm64/Packages.gz
+ 31efee6e6f5918f823c6fb8cb7437f4ded847c05 635 main/binary-arm64/Packages
+ c757b4e244943f61fc849c7af6a98b27c570efe6 439 main/binary-arm64/Packages.gz
  ccefe191de5438e8b467928c0c739e8b49e89aa8 163 main/binary-arm64/Release
 SHA256:
- d35d506d0911abd5496af19ae4df43690d73874896a2e44c028790d7e87c1792 633 main/binary-amd64/Packages
- af4ff9e9ba685ec746f67c3dcdf96eb148b128011ccfacade23921cb08682b53 435 main/binary-amd64/Packages.gz
+ 3992e2f92e620d5feb5e9d8d8c4f1ec6d9ebf1fae07f75a0c28672ecd92f15c8 635 main/binary-amd64/Packages
+ 93fe924157d82017c46dc5c5a47267486249f02139bfa3f8c301ba42c5da6fea 438 main/binary-amd64/Packages.gz
  fb59e748f95ae5bdcb3811a2e265a4f215fe36a550d4acb06982d79199075fbb 163 main/binary-amd64/Release
- e7e1dbe666f84734140898e752206fa63e3de91dee66509bee3482442d8a4b7c 633 main/binary-arm64/Packages
- c1e65665c057983b02437c14d118da33da1c4dcd7b7753d8de68c7985f9bda06 436 main/binary-arm64/Packages.gz
+ c8325ea9b1e62c2a44d4fdae9a8b370ace953f6415da1a05400f0c5ef9dd955f 635 main/binary-arm64/Packages
+ cef552a88b81b9427635a1f75124a5af0fe98338ee6d228953dad4107e50330d 439 main/binary-arm64/Packages.gz
  ec4ebc3d8d2a43d4e694840fdf19235fbd093456c3371869def82fcf7434d316 163 main/binary-arm64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEErhIS6ldAnyoF8gfr2zL5KCJMzCUFAmr1MooACgkQ2zL5KCJM
-zCUbJw/+IcDwwitmPxBA4WZvdKJ4Fa0HOT+mnqR0qg95vhI/o5IqXRokhlcq25H4
-auRMGUTgthZ0HihSVqleR7a32Z4zZf5Kq0YMt32gkmE7HDUNz/QzXYzVQQqUMV8p
-W1XIkgEK3Kyhv35NH0Sdt+wOAdDWm+noQRrnHdHJQiG2m2AwWvfJOrYevLmCR5gf
-pF0YAaG4XsM80aA9PI2yOaXUye88HD/HQmcRT2ASfthBhsXh0pvBEOXEbgELQlME
-/8aa+VZzu+aFX+nan+7YVC8ZVv++RH6ZuX+KqlFg1nT9QhhJ1Vj0mmJEeMYCUZyk
-4UGSBDhrb52+vvdznWzHM0qv/hPGk7b/SUj434ZxqHMrTX7kh07yz6qb8DWiQdeO
-TDqteBzucsQnX/rQB3yKHRwOg3+2tbEwrR1+rC8DpBACSpevxOF2E+ZMYpr6wwOg
-DS8XrzWVsVxuCTIOIsOU4IoLCXMWEEc6JdjK6F0yR+ebguLjfPxmEbx9R8sc6Yay
-i2Ra6C1pYsvVgXXAFQPZ1AwSa7GCM8qhDo3E/697c+MVw5M92pmoTolxMX+2qSQ6
-y61DUvsRSHgKOjIzrv3P2Y+x/9RplAn/4INSGXSvJ6YrRzc2wuyyq/oBHsp6YhcJ
-4lpvJWLfGnINnWjZC8KIIibSaeUF4fTneL7zD9xTuyS/054PVZY=
-=4Jyk
+iQIzBAEBCgAdFiEErhIS6ldAnyoF8gfr2zL5KCJMzCUFAmsvUt8ACgkQ2zL5KCJM
+zCXhsxAAhC7ZRmySTgNM9EVzWAvKd1OH1JHixY8H8fbN92XOEY9Zk3PklYOkJOBf
+Th9EqKnJTnka7XyxRshoqA9MeCTjoGUUG7TMl4I9x3B+zOjhxWkAKIMsqNZfB7tq
+wSKAQKTnFPaWQwSNArYIcqxtZOrmlU69UUq8+SQVbadi57lbrl755f3wrlL5CC+V
++Z2cCYKIPJrQPERVgcrCqZmK0ufK9tT2fJ2rV0BGDl+jHHGFPRAeK/LcOMWlpAzK
++eHPMb7crCnBhXQQQ8DaVick43OWJSKyggL50II0w0Ywol5/h2BKp3Ody6MTYnRU
+Xt2xc4VoSOxI2lEQCPifbmvcf7j4ER1BroHpbtNBO3ZuwzcsLiHKL8IA9jZdtd4D
+iJH2ifdmBgaaZhpP41F/za2eVOCF/j1/HNwrIXJvMnWOyCJAVx2Q+bV/mHbaQbEc
+p8gfFBWnOoi1bsFLGnDUjzR4l8ZqKIAFRQTLVYYP/g0zWL1cxXVG3yOW526mPFGz
+UVLKNNATpFUjLdsFvzG+sVVF22wFxWPtTeaAgupnw624tBTnMct4pVyrKI6wZEl9
+Y9fpgq5ylUA9OcA/2MJziRGHMt1sm6ZpPqIqHTJ/SIiIBE80t0X0U5pv1PJddP0D
+iXkleGSmE40SSdocyDMkv34nf1A/RB2llu98BhxFlEnRjuHjmes=
+=JKSL
 -----END PGP SIGNATURE-----
