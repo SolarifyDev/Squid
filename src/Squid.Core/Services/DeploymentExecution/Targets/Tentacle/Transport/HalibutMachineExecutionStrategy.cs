@@ -246,7 +246,11 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
         };
 
         var dispatcher = _dispatcherSelector.ForMachine(request.Machine.Id);
-        var context = new ScriptSessionContext(_rpcRetry, spec.Timeout, ct, _observer, new CancelDowngradeFallback(_dispatcherSelector, _capabilitiesRefresher, HalibutInFlightScriptCanceller.DefaultCancelGrace, _time)) { StatusWait = StatusWaitFor(request.Machine.Id) };
+        var context = new ScriptSessionContext(_rpcRetry, spec.Timeout, ct, _observer, new CancelDowngradeFallback(_dispatcherSelector, _capabilitiesRefresher, HalibutInFlightScriptCanceller.DefaultCancelGrace, _time))
+        {
+            StatusWait = StatusWaitFor(request.Machine.Id),
+            FenceUnknownTicket = request.RequireStrictStopProof || request.RetainTicketOnTimeout
+        };
         var session = dispatcher.Open(endpoint, context);
         var start = session.PrepareStart(spec);
         var slot = SlotFor(request);
@@ -534,7 +538,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
                 return LostScriptResult.Build(AgentScriptState.ResultLost, request.Machine.Name, existingTicket, new List<string>());
         }
 
-        var session = OpenSessionFor(dispatch, recorded.Version);
+        var session = OpenSessionFor(dispatch, recorded.Version, requireEndpointPin);
         var probed = await ProbeRecordedTicketAsync(dispatch, session, existingTicket, ct).ConfigureAwait(false);
         var probe = probed.Status;
 
@@ -614,14 +618,14 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     /// script lives in the agent's V2 state, V1 cannot ask about it, and mapping a V1 "unknown" onto it
     /// would re-run it. If the agent really cannot answer, the probe throws and the pointer is preserved.
     /// </summary>
-    private IScriptAgentSession OpenSessionFor(DispatchContext dispatch, ScriptProtocolVersion recordedVersion)
+    private IScriptAgentSession OpenSessionFor(DispatchContext dispatch, ScriptProtocolVersion recordedVersion, bool fenceUnknownTicket)
     {
-        if (recordedVersion == dispatch.Session.Version) return dispatch.Session;
+        if (recordedVersion == dispatch.Session.Version && dispatch.Context.FenceUnknownTicket == fenceUnknownTicket) return dispatch.Session;
 
         if (!_dispatcherSelector.Advertises(dispatch.Request.Machine.Id, recordedVersion))
             Log.Warning("[Deploy] Script on agent {MachineName} was dispatched with protocol {ProtocolVersion}, which the agent does not currently advertise; re-attaching with that version anyway so the script is never re-run.", dispatch.Request.Machine.Name, recordedVersion);
 
-        return _dispatcherSelector.ForVersion(recordedVersion).Open(dispatch.Endpoint, dispatch.Context);
+        return _dispatcherSelector.ForVersion(recordedVersion).Open(dispatch.Endpoint, dispatch.Context with { FenceUnknownTicket = fenceUnknownTicket });
     }
 
     private sealed record RecordedProbe(IScriptAgentSession Session, AgentScriptStatus Status, bool OverV1AfterDowngrade);

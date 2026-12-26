@@ -31,7 +31,10 @@ public sealed class V2ScriptDispatcher : IScriptDispatcher
 
     public IScriptAgentSession Open(ServiceEndPoint endpoint, ScriptSessionContext context)
     {
-        var raw = new V2ScriptAgentClient(_clientFactory.CreateScriptServiceV2Client(endpoint), context.StatusWait, context.ScriptTimeout, context.Ct);
+        var raw = new V2ScriptAgentClient(_clientFactory.CreateScriptServiceV2Client(endpoint), context.StatusWait, context.ScriptTimeout, context.Ct)
+        {
+            FenceUnknownTicket = context.FenceUnknownTicket
+        };
         var retrying = new RetryingScriptAgentClient(raw, context.Retry, context.ScriptTimeout, context.Ct);
 
         return new V2ScriptSession(raw, retrying, context);

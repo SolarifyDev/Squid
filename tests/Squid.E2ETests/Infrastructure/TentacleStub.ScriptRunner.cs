@@ -45,8 +45,11 @@ public partial class TentacleStub
             WriteScriptFile(workDir, command.ScriptBody);
             WriteAdditionalFiles(workDir, command.Files);
 
-            var (process, group) = UnixScriptProcessGroup.Start(BuildBashStartInfo(workDir));
-            var running = new RunningScript(process, group, workDir);
+            var startInfo = BuildBashStartInfo(workDir);
+            var (process, group) = command.RequireProcessTreeStop
+                ? UnixScriptProcessGroup.Start(startInfo)
+                : (Process.Start(startInfo)!, null);
+            var running = new RunningScript(process, group, workDir, command.RequireProcessTreeStop);
             AttachOutputHandlers(process, running);
 
             process.BeginOutputReadLine();
@@ -126,6 +129,28 @@ public partial class TentacleStub
 
             var pending = new ScriptStatusResponse(command.Ticket, ProcessState.Pending, 0, [], command.LastLogSequence);
             if (!_scripts.TryGetValue(ticketId, out var running)) return pending;
+
+            if (!running.RequireProcessTreeStop)
+            {
+                try
+                {
+                    if (!running.Process.HasExited)
+                    {
+                        running.Process.Kill(entireProcessTree: true);
+                        running.Process.WaitForExit(TimeSpan.FromSeconds(5));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    Serilog.Log.Warning(ex, "TentacleStub could not stop ordinary script {TicketId}", ticketId);
+                }
+
+                _scripts.TryRemove(ticketId, out _);
+                CleanupWorkDir(running.WorkDir);
+                running.Process.Dispose();
+                return new ScriptStatusResponse(command.Ticket, ProcessState.Complete, ScriptExitCodes.Canceled,
+                    DrainLogs(running, command.LastLogSequence), running.LogSequence);
+            }
 
             try
             {
@@ -305,14 +330,16 @@ public partial class TentacleStub
         {
             public Process Process { get; }
             public UnixScriptProcessGroup Group { get; }
+            public bool RequireProcessTreeStop { get; }
             public string WorkDir { get; }
             public ConcurrentQueue<ProcessOutput> OutputQueue { get; } = new();
             public long LogSequence { get; set; }
 
-            public RunningScript(Process process, UnixScriptProcessGroup group, string workDir)
+            public RunningScript(Process process, UnixScriptProcessGroup group, string workDir, bool requireProcessTreeStop)
             {
                 Process = process;
                 Group = group;
+                RequireProcessTreeStop = requireProcessTreeStop;
                 WorkDir = workDir;
             }
         }

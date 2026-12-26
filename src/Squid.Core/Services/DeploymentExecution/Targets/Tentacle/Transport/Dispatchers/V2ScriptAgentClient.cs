@@ -19,6 +19,7 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient, IStopRetryingAwa
     private readonly TimeSpan _statusWait;
     private readonly TimeSpan _scriptTimeout;
     private readonly CancellationToken _ct;
+    internal bool FenceUnknownTicket { get; init; }
     private CancellationToken _agentGone;
     private long? _firstAsked;
 
@@ -66,7 +67,10 @@ internal sealed class V2ScriptAgentClient : IScriptAgentClient, IStopRetryingAwa
     }
 
     public async Task<AgentScriptStatus> CancelAsync(ScriptTicket ticket, long lastLogSequence)
-        => ToNeutral(await _inner.CancelScriptAsync(new CancelScriptCommandV2(ticket, lastLogSequence)).ConfigureAwait(false));
+        => ToNeutral(await _inner.CancelScriptAsync(new CancelScriptCommandV2(ticket, lastLogSequence)
+        {
+            FenceUnknownTicket = FenceUnknownTicket
+        }).ConfigureAwait(false));
 
     public async Task<AgentScriptCompletion> CompleteAsync(ScriptTicket ticket, long lastLogSequence)
         => ToNeutral(await _inner.CompleteScriptAsync(new CompleteScriptCommandV2(ticket, lastLogSequence)).ConfigureAwait(false));

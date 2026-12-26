@@ -31,7 +31,8 @@ public interface IScriptServiceV2
 
     /// <summary>
     /// Requests cancellation and returns the status. Idempotent: cancelling a finished script returns
-    /// its final status; an unknown ticket yields <see cref="ScriptStateV2.UnknownTicket"/>.
+    /// its final status. An unknown ticket yields <see cref="ScriptStateV2.UnknownTicket"/> unless the caller
+    /// requests <see cref="CancelScriptCommandV2.FenceUnknownTicket"/> to prevent a delayed launch.
     /// </summary>
     ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command);
 

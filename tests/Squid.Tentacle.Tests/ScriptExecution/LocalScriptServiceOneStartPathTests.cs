@@ -118,7 +118,7 @@ public sealed class LocalScriptServiceOneStartPathTests : IDisposable
             return (response.State == ProcessState.Complete, response.StopConfirmed);
         }
 
-        var v2 = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        var v2 = service.CancelScript(new CancelScriptCommandV2(ticket, 0) { FenceUnknownTicket = true });
         return (v2.State == ScriptStateV2.Completed, v2.StopConfirmed);
     }
 

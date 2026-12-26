@@ -909,9 +909,9 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     internal Action? BeforeCancelCoreHookForTests { get; set; }
 
     private ScriptStatusResponse CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue = true)
-        => CancelPodScript(ticket, lastLogSequence, processQueue, out _);
+        => CancelPodScript(ticket, lastLogSequence, processQueue, out _, fenceUnknownTicket: true)!;
 
-    private ScriptStatusResponse CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue, out bool resultLost)
+    private ScriptStatusResponse? CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue, out bool resultLost, bool fenceUnknownTicket)
     {
         resultLost = false;
         var ticketId = ticket.TaskId;
@@ -1087,6 +1087,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 return PendingPodStop(ticket, lastLogSequence);
 
             var knownTicket = queued || knownPod;
+            if (!knownTicket && !fenceUnknownTicket && !requireStrictStop && !hasNormalArtifact && !_terminalResults.ContainsKey(ticketId))
+                return null;
             if (pod != null) StopLogStream(pod);
             var stopped = pod == null
                 ? ConfirmedPodStop(ticket, lastLogSequence, knownTicket, knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch)

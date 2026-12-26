@@ -236,6 +236,78 @@ public class LocalScriptServiceV2StateCorrectnessTests : IDisposable
         second.FinalStatus!.ExitCode.ShouldBe(4);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrdinaryCancel_FailedStop_ReleasesIsolationWithoutClaimingProof(bool v2)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var first = NewCommand("exec sleep 30", ScriptIsolationLevel.FullIsolation);
+        var ticket = first.ScriptTicket;
+        service.StartScript(first);
+        using var child = Process.GetProcessById(new ScriptStateStore(WorkDir(ticket)).Load().ProcessId!.Value);
+        service.StopProcessForTests = _ => throw new IOException("Injected stop failure");
+        try
+        {
+            if (v2)
+            {
+                var canceled = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+                canceled.State.ShouldBe(ScriptStateV2.Completed);
+                canceled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+                canceled.StopConfirmed.ShouldBeFalse();
+            }
+            else
+            {
+                var canceled = service.CancelScript(new CancelScriptCommand(ticket, 0));
+                canceled.State.ShouldBe(ProcessState.Complete);
+                canceled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+                canceled.StopConfirmed.ShouldBeFalse();
+                service.CancelScript(new CancelScriptCommand(ticket, 0)).StopConfirmed.ShouldBeFalse();
+            }
+
+            service.GetStatus(new ScriptStatusRequest(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+            AssertNextScriptCanRun(service);
+            service.CompleteScript(new CompleteScriptCommand(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        }
+        finally
+        {
+            service.StopProcessForTests = null;
+            if (!child.HasExited) child.Kill(entireProcessTree: true);
+            child.WaitForExit(5000);
+        }
+    }
+
+    [Fact]
+    public void OrdinaryCancel_UnwritableLedger_ReleasesIsolationAndKeepsCanceledStateAcrossRestart()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewServiceWithUnwritableTombstones();
+        var first = NewCommand("exec sleep 30", ScriptIsolationLevel.FullIsolation);
+        var ticket = first.ScriptTicket;
+        service.StartScript(first);
+        var canceled = service.CancelScript(new CancelScriptCommand(ticket, 0));
+
+        canceled.State.ShouldBe(ProcessState.Complete);
+        canceled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        canceled.StopConfirmed.ShouldBeFalse();
+        service.IsRunningScript(ticket.TaskId).ShouldBeFalse();
+        AssertNextScriptCanRun(service);
+        var restarted = NewServiceWithUnwritableTombstones();
+        restarted.StartScript(first).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        restarted.CancelScript(new CancelScriptCommand(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+    }
+
+    private void AssertNextScriptCanRun(LocalScriptService service)
+    {
+        var next = NewCommand("exit 7", ScriptIsolationLevel.FullIsolation, TimeSpan.FromSeconds(2));
+        service.StartScript(next);
+        WaitForCompleted(service, next.ScriptTicket).ExitCode.ShouldBe(7);
+        service.CompleteScript(new CompleteScriptCommandV2(next.ScriptTicket, 0));
+    }
+
     private LocalScriptService NewService(IScriptStateStoreFactory? factory = null)
     {
         var service = new LocalScriptService(factory ?? new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(_tombstoneDir));
@@ -251,7 +323,7 @@ public class LocalScriptServiceV2StateCorrectnessTests : IDisposable
         if (!File.Exists(blocker)) File.WriteAllText(blocker, "x");
 
         var service = new LocalScriptService(new ScriptStateStoreFactory(), null,
-            new ScriptTombstoneStore(Path.Combine(blocker, "tombstones")), new ScriptTombstoneStore(_tombstoneDir));
+            new ScriptTombstoneStore(Path.Combine(blocker, "tombstones")));
         _services.Add(service);
         return service;
     }

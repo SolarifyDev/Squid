@@ -144,6 +144,19 @@ public class LocalScriptServiceV2Tests : IDisposable
     // ── unknown / lost ──────────────────────────────────────────────────────
 
     [Fact]
+    public void UnknownTicket_OrdinaryCancelStaysUnknownAndDoesNotClaimStopProof()
+    {
+        var service = NewService();
+        var ticket = NewTicket();
+        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 13));
+        cancel.State.ShouldBe(ScriptStateV2.UnknownTicket);
+        cancel.StopConfirmed.ShouldBeFalse();
+        cancel.NextLogSequence.ShouldBe(13);
+        service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
+        service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
+    }
+
+    [Fact]
     public void UnknownTicket_GetStatusAndComplete_AreUnknown_AndCancelFencesRetries()
     {
         var service = NewService();
@@ -151,7 +164,7 @@ public class LocalScriptServiceV2Tests : IDisposable
 
         var status = service.GetStatus(new ScriptStatusRequestV2(ticket, 0));
         var completeBeforeCancel = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
-        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0) { FenceUnknownTicket = true });
         var completeAfterCancel = service.CompleteScript(new CompleteScriptCommandV2(ticket, 0));
 
         status.State.ShouldBe(ScriptStateV2.UnknownTicket);
@@ -200,7 +213,13 @@ public class LocalScriptServiceV2Tests : IDisposable
 
         try
         {
-            NewService().GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.Running);
+            var service = NewService();
+            service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.Running);
+            var cancel = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+            cancel.State.ShouldBe(ScriptStateV2.Running);
+            cancel.StopConfirmed.ShouldBeFalse();
+            sleeper.HasExited.ShouldBeFalse();
+            service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.NotYetComplete);
         }
         finally { sleeper.Kill(); }
     }

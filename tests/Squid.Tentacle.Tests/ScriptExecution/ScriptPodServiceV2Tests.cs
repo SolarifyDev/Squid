@@ -111,7 +111,11 @@ public class ScriptPodServiceV2Tests : IDisposable
 
         service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
         service.CompleteScript(new CompleteScriptCommandV2(ticket, 0)).Outcome.ShouldBe(CompleteScriptOutcomeV2.UnknownTicket);
-        service.CancelScript(new CancelScriptCommandV2(ticket, 0)).StopConfirmed.ShouldBeTrue();
+        var ordinary = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+        ordinary.State.ShouldBe(ScriptStateV2.UnknownTicket);
+        ordinary.StopConfirmed.ShouldBeFalse();
+        service.GetStatus(new ScriptStatusRequestV2(ticket, 0)).State.ShouldBe(ScriptStateV2.UnknownTicket);
+        service.CancelScript(new CancelScriptCommandV2(ticket, 0) { FenceUnknownTicket = true }).StopConfirmed.ShouldBeTrue();
         NewService().GetStatus(new ScriptStatusRequestV2(ticket, 0)).StopConfirmed.ShouldBeTrue();
     }
 

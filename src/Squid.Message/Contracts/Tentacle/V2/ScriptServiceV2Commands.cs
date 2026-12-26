@@ -159,6 +159,11 @@ public class CancelScriptCommandV2
     public ScriptTicket Ticket { get; }
 
     public long LastLogSequence { get; }
+
+    /// <summary>For verified cancellation, prevent a delayed Start from launching even if the ticket has not arrived yet.</summary>
+    public bool FenceUnknownTicket { get; init; }
+
+    public bool ShouldSerializeFenceUnknownTicket() => FenceUnknownTicket;
 }
 
 public class CompleteScriptCommandV2

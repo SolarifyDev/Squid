@@ -1056,10 +1056,11 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         return CancelLocal(command.Ticket, command.LastLogSequence);
     }
 
-    private ScriptStatusResponse CancelLocal(ScriptTicket ticket, long lastLogSequence, bool reportNaturalExit = false)
-        => CancelLocal(ticket, lastLogSequence, reportNaturalExit, out _);
+    private ScriptStatusResponse CancelLocal(ScriptTicket ticket, long lastLogSequence)
+        => CancelLocal(ticket, lastLogSequence, reportNaturalExit: false, out _, fenceUnknownTicket: true)!;
 
-    private ScriptStatusResponse CancelLocal(ScriptTicket ticket, long lastLogSequence, bool reportNaturalExit, out bool resultLost)
+    // Null represents an unknown V2 ticket when the caller did not request a start fence.
+    private ScriptStatusResponse? CancelLocal(ScriptTicket ticket, long lastLogSequence, bool reportNaturalExit, out bool resultLost, bool fenceUnknownTicket)
     {
         resultLost = false;
         if (TryHandCancelToStarter(ticket)) return PendingStop(ticket, lastLogSequence);
@@ -1077,7 +1078,9 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                 _cancelRequests.TryRemove(ticket.TaskId, out _);
             }
 
-            if (_ticketLedger.IsStartFenced(ticket.TaskId))
+            // A previous attempt can have written only part of the fence. A tracked
+            // process still needs its cancellation and isolation cleanup to finish.
+            if (!_scripts.ContainsKey(ticket.TaskId) && _ticketLedger.IsStartFenced(ticket.TaskId))
             {
                 var knownStop = _ticketLedger.HasKnownLocalTicketStop(ticket.TaskId);
                 var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticket.TaskId);
@@ -1180,18 +1183,19 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
                             persistedState.NextLogSequence);
                     }
 
-                    _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: false, unverifiedGroupStop: true);
-                    _ticketLedger.ClearLaunchIntent(ticket.TaskId);
-                    if (stateExists)
+                    if (reportNaturalExit && persistedState != null && IsRecordedProcessAlive(persistedState))
                     {
-                        try { store.Delete(); }
-                        catch (Exception ex) { Log.Debug(ex, "Could not delete persisted state for ticket {TicketId}", ticket.TaskId); }
+                        var (logs, next) = ReadLogsAndCursor(Path.Combine(workDir, "output.log"), lastLogSequence - 1);
+                        return new ScriptStatusResponse(ticket, ProcessState.Running, 0, logs, next);
                     }
-                    CleanupWorkDir(workDir);
+
+                    if (TryFenceOrdinaryCancel(ticket, verifiedStop: false))
+                        CleanupWorkDir(workDir);
                     _cancellationRegistry.Cleanup(ticket);
                     return Stopped(ticket, lastLogSequence, knownTicket: false, fenceEpoch: null);
                 }
 
+                if (!known && !fenceUnknownTicket) return null;
                 if (known) _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: true);
                 else _ticketLedger.ConfirmStartFence(ticket.TaskId);
                 _ticketLedger.ClearLaunchIntent(ticket.TaskId);
@@ -1228,40 +1232,62 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
         {
             _cancellationRegistry.Cancel(ticket);
             AfterCancelFlaggedHookForTests?.Invoke();
-            if (!StopProcess(ticket, running)) return PendingStop(ticket, lastLogSequence);
+            var stopped = StopProcess(ticket, running);
+            if (!stopped && running.RequireProcessTreeStop) return PendingStop(ticket, lastLogSequence);
+            if (!stopped)
+                Log.Warning("Releasing ordinary script isolation without confirmed process exit for ticket {TicketId}", ticket.TaskId);
 
             lock (_ticketLocks.For(ticket.TaskId))
             {
-                var verifiedStop = running.RequireProcessTreeStop
-                    ? running.TracksProcessTree
-                    : !OperatingSystem.IsMacOS();
-                var unverifiedGroupStop = running.RequireProcessTreeStop
-                    ? !verifiedStop && running.ProcessGroup != null
-                    : OperatingSystem.IsMacOS();
-                _ticketLedger.FenceLocalStart(ticket.TaskId, knownStop: verifiedStop, unverifiedGroupStop: unverifiedGroupStop);
-                _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+                var verifiedStop = stopped && (running.RequireProcessTreeStop ? running.TracksProcessTree : !OperatingSystem.IsMacOS());
+                var fenced = true;
+                if (running.RequireProcessTreeStop)
+                {
+                    _ticketLedger.FenceLocalStart(ticket.TaskId, verifiedStop, !verifiedStop && running.ProcessGroup != null);
+                    _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+                }
+                else
+                {
+                    fenced = TryFenceOrdinaryCancel(ticket, verifiedStop);
+                }
                 var (logs, next) = ReadLogsAndCursor(running, lastLogSequence - 1);
                 var exitCode = naturalExitCode ?? ScriptExitCodes.Canceled;
                 FinalizeState(running, exitCode);
                 if (naturalExitCode.HasValue)
                     TryWriteTombstone(ticket, ScriptStateV2.Completed, naturalExitCode.Value);
                 _scripts.TryRemove(ticket.TaskId, out _);
-                running.LogWriter?.Dispose();
                 running.IsolationHandle?.Dispose();
-                CleanupWorkDir(running.WorkDir);
+                running.LogWriter?.Dispose();
+                if (fenced) CleanupWorkDir(running.WorkDir);
+                else StateOnlyWorkspace.Scrub(running.WorkDir);
                 running.WindowsJob?.Dispose();
                 running.Process.Dispose();
                 _cancellationRegistry.Cleanup(ticket);
                 return new ScriptStatusResponse(ticket, ProcessState.Complete, exitCode, logs, next)
                 {
-                    StopConfirmed = verifiedStop,
-                    KnownTicketStopConfirmed = verifiedStop
+                    StopConfirmed = fenced && verifiedStop,
+                    KnownTicketStopConfirmed = fenced && verifiedStop
                 };
             }
         }
         finally
         {
             lock (_ticketLocks.For(ticket.TaskId)) running.CancelInProgress = false;
+        }
+    }
+
+    private bool TryFenceOrdinaryCancel(ScriptTicket ticket, bool verifiedStop)
+    {
+        try
+        {
+            _ticketLedger.FenceLocalStart(ticket.TaskId, verifiedStop, unverifiedGroupStop: !verifiedStop);
+            _ticketLedger.ClearLaunchIntent(ticket.TaskId);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, "Could not fence ordinary script cancellation for ticket {TicketId}. Retaining workspace state", ticket.TaskId);
+            return false;
         }
     }
 

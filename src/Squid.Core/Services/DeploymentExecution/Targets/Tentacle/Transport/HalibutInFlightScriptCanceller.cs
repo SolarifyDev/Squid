@@ -145,7 +145,10 @@ public sealed class HalibutInFlightScriptCanceller : IInFlightScriptCanceller
             ? await RefreshCapabilitiesAsync(script.Slot.MachineId, endpoint, deadline.Token).ConfigureAwait(false)
             : null;
         var legacy = waitForStop && !requiresStrictStopProof && ProtocolDowngrade.CapabilitiesAllowLegacyStopConfirmation(capabilities);
-        var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time));
+        var context = new ScriptSessionContext(_retry, _retry.CancelBudget, CancellationToken.None, _observer, new CancelDowngradeFallback(_selector, _capabilitiesRefresher, _grace, _time))
+        {
+            FenceUnknownTicket = requiresStrictStopProof || waitForStop
+        };
         var session = _selector.ForVersion(script.Protocol.Value).Open(endpoint, context);
         var ticket = new ScriptTicket(script.Ticket);
         var outcome = await ProtocolDowngrade.CancelAsync(session, context, new CancelTarget(script.Slot.MachineId, endpoint, ticket), deadline.Token, waitForStop, verifyLegacyTicket: legacy).ConfigureAwait(false);

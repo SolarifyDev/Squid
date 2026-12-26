@@ -106,11 +106,18 @@ public partial class LocalScriptService
             return ScriptV2Mapping.Pending(ticket, command.LastLogSequence);
 
         if (_scripts.TryGetValue(ticket.TaskId, out var live) && !live.RequireProcessTreeStop)
-            return CancelOutsideStartV2(ticket, command.LastLogSequence);
+            return CancelOutsideStartV2(ticket, command.LastLogSequence, command.FenceUnknownTicket);
 
-        var status = CancelLocal(ticket, command.LastLogSequence, reportNaturalExit: true, out var resultLost);
+        return CancelLocalV2(ticket, command.LastLogSequence, command.FenceUnknownTicket);
+    }
+
+    private ScriptStatusResponseV2 CancelLocalV2(ScriptTicket ticket, long lastLogSequence, bool fenceUnknownTicket)
+    {
+        var status = CancelLocal(ticket, lastLogSequence, reportNaturalExit: true, out var resultLost, fenceUnknownTicket);
+        if (status == null) return ScriptV2Mapping.Unknown(ticket, lastLogSequence);
+        if (status.State == ProcessState.Running) return ScriptV2Mapping.Running(ticket, status.Logs, status.NextLogSequence);
         if (status.State != ProcessState.Complete)
-            return ScriptV2Mapping.Pending(ticket, command.LastLogSequence);
+            return ScriptV2Mapping.Pending(ticket, lastLogSequence);
 
         if (resultLost)
             return ScriptV2Mapping.Lost(ticket, status);
@@ -118,7 +125,7 @@ public partial class LocalScriptService
         return ScriptV2Mapping.FromV1Terminal(status);
     }
 
-    private ScriptStatusResponseV2 CancelOutsideStartV2(ScriptTicket ticket, long lastLogSequence)
+    private ScriptStatusResponseV2 CancelOutsideStartV2(ScriptTicket ticket, long lastLogSequence, bool fenceUnknownTicket = false)
     {
         // Kill + bounded drain happen OUTSIDE the ticket lock: the lock is one of 64 shared stripes, so waiting on a
         // process or its output pipe while holding it would stall unrelated tickets.
@@ -164,14 +171,7 @@ public partial class LocalScriptService
             }
         }
 
-        var status = CancelLocal(ticket, lastLogSequence, reportNaturalExit: true, out var resultLost);
-        if (status.State != ProcessState.Complete)
-            return ScriptV2Mapping.Pending(ticket, lastLogSequence);
-
-        if (resultLost)
-            return ScriptV2Mapping.Lost(ticket, status);
-
-        return ScriptV2Mapping.FromV1Terminal(status);
+        return CancelLocalV2(ticket, lastLogSequence, fenceUnknownTicket);
     }
 
     private static bool ShouldIssueCancelV2(RunningScript running) => !running.V2CancelIssued && !running.V2Canceled && IsProcessRunning(running);
