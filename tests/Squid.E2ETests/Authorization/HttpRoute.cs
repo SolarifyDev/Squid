@@ -66,8 +66,10 @@ public sealed partial record HttpRoute(string Method, string Template, Type Mess
         return null;
     }
 
-    // An id left out of the JSON on purpose can only come from the path.
-    private bool HoldsWhatNoBodyCarries(object message) => message.GetType().GetProperties().Any(property => property.GetCustomAttribute<ResourceScopeAttribute>() != null && property.GetCustomAttribute<JsonIgnoreAttribute>() != null && property.GetValue(message) != null && !Template.Contains('{'));
+    // A writable ignored id needs a path. Read-only scope ids are derived from the body, e.g. Runbook.ProjectId.
+    private bool HoldsWhatNoBodyCarries(object message) => !Template.Contains('{') && message.GetType().GetProperties().Any(property =>
+        property.CanWrite && property.GetCustomAttribute<ResourceScopeAttribute>() != null &&
+        property.GetCustomAttribute<JsonIgnoreAttribute>() != null && property.GetValue(message) != null);
 
     // ── Path ────────────────────────────────────────────────────────────────────────────
 
