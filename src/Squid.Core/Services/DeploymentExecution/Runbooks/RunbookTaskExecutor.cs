@@ -264,6 +264,7 @@ public sealed class RunbookTaskExecutor(
         };
 
         var steps = ProcessSnapshotStepConverter.Convert(processSnapshot);
+        foreach (var step in steps) StepRoleMatcher.NormalizeRunbookRoles(step);
         SecretActionProperties.Unprotect(
             steps.SelectMany(s => s.Actions ?? []).SelectMany(a => a.Properties ?? []),
             secretProtector);

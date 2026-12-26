@@ -161,6 +161,8 @@ public class RunbookTargetEligibilityTests
             Properties = [new DeploymentStepPropertyDto { StepId = 10, PropertyName = "TargetRoles", PropertyValue = "ops" }]
         };
 
+        StepRoleMatcher.RequiredRoles(stepDto).ShouldBeEmpty("ordinary deployments only read Squid.Action.TargetRoles");
+        StepRoleMatcher.NormalizeRunbookRoles(stepDto);
         StepRoleMatcher.RequiredRoles(stepDto).ShouldBe(["ops"]);
         StepEligibilityEvaluator.ShouldExecuteStep(stepDto, new HashSet<string>(["ops"]), previousStepSucceeded: true).ShouldBeTrue();
         StepEligibilityEvaluator.ShouldExecuteStep(stepDto, new HashSet<string>(["web"]), previousStepSucceeded: true).ShouldBeFalse();

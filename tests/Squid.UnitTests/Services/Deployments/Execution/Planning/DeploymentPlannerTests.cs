@@ -242,6 +242,49 @@ public class DeploymentPlannerTests
     // ---------- preview == runtime target consistency -------------------
 
     [Theory]
+    [InlineData(PlanMode.Preview)]
+    [InlineData(PlanMode.Execute)]
+    public async Task OrdinaryDeployment_ActionRolesNarrowEachDispatchAndTheStepTargetUnion(PlanMode mode)
+    {
+        var step = BuildStep(10, 1, "Deploy", "app");
+        var web = BuildAction(100, 1, SpecialVariables.ActionTypes.Script, "Web");
+        var db = BuildAction(101, 2, SpecialVariables.ActionTypes.Script, "Database");
+        web.MachineRoles = ["WEB", "other"];
+        db.MachineRoles = ["db"];
+        step.Actions = [web, db];
+        var targets = new[]
+        {
+            BuildTargetContext(1, "first", "app,web", CommunicationStyle.KubernetesApi),
+            BuildTargetContext(2, "second", "app,db", CommunicationStyle.KubernetesApi),
+            BuildTargetContext(3, "third", "app", CommunicationStyle.KubernetesApi),
+            BuildTargetContext(4, "fourth", "db", CommunicationStyle.KubernetesApi)
+        };
+        targets[2].Transport = null; // An excluded pair must not introduce a transport blocker.
+
+        var plan = await BuildPlanner().PlanAsync(BuildRequest(mode, [step], targets), CancellationToken.None);
+        var planned = plan.Steps.Single();
+        planned.MatchedTargets.Select(t => t.MachineId).ShouldBe([1, 2]);
+        planned.Actions[0].Dispatches.Single().Target.MachineId.ShouldBe(1);
+        planned.Actions[1].Dispatches.Single().Target.MachineId.ShouldBe(2);
+        plan.BlockingReasons.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ActionRoles_NoMatchingActionDoesNotAdvertiseAnEmptyDispatchAsApplicable()
+    {
+        var step = BuildStep(10, 1, "Deploy", "app");
+        var action = BuildAction(100, 1, SpecialVariables.ActionTypes.Script, "Web");
+        action.MachineRoles = ["web"];
+        step.Actions = [action];
+        var target = BuildTargetContext(1, "first", "app,db", CommunicationStyle.KubernetesApi);
+
+        var plan = await BuildPlanner().PlanAsync(BuildRequest(PlanMode.Preview, [step], [target]), CancellationToken.None);
+        plan.Steps.Single().Status.ShouldBe(PlannedStepStatus.NoMatchingTargets);
+        plan.Steps.Single().MatchedTargets.ShouldBeEmpty();
+        plan.BlockingReasons.ShouldContain(b => b.Code == PlanBlockingReasonCodes.NoMatchingTargets && b.Message.Contains("action", System.StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
     [InlineData("web")]      // scoped: only web targets
     [InlineData("web,db")]   // scoped: multiple roles
     [InlineData(null)]       // unscoped: matches all

@@ -34,6 +34,27 @@ public class DeploymentMultiTargetLoggingTests
     // ========== Multi-Target Node Structure ==========
 
     [Fact]
+    public async Task OrdinaryDeployment_ActionRolesOnlyDispatchToTheirMatchingMachines()
+    {
+        var (phase, ctx, logs, _) = CreateMultiTargetHarness("Target-A", "Target-B", "Target-C");
+        ctx.AllTargetsContext[0].Machine.Roles = "[\"app\",\"web\"]";
+        ctx.AllTargetsContext[1].Machine.Roles = "[\"app\",\"db\"]";
+        ctx.AllTargetsContext[2].Machine.Roles = "[\"app\"]";
+        var step = MakeStep("Deploy", 1, "app");
+        var web = MakeAction("Web");
+        web.MachineRoles = ["WEB", "other"];
+        var db = MakeAction("Database", 2);
+        db.MachineRoles = ["db"];
+        step.Actions = [web, db];
+        ctx.Steps = [step];
+
+        await phase.ExecuteAsync(ctx, CancellationToken.None);
+
+        logs.Select(l => l.Message).Where(m => m.StartsWith("Running action", StringComparison.Ordinal)).Order()
+            .ShouldBe(["Running action \"Database\" on Target-B", "Running action \"Web\" on Target-A"]);
+    }
+
+    [Fact]
     public async Task TwoTargets_OneStep_EachTargetGetsOwnActionNode()
     {
         var (phase, ctx, logs, nodes) = CreateMultiTargetHarness("Target-A", "Target-B");

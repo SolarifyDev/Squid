@@ -127,10 +127,15 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
         var requiredRoles = ExtractRequiredRoles(step);
         var matchedTargets = FilterTargetsByRoles(candidateTargets, requiredRoles);
+        var actions = BuildTargetLevelActions(runnableActions, matchedTargets, request, step, blockers);
+        var dispatchedIds = actions.SelectMany(a => a.Dispatches).Select(d => d.Target.MachineId).ToHashSet();
 
-        if (matchedTargets.Count == 0)
+        if (dispatchedIds.Count == 0)
         {
-            blockers.Add(BuildNoMatchingTargetsBlocker(step, requiredRoles));
+            var message = matchedTargets.Count == 0
+                ? BuildNoMatchingTargetsMessage(step, requiredRoles)
+                : $"Step \"{step.Name}\" has no targets matching the roles of its runnable actions.";
+            blockers.Add(BuildNoMatchingTargetsBlocker(step, message));
 
             return new PlannedStep
             {
@@ -138,13 +143,11 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
                 StepName = step.Name,
                 StepOrder = step.StepOrder,
                 Status = PlannedStepStatus.NoMatchingTargets,
-                StatusMessage = BuildNoMatchingTargetsMessage(step, requiredRoles),
+                StatusMessage = message,
                 RequiredRoles = requiredRoles,
-                Actions = BuildTargetLevelActionsWithoutDispatches(runnableActions)
+                Actions = actions
             };
         }
-
-        var actions = BuildTargetLevelActions(runnableActions, matchedTargets, request, step, blockers);
 
         return new PlannedStep
         {
@@ -154,7 +157,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
             Status = PlannedStepStatus.Applicable,
             StatusMessage = string.Empty,
             RequiredRoles = requiredRoles,
-            MatchedTargets = matchedTargets,
+            MatchedTargets = matchedTargets.Where(t => dispatchedIds.Contains(t.MachineId)).ToList(),
             Actions = actions
         };
     }
@@ -251,21 +254,6 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
     // ---------- target-level action construction ------------------------
 
-    private List<PlannedAction> BuildTargetLevelActionsWithoutDispatches(List<DeploymentActionDto> runnableActions)
-    {
-        return runnableActions
-            .Select(a => new PlannedAction
-            {
-                ActionId = a.Id,
-                ActionName = a.Name,
-                ActionType = a.ActionType,
-                ActionOrder = a.ActionOrder,
-                IsStepLevel = _actionHandlerRegistry.ResolveScope(a) == ExecutionScope.StepLevel,
-                Dispatches = Array.Empty<PlannedTargetDispatch>()
-            })
-            .ToList();
-    }
-
     private List<PlannedAction> BuildTargetLevelActions(
         List<DeploymentActionDto> runnableActions,
         List<PlannedTarget> matchedTargets,
@@ -273,13 +261,15 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
         DeploymentStepDto step,
         List<PlanBlockingReason> blockers)
     {
-        var contextsByMachineId = request.TargetContexts.ToDictionary(tc => tc.Machine.Id);
+        var contextsByMachineId = request.TargetContexts
+            .Where(tc => tc?.Machine != null && !tc.IsExcluded)
+            .ToDictionary(tc => tc.Machine.Id);
         var result = new List<PlannedAction>(runnableActions.Count);
 
         foreach (var action in runnableActions)
         {
             var isStepLevel = _actionHandlerRegistry.ResolveScope(action) == ExecutionScope.StepLevel;
-            var dispatches = isStepLevel
+            var dispatches = isStepLevel || matchedTargets.Count == 0
                 ? new List<PlannedTargetDispatch>()
                 : BuildDispatchesForAction(action, matchedTargets, contextsByMachineId, request, step, blockers);
 
@@ -310,6 +300,7 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
         foreach (var target in matchedTargets)
         {
+            if (!StepRoleMatcher.MatchesAction(action, target.CommunicationStyle, target.Roles)) continue;
             var dispatch = BuildDispatch(intent, action, target, contextsByMachineId, request, blockers);
 
             dispatches.Add(dispatch);
@@ -477,10 +468,10 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
 
     // ---------- blocker factories ---------------------------------------
 
-    private static PlanBlockingReason BuildNoMatchingTargetsBlocker(DeploymentStepDto step, List<string> requiredRoles) => new()
+    private static PlanBlockingReason BuildNoMatchingTargetsBlocker(DeploymentStepDto step, string message) => new()
     {
         Code = PlanBlockingReasonCodes.NoMatchingTargets,
-        Message = BuildNoMatchingTargetsMessage(step, requiredRoles),
+        Message = message,
         StepId = step.Id,
         StepName = step.Name
     };

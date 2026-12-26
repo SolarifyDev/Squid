@@ -1,4 +1,5 @@
 using Squid.Message.Constants;
+using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Process;
 
 namespace Squid.Core.Services.DeploymentExecution.Filtering;
@@ -26,7 +27,7 @@ public static class StepRoleMatcher
     /// </summary>
     public static IReadOnlyList<string> RequiredRoles(DeploymentStepDto step)
     {
-        var rawValue = GetTargetRolesValue(step);
+        var rawValue = step?.Properties?.FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles)?.PropertyValue;
 
         if (string.IsNullOrWhiteSpace(rawValue))
             return Array.Empty<string>();
@@ -50,19 +51,21 @@ public static class StepRoleMatcher
             : DeploymentTargetFinder.ParseCsvRoles(rawValue);
     }
 
-    private static string GetTargetRolesValue(DeploymentStepDto step)
+    // Legacy Runbook snapshots can use the short key. Normalize the execution
+    // copy only, leaving ordinary deployments and the published snapshot alone.
+    internal static void NormalizeRunbookRoles(DeploymentStepDto step)
     {
-        var primary = step?.Properties?
-            .FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles)
-            ?.PropertyValue;
-
-        if (!string.IsNullOrWhiteSpace(primary))
-            return primary;
-
-        return step?.Properties?
-            .FirstOrDefault(p => p.PropertyName == LegacyTargetRolesPropertyName)
-            ?.PropertyValue;
+        var legacy = step.Properties?.FirstOrDefault(p => p.PropertyName == LegacyTargetRolesPropertyName);
+        if (string.IsNullOrWhiteSpace(legacy?.PropertyValue)) return;
+        var primary = step.Properties.FirstOrDefault(p => p.PropertyName == SpecialVariables.Step.TargetRoles);
+        if (primary == null)
+            step.Properties.Add(new DeploymentStepPropertyDto { StepId = step.Id, PropertyName = SpecialVariables.Step.TargetRoles, PropertyValue = legacy.PropertyValue });
+        else if (string.IsNullOrWhiteSpace(primary.PropertyValue))
+            primary.PropertyValue = legacy.PropertyValue;
     }
+
+    internal static bool MatchesAction(DeploymentActionDto action, CommunicationStyle style, IEnumerable<string> machineRoles)
+        => style == CommunicationStyle.None || action.MachineRoles is not { Count: > 0 } || Matches(action.MachineRoles, machineRoles);
 
     /// <summary>
     /// Whether a target whose roles are <paramref name="machineRoles"/> matches a
