@@ -158,6 +158,58 @@ public class DeploymentStepCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
         canonical.Data!["steps"]!.ToJsonString().ShouldBe(legacy.Data!.ToJsonString());
     }
 
+    [Fact]
+    public async Task StepOrder_NormalizesZeroBasedAndTiedPositionsInRequestOrder()
+    {
+        var first = await CreateAsync(_project, "first");
+        var second = await CreateAsync(_project, "second");
+        var third = await CreateAsync(_project, "third");
+        var stepOrders = new[]
+        {
+            new { stepId = first, stepOrder = 1 },
+            new { stepId = third, stepOrder = 0 },
+            new { stepId = second, stepOrder = 0 }
+        };
+
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put,
+            $"{Processes}/{_project.ProcessId}/step-order", new { stepOrders });
+
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        var steps = answer.Data!["steps"]!.AsArray();
+        steps.Select(s => s!["id"]!.GetValue<int>()).ShouldBe([third, second, first]);
+        steps.Select(s => s!["stepOrder"]!.GetValue<int>()).ShouldBe([1, 2, 3]);
+    }
+
+    [Fact]
+    public async Task StepOrder_AcceptsEmptyListForEmptyProcess()
+    {
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put,
+            $"{Processes}/{_project.ProcessId}/step-order", new { stepOrders = Array.Empty<object>() });
+
+        answer.Status.ShouldBe(HttpStatusCode.OK, answer.Raw);
+        answer.Data!["steps"]!.AsArray().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task LegacyBulkDelete_DeletesExistingStepsAndReportsInvalidAndMissingIds()
+    {
+        var target = await CreateAsync(_project, "target");
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post,
+            "/api/deployment-steps/delete", new { ids = new[] { 0, target, -1, Missing } });
+
+        answer.Code.ShouldBe(200, answer.Raw);
+        answer.Data!["failIds"]!.AsArray().Select(id => id!.GetValue<int>()).ShouldBe([0, -1, Missing]);
+        (await StepAsync(target)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Delete_UnknownStepZero_IsNotFound()
+    {
+        var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Steps}/0");
+
+        answer.Status.ShouldBe(HttpStatusCode.NotFound, answer.Raw);
+    }
+
     [Theory]
     [InlineData(Credential.Jwt)]
     [InlineData(Credential.ApiKey)]

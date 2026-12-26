@@ -123,7 +123,7 @@ public class RunbookGuardAndValidationTests
     }
 
     [Fact]
-    public void UpdateDeploymentStepOrderCommandValidator_EnforcesProcessIdAndStepOrderRules()
+    public void UpdateDeploymentStepOrderCommandValidator_ValidatesProcessAndRunbookIds()
     {
         var validator = new UpdateDeploymentStepOrderCommandValidator();
 
@@ -149,17 +149,51 @@ public class RunbookGuardAndValidationTests
         });
         invalidRunbook.IsValid.ShouldBeFalse();
         invalidRunbook.Errors.ShouldContain(e => e.PropertyName == "RunbookId");
+    }
 
-        var duplicateStep = validator.Validate(new UpdateDeploymentStepOrderCommand
+    [Theory]
+    [InlineData(0, 2, "StepOrders[1].StepId")]
+    [InlineData(20, 0, "StepOrders[1].StepOrder")]
+    [InlineData(10, 2, "StepOrders")]
+    [InlineData(20, 1, "StepOrders")]
+    public void RunbookStepOrder_RequiresDistinctPositiveIdsAndPositions(int stepId, int position, string field)
+    {
+        var result = new UpdateDeploymentStepOrderCommandValidator().Validate(new UpdateDeploymentStepOrderCommand
         {
             ProcessId = 1,
+            RunbookId = 5,
             StepOrders =
             [
                 new StepOrderItem { StepId = 10, StepOrder = 1 },
-                new StepOrderItem { StepId = 10, StepOrder = 2 }
+                new StepOrderItem { StepId = stepId, StepOrder = position }
             ]
         });
-        duplicateStep.IsValid.ShouldBeFalse();
+
+        result.Errors.ShouldContain(e => e.PropertyName == field);
+    }
+
+    [Fact]
+    public void StepOrder_OnlyRunbooksRequireANonEmptyList()
+    {
+        var validator = new UpdateDeploymentStepOrderCommandValidator();
+        var command = new UpdateDeploymentStepOrderCommand { ProcessId = 1, StepOrders = [] };
+
+        validator.Validate(command).IsValid.ShouldBeTrue();
+        command.RunbookId = 5;
+        validator.Validate(command).Errors.ShouldContain(e => e.PropertyName == "StepOrders");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(5)]
+    public void StepOrder_RejectsNullListsAndItems(int? runbookId)
+    {
+        var validator = new UpdateDeploymentStepOrderCommandValidator();
+        var command = new UpdateDeploymentStepOrderCommand { ProcessId = 1, RunbookId = runbookId, StepOrders = null };
+
+        validator.Validate(command).Errors.ShouldContain(e => e.PropertyName == "StepOrders");
+        command.StepOrders = [new StepOrderItem { StepId = 10, StepOrder = 1 }, null];
+        validator.Validate(command).Errors.ShouldContain(e => e.PropertyName == "StepOrders[1]");
     }
 
     [Fact]

@@ -24,9 +24,27 @@ public class DeleteDeploymentStepCommandValidatorTests
     }
 
     [Fact]
-    public void Empty_Ids_Fails()
+    public void OrdinaryDeletion_LeavingUnmatchedIdsForTheService_Passes()
     {
-        var result = _validator.Validate(new DeleteDeploymentStepCommand { ProcessId = 10, Ids = [] });
+        _validator.Validate(new DeleteDeploymentStepCommand { Ids = [] }).IsValid.ShouldBeTrue();
+        _validator.Validate(new DeleteDeploymentStepCommand { Ids = [0, 20, -1] }).IsValid.ShouldBeTrue();
+        _validator.Validate(new DeleteDeploymentStepCommand { ProcessId = 10, Ids = [0] }).IsValid.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(7)]
+    public void Null_Ids_Fails(int? runbookId)
+    {
+        var result = _validator.Validate(new DeleteDeploymentStepCommand { RunbookId = runbookId, Ids = null });
+
+        result.Errors.ShouldContain(e => e.PropertyName == "Ids");
+    }
+
+    [Fact]
+    public void Runbook_Empty_Ids_Fails()
+    {
+        var result = _validator.Validate(new DeleteDeploymentStepCommand { ProcessId = 10, RunbookId = 7, Ids = [] });
 
         result.IsValid.ShouldBeFalse();
         result.Errors.ShouldContain(e => e.PropertyName == "Ids");
@@ -35,9 +53,9 @@ public class DeleteDeploymentStepCommandValidatorTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public void NonPositive_IdElement_Fails(int id)
+    public void Runbook_NonPositive_IdElement_Fails(int id)
     {
-        var result = _validator.Validate(new DeleteDeploymentStepCommand { ProcessId = 10, Ids = [id] });
+        var result = _validator.Validate(new DeleteDeploymentStepCommand { ProcessId = 10, RunbookId = 7, Ids = [id] });
 
         result.IsValid.ShouldBeFalse();
         result.Errors.ShouldContain(e => e.PropertyName == "Ids[0]");
