@@ -257,6 +257,71 @@ public class DeploymentActivityLoggerStreamingTests
         line.ShouldBe("leak ******** and ********");
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(37)]
+    [InlineData(DeploymentActivityLogger.MaxLogWriteBatchSize)]
+    public async Task BulkOutput_RetriesOnlyTheUncommittedSuffixAndWritesLaterBatches(int committedBeforeTimeout)
+    {
+        var (logger, writer, captured) = Build();
+        var size = DeploymentActivityLogger.MaxLogWriteBatchSize;
+        var lines = Enumerable.Range(1, size * 2 + 1).Select(i => $"line-{i}").ToList();
+        var attempts = 0;
+        writer.Setup(w => w.GetLastLogSequenceAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => captured.LastOrDefault()?.SequenceNumber ?? 0);
+        writer.Setup(w => w.AddLogsAsync(1, It.IsAny<IReadOnlyCollection<ServerTaskLogWriteEntry>>(), It.IsAny<CancellationToken>()))
+            .Callback<int, IReadOnlyCollection<ServerTaskLogWriteEntry>, CancellationToken>((_, entries, _) =>
+            {
+                if (++attempts == 2)
+                {
+                    captured.AddRange(entries.Take(committedBeforeTimeout));
+                    throw new TimeoutException();
+                }
+                captured.AddRange(entries);
+            }).Returns(Task.CompletedTask);
+
+        await logger.HandleAsync(new ScriptOutputReceivedEvent(new DeploymentEventContext
+        {
+            MachineName = "ssh-host", ScriptResult = new ScriptExecutionResult { LogLines = lines }
+        }), CancellationToken.None);
+
+        captured.Count.ShouldBe(lines.Count);
+        captured.Select(e => e.MessageText).ShouldBe(lines);
+        captured.Select(e => e.SequenceNumber).ShouldBe(Enumerable.Range(1, lines.Count).Select(i => (long)i));
+        attempts.ShouldBe(committedBeforeTimeout == size ? 3 : 4);
+    }
+
+    [Fact]
+    public async Task BulkOutput_PersistentFailureInOneBatchStillAllowsTheTailToBeSaved()
+    {
+        var (logger, writer, captured) = Build();
+        var size = DeploymentActivityLogger.MaxLogWriteBatchSize;
+        var lines = Enumerable.Range(1, size * 2 + 1).Select(i => $"line-{i}").ToList();
+        var failures = 0;
+        writer.Setup(w => w.GetLastLogSequenceAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => captured.LastOrDefault()?.SequenceNumber ?? 0);
+        writer.Setup(w => w.AddLogsAsync(1, It.IsAny<IReadOnlyCollection<ServerTaskLogWriteEntry>>(), It.IsAny<CancellationToken>()))
+            .Callback<int, IReadOnlyCollection<ServerTaskLogWriteEntry>, CancellationToken>((_, entries, _) =>
+            {
+                if (entries.First().MessageText == lines[size])
+                {
+                    failures++;
+                    throw new InvalidOperationException("rejected batch");
+                }
+                captured.AddRange(entries);
+            }).Returns(Task.CompletedTask);
+
+        await logger.HandleAsync(new ScriptOutputReceivedEvent(new DeploymentEventContext
+        {
+            MachineName = "k8s", ScriptResult = new ScriptExecutionResult { LogLines = lines }
+        }), CancellationToken.None);
+
+        failures.ShouldBe(2);
+        captured.Count.ShouldBe(size + 1);
+        captured.Last().MessageText.ShouldBe(lines.Last());
+        captured.Last().SequenceNumber.ShouldBe(size + 1L);
+    }
+
     [Fact]
     public async Task ScriptOutputReceived_LargeBulkOutput_WritesInSequentialBatchesWithContiguousSequenceNumbers()
     {

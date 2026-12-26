@@ -33,11 +33,13 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
 
     private sealed record PendingLogWrite(long LastSequence, IReadOnlyList<ScriptOutputLine> Lines)
     {
-        public void Acknowledge()
+        public void Acknowledge(long throughSequence)
         {
-            if (Lines == null) return;
+            if (Lines == null || throughSequence > LastSequence) return;
 
-            foreach (var line in Lines) line.Committed = true;
+            var firstSequence = LastSequence - Lines.Count + 1;
+            for (var i = 0; i < Lines.Count && firstSequence + i <= throughSequence; i++)
+                Lines[i].Committed = true;
         }
     }
 
@@ -669,48 +671,78 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         }
     }
 
-    private async Task PersistScriptChunkAsync(IReadOnlyList<ScriptOutputLine> chunk, string source, long? activityNodeId, CancellationToken ct)
+    private async Task PersistScriptChunkAsync(IReadOnlyList<ScriptOutputLine> chunk, string source, long? activityNodeId, CancellationToken ct, bool finalOutput = false)
     {
         if (chunk == null || chunk.Count == 0) return;
 
-        var uncommitted = chunk.Where(line => !line.Committed).ToList();
-        if (uncommitted.Count == 0) return;
-
-        for (var offset = 0; offset < uncommitted.Count; offset += MaxLogWriteBatchSize)
+        // A live failure must reach the producer so it can retain the unacknowledged suffix.
+        // At completion we have the last copy. Retry each failed batch once, then try the tail.
+        using var recovery = finalOutput ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+        var recovering = false;
+        foreach (var batch in chunk.Where(line => !line.Committed).Chunk(MaxLogWriteBatchSize))
         {
-            var batchCount = Math.Min(MaxLogWriteBatchSize, uncommitted.Count - offset);
-            var batch = uncommitted.GetRange(offset, batchCount);
-
-            await WriteInSequenceAsync(token =>
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                var remaining = batch.Where(line => !line.Committed).ToList();
-                if (remaining.Count == 0) return Task.CompletedTask;
-
-                return CommitAsync(remaining.Count, remaining, async firstSequence =>
+                try
                 {
-                    var entries = remaining.Select((line, index) => new ServerTaskLogWriteEntry
+                    await PersistBatchAsync(batch, source, activityNodeId, recovery?.Token ?? ct).ConfigureAwait(false);
+                    if (recovering)
                     {
-                        Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
-                        MessageText = MaskSensitiveValues(line.Text),
-                        Source = source,
-                        OccurredAt = DateTimeOffset.UtcNow,
-                        SequenceNumber = firstSequence + index,
-                        ActivityNodeId = activityNodeId
-                    }).ToList();
+                        recovery.CancelAfter(Timeout.InfiniteTimeSpan);
+                        recovering = false;
+                    }
+                    break;
+                }
+                catch (Exception ex) when (finalOutput)
+                {
+                    if (recovery.IsCancellationRequested)
+                    {
+                        Log.Warning(ex, "[Deploy] Stopped saving remaining output for task {TaskId}", Ctx.ServerTaskId);
+                        return;
+                    }
 
-                    if (_logWriter is DeploymentLogWriter concreteWriter)
+                    // Bound consecutive failures to one extra timeout across all remaining batches.
+                    if (!recovering)
                     {
-                        await concreteWriter.CommitLogsAsync(Ctx.ServerTaskId, entries, token).ConfigureAwait(false);
+                        recovery.CancelAfter(LogWriteTimeout);
+                        recovering = true;
                     }
-                    else
-                    {
-                        await _logWriter.AddLogsAsync(Ctx.ServerTaskId, entries, token).ConfigureAwait(false);
-                        await _logWriter.FlushAsync(token).ConfigureAwait(false);
-                    }
-                });
-            }, ct).ConfigureAwait(false);
+                    if (attempt == 1)
+                        Log.Warning(ex, "[Deploy] Could not confirm {Count} script output lines for task {TaskId} after retry", batch.Length, Ctx.ServerTaskId);
+                }
+            }
         }
     }
+
+    private Task PersistBatchAsync(IReadOnlyList<ScriptOutputLine> batch, string source, long? activityNodeId, CancellationToken ct)
+        => WriteInSequenceAsync(token =>
+        {
+            var remaining = batch.Where(line => !line.Committed).ToList();
+            if (remaining.Count == 0) return Task.CompletedTask;
+
+            return CommitAsync(remaining.Count, remaining, async firstSequence =>
+            {
+                var entries = remaining.Select((line, index) => new ServerTaskLogWriteEntry
+                {
+                    Category = line.IsStdErr ? ServerTaskLogCategory.Error : ServerTaskLogCategory.Info,
+                    MessageText = MaskSensitiveValues(line.Text),
+                    Source = source,
+                    OccurredAt = DateTimeOffset.UtcNow,
+                    SequenceNumber = firstSequence + index,
+                    ActivityNodeId = activityNodeId
+                }).ToList();
+
+                if (_logWriter is DeploymentLogWriter concreteWriter)
+                {
+                    await concreteWriter.CommitLogsAsync(Ctx.ServerTaskId, entries, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _logWriter.AddLogsAsync(Ctx.ServerTaskId, entries, token).ConfigureAwait(false);
+                    await _logWriter.FlushAsync(token).ConfigureAwait(false);
+                }
+            });
+        }, ct);
 
     private async Task PersistScriptOutputAsync(ScriptExecutionResult execResult, string source, long? activityNodeId, CancellationToken ct)
     {
@@ -728,14 +760,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
             chunk = BuildFallbackOutputChunk(execResult.LogLines, execResult.StderrLines);
         }
 
-        try
-        {
-            await PersistScriptChunkAsync(chunk, source, activityNodeId, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "[Deploy] Failed to persist script output for task {TaskId}", Ctx.ServerTaskId);
-        }
+        await PersistScriptChunkAsync(chunk, source, activityNodeId, ct, finalOutput: true).ConfigureAwait(false);
     }
 
     private static List<ScriptOutputLine> BuildFallbackOutputChunk(List<string> logLines, List<string> stderrLines)
@@ -795,8 +820,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
             if (_committedSequence == null || _pendingWrite != null)
             {
                 _committedSequence = await _logWriter.GetLastLogSequenceAsync(Ctx.ServerTaskId, timeout.Token).ConfigureAwait(false);
-                if (_pendingWrite != null && _committedSequence == _pendingWrite.LastSequence)
-                    _pendingWrite.Acknowledge();
+                _pendingWrite?.Acknowledge(_committedSequence.Value);
 
                 _pendingWrite = null;
             }
@@ -818,7 +842,7 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         await write(firstSequence).ConfigureAwait(false);
 
         _committedSequence = pending.LastSequence;
-        pending.Acknowledge();
+        pending.Acknowledge(pending.LastSequence);
         _pendingWrite = null;
     }
 

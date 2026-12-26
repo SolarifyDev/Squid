@@ -46,15 +46,17 @@ public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
     public async ValueTask DisposeAsync() => await _logWriter.DisposeAsync();
 
     [Theory]
-    [InlineData(null, false)]
-    [InlineData("Run Runbook Backup", false)]
-    [InlineData("Run Runbook Backup", true)]
-    public async Task StreamFailure_BackfillsInOrderWithoutReplayingCommittedLines(string displayName, bool loseAcknowledgement)
+    [InlineData(null, false, false)]
+    [InlineData("Run Runbook Backup", false, false)]
+    [InlineData("Run Runbook Backup", true, false)]
+    [InlineData(null, false, true)]
+    [InlineData("Run Runbook Backup", true, true)]
+    public async Task StreamFailure_BackfillsInOrderWithoutReplayingCommittedLines(string displayName, bool loseAcknowledgement, bool recoversLive)
     {
-        var failure = new FailSecondScriptBatch(loseAcknowledgement);
+        var failure = new FailSecondScriptBatch(loseAcknowledgement) { KeepFailing = !recoversLive };
         var options = new DbContextOptionsBuilder<SquidDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())
             .AddInterceptors(failure).Options;
-        var writer = new DeploymentLogWriter(options);
+        await using var writer = new DeploymentLogWriter(options);
         var lifecycle = new DeploymentLifecyclePublisher(new[] { new DeploymentActivityLogger(writer) });
         lifecycle.Initialize(CreateContext(taskId: 42, displayName: displayName));
         await lifecycle.EmitAsync(new DeploymentStartingEvent(new DeploymentEventContext()), default);
@@ -79,12 +81,15 @@ public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
                 new ScriptProgressReceivedEvent(new DeploymentEventContext { MachineName = "agent", ScriptOutputChunk = chunk }), ct));
 
         result.Success.ShouldBeTrue();
-        result.OutputStreamed.ShouldBeFalse();
-        failure.Attempts.ShouldBe(2);
+        result.OutputStreamed.ShouldBe(recoversLive);
+        var liveAttempts = failure.Attempts;
+        if (recoversLive) liveAttempts.ShouldBe(4);
+        else liveAttempts.ShouldBeGreaterThanOrEqualTo(3);
         client.Verify(c => c.GetStatusAsync(It.Is<ScriptStatusRequest>(request => request.LastLogSequence == 2)), Times.Once);
 
         var cursor = await writer.GetLastLogSequenceAsync(42);
-        cursor.ShouldBe(loseAcknowledgement ? 3 : 2);
+        cursor.ShouldBe(recoversLive ? 5 : loseAcknowledgement ? 3 : 2);
+        failure.KeepFailing = false;
         var completed = new ScriptOutputReceivedEvent(new DeploymentEventContext { MachineName = "agent", ScriptResult = result });
         await lifecycle.EmitAsync(completed, default);
         await lifecycle.EmitAsync(completed, default);
@@ -99,20 +104,22 @@ public class DeploymentLogWriterIntegrationTests : IAsyncDisposable
         });
         var provider = new ServerTaskLogDataProvider(new EfRepository(db), db);
         var tail = await provider.GetLogsByTaskIdAfterSequenceAsync(42, cursor, take: 10);
-        tail.Select(log => log.MessageText)
+        if (recoversLive) tail.ShouldBeEmpty();
+        else tail.Select(log => log.MessageText)
             .ShouldBe(loseAcknowledgement ? new[] { "later", "final" } : new[] { "identical", "later", "final" });
-        failure.Attempts.ShouldBe(3);
+        failure.Attempts.ShouldBe(liveAttempts + (recoversLive ? 0 : 1));
     }
 
     private sealed class FailSecondScriptBatch(bool loseAcknowledgement) : SaveChangesInterceptor
     {
         public int Attempts { get; private set; }
+        public bool KeepFailing { get; set; }
 
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
             if (eventData.Context!.ChangeTracker.Entries<ServerTaskLog>().Any(entry => entry.Entity.Source == "agent")
-                && ++Attempts == 2 && !loseAcknowledgement)
+                && (++Attempts == 2 ? !loseAcknowledgement : Attempts > 2 && KeepFailing))
                 throw new DbUpdateException("Temporary write failure");
 
             return base.SavingChangesAsync(eventData, result, cancellationToken);

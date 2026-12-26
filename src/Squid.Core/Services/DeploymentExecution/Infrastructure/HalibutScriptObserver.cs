@@ -95,39 +95,43 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         var allLogs = new List<ProcessOutput>();
         List<ScriptOutputLine> unacknowledged = null;
         var maxLogEntries = _observerSettings.MaxLogEntries > 0 ? _observerSettings.MaxLogEntries : DefaultMaxLogEntries;
-        var truncatedUnacknowledged = false;
+        var retryAfter = DateTimeOffset.MinValue;
 
         async Task StreamLinesAsync(IReadOnlyList<ScriptOutputLine> lines)
         {
             if (outputSink == null || lines == null || lines.Count == 0) return;
 
-            if (unacknowledged == null)
+            var retrying = unacknowledged != null;
+            if (retrying) unacknowledged.AddRange(lines);
+
+            if (!ct.IsCancellationRequested && DateTimeOffset.UtcNow >= retryAfter)
             {
                 try
                 {
-                    await outputSink(lines, ct).ConfigureAwait(false);
+                    await outputSink(unacknowledged ?? lines, ct).ConfigureAwait(false);
+                    unacknowledged = null;
                     return;
                 }
                 catch (Exception ex)
                 {
-                    unacknowledged = new List<ScriptOutputLine>();
-                    Log.Warning(ex, "[Deploy] Live log streaming failed for agent {MachineName}; deferring remaining output", machine.Name);
+                    // Retry on the next batch, then back off if the store remains unavailable.
+                    if (retrying) retryAfter = DateTimeOffset.UtcNow.AddSeconds(5);
+                    unacknowledged ??= new List<ScriptOutputLine>(lines);
+                    unacknowledged.RemoveAll(line => line.Committed);
+                    Log.Warning(ex, "[Deploy] Live log streaming failed for agent {MachineName}, buffering output", machine.Name);
                 }
             }
 
-            unacknowledged.AddRange(lines);
+            unacknowledged ??= new List<ScriptOutputLine>(lines);
             var overflow = unacknowledged.Count - maxLogEntries;
             if (overflow <= 0) return;
 
             unacknowledged.RemoveRange(0, overflow);
-            truncatedUnacknowledged = true;
+            unacknowledged.Insert(0, new ScriptOutputLine(BuildTruncationMessage(maxLogEntries), IsStdErr: false));
         }
 
         ScriptExecutionResult WithStreamState(ScriptExecutionResult result)
         {
-            if (truncatedUnacknowledged)
-                unacknowledged.Insert(0, new ScriptOutputLine(BuildTruncationMessage(maxLogEntries), IsStdErr: false));
-
             result.OutputStreamed = streamed && unacknowledged == null;
             result.UnacknowledgedOutput = unacknowledged;
             return result;
@@ -137,26 +141,15 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         {
             if (outputSink == null || unacknowledged == null || unacknowledged.Count == 0) return;
 
-            var pending = unacknowledged;
-            if (truncatedUnacknowledged)
-            {
-                pending = new List<ScriptOutputLine>(unacknowledged.Count + 1)
-                {
-                    new(BuildTruncationMessage(maxLogEntries), IsStdErr: false)
-                };
-                pending.AddRange(unacknowledged);
-            }
-
             try
             {
                 using var flushCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await outputSink(pending, flushCts.Token).ConfigureAwait(false);
-                unacknowledged.Clear();
-                truncatedUnacknowledged = false;
+                await outputSink(unacknowledged, flushCts.Token).ConfigureAwait(false);
+                unacknowledged = null;
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "[Deploy] Best-effort flush of {Count} unacknowledged log line(s) failed for agent {MachineName}", pending.Count, machine.Name);
+                Log.Warning(ex, "[Deploy] Best-effort flush of {Count} unacknowledged log line(s) failed for agent {MachineName}", unacknowledged.Count, machine.Name);
             }
         }
 

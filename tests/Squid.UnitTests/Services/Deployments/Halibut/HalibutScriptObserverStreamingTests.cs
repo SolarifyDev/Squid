@@ -187,6 +187,24 @@ public class HalibutScriptObserverStreamingTests
     }
 
     [Fact]
+    public async Task PersistentSinkFailure_KeepsOnlyTheBoundedTailWithOneGapMarker()
+    {
+        var observer = new HalibutScriptObserver(new ObserverSettings { MaxLogEntries = 3 });
+        _scriptClient.Setup(s => s.GetStatusAsync(It.IsAny<ScriptStatusRequest>())).ReturnsAsync(CompleteWith(_ticket, Lines(5)));
+        _scriptClient.Setup(s => s.CompleteScriptAsync(It.IsAny<CompleteScriptCommand>()))
+            .ReturnsAsync(CompleteWith(_ticket, [new ProcessOutput(ProcessOutputSource.StdErr, "last")]));
+
+        var result = await observer.ObserveAndCompleteAsync(_machine, _scriptClient.Object, _ticket, _timeout, CancellationToken.None,
+            outputSink: (_, _) => throw new TimeoutException());
+
+        result.OutputStreamed.ShouldBeFalse();
+        result.UnacknowledgedOutput.Count.ShouldBe(4);
+        result.UnacknowledgedOutput[0].Text.ShouldContain("truncated");
+        result.UnacknowledgedOutput.Skip(1).Select(line => line.Text).ShouldBe(["line-4", "line-5", "last"]);
+        result.UnacknowledgedOutput.Last().IsStdErr.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Truncation_InsertsGapMarkerAtHead_AndDropsOldest()
     {
         var observer = new HalibutScriptObserver(new ObserverSettings { MaxLogEntries = 3 });

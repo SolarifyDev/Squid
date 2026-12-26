@@ -46,16 +46,23 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
 
         using var process = new Process { StartInfo = psi };
 
+        void RecordOutput(string text, bool isStdErr)
+        {
+            var line = new ScriptOutputLine(text, isStdErr);
+            lock (logLock)
+            {
+                logLines.Add(text);
+                if (isStdErr) stderrLines.Add(text);
+                outputLines.Add(line);
+                live.Add(line);
+            }
+        }
+
         process.OutputDataReceived += (_, e) =>
         {
             if (e.Data == null) return;
 
-            lock (logLock)
-            {
-                logLines.Add(e.Data);
-                outputLines.Add(new ScriptOutputLine(e.Data, IsStdErr: false));
-            }
-            live.Add(e.Data, isStdErr: false);
+            RecordOutput(e.Data, isStdErr: false);
             Log.Information("[Deploy:stdout] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
 
@@ -63,15 +70,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         {
             if (e.Data == null) return;
 
-            lock (logLock)
-            {
-                logLines.Add(e.Data);
-                stderrLines.Add(e.Data);
-                outputLines.Add(new ScriptOutputLine(e.Data, IsStdErr: true));
-            }
-
-            live.Add(e.Data, isStdErr: true);
-
+            RecordOutput(e.Data, isStdErr: true);
             Log.Warning("[Deploy:stderr] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
 
@@ -126,11 +125,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         var exitCode = process.ExitCode;
 
         if (RunnerPermissionHint.Applies(ranAsRunner, exitCode, logLines))
-        {
-            logLines.Add(RunnerPermissionHint.Message);
-            outputLines.Add(new ScriptOutputLine(RunnerPermissionHint.Message, IsStdErr: false));
-            live.Add(RunnerPermissionHint.Message, isStdErr: false);
-        }
+            RecordOutput(RunnerPermissionHint.Message, isStdErr: false);
 
         Log.Information("[Deploy] Local process exited with code {ExitCode}", exitCode);
 
