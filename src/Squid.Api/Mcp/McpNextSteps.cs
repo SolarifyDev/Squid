@@ -15,6 +15,7 @@ using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Enums;
 using Squid.Message.Enums.BuiltInPackages;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Commands.OctopusImport;
@@ -422,6 +423,7 @@ public static class McpNextSteps
 
     private static string ForStatus(SquidResponse envelope) => envelope.Code switch
     {
+        HttpStatusCode.Forbidden when envelope.MissingPermission == nameof(Permission.FeedEdit) => $"Your key lacks the FeedEdit permission (roles that grant it: {string.Join(", ", envelope.SuggestedRoles ?? [])}). To upload the next version of an app the user may change, call {McpTools.PrepareAppUpload} with its projectId instead; otherwise tell the user, and do not retry.",
         HttpStatusCode.Forbidden when envelope.MissingPermission != null => $"Your key lacks the {envelope.MissingPermission} permission (roles that grant it: {string.Join(", ", envelope.SuggestedRoles ?? [])}); tell the user, and do not retry.",
         HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized => "You are not allowed to do this; tell the user, and do not retry.",
         HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => envelope.FieldErrors is { Count: > 0 } errors ? $"Fix {string.Join(", ", errors.Select(e => McpFieldPaths.Of(e.Field)))} (JSON pointers into what you sent), then call again." : "Fix the arguments, then call again.",
