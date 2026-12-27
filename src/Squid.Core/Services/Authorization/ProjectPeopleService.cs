@@ -14,9 +14,12 @@ public interface IProjectPeopleService : IScopedDependency
     Task<PagedResult<ProjectPersonDto>> ListAsync(int projectId, ProjectPeoplePagedRequest page, CancellationToken ct);
 
     Task<PagedResult<ProjectAccessChangeDto>> ListChangesAsync(int projectId, ProjectAccess access, ProjectPeoplePagedRequest page, CancellationToken ct);
+
+    /// <summary>Whom the project can be shared with. Refused to whoever does not decide about access to it in every environment.</summary>
+    Task<PagedResult<ProjectAccessCandidateDto>> ListCandidatesAsync(ListProjectAccessCandidatesRequest request, CancellationToken ct);
 }
 
-public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProjectDataProvider projects, IProjectAccessService projectAccess) : IProjectPeopleService
+public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProjectDataProvider projects, IProjectAccessService projectAccess, IRoleGivingGuard roleGiving) : IProjectPeopleService
 {
     public async Task<PagedResult<ProjectPersonDto>> ListAsync(int projectId, ProjectPeoplePagedRequest page, CancellationToken ct)
     {
@@ -43,6 +46,17 @@ public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProje
         return new PagedResult<ProjectAccessChangeDto> { Items = changes, TotalCount = totalCount };
     }
 
+    public async Task<PagedResult<ProjectAccessCandidateDto>> ListCandidatesAsync(ListProjectAccessCandidatesRequest request, CancellationToken ct)
+    {
+        var project = await LoadProjectAsync(request.ProjectId, ct).ConfigureAwait(false);
+
+        await roleGiving.EnsureMayChangeAccessAsync(project.Id, project.SpaceId, ProjectAccess.FollowsSpace, ct).ConfigureAwait(false);
+
+        var (candidates, totalCount) = await data.GetCandidatesPageAsync(project.SpaceId, request.Keyword, request.Skip, request.Take, ct).ConfigureAwait(false);
+
+        return new PagedResult<ProjectAccessCandidateDto> { Items = candidates, TotalCount = totalCount };
+    }
+
     private static ProjectAccessChangeDto ChangeOf(ProjectPersonDto person, ProjectAccessReasons before, ProjectAccessReasons after) => new()
     {
         UserId = person.UserId,
@@ -62,8 +76,10 @@ public sealed class ProjectPeopleService(IProjectPeopleDataProvider data, IProje
 
     private async Task<(Project Project, ProjectAccess Access)> LoadAsync(int projectId, CancellationToken ct)
     {
-        var project = await projects.GetProjectByIdAsync(projectId, ct).ConfigureAwait(false) ?? throw new DeploymentEntityNotFoundException("Project", projectId);
+        var project = await LoadProjectAsync(projectId, ct).ConfigureAwait(false);
 
         return (project, (await projectAccess.GetAsync(projectId, ct).ConfigureAwait(false)).Access);
     }
+
+    private async Task<Project> LoadProjectAsync(int projectId, CancellationToken ct) => await projects.GetProjectByIdAsync(projectId, ct).ConfigureAwait(false) ?? throw new DeploymentEntityNotFoundException("Project", projectId);
 }

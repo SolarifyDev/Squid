@@ -1014,6 +1014,13 @@ ListPendingPlanApprovalsRequest | in Main                                       
 ListPendingPlanApprovalsRequest | in Other                                       : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListPendingPlanApprovalsRequest | in no space                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListPermissionsRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+ListProjectAccessCandidatesRequest | naming nothing                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+ListProjectAccessCandidatesRequest | Shop in Test                                : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+ListProjectAccessCandidatesRequest | Billing in Production                       : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+ListProjectAccessCandidatesRequest | the other space                             : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+ListProjectAccessCandidatesRequest | a deleted project                           : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+ListProjectAccessCandidatesRequest | a deleted project of the other space        : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+ListProjectAccessCandidatesRequest | ids that do not exist                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 ListProjectAccessChangesRequest | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 ListProjectAccessChangesRequest | Shop in Test                                   : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 ListProjectAccessChangesRequest | Billing in Production                          : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
