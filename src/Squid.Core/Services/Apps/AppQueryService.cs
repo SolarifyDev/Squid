@@ -1,7 +1,11 @@
 using System.Globalization;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Identity;
+using Squid.Message.Enums;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests;
 using Squid.Message.Response;
@@ -20,7 +24,7 @@ public interface IAppQueryService : IScopedDependency
     Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct);
 }
 
-public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement) : IAppQueryService
+public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement, IAppPackageGuard packages, IAuthorizationService authorization, ICurrentUser currentUser) : IAppQueryService
 {
     public const int MaxVersions = 30;
 
@@ -48,7 +52,29 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         app.ContainerPort = int.TryParse(AppProjection.InputOf(facts, PlanInputNames.ContainerPort), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : null;
         app.Versions = await LoadVersionsAsync(facts, ct).ConfigureAwait(false);
 
+        await DescribeUploadAsync(app, project, ct).ConfigureAwait(false);
+
         return app;
+    }
+
+    private async Task DescribeUploadAsync(AppDetailDto app, ProjectEntity project, CancellationToken ct)
+    {
+        if (!await MayChangeAsync(project, ct).ConfigureAwait(false)) return;
+
+        app.UploadRefusal = await packages.FindRefusalAsync(project, ct).ConfigureAwait(false);
+        app.CanUpload = app.UploadRefusal == null;
+    }
+
+    // As the upload itself is authorized.
+    private async Task<bool> MayChangeAsync(ProjectEntity project, CancellationToken ct)
+    {
+        if (currentUser.IsInternal) return true;
+
+        if (currentUser.Id is not { } userId) return false;
+
+        var request = new PermissionCheckRequest { UserId = userId, Permission = Permission.ProcessEdit, SpaceId = project.SpaceId, Targets = [new ResourceScopeTarget(project.Id, project.ProjectGroupId)] };
+
+        return (await authorization.CheckPermissionAsync(request, ct).ConfigureAwait(false)).IsAuthorized;
     }
 
     public async Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct)

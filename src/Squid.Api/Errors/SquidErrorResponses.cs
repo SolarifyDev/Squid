@@ -169,6 +169,8 @@ public static class SquidErrorResponses
         AppServerNotUsableException => HttpStatusCode.Conflict,
         AppServerChangeException => HttpStatusCode.Conflict,
         AppAlreadyExistsException => HttpStatusCode.Conflict,
+        AppUploadRefusedException => HttpStatusCode.Conflict,
+        AppVersionNotDeletableException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
