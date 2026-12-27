@@ -9,6 +9,7 @@ on:
       - 'src/Squid.Core/Resources/Recipes/**'
       - 'src/Squid.Core/Services/Publishing/**'
       - 'src/Squid.Core/Services/Apps/*.cs'
+      - 'src/Squid.Core/Services/Git/**'
       - 'src/Squid.Core/Services/DeploymentExecution/**'
       - 'tests/Squid.E2ETests/Deployments/Publishing/**'
       - 'tests/Squid.E2ETests/Infrastructure/**'

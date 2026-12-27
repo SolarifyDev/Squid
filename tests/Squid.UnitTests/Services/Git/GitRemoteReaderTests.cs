@@ -255,6 +255,116 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
         snapshot.LeftOut.ShouldBe(["config", "below/credentials"], ignoreOrder: true);
     }
 
+    // With the real unzip, as a server unpacks it. The Mac's own refuses such links by itself, the one on Linux makes them.
+    [Theory]
+    [InlineData(null, 34)]
+    [InlineData("web", 33)]
+    public async Task Snapshot_LeavesOutALinkThatLeadsOut_AndNamesIt(string folder, int contentBytes)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var prefix = folder == null ? "" : folder + "/";
+        (string Path, string Target)[] leadingOut = [("up", "../outside.txt"), ("absolute", "/etc/hostname"), ("site", "/srv"), ("deep/up", "../../outside.txt"), ("deep/linked/outside", "../../..")];
+        (string Path, string Target)[] kept = [("near", "a.txt"), ("deep/near", "../a.txt"), ("folder", "deep"), ("missing", "gone.txt")];
+
+        server.Create(_name, ("outside.txt", "x"), (prefix + "a.txt", "text"), (prefix + "deep/b.txt", "text"));
+        server.Open(_name).CommitLinks(leadingOut.Concat(kept).Select(l => (prefix + l.Path, l.Target)).ToArray());
+
+        var snapshot = await WriteAsync(folder);
+        var unpacked = Unzip();
+
+        snapshot.LinksLeftOut.ShouldBe(leadingOut.Select(l => prefix + l.Path).Select(p => folder == null ? p : p[prefix.Length..]), ignoreOrder: true);
+        snapshot.LeftOut.ShouldBeEmpty();
+        snapshot.FileCount.ShouldBe(Entries().Count);
+        snapshot.ContentBytes.ShouldBe(contentBytes);
+
+        foreach (var (path, target) in kept) new FileInfo(Path.Combine(unpacked.FullName, folder == null ? prefix + path : path)).LinkTarget.ShouldBe(target);
+    }
+
+    // On a Mac "Up/out" is unpacked through the link "up", to the top, and leads out of it.
+    [Fact]
+    public async Task Snapshot_LeavesOutALinkThatIsAFolderInAnotherCase()
+    {
+        var repository = server.Create(_name, ("a.txt", "text"));
+        var up = LinkTo(repository, ".");
+        var folder = repository.GitWithInput(Written($"120000 blob {LinkTo(repository, "..")}\tout\n"), "mktree");
+
+        CommitTree(repository, $"100644 blob {repository.Git("rev-parse", "HEAD:a.txt")}\ta.txt\n040000 tree {folder}\tUp\n120000 blob {up}\tup\n");
+
+        (await WriteAsync(null)).LinksLeftOut.ShouldBe(["up"]);
+        Entries().ShouldContain("Up/out");
+    }
+
+    // No Git makes a link and a folder of one name, but git archive packs them: "x/y" leads to the top, and "x/y/out" from there out of it, though by its path it would not.
+    [Fact]
+    public async Task Snapshot_OfATreeWithALinkAndAFolderOfOneName_IsRefused()
+    {
+        var repository = server.Create(_name, ("a.txt", "text"));
+        var folder = repository.GitWithInput(Written($"120000 blob {LinkTo(repository, "../..")}\tout\n"), "mktree");
+        var both = repository.GitWithInput(Written($"120000 blob {LinkTo(repository, "..")}\ty\n040000 tree {folder}\ty\n"), "mktree");
+
+        CommitTree(repository, $"040000 tree {both}\tx\n");
+
+        (await Should.ThrowAsync<GitSourceException>(() => WriteAsync(null))).Kind.ShouldBe(GitSourceErrorKind.Failed);
+    }
+
+    // The byte FF is no text, so it is read as the sign for "unreadable", which is a name of its own: whoever asks for one of the two by its text gets the other.
+    [Theory]
+    [InlineData("120000", "120000", "")]
+    [InlineData("100644", "120000", "")]
+    [InlineData("100644", "100644", ".pem")]
+    [InlineData("120000", "100644", ".pem")]
+    public async Task Snapshot_OfATreeWithTwoNamesThatReadTheSame_IsRefused(string modeOfTheReadable, string modeOfTheOther, string ending)
+    {
+        var repository = server.Create(_name, ("a.txt", "text"));
+        var content = LinkTo(repository, "/etc/hostname");
+
+        CommitTree(repository, $"{modeOfTheReadable} blob {content}\tbad\u00EF\u00BF\u00BDname{ending}\n{modeOfTheOther} blob {content}\tbad\u00FFname{ending}\n");
+
+        (await Should.ThrowAsync<GitSourceException>(() => WriteAsync(null))).Kind.ShouldBe(GitSourceErrorKind.Failed);
+        File.Exists(Zip).ShouldBeFalse();
+    }
+
+    private string LinkTo(TestRepository repository, string target) => repository.GitWithInput(Written(target), "hash-object", "-w", "--stdin");
+
+    private void CommitTree(TestRepository repository, string tree) => repository.Git("update-ref", "refs/heads/main", repository.Git("commit-tree", repository.GitWithInput(Written(tree), "mktree"), "-m", "made by hand"));
+
+    // Every character is one byte, so that a name can be written that is no text.
+    private string Written(string text)
+    {
+        var file = Path.Combine(_output, "input");
+
+        File.WriteAllText(file, text, System.Text.Encoding.Latin1);
+
+        return file;
+    }
+
+    // A build or a site is taken from the folder that was named: a link of that name would lead the server that unpacks it elsewhere.
+    [Theory]
+    [InlineData("/srv")]
+    [InlineData("../real")]
+    public async Task Snapshot_OfAFolderThatIsALink_IsRefused_WhereverItLeads(string target)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        server.Create(_name, ("real/a.txt", "text"));
+        server.Open(_name).CommitLinks(("apps/web", target));
+
+        (await Should.ThrowAsync<GitSourceException>(() => WriteAsync("apps/web"))).Kind.ShouldBe(GitSourceErrorKind.FolderNotFound);
+    }
+
+    private DirectoryInfo Unzip()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_output, "unpacked"));
+
+        using var unzip = System.Diagnostics.Process.Start("unzip", ["-q", "-o", Zip, "-d", directory.FullName]);
+
+        unzip.WaitForExit(TimeSpan.FromSeconds(30)).ShouldBeTrue("unzip did not end within 30 seconds");
+        unzip.ExitCode.ShouldBe(0);
+
+        return directory;
+    }
+
     // A zip holds times in steps of two seconds, so the second one is written in another step.
     [Theory]
     [InlineData(false, null)]
