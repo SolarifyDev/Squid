@@ -130,6 +130,23 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         Functions(new BuildChoices(), $"report() {{ printf 'REASON %s/%s\\n' \"$3\" \"$5\"; }}; explain_failed_build {status} $'{output}'").Output.ShouldContain($"REASON {code}/{detail}\n".Replace("\n", Environment.NewLine));
     }
 
+    // Removing an image can leave the one below it without a name; a removal can also be refused, and that must not be asked for ever.
+    [Theory]
+    [InlineData("new", "older=below below=lowest lowest=", "new")]
+    [InlineData("new", "older=", "new")]
+    [InlineData("new", "", "new")]
+    [InlineData("new used", "older=below below=", "new used")]
+    public void OnlyTheNewestLeftover_Stays(string staying, string below, string left)
+    {
+        var docker = "docker() { case \"$1\" in images) cat \"$LIST\" ;; rmi) grep -q \"^$2$\" \"$LIST\" && [ \"$2\" != used ] || return 1; next=; for pair in $BELOW; do [ \"${pair%%=*}\" = \"$2\" ] && next=\"${pair#*=}\"; done; "
+            + "{ grep -v \"^$2$\" \"$LIST\"; [ -z \"$next\" ] || echo \"$next\"; } > \"$LIST.new\"; mv \"$LIST.new\" \"$LIST\" ;; esac; }";
+        var first = below.Length == 0 ? "" : " older";
+
+        var ended = Functions(new BuildChoices(), $"LIST=\"$(mktemp)\"; BELOW='{below}'; printf '%s\\n' {staying}{first} > \"$LIST\"; {docker}; remove_older_leftovers; echo LEFT $(cat \"$LIST\")");
+
+        ended.Output.Split('\n').ShouldContain($"LEFT {left}", ended.Output);
+    }
+
     // A docker command can be a wrapper around the real one; stopping only the wrapper would leave the build running.
     [Theory]
     [InlineData("sleep 300; echo")]
