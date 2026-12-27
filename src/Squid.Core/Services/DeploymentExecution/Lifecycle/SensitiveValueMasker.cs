@@ -17,26 +17,38 @@ public sealed class SensitiveValueMasker
     private const int MinValueLength = 4;
     private const string KeyBlockMarker = "-----";
 
+    private readonly string[] _wholeValues;
     private readonly string[] _sortedValues;
     private readonly SearchValues<string> _anyValue;
 
     public SensitiveValueMasker(IEnumerable<string> sensitiveValues)
     {
-        var values = sensitiveValues.Where(v => !string.IsNullOrWhiteSpace(v) && v.Length >= MinValueLength).Distinct(StringComparer.Ordinal).ToArray();
+        var values = sensitiveValues.Where(v => !string.IsNullOrWhiteSpace(v) && v.Length >= MinValueLength).Distinct(StringComparer.Ordinal).OrderByDescending(v => v.Length).ToArray();
 
-        ValueCount = values.Length;
+        _wholeValues = values;
         _sortedValues = values.SelectMany(FormsOf).Distinct(StringComparer.Ordinal).OrderByDescending(v => v.Length).ToArray();
         _anyValue = SearchValues.Create(_sortedValues, StringComparison.Ordinal);
     }
 
-    public int ValueCount { get; }
+    public int ValueCount => _wholeValues.Length;
 
     public string Mask(string text)
     {
         // Nearly every line holds none, and finding that out takes one pass however many values there are.
         if (string.IsNullOrEmpty(text) || _sortedValues.Length == 0 || !text.AsSpan().ContainsAny(_anyValue)) return text;
 
-        foreach (var value in _sortedValues)
+        return Replace(text, _sortedValues);
+    }
+
+    /// <summary>
+    /// Masks a value only where it stands whole and as it is. For a service message that is read and not shown: a script hands a value to the next step in Base64, and
+    /// one line of a secret may be an ordinary word, so <see cref="Mask"/> would change what the next step gets.
+    /// </summary>
+    public string MaskWholeValues(string text) => string.IsNullOrEmpty(text) ? text : Replace(text, _wholeValues);
+
+    private static string Replace(string text, string[] values)
+    {
+        foreach (var value in values)
             text = text.Replace(value, MaskToken, StringComparison.Ordinal);
 
         return text;

@@ -1,12 +1,15 @@
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Runtime;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums;
+using Squid.Message.Models.Deployments.Execution;
 using Shouldly;
 using Xunit;
 
@@ -97,6 +100,33 @@ public class TentacleListeningE2ETests
     }
 
     [Fact]
+    public async Task Listening_ASecretHandedOnToTheNextStep_ArrivesWhole_AndIsInNoLog()
+    {
+        const string secret = "handed-on-secret";
+        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(secret));
+
+        // A Tentacle is not given the helpers, so the script brings the one the other targets get.
+        var handOn = RuntimeHelperPreamble.Prepend("set_squidvariable Token \"#{AppKey}\" True", ScriptSyntax.Bash);
+
+        var serverTaskId = await SeedRunScriptAsync(handOn, variables: [("AppKey", secret, VariableType.Password, true)], nextScriptBody: """
+            printf 'the next step got %s.\n' "$(printf %s "#{Squid.Action[Tentacle Listening Step].Output.Token}" | sed 's/./&_/g')"
+            """);
+
+        await ExecutePipelineAsync(serverTaskId);
+
+        await AssertTaskStateAsync(serverTaskId, TaskState.Success);
+        _fixture.LogSink.ContainsMessage("the next step got h_a_n_d_e_d_-_o_n_-_s_e_c_r_e_t_.").ShouldBeTrue("the next step gets the value itself; spread out, so that no mask hides the proof");
+        _fixture.LogSink.ContainsMessage(secret).ShouldBeFalse();
+        _fixture.LogSink.ContainsMessage(encoded).ShouldBeFalse("the line that hands it on is masked like any other");
+
+        var taskLog = await TaskLogAsync(serverTaskId);
+
+        taskLog.ShouldContain("the next step got h_a_n_d_e_d_-_o_n_-_s_e_c_r_e_t_.");
+        taskLog.ShouldNotContain(secret);
+        taskLog.ShouldNotContain(encoded);
+    }
+
+    [Fact]
     public async Task Listening_VariablesFile_BringsASensitiveValueToTheScript_AndToNoLog()
     {
         const string secret = "s3cret-of-the-app\nsecond line";
@@ -120,7 +150,7 @@ public class TentacleListeningE2ETests
     // Seeder
     // ========================================================================
 
-    private async Task<int> SeedRunScriptAsync(string scriptBody, string variablesFilePrefix = null, (string Name, string Value, VariableType Type, bool IsSensitive)[] variables = null)
+    private async Task<int> SeedRunScriptAsync(string scriptBody, string variablesFilePrefix = null, (string Name, string Value, VariableType Type, bool IsSensitive)[] variables = null, string nextScriptBody = null)
     {
         _fixture.LogSink.Clear();
 
@@ -149,6 +179,16 @@ public class TentacleListeningE2ETests
 
             if (variablesFilePrefix != null)
                 await builder.CreateActionPropertiesAsync(action.Id, ("Squid.Action.Script.VariablesFilePrefix", variablesFilePrefix)).ConfigureAwait(false);
+
+            if (nextScriptBody != null)
+            {
+                var nextStep = await builder.CreateDeploymentStepAsync(process.Id, 2, "Next Step").ConfigureAwait(false);
+                await builder.CreateStepPropertiesAsync(nextStep.Id, ("Squid.Action.TargetRoles", "linux-server")).ConfigureAwait(false);
+
+                var nextAction = await builder.CreateDeploymentActionAsync(nextStep.Id, 1, "Run Next Script", actionType: "Squid.Script").ConfigureAwait(false);
+                await builder.CreateActionMachineRolesAsync(nextAction.Id, "linux-server").ConfigureAwait(false);
+                await builder.CreateActionPropertiesAsync(nextAction.Id, ("Squid.Action.Script.ScriptBody", nextScriptBody), ("Squid.Action.Script.Syntax", "Bash")).ConfigureAwait(false);
+            }
 
             var channel = await builder.CreateChannelAsync(project.Id, project.LifecycleId).ConfigureAwait(false);
             var release = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0").ConfigureAwait(false);
@@ -222,6 +262,9 @@ public class TentacleListeningE2ETests
             }
         }).ConfigureAwait(false);
     }
+
+    private Task<string> TaskLogAsync(int serverTaskId)
+        => _fixture.Run<IRepository, string>(async repository => string.Join("\n", await repository.QueryNoTracking<ServerTaskLog>(l => l.ServerTaskId == serverTaskId).Select(l => l.MessageText).ToListAsync().ConfigureAwait(false)));
 
     private async Task AssertTaskStateAsync(int serverTaskId, string expectedState)
     {

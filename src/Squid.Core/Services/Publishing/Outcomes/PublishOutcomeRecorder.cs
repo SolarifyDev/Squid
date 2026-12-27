@@ -18,7 +18,7 @@ public sealed class PublishOutcomeRecorder(ILifetimeScope lifetimeScope, IServic
 
     protected override async Task OnScriptOutputReceivedAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
-        var outcome = PublishOutcomeMessages.Read(parser, ctx.ScriptResult?.LogLines);
+        var outcome = PublishOutcomeMessages.Read(parser, ctx.ScriptResult?.LinesToRead);
         var machine = Ctx.AllTargets.FirstOrDefault(m => m.Name == ctx.MachineName);
 
         if (outcome == null || machine == null) return;
