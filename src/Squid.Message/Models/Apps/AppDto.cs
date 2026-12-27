@@ -140,6 +140,10 @@ public class AppVersionDto
 
     public AppProblemDto Problem { get; set; }
 
+    /// <summary>SHA-256 of the version's file as it is now, lower-case hex: named when the version is published again, it is this file or none. Left out when it is not known.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string PackageSha256 { get; set; }
+
     /// <summary>Where the version came from; left out when it is not known.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AppVersionOriginDto Origin { get; set; }

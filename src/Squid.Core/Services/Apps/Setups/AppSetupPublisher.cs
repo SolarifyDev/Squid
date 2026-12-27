@@ -98,6 +98,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         Version = run.Version,
         ContainerPort = run.ContainerPort,
         HealthPath = run.HealthPath,
-        Variables = variables
+        Variables = variables,
+        PackageSha256 = run.PackageSha256
     };
 }

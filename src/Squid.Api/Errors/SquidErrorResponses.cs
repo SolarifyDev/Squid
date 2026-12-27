@@ -161,6 +161,7 @@ public static class SquidErrorResponses
         DeploymentValidationException => HttpStatusCode.BadRequest,
         RecipeInputInvalidException => HttpStatusCode.BadRequest,
         PublishFactsMissingException => HttpStatusCode.Conflict,
+        PublishPackageReplacedException => HttpStatusCode.Conflict,
         PublishRecipeUnknownException => HttpStatusCode.BadRequest,
         PublishNoRecipeFitsException => HttpStatusCode.BadRequest,
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,

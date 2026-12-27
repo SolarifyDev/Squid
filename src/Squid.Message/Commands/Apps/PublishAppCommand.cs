@@ -49,6 +49,9 @@ public class PublishAppCommand : ICommand, ISpaceScoped
     /// otherwise it needs the permission to edit the project's variables.
     /// </summary>
     public List<AppVariableModel> Variables { get; set; } = new();
+
+    /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file.</summary>
+    public string PackageSha256 { get; set; }
 }
 
 public class PublishAppResponse : SquidResponse<PublishAppResponseData>

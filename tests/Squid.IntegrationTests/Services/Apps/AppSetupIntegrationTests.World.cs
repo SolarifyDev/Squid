@@ -116,11 +116,22 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         return new World(space.Id, environment.Id, machine.Id, await AddPersonAsync(space.Id));
     }
 
+    // It has the same version already, with a file of its own.
+    private async Task<int> AddOtherSpaceAsync()
+    {
+        var space = await AddAsync(new SpaceEntity { Name = "Other", Slug = $"o{Guid.NewGuid():N}"[..12], Json = "{}" });
+
+        await Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(space.Id, CancellationToken.None));
+        await PushAsync(space.Id, "1.0.1");
+
+        return space.Id;
+    }
+
     private Task PushAsync(int spaceId, string version, string packageId = PackageId) => PushAsync(spaceId, packageId, version, Zip(("index.html", version)));
 
-    private Task PushAsync(int spaceId, string packageId, string version, byte[] bytes)
+    private Task PushAsync(int spaceId, string packageId, string version, byte[] bytes, bool replace = false)
     {
-        var command = new PushBuiltInPackageCommand { SpaceId = spaceId, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+        var command = new PushBuiltInPackageCommand { SpaceId = spaceId, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length, Replace = replace };
 
         return Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
     }

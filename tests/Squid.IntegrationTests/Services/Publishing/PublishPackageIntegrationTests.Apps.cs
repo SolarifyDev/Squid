@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Mediator.Net;
 using Squid.Core.Persistence.Db;
@@ -169,8 +170,9 @@ public partial class PublishPackageIntegrationTests
 
         await PushFromAsync(space, StaticSite("one"), "1.0.0", Commit.ToUpperInvariant());
         await PushFromAsync(space, StaticSite("two"), "1.0.1", "not a commit");
-        await PushFromAsync(space, StaticSite("six"), "1.0.2", Commit);
-        await PushFromAsync(space, StaticSite("ten"), "1.0.3", Commit);
+        var (third, fourth) = (StaticSite("six"), StaticSite("ten"));
+        await PushFromAsync(space, third, "1.0.2", Commit);
+        await PushFromAsync(space, fourth, "1.0.3", Commit);
         await ExecuteAsync($"UPDATE builtin_package SET published_by = {amy} WHERE version <> '1.0.3'");
         await ExecuteAsync("INSERT INTO user_account SELECT (u).* FROM (SELECT jsonb_populate_record(a, '{\"id\": 8888, \"user_name\": \"internal\", \"normalized_user_name\": \"INTERNAL\", \"display_name\": \"Internal\"}') AS u FROM user_account a WHERE NOT EXISTS (SELECT 1 FROM user_account WHERE id = 8888) LIMIT 1) one".Replace("{", "{{").Replace("}", "}}"));
         await ExecuteAsync("UPDATE builtin_package SET published_by = 8888 WHERE version = '1.0.3'");
@@ -190,6 +192,9 @@ public partial class PublishPackageIntegrationTests
         await ExecuteAsync("INSERT INTO release_selected_package (release_id, feed_id, action_name, package_reference_name, version) SELECT release_id, feed_id, 'Added', 'Other', '1.0.3' FROM release_selected_package WHERE version = '1.0.1' LIMIT 1");
 
         (await OriginsAsync(space, app.ProjectId)).Where(o => o.Kind != null).ShouldBe([("1.0.3", "upload", null, Commit)]);
+
+        // The file each one has now, by which it can be published again; none where it is not known which version is meant.
+        (await GetAppAsync(space, app.ProjectId)).Versions.Select(v => v.PackageSha256).ShouldBe([Convert.ToHexStringLower(SHA256.HashData(fourth)), Convert.ToHexStringLower(SHA256.HashData(third)), null, "other"]);
     }
 
     private async Task<List<(string Version, string Kind, string By, string Commit)>> OriginsAsync(Space space, int projectId)
