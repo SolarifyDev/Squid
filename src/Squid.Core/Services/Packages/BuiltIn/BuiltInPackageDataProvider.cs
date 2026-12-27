@@ -68,9 +68,9 @@ public class BuiltInPackageDataProvider(IRepository repository, IUnitOfWork unit
             {{BuiltInPackageVersionLock.TakeRowSql}}
             UPDATE builtin_package SET file_extension = {1}, size_bytes = {2}, sha256 = {3}, content_fingerprint = {4},
                 store_id = {5}, blob_key = {6}, published_date = {7}, published_by = {8}, source = {9},
-                facts = {10}::jsonb, delete_after_deploy = {11}, blob_deleted_date = NULL
+                facts = {10}::jsonb, delete_after_deploy = {11}, origin = {12}::jsonb, blob_deleted_date = NULL
             WHERE id = {0} AND {{notSelected}}
-            """, [id, content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy], ct).ConfigureAwait(false);
+            """, [id, content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, content.Origin], ct).ConfigureAwait(false);
 
         if (updated == 0)
             throw new PackageVersionInUseException(content.PackageId, content.Version);
@@ -82,9 +82,9 @@ public class BuiltInPackageDataProvider(IRepository repository, IUnitOfWork unit
     {
         var updated = await repository.Database.ExecuteSqlRawAsync("""
             UPDATE builtin_package SET file_extension = {0}, size_bytes = {1}, sha256 = {2}, store_id = {3}, blob_key = {4},
-                published_date = {5}, published_by = {6}, source = {7}, facts = {8}::jsonb, delete_after_deploy = {9}, blob_deleted_date = NULL
+                published_date = {5}, published_by = {6}, source = {7}, facts = {8}::jsonb, delete_after_deploy = {9}, origin = {12}::jsonb, blob_deleted_date = NULL
             WHERE id = {10} AND blob_deleted_date IS NOT NULL AND content_fingerprint = {11}
-            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, id, content.ContentFingerprint], ct).ConfigureAwait(false);
+            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, id, content.ContentFingerprint, content.Origin], ct).ConfigureAwait(false);
 
         if (updated == 0)
             throw new PackageVersionAlreadyExistsException(content.PackageId, content.Version);
