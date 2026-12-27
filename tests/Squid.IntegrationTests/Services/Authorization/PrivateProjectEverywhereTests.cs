@@ -32,7 +32,7 @@ public class PrivateProjectEverywhereTests : FrozenWorldTestBase<PrivateProjectE
     {
     }
 
-    protected override Task PutWorldIntoDatabaseAsync() => RunSqlAsync(FrozenWorld.Sql() + FrozenWorld.AccessSql(FrozenWorld.Billing, ProjectAccess.Private));
+    protected override Task PutWorldIntoDatabaseAsync() => RunSqlAsync(FrozenWorld.Sql() + FrozenWorld.SqlSinceTheLastRelease() + FrozenWorld.AccessSql(FrozenWorld.Billing, ProjectAccess.Private));
 
     [Theory]
     [InlineData(false)]

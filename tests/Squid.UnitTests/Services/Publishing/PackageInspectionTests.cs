@@ -130,6 +130,7 @@ public class PackageInspectionTests
 
         facts.Is(PackageFactKeys.MarkerIndexHtml).ShouldBeTrue();
         facts.Get(PackageFactKeys.MarkerIndexHtmlDir).ShouldBe(expectedDir);
+        facts.Get(PackageFactKeys.MarkerIndexHtmlBuiltDir).ShouldBeNull("there is only the one page");
     }
 
     [Fact]
@@ -138,6 +139,7 @@ public class PackageInspectionTests
         var facts = await Inspect.ZipAsync(("index.html", Html), ("dist/index.html", Html));
 
         facts.Get(PackageFactKeys.MarkerIndexHtmlDir).ShouldBe(".");
+        facts.Get(PackageFactKeys.MarkerIndexHtmlBuiltDir).ShouldBe("dist");
     }
 
     [Fact]

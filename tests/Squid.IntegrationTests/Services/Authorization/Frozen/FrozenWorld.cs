@@ -53,6 +53,7 @@ public static class FrozenWorld
             ResourceKind.Team => 1801 + SpaceShelf,
             ResourceKind.ScopedUserRole => 2001 + SpaceShelf,
             ResourceKind.LibraryVariableSet => 1901 + SpaceShelf,
+            ResourceKind.AppSetup => 2501 + Nth,
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Give the new kind of resource an id in the frozen world")
         };
 
@@ -74,6 +75,13 @@ public static class FrozenWorld
     public static readonly Place DeletedInOtherSpace = new("a deleted project of the other space", OtherGone, OtherGroup, OtherEnvironment, 304, 808, 910, 1010, 1);
 
     public static int UserIdOf(FrozenCaller caller) => FirstCaller + FrozenCallers.All.ToList().FindIndex(other => other.Name == caller.Name);
+
+    /// <summary>What the last released version has no tables for yet: put in after its database was upgraded.</summary>
+    public static string SqlSinceTheLastRelease() => $$"""
+        -- One finished run per project that published it, the retired ones included.
+        INSERT INTO app_setup_run (id, space_id, user_id, project_id, package_id, version, seen_project_id, seen_deployment_id, status, step, created_date, finished_date)
+          SELECT 2400 + p.id, p.space_id, 2999, p.id, 'package-' || p.id, '1.0.0', 0, 0, 'Succeeded', 'Verify', {{Day}}, {{Day}} FROM (SELECT id, space_id FROM project UNION SELECT 107, 1 UNION SELECT 108, 2) p;
+        """;
 
     /// <summary>The rows, for a database whose built-in roles already exist by name.</summary>
     public static string Sql()

@@ -1,0 +1,103 @@
+using Squid.Message.Attributes;
+using Squid.Message.Enums;
+using Squid.Message.Models.Apps;
+using Squid.Message.Response;
+
+namespace Squid.Message.Commands.Apps;
+
+/// <summary>
+/// Publishes like <see cref="PublishAppCommand"/>, with the same fields and permissions, as a run that goes on when the page is closed or Squid restarts. The run acts as whoever started it and asks for their
+/// permissions again when it publishes. One run at a time per package.
+/// </summary>
+[RequiresPermission(Permission.FeedView)]
+[RequiresPermission(Permission.MachineView)]
+[RequiresPermission(Permission.ProjectCreate, UnlessNamed = nameof(ProjectId))]
+[RequiresPermission(Permission.ProcessEdit)]
+[RequiresPermission(Permission.ReleaseCreate)]
+[RequiresPermission(Permission.ReleaseEdit)]
+[RequiresPermission(Permission.DeploymentCreate)]
+[HumanOnly]
+[MessageSummary("Start publishing a package as an app, to be followed as a run.")]
+[ChangeRisk(ChangeRisk.High)]
+public class StartAppSetupCommand : ICommand, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    /// <summary>The app (its project) this is a new version of; left out for a new app.</summary>
+    [ResourceScope(ResourceKind.Project)]
+    public int? ProjectId { get; set; }
+
+    /// <summary>The name of a new app; the package id when left out. Ignored for a new version.</summary>
+    public string Name { get; set; }
+
+    /// <summary>The server a new app runs on. A new version stays on the app's own server, so it may be left out there.</summary>
+    [ResourceScope(ResourceKind.Machine)]
+    public int? MachineId { get; set; }
+
+    public string PackageId { get; set; }
+
+    public string Version { get; set; }
+
+    /// <summary>Optional: the port the app listens on, when it is not the one its package declares.</summary>
+    public int? ContainerPort { get; set; }
+
+    /// <summary>Optional: the page checked before a new version replaces the running one, when it is not the one its package declares.</summary>
+    public string HealthPath { get; set; }
+}
+
+public class StartAppSetupResponse : SquidResponse<AppSetupDto>
+{
+}
+
+/// <summary>
+/// Stops a run. Before it published, the run ends at once; once its deployment runs, that deployment is cancelled, which asks for the permission to cancel tasks, and the run ends with it. A run that is over is answered as it is.
+/// </summary>
+[RequiresPermission(Permission.DeploymentCreate)]
+[HumanOnly]
+[MessageSummary("Cancel a running publish of an app.")]
+[ChangeRisk(ChangeRisk.High)]
+public class CancelAppSetupCommand : ICommand, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.AppSetup)]
+    public int SetupId { get; set; }
+}
+
+public class CancelAppSetupResponse : SquidResponse<AppSetupDto>
+{
+}
+
+/// <summary>System-triggered: takes a run as far as it goes now. Not exposed via a controller; it names a run and nothing else, and does nothing for one that is not due.</summary>
+[MessageSummary("Continue a run that publishes an app.")]
+[ChangeRisk(ChangeRisk.High)]
+public class AdvanceAppSetupCommand : ICommand
+{
+    public int SetupId { get; set; }
+}
+
+public class AdvanceAppSetupResponse : SquidResponse
+{
+}
+
+/// <summary>System-triggered sweep: queues the runs nobody works on any more, such as after a restart, and ends the ones that were interrupted too often. Not exposed via a controller.</summary>
+[MessageSummary("Continue the runs that publish apps after a server stopped.")]
+[ChangeRisk(ChangeRisk.High)]
+public class SweepAppSetupsCommand : ICommand
+{
+}
+
+public class SweepAppSetupsResponse : SquidResponse
+{
+}
+
+/// <summary>System-triggered: deletes runs that were over long ago. What they published stays. Not exposed via a controller.</summary>
+[MessageSummary("Delete old finished runs that published apps.")]
+[ChangeRisk(ChangeRisk.High)]
+public class DeleteFinishedAppSetupsCommand : ICommand
+{
+}
+
+public class DeleteFinishedAppSetupsResponse : SquidResponse
+{
+}

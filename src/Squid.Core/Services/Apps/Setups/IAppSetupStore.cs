@@ -1,0 +1,65 @@
+using Squid.Core.Persistence.Entities.Apps;
+using Squid.Message.Enums.Apps;
+
+namespace Squid.Core.Services.Apps.Setups;
+
+/// <summary>How many runs may be open at once.</summary>
+public sealed record AppSetupLimits(int PerPerson, int PerSpace);
+
+/// <summary>What a publish made.</summary>
+public sealed record AppSetupDeployment(int ProjectId, int DeploymentId, int TaskId);
+
+/// <summary>How a run ended.</summary>
+public sealed record AppSetupOutcome(AppSetupStatus Status, string Code = null, string Detail = null)
+{
+    public static AppSetupOutcome Failed(string code, string detail = null) => new(AppSetupStatus.Failed, code, detail);
+}
+
+/// <summary>
+/// Every write of a run that publishes an app. A run is worked on by whoever holds its claim: a number that goes up each time a server takes it. Every write of a holder names it and does nothing once another server took the run,
+/// so a server that was only slow cannot change what its successor did.
+/// </summary>
+public interface IAppSetupStore : ISingletonDependency
+{
+    /// <summary>
+    /// Adds a queued run, with the newest project and deployment there are now, and answers its id; null when a run of the same package is open. Throws <see cref="Exceptions.AppSetupLimitReachedException"/>. Counted under a
+    /// lock per space, so runs started together cannot pass the limits.
+    /// </summary>
+    Task<int?> AddAsync(AppSetupRun run, AppSetupLimits limits, CancellationToken ct);
+
+    /// <summary>Takes a run that is queued, or whose holder stopped renewing; answers the claim, or null when there is nothing to do or somebody else has it.</summary>
+    Task<int?> ClaimAsync(int runId, string owner, TimeSpan lease, int maxFailures, CancellationToken ct);
+
+    /// <returns>Whether the claim still holds the run.</returns>
+    Task<bool> RenewAsync(int runId, int claim, TimeSpan lease, CancellationToken ct);
+
+    /// <summary>Gives the run back. <paramref name="failed"/> counts against it; a server that is only shutting down has not failed it.</summary>
+    Task ReleaseAsync(int runId, int claim, bool failed);
+
+    /// <summary>Right before publishing: from here on the run can no longer simply be cancelled, and it has used its publish. The same publish when it is begun again after an interruption.</summary>
+    /// <returns>False when the claim no longer holds the run or it was cancelled: nothing may be published.</returns>
+    Task<bool> BeginPublishAsync(int runId, int claim, CancellationToken ct);
+
+    /// <summary>The run waits for its deployment and nobody holds it. When the deployment is over already, the run is queued again at once.</summary>
+    Task WaitForDeploymentAsync(int runId, int claim, AppSetupDeployment deployment, CancellationToken ct);
+
+    Task FinishAsync(int runId, int claim, AppSetupOutcome outcome, CancellationToken ct);
+
+    /// <returns>True when the run had published nothing and is over now.</returns>
+    Task<bool> TryCancelAsync(int runId, CancellationToken ct);
+
+    /// <summary>Queues the runs that wait for this task, if it is over; answers their ids.</summary>
+    Task<List<int>> WakeByTaskAsync(int taskId, CancellationToken ct);
+
+    /// <summary>Queues every run whose deployment is over, or gone.</summary>
+    Task<List<int>> WakeAllAsync(CancellationToken ct);
+
+    /// <summary>Ends the runs that were left behind too often.</summary>
+    Task EndInterruptedAsync(int maxFailures, CancellationToken ct);
+
+    /// <summary>The runs a server could take now, oldest first.</summary>
+    Task<List<int>> FindDueAsync(int limit, CancellationToken ct);
+
+    /// <summary>Deletes one batch of the runs that ended before <paramref name="keep"/> ago, with their attempts; answers how many. Zero also while another server does it.</summary>
+    Task<int> DeleteFinishedAsync(TimeSpan keep, int batch, CancellationToken ct);
+}
