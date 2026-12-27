@@ -32,6 +32,7 @@ public sealed partial class PublishService
     {
         _ctx = new PublishContext { Command = command, TargetRoles = NormalizeRoles(command.TargetRoles) };
 
+        await LoadFeedAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         await RenderPlanAsync(ct).ConfigureAwait(false);

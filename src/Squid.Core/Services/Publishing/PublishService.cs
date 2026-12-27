@@ -37,7 +37,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -58,6 +58,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     private async Task PrepareAsync(CancellationToken ct)
     {
         await publishedProjects.LockPackageAsync(_ctx.Command.SpaceId.GetValueOrDefault(), _ctx.Command.PackageId, ct).ConfigureAwait(false);
+        await LoadFeedAsync(ct).ConfigureAwait(false);
+        await HoldVersionAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
@@ -69,13 +71,22 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await EnsureDeployableAsync(ct).ConfigureAwait(false);
     }
 
+    private async Task LoadFeedAsync(CancellationToken ct)
+    {
+        _ctx.FeedId = (await feeds.GetAsync(_ctx.Command.SpaceId.GetValueOrDefault(), ct).ConfigureAwait(false)).Id;
+    }
+
+    // Before the version is read, so nobody deletes or overwrites it between here and the commit of the release that selects it.
+    private Task HoldVersionAsync(CancellationToken ct)
+    {
+        return versions.HoldAsync([new ReleaseSelectedPackage { FeedId = _ctx.FeedId, PackageReferenceName = _ctx.Command.PackageId ?? string.Empty, Version = _ctx.Command.Version ?? string.Empty }], ct);
+    }
+
     private async Task LoadPackageAsync(CancellationToken ct)
     {
-        var feed = await feeds.GetAsync(_ctx.Command.SpaceId.GetValueOrDefault(), ct).ConfigureAwait(false);
-        var package = await packages.GetAsync(feed.Id, _ctx.Command.PackageId ?? string.Empty, _ctx.Command.Version ?? string.Empty, ct).ConfigureAwait(false);
+        var package = await packages.GetAsync(_ctx.FeedId, _ctx.Command.PackageId ?? string.Empty, _ctx.Command.Version ?? string.Empty, ct).ConfigureAwait(false);
 
-        _ctx.FeedId = feed.Id;
-        _ctx.Package = package ?? throw new BuiltInPackageNotFoundException(feed.Id, _ctx.Command.PackageId, _ctx.Command.Version);
+        _ctx.Package = package ?? throw new BuiltInPackageNotFoundException(_ctx.FeedId, _ctx.Command.PackageId, _ctx.Command.Version);
 
         if (package.BlobDeletedDate != null)
             throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
