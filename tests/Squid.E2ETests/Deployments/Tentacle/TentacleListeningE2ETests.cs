@@ -1,3 +1,4 @@
+using System.Text;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
@@ -74,11 +75,31 @@ public class TentacleListeningE2ETests
         _fixture.LogSink.ContainsMessage("listening-stderr").ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task Listening_VariablesFile_BringsASensitiveValueToTheScript_AndToNoLog()
+    {
+        const string secret = "s3cret-of-the-app\nsecond line";
+        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(secret));
+
+        var serverTaskId = await SeedRunScriptAsync("""
+            while read -r name value; do echo "got $name with $(printf %s "$value" | base64 -d | wc -c | tr -d ' ') bytes"; done < squid-variables.txt
+            """, "Env.", [("Env.TOKEN", secret, VariableType.Password, true), ("Env.MODE", "production", VariableType.String, false), ("Other", "not-asked-for", VariableType.String, false)]);
+
+        await ExecutePipelineAsync(serverTaskId);
+
+        await AssertTaskStateAsync(serverTaskId, TaskState.Success);
+        _fixture.LogSink.ContainsMessage($"got TOKEN with {Encoding.UTF8.GetByteCount(secret)} bytes").ShouldBeTrue("the script reads the whole value from the file");
+        _fixture.LogSink.ContainsMessage("got MODE with 10 bytes").ShouldBeTrue();
+        _fixture.LogSink.ContainsMessage("got Other").ShouldBeFalse("only the variables the step asked for are sent");
+        _fixture.LogSink.ContainsMessage("s3cret-of-the-app").ShouldBeFalse("the value is in no log line");
+        _fixture.LogSink.ContainsMessage(encoded).ShouldBeFalse("nor is its Base64 form");
+    }
+
     // ========================================================================
     // Seeder
     // ========================================================================
 
-    private async Task<int> SeedRunScriptAsync(string scriptBody)
+    private async Task<int> SeedRunScriptAsync(string scriptBody, string variablesFilePrefix = null, (string Name, string Value, VariableType Type, bool IsSensitive)[] variables = null)
     {
         _fixture.LogSink.Clear();
 
@@ -89,6 +110,7 @@ public class TentacleListeningE2ETests
             var builder = new TestDataBuilder(repository, unitOfWork);
 
             var variableSet = await builder.CreateVariableSetAsync().ConfigureAwait(false);
+            await builder.CreateVariablesAsync(variableSet.Id, variables ?? []).ConfigureAwait(false);
             var project = await builder.CreateProjectAsync(variableSet.Id).ConfigureAwait(false);
             await builder.UpdateVariableSetOwnerAsync(variableSet, project.Id).ConfigureAwait(false);
 
@@ -103,6 +125,9 @@ public class TentacleListeningE2ETests
             await builder.CreateActionPropertiesAsync(action.Id,
                 ("Squid.Action.Script.ScriptBody", scriptBody),
                 ("Squid.Action.Script.Syntax", "Bash")).ConfigureAwait(false);
+
+            if (variablesFilePrefix != null)
+                await builder.CreateActionPropertiesAsync(action.Id, ("Squid.Action.Script.VariablesFilePrefix", variablesFilePrefix)).ConfigureAwait(false);
 
             var channel = await builder.CreateChannelAsync(project.Id, project.LifecycleId).ConfigureAwait(false);
             var release = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0").ConfigureAwait(false);

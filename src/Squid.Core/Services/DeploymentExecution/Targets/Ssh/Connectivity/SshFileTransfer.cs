@@ -7,8 +7,11 @@ namespace Squid.Core.Services.DeploymentExecution.Ssh;
 
 public static class SshFileTransfer
 {
-    /// <summary>Octal digits as SSH.NET takes them (700 is rwx------): only the script, which carries the substituted sensitive values, is the deploying account's alone.</summary>
+    /// <summary>Octal digits as SSH.NET takes them (700 is rwx------): the script, which carries the substituted sensitive values, is the deploying account's alone.</summary>
     public const short ExecutablePrivateFile = 700;
+
+    /// <summary>As <see cref="ExecutablePrivateFile"/>, for a file that is only read (rw-------).</summary>
+    public const short PrivateFile = 600;
 
     public static void UploadBytes(SftpClient client, byte[] data, string remotePath)
     {
@@ -21,6 +24,14 @@ public static class SshFileTransfer
 
             Log.Debug("[SSH] Uploaded {Bytes} bytes to {RemotePath}", data.Length, remotePath);
         }, SshTransientErrorDetector.IsTransient);
+    }
+
+    /// <summary>Restricts the still empty file before its content is sent, so the content is never readable by others.</summary>
+    public static void UploadPrivateBytes(SftpClient client, byte[] data, string remotePath)
+    {
+        UploadBytes(client, [], remotePath);
+        SetPermissions(client, remotePath, PrivateFile);
+        UploadBytes(client, data, remotePath);
     }
 
     public static void UploadFile(SftpClient client, Stream source, string remotePath)
