@@ -98,8 +98,7 @@ public partial class AppSetupIntegrationTests
         var world = await SetUpWithAppAsync();
         var run = await StartWithVariablesAsync(world);
 
-        Server.StopAt = at;
-        await Should.ThrowAsync<Exception>(RunQueuedAsync);
+        await RunQueuedUntilTheServerStopsAsync(at);
 
         var project = await ReadAsync(r => r.QueryNoTracking<Project>().SingleOrDefaultAsync());
         var before = project == null ? null : (await VariablesOfTheAppAsync(project.Id))["SESSION_KEY"];
@@ -140,8 +139,7 @@ public partial class AppSetupIntegrationTests
 
         if (how.StartsWith("interrupted"))
         {
-            Server.StopAt = how == "interrupted" ? "taken" : "publish counted";
-            await Should.ThrowAsync<Exception>(RunQueuedAsync);
+            await RunQueuedUntilTheServerStopsAsync(how == "interrupted" ? "taken" : "publish counted");
             Server.StartAgain();
             await SqlAsync($"UPDATE app_setup_run SET failures = 3, lease_until = now() - interval '1 second'");
             await SweepAsync();
