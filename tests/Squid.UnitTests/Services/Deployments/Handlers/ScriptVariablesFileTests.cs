@@ -47,7 +47,7 @@ public class ScriptVariablesFileTests
     [Fact]
     public async Task WithAPrefix_TheVariablesThatStartWithIt_AreAPrivateFile_AndNothingElseIs()
     {
-        var intent = await DescribeAsync(Prefix, Variable("App.Env.TOKEN", "s3cret", sensitive: true), Variable("Other", "no"), Variable("App.Env.", "no name"), Variable("App.Env.A", null));
+        var intent = await DescribeAsync(Prefix, Variable("App.Env.TOKEN", "s3cret", sensitive: true), Variable("Another.Longer.Name", "no"), Variable("App.Env.", "no name"), Variable("App.Env.A", null));
 
         var file = intent.Assets.ShouldHaveSingleItem();
 
