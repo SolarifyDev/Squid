@@ -368,6 +368,37 @@ public class PublishRecipeDockerE2ETests
     }
 
     [Theory]
+    [InlineData("1", "was left untouched")]
+    [InlineData("2", "Any previous version is being restored")]
+    public async Task AVersionThatCrashesOnItsVariables_LeavesThePreviousOneWithItsOwn(string run, string told)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var first = new Dictionary<string, string> { ["MODE"] = "first", ["ONLY_FIRST"] = "s3cret\nof two lines" };
+        app.Variables = first;
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        app.Variables = new Dictionary<string, string> { ["MODE"] = "second", ["ONLY_SECOND"] = "s3cret\nof the new one" };
+
+        var crash = $"if [ $SHIM_RUN = {run} ] && [ \"$MODE\" = second ]; then exit 5; fi; exec httpd -f -p 8080 -h /www";
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", Shell("httpd -p 8080 -h /www; sleep 2; killall httpd; " + crash)), app.NewShim(_ => { }), "2.0.0");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("it answers for two seconds and then crashes on its variable"));
+        ended.Output.ShouldContain(told, Case.Sensitive, ended.Describe("when it crashed"));
+        Outcome(ended).FailureCode.ShouldBe(PublishFailureCodes.RestartLoop, ended.Describe("the reported reason"));
+        ended.Output.ShouldNotContain("s3cret");
+
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.EnvironmentOfTheApp().Where(v => v.Key is "MODE" or "ONLY_FIRST" or "ONLY_SECOND").ToDictionary().ShouldBe(first, ignoreOrder: true);
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+        app.FilesHolding("s3cret").ShouldBeEmpty("no file with a value is left behind, whichever version failed");
+    }
+
+    [Theory]
     [InlineData("restarts itself once after it answered", "if [ ! -f /once ]; then touch /once; " + Serve + " exit 0; fi; exec httpd -f -p 8080 -h /www")]
     [InlineData("restarts itself once before it answers", "if [ ! -f /once ]; then touch /once; exit 1; fi; exec httpd -f -p 8080 -h /www")]
     [InlineData("runs for a while, then restarts itself before it answers, so its temporary port changes", "if [ ! -f /once ]; then touch /once; sleep 3; exit 1; fi; exec httpd -f -p 8080 -h /www")]
