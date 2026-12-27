@@ -12,8 +12,8 @@ public static class BuildPlan
     public const string RunStepName = "Build and run";
     public const int BuildTimeoutSeconds = 20 * 60;
 
-    /// <summary>Under this much free memory (swap included) or disk space no build of any kind works. It is the lowest need, not a comfortable one, so no server is refused that would have managed.</summary>
-    public const int LeastFreeMemoryMegabytes = 200;
+    /// <summary>With less free memory (swap included) or disk space no measured build worked: the smallest site needed between 150 and 200 MB of memory, larger apps up to 1700. It is the lowest need and not a comfortable one, so no server is refused that would have managed.</summary>
+    public const int LeastFreeMemoryMegabytes = 150;
     public const int LeastFreeDiskMegabytes = 300;
 
     private const string Template = "Build";
