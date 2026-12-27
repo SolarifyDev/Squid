@@ -34,7 +34,7 @@ public class ResourceScopeColumnMapTests
     [Fact]
     public void EveryRegisteredEntity_IsPinned()
     {
-        ResourceScopeColumnMap.ColumnTypes.Select(t => t.Name).OrderBy(n => n).ShouldBe(new[] { "Channel", "Deployment", "DeploymentProcess", "Environment", "Event", "Project", "ProjectGroup", "Release", "ServerTask", "VariableSet" }.OrderBy(n => n));
+        ResourceScopeColumnMap.ColumnTypes.Select(t => t.Name).OrderBy(n => n).ShouldBe(new[] { "AppSetupRun", "Channel", "Deployment", "DeploymentProcess", "Environment", "Event", "Project", "ProjectGroup", "Release", "ServerTask", "VariableSet" }.OrderBy(n => n));
         ResourceScopeColumnMap.PlacementTypes.ShouldBe([typeof(Machine)], customMessage: "machines are narrowed in memory: every environment they belong to must be in scope");
     }
 

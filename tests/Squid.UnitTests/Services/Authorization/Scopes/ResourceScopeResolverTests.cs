@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
@@ -50,6 +51,7 @@ public class ResourceScopeResolverTests
             new RunbookRun { Id = 212, ProjectId = 2, EnvironmentId = 100, SpaceId = 1 });
         Seed(new Runbook { Id = 221, ProjectId = 2, SpaceId = 2 },
             new Runbook { Id = 222, ProjectId = 2, SpaceId = 1 });
+        Seed(new AppSetupRun { Id = 231, ProjectId = 2, SpaceId = 2 }, new AppSetupRun { Id = 232, SpaceId = 2 }, new AppSetupRun { Id = 239, ProjectId = 9, SpaceId = 2 });
     }
 
     // Kinds that only belong to a space: each found resource carries its space (none when shared by every space) and no placement. A team of
@@ -106,7 +108,9 @@ public class ResourceScopeResolverTests
         { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] },
         // A historical run keeps its stored placement without inheriting a project group from another space.
         { ResourceKind.RunbookRun, [211, 212, 999], [new(2, 20, 200), new(ProjectId: 2, EnvironmentId: 100)] },
-        { ResourceKind.Runbook, [221, 222, 999], [new(2, 20), new(ProjectId: 2)] }
+        { ResourceKind.Runbook, [221, 222, 999], [new(2, 20), new(ProjectId: 2)] },
+        // The second one has no app yet, so it is only in its space.
+        { ResourceKind.AppSetup, [231, 232, 999], [new(2, 20)] }
     };
 
     [Theory]
@@ -145,6 +149,7 @@ public class ResourceScopeResolverTests
     [InlineData(ResourceKind.ServerTask, 89, 200)]
     [InlineData(ResourceKind.VariableSet, 99, null)]
     [InlineData(ResourceKind.Interruption, 119, 200)]
+    [InlineData(ResourceKind.AppSetup, 239, null)]
     public async Task WhatADeletedProjectLeft_StaysInItsSpaceAndProject(ResourceKind kind, int id, int? expectedEnvironment)
     {
         var located = (await Registry().Get(kind).LocateAsync([id], CancellationToken.None)).Single();
