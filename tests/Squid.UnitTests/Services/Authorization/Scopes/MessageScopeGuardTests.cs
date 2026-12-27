@@ -95,6 +95,7 @@ public class MessageScopeGuardTests
         "GetUserRolesRequest",
         "GetUsersRequest",
         "ListApiKeysRequest",
+        "ListAppSetupsRequest",
         "ListAssistantModelFormatsRequest",
         "ListBuiltInPackageVersionsRequest",
         "ListBuiltInPackagesRequest",
