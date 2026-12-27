@@ -30,8 +30,7 @@ require_harmless_to_docker() {
   esac
 
   case "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')" in
-    PATH|HOME|USER|LOGNAME|SHELL|PWD|OLDPWD|TMPDIR|ENV|IFS|PS4|CDPATH|GLOBIGNORE|POSIXLY_CORRECT|UID|EUID|PPID|SHLVL|SHELLOPTS|FUNCNAME|DIRSTACK|GROUPS|RANDOM|SECONDS|LINENO|_|\
-    DOCKER_*|BUILDKIT_*|BUILDX_*|LD_*|DYLD_*|BASH*|LC_*|LANG|LANGUAGE|XDG_*|SSL_CERT_*|SSH_AUTH_SOCK|SSH_ASKPASS|SSH_AGENT_PID|GODEBUG|GOTRACEBACK|GOMAXPROCS|GOMEMLIMIT|GOGC|GOROOT|GOCOVERDIR|*_PROXY|SQUID_RUN_*)
+    {{ReservedNames}})
       fail "The variable '$1' $reason a name that means nothing to the docker command itself. Rename it, or put its value on one line." ;;
   esac
 }

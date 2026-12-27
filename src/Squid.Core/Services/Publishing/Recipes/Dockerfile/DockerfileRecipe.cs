@@ -20,7 +20,8 @@ public sealed class DockerfileRecipe : IDeployRecipe
     {
         ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
         TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
-        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerPortInput()]
+        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerPortInput()],
+        PassesVariables = true
     };
 
     public RecipeMatch Match(PackageFacts facts)

@@ -2,6 +2,7 @@ using System.IO;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors;
+using Squid.Core.Services.Publishing.Inspectors.Compose;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Message.Models.Publishing;
@@ -12,7 +13,7 @@ namespace Squid.UnitTests.Services.Publishing;
 /// <summary>Runs the real inspection service, with the real inspectors, over a real zip or tar.gz written to disk.</summary>
 internal static class Inspect
 {
-    public static IPackageInspector[] AllInspectors() => [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new EnvExampleInspector(), new StackInspector()];
+    public static IPackageInspector[] AllInspectors() => [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector()];
 
     public static Task<PackageFacts> ZipAsync(params (string Name, string Content)[] entries) => RunAsync(TestArchives.Zip(entries), BuiltInPackageFormat.Zip);
 

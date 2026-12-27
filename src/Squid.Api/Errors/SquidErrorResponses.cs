@@ -41,7 +41,7 @@ namespace Squid.Api.Errors;
 /// The one mapping from an exception to the <see cref="SquidResponse"/> error envelope (code, msg, errorKind, missingPermission,
 /// suggestedRoles, fieldErrors, and the plan summary as data when a confirmation is required). Every surface that answers a failed
 /// request uses it, so they cannot drift apart: <c>GlobalExceptionFilter</c> for REST, and any other entry point in this API host.
-/// It knows nothing of HTTP: route-specific rules (canonical not-found / conflict), response headers and logging stay with the caller;
+/// It knows nothing of HTTP: the rules of canonical operations (<see cref="CanonicalErrorRule"/>), response headers and logging stay with the caller;
 /// <see cref="RetryAfterSeconds"/> tells the caller how long to ask the client to wait.
 /// </summary>
 public static class SquidErrorResponses

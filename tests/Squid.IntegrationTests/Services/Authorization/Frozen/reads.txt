@@ -121,17 +121,17 @@ GetAppSetupRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetAppSetupRequest | naming nothing | a : DeploymentEntityNotFoundException
 GetAppSetupRequest | naming nothing | b : PermissionDeniedException
 GetAppSetupRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
-GetAppSetupRequest | Shop in Test | a : Data(2501)
+GetAppSetupRequest | Shop in Test | a : Data(2501 Items[,])
 GetAppSetupRequest | Shop in Test | b : PermissionDeniedException
 GetAppSetupRequest | Billing in Production : aabbabaaaabbbababaababab
-GetAppSetupRequest | Billing in Production | a : Data(2502)
+GetAppSetupRequest | Billing in Production | a : Data(2502 Items[,])
 GetAppSetupRequest | Billing in Production | b : PermissionDeniedException
 GetAppSetupRequest | the other space : abbbbbbbabccbbcaabbcbbac
 GetAppSetupRequest | the other space | a : DeploymentEntityNotFoundException
 GetAppSetupRequest | the other space | b : ResourceInUngrantedSpaceException
 GetAppSetupRequest | the other space | c : PermissionDeniedException
 GetAppSetupRequest | a deleted project : aabbabbbaabbbababaabaaab
-GetAppSetupRequest | a deleted project | a : Data(2507)
+GetAppSetupRequest | a deleted project | a : Data(2507 Items[,])
 GetAppSetupRequest | a deleted project | b : PermissionDeniedException
 GetAppSetupRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
 GetAppSetupRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
@@ -1705,15 +1705,15 @@ ListApiKeysRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 ListApiKeysRequest | in Main | a : Data(Items[2101] TotalCount=1)
 ListApiKeysRequest | in Main | b : PermissionDeniedException
 ListAppSetupsRequest | in Main : aabcabdeaaffbafabaabagaf
-ListAppSetupsRequest | in Main | a : Data(Items[2507,2503,2502,2501] TotalCount=4)
-ListAppSetupsRequest | in Main | b : Data(Items[2501] TotalCount=1)
-ListAppSetupsRequest | in Main | c : Data(Items[2503,2501] TotalCount=2)
-ListAppSetupsRequest | in Main | d : Data(Items[2502] TotalCount=1)
-ListAppSetupsRequest | in Main | e : Data(Items[2502,2501] TotalCount=2)
+ListAppSetupsRequest | in Main | a : Data(Items[2507{Items[,]},2503{Items[,]},2502{Items[,]},2501{Items[,]}] TotalCount=4)
+ListAppSetupsRequest | in Main | b : Data(Items[2501{Items[,]}] TotalCount=1)
+ListAppSetupsRequest | in Main | c : Data(Items[2503{Items[,]},2501{Items[,]}] TotalCount=2)
+ListAppSetupsRequest | in Main | d : Data(Items[2502{Items[,]}] TotalCount=1)
+ListAppSetupsRequest | in Main | e : Data(Items[2502{Items[,]},2501{Items[,]}] TotalCount=2)
 ListAppSetupsRequest | in Main | f : PermissionDeniedException
-ListAppSetupsRequest | in Main | g : Data(Items[2507] TotalCount=1)
+ListAppSetupsRequest | in Main | g : Data(Items[2507{Items[,]}] TotalCount=1)
 ListAppSetupsRequest | in Other : abbbbbbbabbbbbaaabbcbbab
-ListAppSetupsRequest | in Other | a : Data(Items[2508,2504] TotalCount=2)
+ListAppSetupsRequest | in Other | a : Data(Items[2508{Items[,]},2504{Items[,]}] TotalCount=2)
 ListAppSetupsRequest | in Other | b : PermissionDeniedException
 ListAppSetupsRequest | in Other | c : Data(Items[] TotalCount=0)
 ListAppSetupsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba

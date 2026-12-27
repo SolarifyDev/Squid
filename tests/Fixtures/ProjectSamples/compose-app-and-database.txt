@@ -1,0 +1,22 @@
+-- docker-compose.yml --
+services:
+  web:
+    build: .
+    ports:
+      - "8080:3000"
+    environment:
+      DATABASE_URL: postgres://app:secret-in-compose@db:5432/app
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
+      LOG_LEVEL: info
+    depends_on: [db, cache]
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: secret-in-compose
+  cache:
+    image: docker.io/valkey/valkey:8
+volumes:
+  data: {}
+-- Dockerfile --
+FROM node:22-alpine
+EXPOSE 3000

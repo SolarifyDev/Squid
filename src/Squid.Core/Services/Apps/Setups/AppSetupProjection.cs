@@ -21,6 +21,7 @@ public static class AppSetupProjection
         DeploymentId = state.Attempt?.DeploymentId,
         ResultCode = state.Run.ResultCode,
         ResultDetail = state.Run.ResultDetail,
+        Items = AppSetupChecklist.Of(state),
         CreatedDate = state.Run.CreatedDate,
         FinishedDate = state.Run.FinishedDate
     };

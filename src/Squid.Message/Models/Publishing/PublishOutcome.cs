@@ -25,6 +25,8 @@ public static class PublishFailureCodes
     public const string DockerUnreachable = "docker_unreachable";
     public const string BuildFailed = "build_failed";
     public const string ExitedAtStart = "exited_at_start";
+    public const string RestartLoop = "restart_loop";
+    public const string OutOfMemory = "out_of_memory";
     public const string PortMismatch = "port_mismatch";
     public const string LocalhostOnly = "localhost_only";
     public const string ErrorStatus = "error_status";
@@ -32,5 +34,5 @@ public static class PublishFailureCodes
     public const string PortTaken = "port_taken";
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, Unknown };
 }
