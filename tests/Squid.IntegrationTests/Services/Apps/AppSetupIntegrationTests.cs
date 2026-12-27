@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
@@ -16,6 +17,8 @@ using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Apps;
+using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Requests.Machines;
 using Squid.Message.Response;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
@@ -379,11 +382,11 @@ public partial class AppSetupIntegrationTests
     }
 
     [Theory]
-    [InlineData("Pending")]
-    [InlineData("Executing")]
-    [InlineData("Paused")]
-    [InlineData("Cancelling")]
-    public async Task ADeploymentThatGoesOn_IsWaitedFor(string state)
+    [InlineData("Pending", "Active [cancel]")]
+    [InlineData("Executing", "Active [cancel]")]
+    [InlineData("Paused", "NeedsPerson [open_task cancel]")]
+    [InlineData("Cancelling", "Active []")]
+    public async Task ADeploymentThatGoesOn_IsWaitedFor_AndEveryAnswerSaysWhatCanBeDone(string state, string deploying)
     {
         var world = await SetUpAsync();
         var run = await PublishedRunAsync(world);
@@ -392,7 +395,15 @@ public partial class AppSetupIntegrationTests
         await SweepAsync();
         Jobs.EnqueuedJobs.OfType<System.Linq.Expressions.Expression<Func<IMediator, Task>>>().ShouldBeEmpty();
         (await StateAsync(run.Run.Id)).Run.Status.ShouldBe(AppSetupStatus.Waiting);
+
+        var one = await AsAsync(world.Owner, async m => (await m.RequestAsync<GetAppSetupRequest, GetAppSetupResponse>(new GetAppSetupRequest { SpaceId = world.SpaceId, SetupId = run.Run.Id })).Data);
+        var listed = await AsAsync(world.Owner, async m => (await m.RequestAsync<ListAppSetupsRequest, ListAppSetupsResponse>(new ListAppSetupsRequest { SpaceId = world.SpaceId })).Data.Items.Single());
+        var live = (await LiveAsync(run.Run.Id)).State.ShouldBeOfType<AppSetupDto>();
+
+        foreach (var answer in new[] { one, listed, live }) Describe(answer.Items).ShouldBe($"prepare Done [], deploy {deploying}");
     }
+
+    private static string Describe(List<AppSetupItemDto> items) => string.Join(", ", items.Select(i => $"{i.Code} {i.State} [{string.Join(' ', i.Actions)}]"));
 
     [Fact]
     public async Task ARunLeftTooOften_Ends_AndOneLetGoByAStoppingServer_DoesNot()
@@ -582,6 +593,24 @@ public partial class AppSetupIntegrationTests
         await SqlAsync($"DELETE FROM project WHERE id <> {elsewhere.Id}");
         (await SeesAsync(world, colleague, run.Id)).ShouldBe((true, true), "what a deleted app leaves is seen by the same people");
         (await SeesAsync(world, limited, run.Id)).ShouldBe((false, false));
+    }
+
+    // The items are read by whoever may read the run, so they must not say more than its state: no name, no id, of a task, a server, a package or another deployment.
+    [Fact]
+    public async Task WhoSeesTheAppButNeitherItsTaskNorItsServer_IsToldNoMoreByTheItems()
+    {
+        var world = await SetUpAsync();
+        var elsewhere = await AddAsync(new Squid.Core.Persistence.Entities.Deployments.Environment { Name = "Elsewhere", Slug = "elsewhere", SpaceId = world.SpaceId });
+        var person = await AddPersonAsync(world.SpaceId, [Permission.ProjectView, Permission.DeploymentView, Permission.MachineView], (roles, id) => roles.SetEnvironmentScopeAsync(id, [elsewhere.Id]));
+        var run = await PublishedRunAsync(world);
+        await EndTaskAsync(run.Attempt.TaskId.Value, "Paused");
+
+        await Should.ThrowAsync<PermissionDeniedException>(() => AsAsync(person, m => m.RequestAsync<GetServerTaskDetailsRequest, GetServerTaskDetailsResponse>(new GetServerTaskDetailsRequest { TaskId = run.Attempt.TaskId.Value })));
+        await Should.ThrowAsync<PermissionDeniedException>(() => AsAsync(person, m => m.RequestAsync<GetMachineRequest, GetMachineResponse>(new GetMachineRequest { SpaceId = world.SpaceId, Id = world.MachineId })));
+
+        var seen = await AsAsync(person, async m => (await m.RequestAsync<GetAppSetupRequest, GetAppSetupResponse>(new GetAppSetupRequest { SpaceId = world.SpaceId, SetupId = run.Run.Id })).Data);
+
+        JsonSerializer.Serialize(seen.Items).ShouldBe("""[{"Code":"prepare","State":"Done","Actions":[]},{"Code":"deploy","State":"NeedsPerson","Actions":["open_task","cancel"]}]""");
     }
 
     [Fact]
