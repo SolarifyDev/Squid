@@ -113,23 +113,24 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         return new World(space.Id, environment.Id, machine.Id, await AddPersonAsync(space.Id));
     }
 
-    private Task PushAsync(int spaceId, string version, string packageId = PackageId)
+    private Task PushAsync(int spaceId, string version, string packageId = PackageId) => PushAsync(spaceId, packageId, version, Zip(("index.html", version)));
+
+    private Task PushAsync(int spaceId, string packageId, string version, byte[] bytes)
     {
-        var bytes = StaticSite(version);
         var command = new PushBuiltInPackageCommand { SpaceId = spaceId, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
 
         return Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
     }
 
-    private static byte[] StaticSite(string content)
+    private static byte[] Zip((string Name, string Content) file)
     {
         using var buffer = new MemoryStream();
 
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
-            using var writer = new StreamWriter(zip.CreateEntry("index.html").Open());
+            using var writer = new StreamWriter(zip.CreateEntry(file.Name).Open());
 
-            writer.Write(content);
+            writer.Write(file.Content);
         }
 
         return buffer.ToArray();
@@ -369,7 +370,9 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
 
     public sealed class StoppableStore(IAppSetupStore inner, StoppableServer server) : IAppSetupStore
     {
-        public Task<int?> AddAsync(AppSetupRun run, AppSetupLimits limits, CancellationToken ct) => inner.AddAsync(run, limits, ct);
+        public Task<int?> AddAsync(AppSetupRun run, string protectedVariables, AppSetupLimits limits, CancellationToken ct) => inner.AddAsync(run, protectedVariables, limits, ct);
+
+        public Task<(bool IsHeld, string Value)> ReadVariablesAsync(int runId, int claim, CancellationToken ct) => inner.ReadVariablesAsync(runId, claim, ct);
 
         public async Task<int?> ClaimAsync(int runId, string owner, TimeSpan lease, int maxFailures, CancellationToken ct)
         {

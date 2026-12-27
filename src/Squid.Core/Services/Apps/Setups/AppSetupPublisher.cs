@@ -7,6 +7,7 @@ using Squid.Core.Services.Publishing;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Publishing;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.Core.Services.Apps.Setups;
@@ -20,7 +21,7 @@ public interface IAppSetupPublisher : IScopedDependency
     Task<AppSetupOutcome> PublishAsync(AppSetupRun run, int claim, CancellationToken ct);
 }
 
-public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
+public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, IAppSetupVariables variables, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
 {
     public async Task<AppSetupOutcome> PublishAsync(AppSetupRun run, int claim, CancellationToken ct)
     {
@@ -35,7 +36,12 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         // The last thing before publishing: it fails when the run was cancelled, or is another server's by now.
         if (!await store.BeginPublishAsync(run.Id, claim, ct).ConfigureAwait(false)) return null;
 
-        var published = await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(BuildCommand(run, projectId), token), ct).ConfigureAwait(false);
+        var (isHeld, stored) = await store.ReadVariablesAsync(run.Id, claim, ct).ConfigureAwait(false);
+
+        if (!isHeld) return null;
+
+        var command = BuildCommand(run, projectId, variables.Read(stored, run.SpaceId));
+        var published = await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command, token), ct).ConfigureAwait(false);
 
         await store.WaitForDeploymentAsync(run.Id, claim, new AppSetupDeployment(published.Data.ProjectId, published.Data.DeploymentId, published.Data.TaskId), ct).ConfigureAwait(false);
 
@@ -82,7 +88,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
 
     private static ActingPerson PersonOf(AppSetupRun run) => new(run.UserId, run.SpaceId, run.ApiKeyId, run.SignInVersion);
 
-    private static PublishAppCommand BuildCommand(AppSetupRun run, int? projectId) => new()
+    private static PublishAppCommand BuildCommand(AppSetupRun run, int? projectId, List<AppVariableModel> variables) => new()
     {
         SpaceId = run.SpaceId,
         ProjectId = projectId,
@@ -91,6 +97,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         PackageId = run.PackageId,
         Version = run.Version,
         ContainerPort = run.ContainerPort,
-        HealthPath = run.HealthPath
+        HealthPath = run.HealthPath,
+        Variables = variables
     };
 }

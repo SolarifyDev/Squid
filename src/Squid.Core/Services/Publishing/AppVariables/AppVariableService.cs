@@ -27,8 +27,8 @@ public interface IAppVariableService : IScopedDependency
     Task<bool> ApplyAsync(int variableSetId, int environmentId, AppVariablePlan plan, CancellationToken ct);
 }
 
-/// <summary>Where a publish goes, as far as a permission on variables depends on it. The group is the one a new project gets.</summary>
-public sealed record PublishTarget(int EnvironmentId, int? ProjectGroupId);
+/// <summary>Where a publish goes, as far as a permission on variables depends on it. The group is the one a new project gets, and <paramref name="CallerWillOwnIt"/> says that there is no project yet and this publish makes the caller its owner in the environment.</summary>
+public sealed record PublishTarget(int EnvironmentId, int? ProjectGroupId, bool CallerWillOwnIt = false);
 
 public sealed class AppVariableService(IAppVariableDataProvider data, IResourceScopeGuard scopeGuard, IAuthorizationService authorization, ICurrentUser currentUser) : IAppVariableService
 {
@@ -61,7 +61,8 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
         var planned = given.Select(g => PlanOne(g, stored, target.EnvironmentId) with { AlsoOnVariablesPage = stored.Any(v => v.IsNamed(g.Name) && v.AppliesIn(target.EnvironmentId) && !v.IsOwnedIn(target.EnvironmentId)) }).ToList();
         var plan = Summarize(planned, stored, target.EnvironmentId);
 
-        if (plan.ChangesAnything) await EnsureMayAsync(Permission.VariableEdit, spaceId, ScopeOf(project, target), "You may publish this app but not change its variables. Publish without them and it keeps the ones it has, or ask somebody who may edit the project's variables.", ct).ConfigureAwait(false);
+        // The owner of a project may change its variables: whoever becomes it with this publish could do so right after it.
+        if (plan.ChangesAnything && !target.CallerWillOwnIt) await EnsureMayAsync(Permission.VariableEdit, spaceId, ScopeOf(project, target), "You may publish this app but not change its variables. Publish without them and it keeps the ones it has, or ask somebody who may edit the project's variables.", ct).ConfigureAwait(false);
 
         return plan;
     }
@@ -89,7 +90,8 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
 
     // ── The request ─────────────────────────────────────────────────────────
 
-    private static void EnsureWellFormed(IReadOnlyList<AppVariableModel> given)
+    /// <summary>What can be said of the request without knowing what is stored.</summary>
+    public static void EnsureWellFormed(IReadOnlyList<AppVariableModel> given)
     {
         if (given.Count > MaxVariables) throw Refused($"at most {MaxVariables} can be given at once");
 
@@ -159,5 +161,5 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
         return new AppVariablePlan { Variables = planned, HasAny = adds || left.Count > 0, HasAnyInEnvironment = adds || left.Any(v => v.AppliesIn(environmentId)) };
     }
 
-    private static RecipeInputInvalidException Refused(string reason) => new(Field, reason);
+    private static AppVariableRefusedException Refused(string reason) => new(reason);
 }

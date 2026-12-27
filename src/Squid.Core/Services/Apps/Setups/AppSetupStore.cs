@@ -17,8 +17,8 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*) FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
 
     private const string InsertSql = """
-        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, status, step, seen_project_id, seen_deployment_id)
-        SELECT $1, $2, $3::int, $4::int, $5::int, $6::text, $7::int, $8, $9, $10::int, $11::text, 'Queued', 'Prepare', COALESCE((SELECT max(id) FROM project), 0), COALESCE((SELECT max(id) FROM deployment), 0)
+        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id)
+        SELECT $1, $2, $3::int, $4::int, $5::int, $6::text, $7::int, $8, $9, $10::int, $11::text, $12::text, 'Queued', 'Prepare', COALESCE((SELECT max(id) FROM project), 0), COALESCE((SELECT max(id) FROM deployment), 0)
         RETURNING id
         """;
 
@@ -38,18 +38,20 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string BeginPublishSql = $"UPDATE app_setup_run SET step = 'Publish' WHERE {Held}";
 
+    private const string ReadVariablesSql = $"SELECT protected_variables FROM app_setup_run WHERE {Held}";
+
     private const string AddAttemptSql = "INSERT INTO app_setup_attempt (run_id, number) VALUES ($1, 1) ON CONFLICT (run_id, number) DO NOTHING";
 
-    private const string WaitSql = $"UPDATE app_setup_run SET status = 'Waiting', step = 'Verify', waiting_for = 'deployment', project_id = $3, failures = 0, lease_owner = NULL, lease_until = NULL WHERE {Held}";
+    private const string WaitSql = $"UPDATE app_setup_run SET status = 'Waiting', step = 'Verify', waiting_for = 'deployment', project_id = $3, protected_variables = NULL, failures = 0, lease_owner = NULL, lease_until = NULL WHERE {Held}";
 
     private const string AttemptDeploymentSql = "UPDATE app_setup_attempt SET deployment_id = $2, task_id = $3 WHERE run_id = $1 AND finished_date IS NULL";
 
-    private const string FinishSql = $"UPDATE app_setup_run SET status = $3, result_code = $4, result_detail = $5, finished_date = now(), waiting_for = NULL, lease_owner = NULL, lease_until = NULL WHERE {Held}";
+    private const string FinishSql = $"UPDATE app_setup_run SET status = $3, result_code = $4, result_detail = $5, finished_date = now(), protected_variables = NULL, waiting_for = NULL, lease_owner = NULL, lease_until = NULL WHERE {Held}";
 
     private const string FinishAttemptSql = "UPDATE app_setup_attempt SET result_code = $2, result_detail = $3, finished_date = now() WHERE run_id = $1 AND finished_date IS NULL";
 
     /// <summary>Only in the first step. It asks the run's own row, which <see cref="BeginPublishSql"/> changes, so of a cancellation and a publish that meet, whichever comes second sees the first.</summary>
-    private const string CancelSql = "UPDATE app_setup_run SET status = 'Cancelled', finished_date = now(), lease_owner = NULL, lease_until = NULL WHERE id = $1 AND status IN ('Queued', 'Running') AND step = 'Prepare'";
+    private const string CancelSql = "UPDATE app_setup_run SET status = 'Cancelled', finished_date = now(), protected_variables = NULL, lease_owner = NULL, lease_until = NULL WHERE id = $1 AND status IN ('Queued', 'Running') AND step = 'Prepare'";
 
     /// <summary>What a run waits for has happened: its task is over or gone, or the app or its space is.</summary>
     private const string WakeSql = """
@@ -61,7 +63,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string EndInterruptedSql = """
         WITH ended AS (
-            UPDATE app_setup_run SET status = 'Failed', result_code = $2, finished_date = now(), lease_owner = NULL, lease_until = NULL
+            UPDATE app_setup_run SET status = 'Failed', result_code = $2, finished_date = now(), protected_variables = NULL, lease_owner = NULL, lease_until = NULL
             WHERE failures >= $1 AND (status = 'Queued' OR (status = 'Running' AND lease_until < now())) RETURNING id),
         attempts AS (UPDATE app_setup_attempt a SET result_code = $2, finished_date = now() FROM ended WHERE a.run_id = ended.id AND a.finished_date IS NULL)
         SELECT id FROM ended
@@ -73,7 +75,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string DeleteFinishedSql = "DELETE FROM app_setup_run WHERE id IN (SELECT id FROM app_setup_run WHERE finished_date < now() - make_interval(secs => $1) ORDER BY finished_date LIMIT $2)";
 
-    public async Task<int?> AddAsync(AppSetupRun run, AppSetupLimits limits, CancellationToken ct)
+    public async Task<int?> AddAsync(AppSetupRun run, string protectedVariables, AppSetupLimits limits, CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -83,7 +85,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
         try
         {
-            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath];
+            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath, protectedVariables];
             var ids = await AssistantDb.QueryAsync(connection, transaction, InsertSql, values, r => r.GetInt32(0), ct).ConfigureAwait(false);
 
             await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -121,6 +123,13 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     public Task ReleaseAsync(int runId, int claim, bool failed) => db.ExecuteAsync(ReleaseSql, [runId, claim, failed ? 1 : 0], CancellationToken.None);
 
     public Task<bool> BeginPublishAsync(int runId, int claim, CancellationToken ct) => WriteAsync(runId, claim, BeginPublishSql, [], (AddAttemptSql, []), ct);
+
+    public async Task<(bool IsHeld, string Value)> ReadVariablesAsync(int runId, int claim, CancellationToken ct)
+    {
+        var found = await db.QueryAsync(ReadVariablesSql, [runId, claim], r => r.IsDBNull(0) ? null : r.GetString(0), ct).ConfigureAwait(false);
+
+        return (found.Count > 0, found.FirstOrDefault());
+    }
 
     public async Task WaitForDeploymentAsync(int runId, int claim, AppSetupDeployment deployment, CancellationToken ct)
     {

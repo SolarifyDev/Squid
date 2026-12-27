@@ -25,7 +25,12 @@ public interface IAppSetupStore : ISingletonDependency
     /// Adds a queued run, with the newest project and deployment there are now, and answers its id; null when a run of the same package is open. Throws <see cref="Exceptions.AppSetupLimitReachedException"/>. Counted under a
     /// lock per space, so runs started together cannot pass the limits.
     /// </summary>
-    Task<int?> AddAsync(AppSetupRun run, AppSetupLimits limits, CancellationToken ct);
+    /// <param name="protectedVariables">What <see cref="IAppSetupVariables.Protect"/> made; null for a run that gives none.</param>
+    Task<int?> AddAsync(AppSetupRun run, string protectedVariables, AppSetupLimits limits, CancellationToken ct);
+
+    /// <summary>What was added with the run, for its holder alone: it is no property of <see cref="AppSetupRun"/>, so that nothing else loads it. Emptied when the run waits for its deployment or is over.</summary>
+    /// <returns>Null when there is nothing; false for a claim that no longer holds the run.</returns>
+    Task<(bool IsHeld, string Value)> ReadVariablesAsync(int runId, int claim, CancellationToken ct);
 
     /// <summary>Takes a run that is queued, or whose holder stopped renewing; answers the claim, or null when there is nothing to do or somebody else has it.</summary>
     Task<int?> ClaimAsync(int runId, string owner, TimeSpan lease, int maxFailures, CancellationToken ct);

@@ -14,7 +14,11 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Jobs;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Security;
 using Squid.Core.Settings.Apps;
 using Squid.Core.Validators.Apps;
 using Squid.Core.Validators.Publishing;
@@ -37,6 +41,10 @@ public class AppSetupTests
         Permissions(typeof(StartAppSetupCommand)).ShouldBe(Permissions(typeof(PublishAppCommand)), ignoreOrder: true);
         Fields(typeof(StartAppSetupCommand)).ShouldBe(Fields(typeof(PublishAppCommand)), ignoreOrder: true);
     }
+
+    // Every list and the live stream load the whole run: what it keeps for the app must not come along.
+    [Fact]
+    public void TheVariablesOfARun_AreNoPropertyOfIt() => new[] { typeof(AppSetupRun), typeof(AppSetupDto) }.SelectMany(t => t.GetProperties()).ShouldNotContain(p => p.Name.Contains("Variable"));
 
     private static string[] Permissions(Type message) => message.GetCustomAttributes<RequiresPermissionAttribute>().Select(a => $"{a.Permission} unless {a.UnlessNamed}").ToArray();
 
@@ -126,6 +134,30 @@ public class AppSetupTests
         await runner.AdvanceAsync(7, stopping.Token);
 
         store.Verify(s => s.ReleaseAsync(7, 3, false), Times.Once);
+    }
+
+    // Between counting the publish and reading what goes with it another server can take the run. An empty answer must not look like "no variables".
+    [Fact]
+    public async Task ARunLostBeforeItsVariablesAreRead_IsNotPublishedWithoutThem()
+    {
+        var store = new Mock<IAppSetupStore>();
+        var people = new Mock<IActingPersonRunner>(MockBehavior.Strict);
+        store.Setup(s => s.BeginPublishAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        store.Setup(s => s.ReadVariablesAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync((false, null));
+        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), Mock.Of<IServerTaskDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<ISquidBackgroundJobClient>(), new AppSetupSetting());
+
+        (await publisher.PublishAsync(new AppSetupRun { Id = 7, SpaceId = 1, PackageId = "Acme", CreatedDate = DateTimeOffset.UtcNow }, 3, CancellationToken.None)).ShouldBeNull();
+
+        people.VerifyNoOtherCalls();
+    }
+
+    // The parser quotes the text it stumbles over.
+    [Fact]
+    public void VariablesThatCannotBeRead_AreNotQuotedInTheError()
+    {
+        var protector = Mock.Of<IAtRestSecretProtector>(p => p.Unprotect(It.IsAny<string>(), It.IsAny<EncryptionContext>()) == "hunter2");
+
+        Should.Throw<AppSetupVariablesUnreadableException>(() => new AppSetupVariables(protector).Read("stored", 1)).ToString().ShouldNotContain("JsonException");
     }
 
     private static (Mock<IAppSetupStore>, AppSetupRunner) Runner(Action<Moq.Language.Flow.ISetup<IAppSetupPublisher, Task<AppSetupOutcome>>> publish)

@@ -138,7 +138,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     private async Task PlanVariablesAsync(CancellationToken ct)
     {
         var project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
-        var target = new PublishTarget(_ctx.Command.EnvironmentId, _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false));
+        var projectGroupId = _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false);
+        var willOwnIt = project == null && _ctx.Command.Variables is { Count: > 0 } && GivesNewAppToItsPublisher && await ownership.WillOwnAsync(_ctx.Package.SpaceId, projectGroupId, _ctx.Command.EnvironmentId, ct).ConfigureAwait(false);
+        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt);
 
         _ctx.Variables = await appVariables.PlanAsync(project, _ctx.Package.SpaceId, target, _ctx.Command.Variables, ct).ConfigureAwait(false);
 
@@ -169,9 +171,11 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     }
 
     // Only the Apps page and its API place a publish themselves; a package published any other way is a project like every other, and whoever made it gets no role with it.
+    private bool GivesNewAppToItsPublisher => _ctx.Placement != null;
+
     private async Task GiveNewAppToItsPublisherAsync(CancellationToken ct)
     {
-        if (_ctx.Placement == null || !_ctx.Applied.ProjectCreated) return;
+        if (!GivesNewAppToItsPublisher || !_ctx.Applied.ProjectCreated) return;
 
         await ownership.GiveAsync(_ctx.Applied.ProjectId, ct).ConfigureAwait(false);
     }

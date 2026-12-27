@@ -115,6 +115,25 @@ public partial class PublishServiceTests
         _applications.Single().EnvironmentId.ShouldBe(5);
     }
 
+    // Only a new app gets an owner with its publish, and only one published from Apps: nobody else is let past the right to change variables.
+    [Theory]
+    [InlineData(true, true, true, true)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, true, true, false)]
+    public async Task WhoWillOwnTheApp_IsSaidToWhoeverJudgesItsVariables(bool placed, bool isNew, bool willOwn, bool said)
+    {
+        StoredPackage(StaticOnly());
+        if (!isNew) _data.Setup(p => p.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, ProjectGroupId = 8, VariableSetId = 71 });
+        _ownership.Setup(o => o.WillOwnAsync(SpaceId, It.IsAny<int?>(), 5, It.IsAny<CancellationToken>())).ReturnsAsync(willOwn);
+
+        var command = Command();
+        command.Variables = [new AppVariableModel { Name = "A", Value = "1" }];
+        await Service().PublishAsync(command, placed ? new PublishPlacement([41]) : null, CancellationToken.None);
+
+        _appVariables.Verify(v => v.PlanAsync(It.IsAny<Project>(), SpaceId, It.Is<PublishTarget>(t => t.CallerWillOwnIt == said), command.Variables, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Theory]
     [InlineData(true, true, 1)]
     [InlineData(true, false, 0)]

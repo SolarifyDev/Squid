@@ -1,6 +1,7 @@
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Publishing;
 using Squid.Message.Response;
 
 namespace Squid.Message.Commands.Apps;
@@ -43,6 +44,12 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped
 
     /// <summary>Optional: the page checked before a new version replaces the running one, when it is not the one its package declares.</summary>
     public string HealthPath { get; set; }
+
+    /// <summary>
+    /// Optional: the variables the app itself runs with, where it is published to. One that is not named here keeps what it has. For a new app whoever publishes it may give them, as they become its owner;
+    /// otherwise it needs the permission to edit the project's variables.
+    /// </summary>
+    public List<AppVariableModel> Variables { get; set; } = new();
 }
 
 public class StartAppSetupResponse : SquidResponse<AppSetupDto>
