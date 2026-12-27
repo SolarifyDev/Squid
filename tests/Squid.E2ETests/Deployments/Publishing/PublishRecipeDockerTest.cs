@@ -565,7 +565,7 @@ public abstract class PublishRecipeDockerTest
         private void WaitForTheRestOfTheOutput()
         {
             if (!Task.Run(_process.WaitForExit).Wait(TimeSpan.FromSeconds(60)))
-                throw new TimeoutException($"The script ended, and something it started still runs (see `ps -ef`). Output:\n{Output}");
+                throw new TimeoutException($"The script ended, and after 60 seconds something it started still held its output open. Running now:\n{Run("/bin/ps", ["-eo", "pid,ppid,etime,args"], null, TimeSpan.FromSeconds(10)).Output}\nOutput of the script:\n{Output}");
         }
 
         private ScriptRun Signal(string signal, bool children)
