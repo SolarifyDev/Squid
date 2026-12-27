@@ -14,6 +14,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Publishing;
 using Squid.Core.Services.OctopusImport;
@@ -724,6 +725,21 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         var listed = await Run<IBuiltInPackageQueryService, ListBuiltInPackageVersionsResponseData>(q => q.ListVersionsAsync(new ListBuiltInPackageVersionsRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web" }, CancellationToken.None));
 
         listed.Versions.Single().Facts.ShouldBeNull("lists stay light");
+    }
+
+    [Fact]
+    public async Task Push_StoresTheVariablesAnExampleFileNames_AndNothingOfARealOne()
+    {
+        var setup = await SetUpAsync();
+        var bytes = ZipOf(new[] { (".env.example", "PORT=3000\nSTRIPE_SECRET_KEY=\nTITLE=a\0b\n"), (".env", "STRIPE_SECRET_KEY=do-not-keep-4711") });
+
+        await PushAsync(setup.SpaceId, bytes, packageId: "Acme.Web", version: "1.0.0");
+
+        var dto = await Run<IBuiltInPackageQueryService, Squid.Message.Models.BuiltInPackages.BuiltInPackageVersionDto>(q => q.GetVersionAsync(new GetBuiltInPackageVersionRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web", Version = "1.0.0" }, CancellationToken.None));
+
+        dto.Facts.Variables.Select(v => (v.Name, v.Kind, v.Secret, v.Source.Line)).ShouldBe([("PORT", PackageVariableKind.Platform, false, 1), ("STRIPE_SECRET_KEY", PackageVariableKind.Person, true, 2), ("TITLE", PackageVariableKind.Person, false, 3)]);
+        dto.Facts.Findings.Single().Value.ShouldBe(".env");
+        (await ScalarAsync("SELECT COUNT(*) AS \"Value\" FROM builtin_package WHERE facts::text LIKE '%4711%'")).ShouldBe(0);
     }
 
     [Fact]

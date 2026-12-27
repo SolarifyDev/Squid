@@ -1,10 +1,20 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Models.Publishing;
 
 /// <summary>
-/// What inspectors learned about a pushed package: a dictionary of typed facts (<see cref="PackageFactKeys"/>). This is all that is stored with a version and
-/// served to recipes and clients; the archive's file list exists only while the push runs and is never part of it.
+/// What inspectors learned about a pushed package: a dictionary of typed facts (<see cref="PackageFactKeys"/>), and, when there are any, findings that say where they
+/// come from. This is all that is stored with a version and served to recipes and clients; the archive's file list exists only while the push runs and is never part of it.
 /// </summary>
 public class PackageFacts
 {
     public Dictionary<string, string> Values { get; set; } = new();
+
+    /// <summary>What was found together with its source, how sure it is, and whether a person has to act on it (<see cref="PackageFindingKeys"/>). Null, and left out of the JSON, when there is nothing.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PackageFinding> Findings { get; set; }
+
+    /// <summary>The environment variables the project says it reads. Null, and left out of the JSON, when it names none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PackageVariable> Variables { get; set; }
 }
