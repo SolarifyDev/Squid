@@ -71,6 +71,12 @@ public abstract class PublishRecipeDockerTest
 
         public bool WithoutVariablesFile { get; set; }
 
+        /// <summary>What happens in the extraction folder before the script runs, for things a zip written here cannot hold, such as a link.</summary>
+        public Action<string> AfterExtraction { get; set; }
+
+        /// <summary>Constants of the script a test cannot wait for or bring about, by name. The script has to have them.</summary>
+        public Dictionary<string, string> Constants { get; } = new();
+
         public string LastScript { get; private set; }
 
         public string VariablesFile => Path.Combine(_root, ScriptVariablesFile.FileName);
@@ -181,11 +187,14 @@ public abstract class PublishRecipeDockerTest
 
             WriteZip(archive, files);
             ZipFile.ExtractToDirectory(archive, installDir);
+            AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
             var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = Variables != null }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
+
+            foreach (var (name, value) in Constants) script = SetConstant(script, name, value);
 
             await File.WriteAllTextAsync(scriptPath, script);
             WriteVariablesFile(plan);
@@ -244,6 +253,15 @@ public abstract class PublishRecipeDockerTest
             script.ShouldContain(original, Case.Sensitive, "the script no longer has the health timeout assignment this test shortens");
 
             return script.Replace(original, $"HEALTH_TIMEOUT_SECONDS={seconds}", StringComparison.Ordinal);
+        }
+
+        private static string SetConstant(string script, string name, string value)
+        {
+            var assignment = new System.Text.RegularExpressions.Regex($"^{name}=.*$", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+            assignment.Count(script).ShouldBe(1, $"the script no longer sets {name} exactly once");
+
+            return assignment.Replace(script, $"{name}={value}");
         }
 
         private static void WriteZip(string path, IEnumerable<(string Path, string Content)> files)

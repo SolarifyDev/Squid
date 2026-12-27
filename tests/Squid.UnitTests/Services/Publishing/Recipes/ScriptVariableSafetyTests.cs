@@ -288,7 +288,7 @@ public class ScriptVariableSafetyTests : IDisposable
         var plan = await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None);
         var script = ScriptOf(plan);
         var start = script.IndexOf("docker_tag() {", StringComparison.Ordinal);
-        var end = script.IndexOf("prepare_image() {", StringComparison.Ordinal);
+        var end = script.IndexOf("require_docker() {", StringComparison.Ordinal);
         var function = script[start..end];
 
         var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
@@ -313,7 +313,7 @@ public class ScriptVariableSafetyTests : IDisposable
 
         var plan = await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None);
         var script = ScriptOf(plan);
-        var function = script[script.IndexOf("docker_tag() {", StringComparison.Ordinal)..script.IndexOf("prepare_image() {", StringComparison.Ordinal)];
+        var function = script[script.IndexOf("docker_tag() {", StringComparison.Ordinal)..script.IndexOf("require_docker() {", StringComparison.Ordinal)];
 
         var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
 

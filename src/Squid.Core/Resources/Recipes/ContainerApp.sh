@@ -23,11 +23,25 @@ CANDIDATE_NAME="${CONTAINER_NAME}-candidate"
 PREVIOUS_NAME="${CONTAINER_NAME}-previous"
 PREVIOUS_IMAGE_TAG=""
 SWAP_ACTIVE=0
+WORK_PID=""
 START_ERROR=""
 HAS_ANSWERED=0
 FAILURE_CODE=unknown
 FAILURE_DETAIL=""
 FAILURE_ONLY=0
+
+# A Docker tag is at most 128 characters of [A-Za-z0-9_.-] and cannot start with '.' or '-'.
+docker_tag() {
+  local tag
+  tag="$(printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-128)"
+
+  case "$tag" in
+    [A-Za-z0-9_]*) ;;
+    *) tag="$(printf 'v%s' "$tag" | cut -c1-128)" ;;
+  esac
+
+  printf '%s' "$tag"
+}
 
 require_docker() {
   command -v docker >/dev/null 2>&1 || fail_because no_docker "" "Docker is required on this target but 'docker' was not found on the PATH. Install Docker on the target, then deploy again."
@@ -296,10 +310,28 @@ rollback_swap() {
   restore_previous
 }
 
+# A command the recipe part started in the background and names in WORK_PID must not go on when this script ends.
+stop_work() {
+  local tries=0
+
+  if [ -z "$WORK_PID" ]; then return 0; fi
+
+  kill "$WORK_PID" 2>/dev/null || true
+
+  while [ "$tries" -lt 20 ] && kill -0 "$WORK_PID" 2>/dev/null; do
+    tries=$((tries + 1))
+    sleep 0.5
+  done
+
+  kill -9 "$WORK_PID" 2>/dev/null || true
+  WORK_PID=""
+}
+
 on_exit() {
   local code=$?
 
   trap - EXIT
+  stop_work
   rollback_swap
   exit "$code"
 }
