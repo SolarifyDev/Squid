@@ -319,9 +319,11 @@ public partial class PlanService
         {
             DiscardUnsavedChanges();
 
-            Log.Warning("Operation {Index} ({OperationId}) of plan {PlanId} failed: {Reason}", index, _ctx.Operations[index].OperationId, _ctx.Token.Id, PlanSecrets.Scrub(ex.Message, _ctx.SecretValues));
+            var fault = faults.Read(ex);
 
-            return Result(index, PlanOperationStatus.Failed, errors: ScrubbedErrors(ErrorsOf(ex)));
+            LogFailure(index, ex, fault != null);
+
+            return Result(index, PlanOperationStatus.Failed, errors: ScrubbedErrors(ErrorsOf(ex, fault)));
         }
     }
 
@@ -410,14 +412,27 @@ public partial class PlanService
         unitOfWork.ShouldSaveChanges = false;
     }
 
-    private static List<PlanIssueDto> ErrorsOf(Exception exception)
+    // The answer says little of a fault, so the log has all of it, without the secrets a person entered.
+    private void LogFailure(int index, Exception exception, bool isFault)
+    {
+        var operationId = _ctx.Operations[index].OperationId;
+
+        if (isFault)
+            Log.Error("Operation {Index} ({OperationId}) of plan {PlanId} failed: {Failure}", index, operationId, _ctx.Token.Id, PlanSecrets.Scrub(exception.ToString(), _ctx.SecretValues));
+        else
+            Log.Warning("Operation {Index} ({OperationId}) of plan {PlanId} failed: {Reason}", index, operationId, _ctx.Token.Id, PlanSecrets.Scrub(exception.Message, _ctx.SecretValues));
+    }
+
+    private static List<PlanIssueDto> ErrorsOf(Exception exception, string fault)
     {
         if (exception is PlanOperationRejectedException rejected) return rejected.Issues.ToList();
 
         var errors = PlanIssues.Of(exception, []).Blockers;
 
-        // As the exception filter answers a direct call: the inner failure (a database refusal, say) is the part that explains it.
-        if (exception.InnerException != null && errors.Count == 1 && exception is not (Services.Authorization.Exceptions.ResourceNotFoundException or Services.Common.Exceptions.IResourceNotFoundException))
+        // As the exception filter answers a direct call: a fault in Squid's own words, a refusal with the inner failure that explains it.
+        if (fault != null)
+            errors[0].Message = fault;
+        else if (exception.InnerException != null && errors.Count == 1 && exception is not (Services.Authorization.Exceptions.ResourceNotFoundException or Services.Common.Exceptions.IResourceNotFoundException))
             errors[0].Message = $"{exception.Message} → {exception.InnerException.Message}";
 
         return errors;

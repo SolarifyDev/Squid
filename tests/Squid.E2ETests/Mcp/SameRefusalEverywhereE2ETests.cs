@@ -97,6 +97,61 @@ public class SameRefusalEverywhereE2ETests(KestrelApiHostE2EFixture<SameRefusalE
         }
     }
 
+    // An AI agent changes something through a plan, whose answer reports the failure of an operation inside it: the words are those REST answers with.
+    [Theory]
+    [InlineData("TargetTag_CreateTargetTag", "target-tags")]
+    [InlineData("Team_Create", "teams")]
+    public async Task ANameThatIsTaken_IsToldAsThat_AndNamesNoIndex_OverRestAndMcp(string operation, string route)
+    {
+        var caller = await IdentityTestUsers.CreateAdministratorAsync(fixture, $"admin-{Guid.NewGuid():N}");
+        var body = new { name = $"taken-{Guid.NewGuid():N}", spaceId = 1 };
+
+        ((int)(await caller.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, $"/api/v2/{route}", body)).Status).ShouldBeInRange(200, 201);
+
+        var rest = Of((await caller.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, $"/api/v2/{route}", body)).Body);
+        var failed = await ApplyOverMcpAsync(caller, operation, body);
+
+        rest.Code.ShouldBe(500);
+
+        foreach (var said in new[] { rest.Message, failed })
+        {
+            said.ShouldStartWith("Something with the same name or key already exists. Squid's log says more");
+            said.ShouldNotContain("ix_");
+            said.ShouldNotContain("_key");
+        }
+    }
+
+    [Fact]
+    public async Task AnArgumentOfTheWrongType_OverMcp_IsStillNamed()
+    {
+        var caller = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+        await using var client = await ConnectAsync(caller);
+
+        var answer = Of(JsonNode.Parse((await client.CallToolAsync(McpTools.ListReleases, new Dictionary<string, object> { ["projectId"] = "not a number" })).StructuredContent!.Value.GetRawText()));
+
+        answer.Code.ShouldBe(400);
+        answer.Message.ShouldContain("projectId");
+    }
+
+    private async Task<string> ApplyOverMcpAsync(RoutingCaller caller, string operation, object body)
+    {
+        await using var client = await ConnectAsync(caller);
+
+        var plan = await StructuredAsync(client, McpTools.PreviewPlan, new { operations = new[] { new { @ref = "a", operationId = operation, body } }, spaceId = 1 });
+        var apply = (JsonObject)(plan["applyWith"] ?? throw new ShouldAssertException(plan.ToJsonString())).DeepClone();
+        var applied = await StructuredAsync(client, McpTools.ApplyPlan, apply);
+
+        if (applied["errorKind"]?.GetValue<string>() == "ConfirmationRequired")
+        {
+            apply["confirmedPlanId"] = applied["data"]!["planId"]!.GetValue<string>();
+            applied = await StructuredAsync(client, McpTools.ApplyPlan, apply);
+        }
+
+        return (applied["data"]?["operations"]?[0]?["errors"]?[0]?["message"] ?? throw new ShouldAssertException(applied.ToJsonString())).GetValue<string>();
+    }
+
+    private static async Task<JsonNode> StructuredAsync(McpClient client, string tool, object arguments) => JsonNode.Parse((await client.CallToolAsync(tool, JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.Serialize(arguments)))).StructuredContent!.Value.GetRawText());
+
     // Whoever reads the answer finds the line of the log by the id in it, and there is everything the answer does not say.
     private async Task ShouldBeInTheLogUnderItsIdAsync(RoutingCaller caller)
     {

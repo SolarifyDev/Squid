@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Squid.Api.Errors;
 using Squid.Api.Mcp;
 using Squid.Api.Routing;
@@ -147,6 +149,42 @@ public class CanonicalResponseRulesTests
         (answer.Code, answer.ErrorKind).ShouldBe((before.Code, before.ErrorKind), "only the text is another");
         McpToolResults.Error(exception).StructuredContent!.Value.GetProperty("msg").GetString().ShouldBe(expected);
     }
+
+    // The caller can put these right, so they are told what is wrong with what they sent, and nothing of where it was to go.
+    [Theory]
+    [InlineData("23505", "Something with the same name or key already exists. Squid's log says more.")]
+    [InlineData("22001", "One of the values is too long. Squid's log says more.")]
+    [InlineData("23503", "It is still in use, or something it refers to no longer exists. Squid's log says more.")]
+    [InlineData("42P01", Neutral)]
+    [InlineData("22021", Neutral)]
+    public void AValueTheDatabaseRefused_IsToldByItsKind_AndNamesNothingInside(string sqlState, string expected)
+    {
+        var bare = Refused(sqlState);
+        var saved = new DbUpdateException("An error occurred while saving secret_table", bare);
+
+        foreach (var exception in new Exception[] { bare, saved, new TargetInvocationException(saved), new AggregateException(bare) })
+        {
+            var answer = CanonicalErrorRule.From(exception);
+
+            (answer.Code, answer.Msg, answer.ErrorKind).ShouldBe((HttpStatusCode.InternalServerError, expected, null));
+        }
+
+        CanonicalErrorRule.From(new IOException("secret.txt", bare)).Msg.ShouldBe(Neutral, "no save, so not known to be about what was sent");
+        SquidErrorResponses.From(saved).Msg.ShouldContain("secret_table", customMessage: "an older route answers as it did");
+    }
+
+    [Fact]
+    public void AFaultReader_SaysTheSame_AndNothingOfARefusal()
+    {
+        var reader = new SquidFaultReader();
+
+        reader.Read(Refused("23505")).ShouldStartWith("Something with the same name or key already exists.");
+        reader.Read(Thrown(ThrowTheirs)).ShouldBe(Neutral);
+        reader.Read(new UnauthorizedAccessException("Sign in")).ShouldBeNull();
+        reader.Read(new UnmappedConflict()).ShouldBeNull();
+    }
+
+    private static PostgresException Refused(string sqlState) => new("secret_table refused it", "ERROR", "ERROR", sqlState, constraintName: "ix_secret_table_name", tableName: "secret_table");
 
     // A refusal is no fault: whoever threw it, its text is what the caller has to put right.
     [Fact]

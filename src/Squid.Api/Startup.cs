@@ -47,6 +47,7 @@ public class Startup
         services.AddSquidMcp();
         services.AddSquidLiveStreams();
         services.AddSingleton<IRefusalReader, SquidRefusalReader>();
+        services.AddSingleton<IFaultReader, SquidFaultReader>();
         services.AddSquidAssistantToolExecutor();
         services.AddSquidAssistantRuns();
         services.AddScoped<IAssistantRunnerProtocol, AssistantRunnerProtocolService>();

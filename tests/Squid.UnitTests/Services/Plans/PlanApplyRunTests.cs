@@ -2,7 +2,13 @@ using System.Linq;
 using System.Net;
 using System.Text.Json;
 using Mediator.Net;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using Squid.Api.Errors;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Authorization;
@@ -24,12 +30,15 @@ using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Models.Events;
 using Squid.Message.Models.Plans;
 
+using Squid.UnitTests.Support;
+
 namespace Squid.UnitTests.Services.Plans;
 
 /// <summary>
 /// The apply loop of <see cref="PlanService"/> with a real token codec and request hash, and every store faked: how an operation's failure, a
 /// cancellation of the call and a plan applying a plan end, and that the outcome is recorded whatever happened once the token was taken.
 /// </summary>
+[Collection(GlobalStateSerialisedCollection.Name)]
 public class PlanApplyRunTests
 {
     private const int UserId = 7;
@@ -434,6 +443,41 @@ public class PlanApplyRunTests
         message.ShouldBe("cannot read '***' (near '***')");
     }
 
+    // The answer says nothing of what the database said; the log has all of it, but for the secret a person entered.
+    [Fact]
+    public async Task AFault_IsToldInSquidsWords_AndIsWholeInTheLog_WithoutTheSecret()
+    {
+        var events = new List<LogEvent>();
+        var original = Log.Logger;
+
+        UsesSecretVariable();
+        _service = Service(new FixedBinder(o => BoundVariables(o, true)), faults: new SquidFaultReader());
+        _mediator.Setup(m => m.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(It.IsAny<UpdateVariableSetCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(new DbUpdateException("could not save", new PostgresException($"ix_secret_name refused {EnteredValue}", "ERROR", "ERROR", "23505")));
+
+        try
+        {
+            Log.Logger = new LoggerConfiguration().WriteTo.Sink(new ListSink(events)).CreateLogger();
+
+            var result = await _service.ApplyAsync(Command(), CancellationToken.None);
+
+            result.Operations.Single().Errors.ShouldHaveSingleItem().Message.ShouldBe("Something with the same name or key already exists. Squid's log says more.");
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var line = events.Single(e => e.Level == LogEventLevel.Error).RenderMessage();
+
+        line.ShouldContain("ix_secret_name refused ***");
+        line.ShouldNotContain(EnteredValue);
+    }
+
+    private sealed class ListSink(List<LogEvent> events) : ILogEventSink
+    {
+        public void Emit(LogEvent logEvent) => events.Add(logEvent);
+    }
+
     // Checked before the token is taken: a slot that expired or was used since the preview stops the whole plan, so nothing partly applies.
     [Fact]
     public async Task ASlotNoLongerUsable_RefusesTheWholeApply_BeforeTheTokenIsTaken()
@@ -514,7 +558,7 @@ public class PlanApplyRunTests
 
     private static BoundOperation Bound(IReadOnlyList<PlanReferenceSite> references = null) => new(new CreateEnvironmentCommand { Name = "x", SpaceId = 1 }, "POST", typeof(CreateEnvironmentResponse), [], references ?? []);
 
-    private PlanService Service(IOperationBinder binder = null, ICallerOriginAccessor origin = null, IProtectedEnvironmentReasons protectedEnvironments = null, IDryRunScope dryRun = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null)
+    private PlanService Service(IOperationBinder binder = null, ICallerOriginAccessor origin = null, IProtectedEnvironmentReasons protectedEnvironments = null, IDryRunScope dryRun = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null, Squid.Core.Services.Errors.IFaultReader faults = null)
     {
         var user = new Mock<ICurrentUser>();
         var provenance = new Mock<IRequestProvenanceAccessor>();
@@ -522,7 +566,7 @@ public class PlanApplyRunTests
         user.Setup(u => u.Id).Returns(UserId);
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
 
-        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object, _gate.Object, _approvals.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), assistantRun ?? Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), assistantWrites ?? Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>());
+        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object, _gate.Object, _approvals.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), assistantRun ?? Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), assistantWrites ?? Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>(), faults ?? Mock.Of<Squid.Core.Services.Errors.IFaultReader>());
     }
 
     private static JwtSymmetricKeySetting JwtKey() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "plan-apply-run-tests" }).Build());
