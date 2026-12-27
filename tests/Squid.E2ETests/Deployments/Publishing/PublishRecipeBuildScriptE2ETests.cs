@@ -62,6 +62,27 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     [InlineData("[install.scopes]\nacme = \"$npm_config\"\n", false)]
     public void TheSettingsOfBun_AreKeptAsAWhole_OrNotAtAll(string content, bool kept) => WhatIsKeptOf("bunfig.toml", content).ShouldBe(kept ? content : null);
 
+    [Theory]
+    [InlineData(".env")]
+    [InlineData(".npmrc")]
+    [InlineData("bunfig.toml")]
+    [InlineData(".dockerignore")]
+    public void ALink_IsLeftOut_AndWhatItPointsAtStaysAsItIs(string name)
+    {
+        const string content = "VITE_A=1\nengine-strict=true\n";
+        var project = Path.Combine(_folder, "project");
+
+        Write("outside.txt", content);
+        Directory.CreateDirectory(project);
+        File.CreateSymbolicLink(Path.Combine(project, name), Path.Combine(_folder, "outside.txt"));
+
+        Functions(new BuildChoices(), $"BUILD_DIR='{project}'; keep_only_what_may_be_built").ExitCode.ShouldBe(0);
+
+        Directory.GetFiles(project).Select(Path.GetFileName).ShouldBe([".dockerignore"]);
+        new FileInfo(Path.Combine(project, ".dockerignore")).LinkTarget.ShouldBeNull();
+        File.ReadAllText(Path.Combine(_folder, "outside.txt")).ShouldBe(content);
+    }
+
     [Fact]
     public void TheIgnoreFile_LetsBackInOnlyWhatWasWrittenAnew()
     {
