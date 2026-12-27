@@ -101,12 +101,13 @@ public sealed class LocalSshd : IDisposable
         return Run(SshdPath, $"-t {arguments}{option}").ExitCode == 0 ? option : string.Empty;
     }
 
-    // MaxStartups: tests connect at the same time, and by default an sshd turns some of them away once ten have not signed in yet.
+    // MaxStartups: tests connect at the same time, and by default an sshd turns some of them away once ten have not signed in yet. All three numbers are needed: with one,
+    // OpenSSH 10.2 only raises the last and still starts at ten.
     private string BuildConfig(string extraConfig)
     {
         return $"Port {Port}\nListenAddress 127.0.0.1\nHostKey {Path.Combine(_dir, "hostkey")}\nPidFile {Path.Combine(_dir, "sshd.pid")}\n" +
                $"AuthorizedKeysFile {Path.Combine(_dir, "authorized_keys")}\nPasswordAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nStrictModes no\n" +
-               "LogLevel ERROR\nMaxStartups 200\nSubsystem sftp internal-sftp\n" + extraConfig + "\n";
+               "LogLevel ERROR\nMaxStartups 200:30:200\nSubsystem sftp internal-sftp\n" + extraConfig + "\n";
     }
 
     private void WaitUntilListening()
