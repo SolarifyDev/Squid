@@ -172,12 +172,12 @@ public class PackageInspectionTests
     }
 
     [Fact]
-    public async Task Node_PackageJsonWithoutScriptsOrEngines_RecordsOnlyItsPresence()
+    public async Task Node_PackageJsonWithoutScriptsOrEngines_RecordsNoneOfThem()
     {
         var facts = await Inspect.ZipAsync(("package.json", """{"name":"x"}"""));
 
         facts.Is(PackageFactKeys.NodePackageJson).ShouldBeTrue();
-        facts.Values.Keys.Where(k => k.StartsWith("node.")).ShouldBe([PackageFactKeys.NodePackageJson]);
+        facts.Values.Keys.Where(k => k.StartsWith("node.")).ShouldBe([PackageFactKeys.NodePackageJson, PackageFactKeys.NodePackageManager, PackageFactKeys.NodeLockFile]);
     }
 
     [Fact]

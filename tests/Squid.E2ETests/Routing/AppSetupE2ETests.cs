@@ -79,6 +79,10 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         StatusOf(waiting).ShouldBe("Waiting", waiting.Raw);
         (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"/api/v2/projects/{waiting.Data!["projectId"]}")).Status.ShouldBe(HttpStatusCode.OK);
 
+        // Nothing tells the stream that a deployment paused: it reads again by itself.
+        await EndDeploymentAsync(waiting, "Paused");
+        await stream.Reader.UntilAsync(r => r.Frames.Any(f => f.Data["state"]?["items"]?[1]?.ToJsonString() == """{"code":"deploy","state":"NeedsPerson","actions":["open_task","cancel"]}"""), "the deployment that needs a person", TimeSpan.FromSeconds(15));
+
         await EndDeploymentAsync(waiting, "Success");
         await AdvanceAsync(started);
         await stream.Reader.UntilAsync(r => r.Frames.Any(f => f.Data["state"]?["status"]?.GetValue<string>() == "Succeeded"), "the end", TimeSpan.FromSeconds(2));

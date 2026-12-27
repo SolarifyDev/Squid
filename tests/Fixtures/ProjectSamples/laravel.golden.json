@@ -4,7 +4,9 @@
     "archive.root": "",
     "files.count": "5",
     "node.package-json": "true",
-    "node.build-script": "true"
+    "node.build-script": "true",
+    "node.package-manager": "npm",
+    "node.lock-file": "none"
   },
   "Findings": [
     {
@@ -59,6 +61,15 @@
       "Source": {
         "File": "package.json",
         "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "build.no-lock-file",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
       },
       "Confidence": "High",
       "NeedsPerson": false

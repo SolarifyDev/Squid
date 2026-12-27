@@ -6,12 +6,13 @@ using Squid.Message.Enums.Apps;
 using Squid.Message.Requests.Apps;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
+using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 using SpaceEntity = Squid.Core.Persistence.Entities.Deployments.Space;
 
 namespace Squid.Core.Services.Apps.Setups;
 
-/// <summary>A run with its newest attempt; no attempt before it published.</summary>
-public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt);
+/// <summary>A run with its newest attempt; no attempt before it published. <paramref name="TaskState"/>: of the attempt's deployment, null without one.</summary>
+public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt, string TaskState = null);
 
 /// <summary>A deployment made after a run was started: its version, and who asked for it.</summary>
 public sealed record AppSetupRival(int DeploymentId, int? TaskId, int DeployedBy, string Version);
@@ -98,8 +99,13 @@ public sealed class AppSetupDataProvider(IRepository repository, IResourceScopeF
     private async Task<List<AppSetupState>> WithAttemptsAsync(List<AppSetupRun> runs, CancellationToken ct)
     {
         var ids = runs.Select(r => r.Id).ToList();
-        var attempts = await repository.QueryNoTracking<AppSetupAttempt>(a => ids.Contains(a.RunId)).OrderBy(a => a.Number).ToListAsync(ct).ConfigureAwait(false);
+        var read = from a in repository.QueryNoTracking<AppSetupAttempt>(a => ids.Contains(a.RunId))
+                   join t in repository.QueryNoTracking<ServerTaskEntity>() on a.TaskId equals (int?)t.Id into tasks
+                   from t in tasks.DefaultIfEmpty()
+                   orderby a.Number
+                   select new { Attempt = a, TaskState = t.State };
+        var attempts = await read.ToListAsync(ct).ConfigureAwait(false);
 
-        return runs.Select(r => new AppSetupState(r, attempts.LastOrDefault(a => a.RunId == r.Id))).ToList();
+        return runs.Select(r => (Run: r, Last: attempts.LastOrDefault(a => a.Attempt.RunId == r.Id))).Select(x => new AppSetupState(x.Run, x.Last?.Attempt, x.Last?.TaskState)).ToList();
     }
 }
