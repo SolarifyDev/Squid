@@ -150,7 +150,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         await EnsureProjectNameFreeAsync(name, ct).ConfigureAwait(false);
 
         var model = await BuildProjectModelAsync(name, ct).ConfigureAwait(false);
-        var created = await projects.CreateProjectAsync(new CreateProjectCommand { Project = model }, ct).ConfigureAwait(false);
+        var created = await projects.CreatePublishedProjectAsync(new CreateProjectCommand { Project = model }, ct).ConfigureAwait(false);
 
         _ctx.Project = await projectData.GetProjectByIdAsync(created.Data.Id, ct).ConfigureAwait(false);
         _ctx.ProjectCreated = true;
