@@ -14,6 +14,7 @@ using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Spaces;
 using Squid.Core.Utils;
 using Squid.Message.Commands.Deployments.Project;
@@ -28,6 +29,9 @@ namespace Squid.Core.Services.Deployments.Project;
 public interface IProjectService : IScopedDependency
 {
     Task<ProjectCreatedEvent> CreateProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken);
+
+    /// <summary>For publishing only: as <see cref="CreateProjectAsync"/>, and the publish marker in the project's Json is kept.</summary>
+    Task<ProjectCreatedEvent> CreatePublishedProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken);
 
     Task<ProjectUpdatedEvent> UpdateProjectAsync(UpdateProjectCommand command, CancellationToken cancellationToken);
 
@@ -108,11 +112,19 @@ public partial class ProjectService : IProjectService
         _deploymentCompletionDataProvider = deploymentCompletionDataProvider;
     }
 
-    public async Task<ProjectCreatedEvent> CreateProjectAsync(
-        CreateProjectCommand command, CancellationToken cancellationToken)
+    public Task<ProjectCreatedEvent> CreateProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken)
     {
         var project = BuildProject(command);
 
+        project.Json = PublishedProjectMarker.Keep(project.Json, storedJson: null);
+
+        return CreateAsync(command, project, cancellationToken);
+    }
+
+    public Task<ProjectCreatedEvent> CreatePublishedProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken) => CreateAsync(command, BuildProject(command), cancellationToken);
+
+    private async Task<ProjectCreatedEvent> CreateAsync(CreateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
+    {
         await EnsureReferencesInSpaceAsync(_spaceReferences, project.SpaceId, command.Project, null, cancellationToken).ConfigureAwait(false);
 
         // Commit 1: Project (need project.Id for child entities)
@@ -165,8 +177,11 @@ public partial class ProjectService : IProjectService
 
     private async Task<ProjectUpdatedEvent> SaveAsync(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
     {
+        var storedJson = project.Json;
+
         _mapper.Map(command.Project, project);
 
+        project.Json = PublishedProjectMarker.Keep(project.Json, storedJson);
         project.IncludedLibraryVariableSetIds ??= "[]";
 
         await _projectDataProvider.UpdateProjectAsync(project, cancellationToken: cancellationToken).ConfigureAwait(false);
