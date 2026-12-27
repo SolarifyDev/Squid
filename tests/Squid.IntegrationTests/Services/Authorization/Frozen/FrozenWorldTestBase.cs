@@ -24,7 +24,7 @@ public abstract class FrozenWorldTestBase<TClass> : IntegrationTestBase<TClass>
     {
     }
 
-    protected virtual Task PutWorldIntoDatabaseAsync() => RunSqlAsync(FrozenWorld.Sql());
+    protected virtual Task PutWorldIntoDatabaseAsync() => RunSqlAsync(FrozenWorld.Sql() + FrozenWorld.SqlSinceTheLastRelease());
 
     // ── The world ───────────────────────────────────────────────────────────────────────────────
 

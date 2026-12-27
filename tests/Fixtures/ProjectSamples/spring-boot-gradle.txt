@@ -1,0 +1,9 @@
+-- build.gradle --
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.4.0'
+}
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    runtimeOnly 'com.mysql:mysql-connector-j'
+}

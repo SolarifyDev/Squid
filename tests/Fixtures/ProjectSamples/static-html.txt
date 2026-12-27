@@ -1,0 +1,4 @@
+-- index.html --
+<!doctype html><title>Shop</title>
+-- style.css --
+body { margin: 0 }

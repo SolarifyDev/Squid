@@ -4,11 +4,14 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors;
+using Squid.Core.Services.Publishing.Inspectors.Stack;
+using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
@@ -125,6 +128,106 @@ public class PublishRecipeDockerE2ETests
         failed.Output.ShouldContain("did not start, or did not answer", Case.Sensitive, failed.Describe("the failure must say what was checked"));
         (await app.GetAsync("/")).ShouldBe("version-one");
         app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    [Fact]
+    public async Task TheAppsVariables_ReachItExactly_AndNowhereElseOnTheHost()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        app.Variables = new Dictionary<string, string>
+        {
+            ["PLAIN"] = "production",
+            ["EMPTY"] = "",
+            ["QUOTES"] = "a 'b' \"c\" $HOME `id` \\ # = %s \t ",
+            ["UNICODE"] = "中文 🦑",
+            ["ConnectionStrings:Default"] = "Host=db;Password=s3cret-dotted",
+            ["PRIVATE_KEY"] = "-----BEGIN KEY-----\ns3cret-line\n-----END KEY-----\n",
+            ["CARRIAGE"] = "ends with\r",
+            ["LONG"] = new string('x', 70_000),
+            ["DOCKER_HOST"] = "tcp://127.0.0.1:1",
+            ["options"] = "a name\nthe script could use itself",
+            ["IMAGE"] = "another\nof these",
+            ["GOOGLE_CREDENTIALS"] = "{\n}",
+            ["SSH_PRIVATE_KEY"] = "a\nkey"
+        };
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"));
+
+        run.ExitCode.ShouldBe(0, run.Describe("an app with variables should deploy like any other, whatever they are called"));
+        app.EnvironmentOfTheApp().Where(v => app.Variables.ContainsKey(v.Key)).ToDictionary().ShouldBe(app.Variables, ignoreOrder: true);
+
+        run.Output.ShouldNotContain("s3cret");
+        app.LastScript.ShouldNotContain("s3cret");
+        app.LastScript.ShouldNotContain(Convert.ToBase64String(Encoding.UTF8.GetBytes(app.Variables["ConnectionStrings:Default"])));
+        app.FilesHolding("s3cret").ShouldBeEmpty("no file with a value is left behind");
+        File.Exists(app.VariablesFile).ShouldBeFalse("the script removes the file the deployment gave it");
+        app.Inspect("{{json .Config.Labels}} {{json .Config.Cmd}} {{json .Args}} {{json .Name}}").ShouldNotContain("s3cret");
+        app.ImageHistory().ShouldNotContain("s3cret", Case.Sensitive, "the image is built without the variables");
+    }
+
+    [Fact]
+    public async Task TheAppsVariables_AreNoArgumentOfAnyCommand()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        app.Variables = new Dictionary<string, string> { ["TOKEN"] = "s3cret-token", ["KEY"] = "s3cret\nof two lines" };
+
+        var shim = app.NewShim(_ => { });
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"), shim);
+        var run = await running.WaitForExitAsync();
+
+        run.ExitCode.ShouldBe(0, run.Describe("the deploy should succeed"));
+        shim.Arguments.ShouldContain("--env-file /dev/stdin");
+        shim.Arguments.ShouldNotContain("s3cret");
+        shim.Arguments.ShouldNotContain(Convert.ToBase64String("s3cret-token"u8));
+    }
+
+    [Theory]
+    [InlineData("KEY-OF.TWO", "line one\nline two", "Rename it")]
+    [InlineData("PATH", "line one\nline two", "Rename it")]
+    [InlineData("https_proxy", "line one\nline two", "Rename it")]
+    [InlineData("DOCKER_CONFIG", "line one\nline two", "Rename it")]
+    [InlineData("LD_PRELOAD", "line one\nline two", "Rename it")]
+    [InlineData("SQUID_RUN_NAMES", "line one\nline two", "Rename it")]
+    [InlineData(null, null, "did not give this script the app's variables")]
+    public async Task VariablesThatCannotBePassed_StopTheDeployment_BeforeAnythingIsReplaced(string name, string value, string reason)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        app.Variables = name == null ? [] : new Dictionary<string, string> { [name] = value };
+        app.WithoutVariablesFile = name == null;
+
+        var failed = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), version: "2.0.0");
+
+        failed.ExitCode.ShouldNotBe(0);
+        failed.Output.ShouldContain(reason);
+        failed.Output.ShouldNotContain("line two");
+        (await app.GetAsync("/")).ShouldBe("version-one", "the running version keeps serving");
+    }
+
+    [Fact]
+    public async Task GoingBackToAnEarlierVersion_BringsItsOwnVariablesBack()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        foreach (var (value, version) in new[] { ("first", "1.0.0"), ("second", "2.0.0"), ("first", "1.0.0") })
+        {
+            app.Variables = new Dictionary<string, string> { ["MODE"] = value };
+
+            (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("app"), version)).ExitCode.ShouldBe(0);
+            app.EnvironmentOfTheApp()["MODE"].ShouldBe(value);
+        }
     }
 
     [Fact]
@@ -535,6 +638,39 @@ public class PublishRecipeDockerE2ETests
 
         public bool AutomaticPort { get; set; }
 
+        /// <summary>The app's variables, sent by the real script handler; null for an app that has none.</summary>
+        public Dictionary<string, string> Variables { get; set; }
+
+        public bool WithoutVariablesFile { get; set; }
+
+        public string LastScript { get; private set; }
+
+        public string VariablesFile => Path.Combine(_root, ScriptVariablesFile.FileName);
+
+        public string Inspect(string format) => Run("docker", ["inspect", "--format", format, ContainerName], null, TimeSpan.FromSeconds(30)).Output;
+
+        public string ImageHistory() => Run("docker", ["history", "--no-trunc", Inspect("{{.Config.Image}}").Trim()], null, TimeSpan.FromSeconds(30)).Output;
+
+        // What the app's first process really got, not what docker was asked for.
+        public Dictionary<string, string> EnvironmentOfTheApp()
+        {
+            var encoded = Run("docker", ["exec", ContainerName, "sh", "-c", "base64 /proc/1/environ | tr -d '\\n'"], null, TimeSpan.FromSeconds(30)).Output.Trim();
+
+            return Encoding.UTF8.GetString(Convert.FromBase64String(encoded)).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(v => v.Split('=', 2)).ToDictionary(v => v[0], v => v[1]);
+        }
+
+        public string[] FilesHolding(string text) => Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Where(f => File.ReadAllText(f).Contains(text, StringComparison.Ordinal)).ToArray();
+
+        private void WriteVariablesFile(DeploymentPlan plan)
+        {
+            if (Variables == null || WithoutVariablesFile) return;
+
+            var prefix = plan.Steps[1].Actions[0].Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix];
+            var variables = Variables.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = AppVariableNames.Name(v.Key), Value = v.Value }).ToList();
+
+            File.WriteAllBytes(VariablesFile, ScriptVariablesFile.Build(prefix, variables).Content);
+        }
+
         public int ProjectId { get; set; } = 7000 + Random.Shared.Next(1000);
 
         public int EnvironmentId { get; set; } = 1;
@@ -619,18 +755,20 @@ public class PublishRecipeDockerE2ETests
             ZipFile.ExtractToDirectory(archive, installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"] }, CancellationToken.None);
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = Variables != null }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
             await File.WriteAllTextAsync(scriptPath, script);
+            WriteVariablesFile(plan);
+            LastScript = script;
 
             return scriptPath;
         }
 
         private static async Task<PackageFacts> InspectAsync(string archive)
         {
-            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector()];
+            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new EnvExampleInspector(), new StackInspector()];
 
             return (await new BuiltInArchiveVerifier(new PackageInspectionService(inspectors)).VerifyAsync(archive, BuiltInPackageFormat.Zip, "pkg", CancellationToken.None)).Facts;
         }
@@ -845,6 +983,9 @@ public class PublishRecipeDockerE2ETests
         /// <summary>Stop the container the Nth <c>docker run</c> started, right after it started.</summary>
         public int? StopAfterRun { get; set; }
 
+        /// <summary>The arguments of every docker command the script ran, one command a line.</summary>
+        public string Arguments => File.ReadAllText(Path.Combine(_directory, "state", "arguments"));
+
         public string PausedMarker => Path.Combine(_directory, "state", "paused");
 
         public IReadOnlyDictionary<string, string> Environment => new Dictionary<string, string>
@@ -859,7 +1000,7 @@ public class PublishRecipeDockerE2ETests
 
         private static string RealDocker() => Run("/bin/bash", ["-c", "command -v docker"], null, TimeSpan.FromSeconds(10)).Output.Trim();
 
-        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\n\"$real\" \"$@\"\ncode=$?\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
+        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\n\"$real\" \"$@\"\ncode=$?\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
     }
 
     /// <summary>A script started in the background: it can be waited for, or signalled while it sits at the shim's pause.</summary>

@@ -1,0 +1,79 @@
+using Squid.Message.Enums;
+
+namespace Squid.Message.Models.Publishing;
+
+/// <summary>What every finding carries besides its subject: the value, where it was read, how sure it is, and whether a person has to supply or decide something.</summary>
+public abstract class PackageEvidence
+{
+    public string Value { get; set; }
+
+    public PackageFindingSource Source { get; set; }
+
+    public FindingConfidence Confidence { get; set; }
+
+    public bool NeedsPerson { get; set; }
+}
+
+public class PackageFinding : PackageEvidence
+{
+    public string Key { get; set; }
+}
+
+/// <summary>One environment variable the project says it reads. <see cref="PackageEvidence.Value"/> is a default worth using, and null when there is none: a placeholder is not a default, and the value of a secret is never kept.</summary>
+public class PackageVariable : PackageEvidence
+{
+    public string Name { get; set; }
+
+    public PackageVariableKind Kind { get; set; }
+
+    /// <summary>The value has to be stored encrypted and never shown.</summary>
+    public bool Secret { get; set; }
+
+    /// <summary>The value is built into the files the browser gets, so it has to be known when the app is built, and everybody can read it.</summary>
+    public bool BuildTime { get; set; }
+
+    /// <summary>The example names localhost, which inside a container is the container itself.</summary>
+    public bool NamesLocalhost { get; set; }
+}
+
+/// <summary>A file of the package, relative to its effective root, and the line (from 1) when the finding is about one.</summary>
+public class PackageFindingSource
+{
+    public string File { get; set; }
+
+    public int? Line { get; set; }
+}
+
+/// <summary>The keys of <see cref="PackageFinding.Key"/>. Stored with every pushed package, so a value here is never renamed.</summary>
+public static class PackageFindingKeys
+{
+    /// <summary>The package carries a real environment file. Only its path is known: it is never opened.</summary>
+    public const string EnvironmentFile = "env.file";
+
+    /// <summary>The project names more variables than are kept; the value is how many are.</summary>
+    public const string VariablesTruncated = "env.truncated";
+
+    /// <summary>A quoted value of an example file runs over several lines, so variables named in them were not read; the value is how many lines. The source is where the quote opens.</summary>
+    public const string VariableLinesSkipped = "env.lines-skipped";
+
+    /// <summary>Project files such as <c>*.csproj</c> that were not read, because there are too many or they are too big, so what they say is missing here; the value is how many. The source is the first of them.</summary>
+    public const string FilesNotRead = "files.not-read";
+
+    /// <summary>A language the project is written in, such as <c>node</c>. Its version, when a file says one, is under <see cref="LanguageVersion"/>.</summary>
+    public const string Language = "language";
+
+    /// <summary>What installs the project's packages, told from its lock file.</summary>
+    public const string PackageManager = "package-manager";
+
+    /// <summary>A framework the project uses. When there are several, the first is the one that decides how the app runs.</summary>
+    public const string Framework = "framework";
+
+    /// <summary>A database or other service the project has a library for. Somebody has to say where it is.</summary>
+    public const string Service = "service";
+
+    /// <summary>What changes the structure of the project's database. Never run without a person's yes.</summary>
+    public const string Migrations = "migrations";
+
+    /// <summary>The version of a language the project wants, as its file writes it: a version or a range.</summary>
+    public static string LanguageVersion(string language) => "language." + language + ".version";
+}

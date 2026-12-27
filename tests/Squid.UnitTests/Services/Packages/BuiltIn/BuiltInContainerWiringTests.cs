@@ -17,6 +17,8 @@ using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors;
+using Squid.Core.Services.Publishing.Inspectors.Stack;
+using Squid.Core.Services.Publishing.Inspectors.Variables;
 
 namespace Squid.UnitTests.Services.Packages.BuiltIn;
 
@@ -108,7 +110,7 @@ public class BuiltInContainerWiringTests
         using var container = Build();
         using var scope = container.BeginLifetimeScope();
 
-        scope.Resolve<IEnumerable<IPackageInspector>>().Select(i => i.GetType()).ShouldBe([typeof(FileMarkerInspector), typeof(NodeInspector), typeof(SquidYamlInspector), typeof(DockerfileInspector)], ignoreOrder: true);
+        scope.Resolve<IEnumerable<IPackageInspector>>().Select(i => i.GetType()).ShouldBe([typeof(FileMarkerInspector), typeof(NodeInspector), typeof(SquidYamlInspector), typeof(DockerfileInspector), typeof(EnvExampleInspector), typeof(StackInspector)], ignoreOrder: true);
         scope.Resolve<IPackageInspectionService>().ShouldBeOfType<PackageInspectionService>();
         scope.Resolve<IDeployRecipeRegistry>().ShouldBeOfType<DeployRecipeRegistry>();
         scope.Resolve<IRecipeRecommendationService>().ShouldBeOfType<RecipeRecommendationService>();

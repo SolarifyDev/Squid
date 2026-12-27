@@ -22,6 +22,15 @@ public class ScriptExecutionResult
     /// <summary>Ordered, bounded suffix not acknowledged by the live sink. Null for legacy, non-streamed output.</summary>
     internal IReadOnlyList<ScriptOutputLine> UnacknowledgedOutput { get; set; }
 
+    /// <summary>
+    /// The service messages as the next step needs them. Unlike <see cref="LogLines"/> they can hold a secret in Base64, so they are read and never shown or stored. Null
+    /// for output that is not masked before it is read.
+    /// </summary>
+    internal IReadOnlyList<string> ServiceMessages { get; set; }
+
+    /// <summary>What output variables and outcomes are read from.</summary>
+    internal IReadOnlyList<string> LinesToRead => ServiceMessages ?? LogLines;
+
     public string BuildErrorSummary(int maxLines = 10)
     {
         var description = ScriptExitCodes.Describe(ExitCode);

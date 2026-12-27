@@ -3,6 +3,7 @@ using Squid.Core.Halibut.Resilience;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Settings.Halibut;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
@@ -134,6 +135,7 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
         {
             result.OutputStreamed = streamed && unacknowledged == null;
             result.UnacknowledgedOutput = unacknowledged;
+            result.ServiceMessages = ReadServiceMessages(allLogs, masker);
             return result;
         }
 
@@ -387,6 +389,9 @@ public sealed class HalibutScriptObserver : IHalibutScriptObserver
             RemoteStopConfirmed = finalStatus.ConfirmsStopFor(ticket) ? true : null
         });
     }
+
+    private static List<string> ReadServiceMessages(List<ProcessOutput> logs, SensitiveValueMasker masker)
+        => logs.Where(l => ServiceMessageParser.IsServiceMessage(l.Text)).OrderBy(l => l.Occurred).Select(l => masker?.MaskWholeValues(l.Text) ?? l.Text).ToList();
 
     private static AgentUnreachableException FindUnreachable(Task livenessTask)
         => livenessTask.Exception?.Flatten().InnerExceptions.OfType<AgentUnreachableException>().FirstOrDefault();

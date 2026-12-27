@@ -76,7 +76,7 @@ public sealed partial class FailoverPendingRequestQueue
         var local = _local.DequeueAsync(stopWaiting.Token);
         var parked = _parked.Reader.WaitToReadAsync(stopWaiting.Token).AsTask();
 
-        await Task.WhenAny(local, parked).ConfigureAwait(false);
+        await ListenToRedisUntilAsync(Task.WhenAny(local, parked)).ConfigureAwait(false);
         await stopWaiting.CancelAsync().ConfigureAwait(false);
 
         var localRequest = await SettleAsync(local).ConfigureAwait(false);
@@ -90,6 +90,17 @@ public sealed partial class FailoverPendingRequestQueue
         ct.ThrowIfCancellationRequested();
 
         return null;
+    }
+
+    /// <summary>
+    /// A Redis leg ends by itself, with the item it was waiting for or after Halibut's polling wait, and it can have started long before this dequeue. The next one is
+    /// then started here: otherwise nothing would listen to Redis until the agent asks again, and a request from another replica would wait that long.
+    /// </summary>
+    private async Task ListenToRedisUntilAsync(Task ready)
+    {
+        while (!ready.IsCompleted && ListenToRedis() is { } leg) await Task.WhenAny(ready, leg).ConfigureAwait(false);
+
+        await ready.ConfigureAwait(false);
     }
 
     private static async Task<T> SettleAsync<T>(Task<T> task)

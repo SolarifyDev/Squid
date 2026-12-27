@@ -117,6 +117,29 @@ GetAppServersRequest | in Other | b : PermissionDeniedException
 GetAppServersRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetAppServersRequest | in no space | a : PermissionDeniedException
 GetAppServersRequest | in no space | b : Data(Items[] TotalCount=0)
+GetAppSetupRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetAppSetupRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppSetupRequest | naming nothing | b : PermissionDeniedException
+GetAppSetupRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetAppSetupRequest | Shop in Test | a : Data(2501)
+GetAppSetupRequest | Shop in Test | b : PermissionDeniedException
+GetAppSetupRequest | Billing in Production : aabbabaaaabbbababaababab
+GetAppSetupRequest | Billing in Production | a : Data(2502)
+GetAppSetupRequest | Billing in Production | b : PermissionDeniedException
+GetAppSetupRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetAppSetupRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppSetupRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppSetupRequest | the other space | c : PermissionDeniedException
+GetAppSetupRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetAppSetupRequest | a deleted project | a : Data(2507)
+GetAppSetupRequest | a deleted project | b : PermissionDeniedException
+GetAppSetupRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetAppSetupRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppSetupRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppSetupRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAppSetupRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetAppSetupRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppSetupRequest | ids that do not exist | b : PermissionDeniedException
 GetAppsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetAppsRequest | in Main | a : Data(Items[] TotalCount=0)
 GetAppsRequest | in Main | b : PermissionDeniedException
@@ -1681,6 +1704,21 @@ ListActionTypesRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,] TotalCou
 ListApiKeysRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
 ListApiKeysRequest | in Main | a : Data(Items[2101] TotalCount=1)
 ListApiKeysRequest | in Main | b : PermissionDeniedException
+ListAppSetupsRequest | in Main : aabcabdeaaffbafabaabagaf
+ListAppSetupsRequest | in Main | a : Data(Items[2507,2503,2502,2501] TotalCount=4)
+ListAppSetupsRequest | in Main | b : Data(Items[2501] TotalCount=1)
+ListAppSetupsRequest | in Main | c : Data(Items[2503,2501] TotalCount=2)
+ListAppSetupsRequest | in Main | d : Data(Items[2502] TotalCount=1)
+ListAppSetupsRequest | in Main | e : Data(Items[2502,2501] TotalCount=2)
+ListAppSetupsRequest | in Main | f : PermissionDeniedException
+ListAppSetupsRequest | in Main | g : Data(Items[2507] TotalCount=1)
+ListAppSetupsRequest | in Other : abbbbbbbabbbbbaaabbcbbab
+ListAppSetupsRequest | in Other | a : Data(Items[2508,2504] TotalCount=2)
+ListAppSetupsRequest | in Other | b : PermissionDeniedException
+ListAppSetupsRequest | in Other | c : Data(Items[] TotalCount=0)
+ListAppSetupsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+ListAppSetupsRequest | in no space | a : PermissionDeniedException
+ListAppSetupsRequest | in no space | b : Data(Items[] TotalCount=0)
 ListAssistantConversationsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
 ListAssistantConversationsRequest | in Main | a : Data(Items[] TotalCount=0)
 ListAssistantConversationsRequest | in Main | b : InteractiveSessionRequiredException

@@ -31,5 +31,6 @@ public enum ResourceKind
     LibraryVariableSet = 21,
     DeploymentAction = 22,
     RunbookRun = 23,
-    Runbook = 24
+    Runbook = 24,
+    AppSetup = 25
 }

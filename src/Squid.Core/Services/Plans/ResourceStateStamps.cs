@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Enums;
 using EnvironmentEntity = Squid.Core.Persistence.Entities.Deployments.Environment;
@@ -41,7 +42,8 @@ public sealed class ResourceStateStamps(IRepository repository) : IResourceState
         [ResourceKind.LibraryVariableSet] = (s, ids, ct) => s.SelectAsync<LibraryVariableSet>(ids, e => new StampRow(e.Id, "v" + e.Version), ct),
         [ResourceKind.DeploymentAction] = (s, ids, ct) => s.ModifiedAsync<DeploymentAction>(ids, ct),
         [ResourceKind.RunbookRun] = (s, ids, ct) => s.ModifiedAsync<RunbookRun>(ids, ct),
-        [ResourceKind.Runbook] = (s, ids, ct) => s.ModifiedAsync<Runbook>(ids, ct)
+        [ResourceKind.Runbook] = (s, ids, ct) => s.ModifiedAsync<Runbook>(ids, ct),
+        [ResourceKind.AppSetup] = (s, ids, ct) => s.SelectAsync<AppSetupRun>(ids, e => new StampRow(e.Id, "v" + e.Claim + e.Status), ct)
     };
 
     public IReadOnlyCollection<ResourceKind> Kinds => (IReadOnlyCollection<ResourceKind>)Queries.Keys;
