@@ -8,6 +8,9 @@ using Microsoft.EntityFrameworkCore;
 using Moq;
 using Npgsql;
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Api.Errors;
+using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
@@ -80,6 +83,9 @@ public class AppSetupTests
     [InlineData("disk", null)]
     [InlineData("stopped", null)]
     [InlineData("refused", AppSetupResultCodes.Refused)]
+    [InlineData("app gone", AppSetupResultCodes.Refused)]
+    [InlineData("changed meanwhile", AppSetupResultCodes.Refused)]
+    [InlineData("fault", AppSetupResultCodes.UnexpectedError)]
     [InlineData("permission", AppSetupResultCodes.AccessLost)]
     [InlineData("person", AppSetupResultCodes.AccessLost)]
     public async Task APublishThatThrows_EndsTheRun_OrIsTriedAgain(string what, string code)
@@ -92,14 +98,17 @@ public class AppSetupTests
             "stopped" => new OperationCanceledException(),
             "permission" => new PermissionDeniedException(Permission.ReleaseCreate, "no"),
             "person" => new ActingPersonLostException("the account is disabled"),
-            _ => new InvalidOperationException("There is no such version.")
+            "app gone" => new DeploymentEntityNotFoundException("Project", 7),
+            "changed meanwhile" => new LastProjectOwnerException(7),
+            "fault" => new NullReferenceException("secret detail"),
+            _ => new AppServerChangeException("Shop")
         };
 
         var (store, runner) = Runner(p => p.ThrowsAsync(thrown));
 
         await runner.AdvanceAsync(7, CancellationToken.None);
 
-        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Status == AppSetupStatus.Failed && o.Code == code && o.Detail == thrown.Message), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
+        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Status == AppSetupStatus.Failed && o.Code == code && o.Detail == (what == "fault" ? "Squid ran into an unexpected error while it published this version. Its log says more." : thrown.Message)), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
         store.Verify(s => s.ReleaseAsync(7, 3, true), Times.Exactly(code == null ? 1 : 0));
     }
 
@@ -130,6 +139,6 @@ public class AppSetupTests
         data.Setup(d => d.FindAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new AppSetupState(new AppSetupRun { Id = 7, Step = AppSetupStep.Prepare }, null));
         publish(publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupRun>(), 3, It.IsAny<CancellationToken>())));
 
-        return (store, new AppSetupRunner(store.Object, data.Object, publisher.Object, Mock.Of<IAppSetupVerifier>(), new AppSetupSetting()));
+        return (store, new AppSetupRunner(store.Object, data.Object, publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), new AppSetupSetting()));
     }
 }

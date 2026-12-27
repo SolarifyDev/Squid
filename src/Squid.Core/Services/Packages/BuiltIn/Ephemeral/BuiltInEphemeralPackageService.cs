@@ -40,14 +40,14 @@ public sealed class BuiltInEphemeralPackageService(IRepository repository, IBuil
     // and still waits for its own first deployment. The running check below keeps the wide predicate.
     public async Task<int> ReleaseAfterDeploymentAsync(int deploymentId, CancellationToken ct)
     {
-        const string scope = "EXISTS (SELECT 1 FROM release_selected_package r JOIN deployment d ON d.release_id = r.release_id WHERE d.id = {5} AND r.feed_id = b.feed_id AND r.version = b.version AND lower(r.package_reference_name) = lower(b.package_id))";
+        const string scope = "EXISTS (SELECT 1 FROM release_selected_package r JOIN deployment d ON d.release_id = r.release_id WHERE d.id = {0} AND r.feed_id = b.feed_id AND r.version = b.version AND lower(r.package_reference_name) = lower(b.package_id))";
 
         return await ReleaseAsync(scope, deploymentId, ct).ConfigureAwait(false);
     }
 
     public async Task<int> ReleaseUnusedAsync(CancellationToken ct)
     {
-        return await ReleaseAsync("b.published_date < {5}", Now - setting.EphemeralUnusedGrace, ct).ConfigureAwait(false);
+        return await ReleaseAsync("b.published_date < {0}", Now - setting.EphemeralUnusedGrace, ct).ConfigureAwait(false);
     }
 
     private async Task<int> ReleaseAsync(string scope, object scopeValue, CancellationToken ct)
@@ -64,11 +64,30 @@ public sealed class BuiltInEphemeralPackageService(IRepository repository, IBuil
         return released.Count;
     }
 
-    // One statement: the check that no deployment of a release selecting the version is still running is part of the UPDATE, so two deployments of one release ending
-    // at the same moment release the file exactly once, and only when the last of them has ended. A deployment whose task is missing is still being created and counts
-    // as running, and so does a new release that has no deployment yet. The row is the only thing written: blob_deleted_date marks the file as removed. A version that is being published right now is held (IBuiltInPackageVersionLock)
-    // and skipped, so its file stays for the deployment about to be made; the next run, or the daily backstop, takes it.
-    private Task<List<int>> MarkReleasedAsync(string scope, object scopeValue, CancellationToken ct)
+    // Two statements of one transaction. The first takes the rows and skips those a release that is being made holds (IBuiltInPackageVersionLock); the next run, or the daily backstop, looks at them again. The second is
+    // sent when the rows are taken, so it sees every release that was committed before, and no other one can come while it looks. In one statement it would go on with what it saw before it came to the row.
+    private async Task<List<int>> MarkReleasedAsync(string scope, object scopeValue, CancellationToken ct)
+    {
+        await using var transaction = repository.Database.CurrentTransaction == null ? await repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false) : null;
+
+        var taken = await TakeAsync(scope, scopeValue, ct).ConfigureAwait(false);
+        var released = taken.Count == 0 ? taken : await MarkUnusedAsync(taken, ct).ConfigureAwait(false);
+
+        if (transaction != null) await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        return released;
+    }
+
+    private Task<List<int>> TakeAsync(string scope, object scopeValue, CancellationToken ct)
+    {
+        return repository.Database.SqlQueryRaw<int>($$"""
+            SELECT b.id AS "Value" FROM builtin_package b WHERE b.delete_after_deploy AND b.blob_deleted_date IS NULL AND {{scope}} FOR UPDATE SKIP LOCKED
+            """, scopeValue).ToListAsync(ct);
+    }
+
+    // Two deployments of one release that end at the same moment release the file exactly once, when the last of them has ended. A deployment whose task is missing is still being created and counts
+    // as running, and so does a new release that has no deployment yet. The row is the only thing written: blob_deleted_date marks the file as removed.
+    private Task<List<int>> MarkUnusedAsync(List<int> taken, CancellationToken ct)
     {
         var running = $$"""
             EXISTS (SELECT 1 FROM release_selected_package r2 JOIN deployment d2 ON d2.release_id = r2.release_id LEFT JOIN server_task t ON t.id = d2.task_id
@@ -84,9 +103,9 @@ public sealed class BuiltInEphemeralPackageService(IRepository repository, IBuil
 
         return repository.Database.SqlQueryRaw<int>($$"""
             UPDATE builtin_package b SET blob_deleted_date = {0}
-            WHERE b.id IN (SELECT b.id FROM builtin_package b WHERE b.delete_after_deploy AND b.blob_deleted_date IS NULL AND {{scope}} AND NOT {{running}} AND NOT {{aboutToBeDeployed}} FOR UPDATE SKIP LOCKED)
+            WHERE b.id = ANY({5}) AND NOT {{running}} AND NOT {{aboutToBeDeployed}}
             RETURNING b.id AS "Value"
-            """, Now, TaskState.Success, TaskState.Failed, TaskState.Cancelled, TaskState.TimedOut, scopeValue, Now - DeploymentFollowsWithin).ToListAsync(ct);
+            """, Now, TaskState.Success, TaskState.Failed, TaskState.Cancelled, TaskState.TimedOut, taken.ToArray(), Now - DeploymentFollowsWithin).ToListAsync(ct);
     }
 
     private async Task FinishReleaseAsync(BuiltInPackage package, CancellationToken ct)

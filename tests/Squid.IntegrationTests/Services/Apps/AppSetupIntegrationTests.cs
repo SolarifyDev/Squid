@@ -422,6 +422,44 @@ public partial class AppSetupIntegrationTests
         (await MadeAsync()).ShouldBe(new Made(0, 0, 0, 0));
     }
 
+    // Interrupted after it counted its publish: the attempt is over with the run, not open for ever.
+    [Fact]
+    public async Task ARunInterruptedWhilePublishing_EndsItsAttemptToo()
+    {
+        var world = await SetUpAsync();
+        var run = await StartAsync(world);
+
+        Server.StopAt = "publish counted";
+        await Should.ThrowAsync<Exception>(RunQueuedAsync);
+        Server.StartAgain();
+        await SqlAsync($"UPDATE app_setup_run SET failures = 3, lease_until = now() - interval '1 second'");
+        await SweepAsync();
+
+        var state = await StateAsync(run.Id);
+        state.Run.ResultCode.ShouldBe(AppSetupResultCodes.Interrupted);
+        state.Attempt.ResultCode.ShouldBe(AppSetupResultCodes.Interrupted);
+        state.Attempt.FinishedDate.ShouldBe(state.Run.FinishedDate);
+    }
+
+    // The same person planned the same version for later, and that server stopped before it queued it: it still starts when it was planned for.
+    [Fact]
+    public async Task ADeploymentPlannedForLater_IsNotStartedEarly()
+    {
+        var world = await SetUpAsync();
+        var run = await StartAsync(world);
+
+        Server.StopAt = "deployment stored";
+        await Should.ThrowAsync<Exception>(RunQueuedAsync);
+        await SqlAsync($"UPDATE server_task SET queue_time = date_trunc('second', now()) + interval '2 hours'");
+        var planned = await ReadAsync(r => r.QueryNoTracking<ServerTask>().SingleAsync());
+        await AnotherServerGoesOnAsync();
+
+        DeploymentJobs.ShouldBe(0);
+        Jobs.ScheduledFor.ShouldBe([planned.QueueTime]);
+        (await StateAsync(run.Id)).Run.Status.ShouldBe(AppSetupStatus.Waiting);
+        (await ReadAsync(r => r.QueryNoTracking<ServerTask>().SingleAsync())).JobId.ShouldNotBeNullOrEmpty();
+    }
+
     // ── Starting ──────────────────────────────────────────
 
     [Fact]

@@ -46,6 +46,9 @@ public static class AppSetupResultCodes
     /// <summary>Publishing refused it; the detail is what the same publish answers when it is sent directly.</summary>
     public const string Refused = "refused";
 
+    /// <summary>Squid itself failed in a way that trying again does not help; what happened is in its log.</summary>
+    public const string UnexpectedError = "unexpected_error";
+
     /// <summary>The person who started it may no longer do so: a role, the account, the sign-in or the API key ended.</summary>
     public const string AccessLost = "access_lost";
 
