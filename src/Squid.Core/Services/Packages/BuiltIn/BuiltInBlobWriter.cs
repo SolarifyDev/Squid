@@ -46,7 +46,14 @@ internal sealed class BuiltInBlobWriter(IPackageStoreDataProvider stores, IPacka
 
         await using var file = File.OpenRead(staged.Path);
 
-        await store.PutAsync(key, file, ct).ConfigureAwait(false);
+        try
+        {
+            await store.PutAsync(key, file, ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            throw new UploadedFileNotKeptException(ex);
+        }
 
         return new StoredBlob(storeId, key);
     }
