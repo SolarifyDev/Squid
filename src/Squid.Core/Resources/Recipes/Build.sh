@@ -174,6 +174,7 @@ build_image() {
   mkfifo "$work/output"
   printf '%s' "$DOCKERFILE" > "$work/Dockerfile"
 
+  renew_file_times
   log "Building image $IMAGE"
   shown cat "$work/output" | tee "$work/log" &
   reader=$!

@@ -128,6 +128,26 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         Leftovers(app).Length.ShouldBeLessThanOrEqualTo(1, "the newest build stage makes the next build fast; older ones must go");
     }
 
+    // The files of an uploaded archive carry the same time in every version, and Docker sends a file again only when its size or time changed.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeThatKeepsAFilesSize_IsBuilt(bool buildKit)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        foreach (var word in new[] { "first", "other" })
+        {
+            var shim = app.NewShim(s => s.BuildKit = buildKit);
+            var ended = await (await app.StartAsync(new ChosenBuild(App), [("package.json", Package("cp word.txt seen.txt")), ("server.js", Server), ("word.txt", word)], shim)).WaitForExitAsync();
+
+            ended.ExitCode.ShouldBe(0, ended.Describe($"the project with the word {word}"));
+            (await app.GetAsync("/")).ShouldStartWith(word, customMessage: "the content of this upload must be built, not that of the one before");
+        }
+    }
+
     [Theory]
     [InlineData(false, "/about/team", 200, "HOME")]
     [InlineData(true, "/about/team", 404, "OWN 404")]

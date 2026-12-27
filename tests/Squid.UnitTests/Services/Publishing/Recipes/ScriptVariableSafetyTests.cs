@@ -400,7 +400,7 @@ public class ScriptVariableSafetyTests : IDisposable
         if (!HasBash) return;
 
         var script = ScriptOf(await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None));
-        var functions = string.Concat(new[] { "shown", "log", "start_again", function }.Select(f => Function(script, f)));
+        var functions = string.Concat(new[] { "shown", "log", "start_again", "renew_file_times", function }.Select(f => Function(script, f)));
 
         var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
 

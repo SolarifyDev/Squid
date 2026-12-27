@@ -433,6 +433,12 @@ remove_older_leftovers() {
   done
 }
 
+# Docker sends a file of the build folder again only when its size or time changed. The files of an archive can carry the same fixed time in every version, so a
+# change that keeps a file's size would be missed and the old content built again. The layer cache compares contents, so it still works.
+renew_file_times() {
+  shown find "$BUILD_DIR" -type f -exec touch {} + || log "The files' times could not be updated."
+}
+
 # After a successful swap: the images of this app except the running one and the one it replaced (kept for a quick rollback).
 cleanup_images() {
   if [ -z "$IMAGE_REPO" ]; then return 0; fi
