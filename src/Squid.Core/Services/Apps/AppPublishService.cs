@@ -189,7 +189,8 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
             EnvironmentId = _ctx.EnvironmentId,
             LifecycleId = _ctx.LifecycleId,
             TargetRoles = _ctx.Roles,
-            Inputs = _ctx.Inputs
+            Inputs = _ctx.Inputs,
+            Variables = _ctx.Command.Variables ?? []
         };
     }
 

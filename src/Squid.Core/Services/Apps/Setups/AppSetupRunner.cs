@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Errors;
 using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
@@ -65,6 +66,13 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
     // A fault in Squid's own code is no answer: it would only fail again, and its text is for the log.
     private AppSetupOutcome OutcomeOf(Exception ex, int runId)
     {
+        if (AboutVariables(ex) is { } reason)
+        {
+            Log.Warning("App setup: run {RunId} was not published because of its variables ({Error})", runId, ex.GetType().Name);
+
+            return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, reason);
+        }
+
         if (refusals.Read(ex) is { } answer)
         {
             Log.Information(ex, "App setup: publishing run {RunId} was refused", runId);
@@ -76,6 +84,11 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
 
         return AppSetupOutcome.Failed(AppSetupResultCodes.UnexpectedError, "Squid ran into an unexpected error while it published this version. Its log says more.");
     }
+
+    // Whoever sees the app reads how its run ended, and they may not be allowed to see its variables: neither the answer nor the log says which one it was.
+    private static string AboutVariables(Exception ex) => ex is AppVariableRefusedException
+        ? "The variables given with this publish do not fit the ones the app has: one has no value yet, or was set on the project's Variables page for more than this environment. Look there, then publish again."
+        : null;
 
     private static bool IsTroubleOfSquid(Exception ex) => PostgresTransientFailureClassifier.IsTransient(ex) || ex is DbException or DbUpdateException or IOException or HttpRequestException;
 

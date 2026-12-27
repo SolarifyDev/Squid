@@ -527,7 +527,7 @@ public partial class AppSetupIntegrationTests
             {
                 try
                 {
-                    return await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = "1.0.0" }, new AppSetupLimits(perPerson, perSpace), CancellationToken.None);
+                    return await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = "1.0.0" }, null, new AppSetupLimits(perPerson, perSpace), CancellationToken.None);
                 }
                 catch (AppSetupLimitReachedException ex)
                 {
@@ -537,7 +537,7 @@ public partial class AppSetupIntegrationTests
             }));
 
             results.Count(id => id != null).ShouldBe(3);
-            (await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId + 1, UserId = world.Owner.UserId, PackageId = "elsewhere", Version = "1.0.0" }, new AppSetupLimits(perPerson, perSpace), CancellationToken.None)).ShouldNotBeNull("another space counts for itself");
+            (await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId + 1, UserId = world.Owner.UserId, PackageId = "elsewhere", Version = "1.0.0" }, null, new AppSetupLimits(perPerson, perSpace), CancellationToken.None)).ShouldNotBeNull("another space counts for itself");
         });
     }
 
