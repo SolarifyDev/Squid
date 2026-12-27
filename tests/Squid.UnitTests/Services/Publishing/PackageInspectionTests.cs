@@ -267,6 +267,14 @@ public class PackageInspectionTests
     }
 
     [Fact]
+    public async Task SquidYaml_AValueThatIsAnAlias_IsLeftOut()
+    {
+        var facts = await Inspect.ZipAsync(("squid.yaml", "x: &port 8080\nrun:\n  port: *port\n"));
+
+        facts.Values.Keys.Any(k => k.StartsWith("squid.")).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task SquidYaml_Empty_RecordsNothing()
     {
         var facts = await Inspect.ZipAsync(("squid.yaml", ""));

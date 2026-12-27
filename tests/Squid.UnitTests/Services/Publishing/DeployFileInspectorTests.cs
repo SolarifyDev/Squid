@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Text;
+using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Core.Services.Publishing.Inspectors.Compose;
@@ -81,6 +82,94 @@ public class DeployFileInspectorTests
     [InlineData("services:\n  web:\n    build: .\n    environment:\n      - \"do-not-keep-4711\"\n")]
     [InlineData("services:\n  db:\n    image: postgres\n    environment:\n      POSTGRES_PASSWORD: do-not-keep-4711\n")]
     public async Task ASecretInAComposeFile_IsNotKept(string text) => PackageFactsJson.Serialize(await Inspect.ZipAsync(("compose.yaml", text))).ShouldNotContain("4711");
+
+    [Theory]
+    [InlineData("environment: *env", 4, null)]
+    [InlineData("environment:\n      <<: *env\n      REGION: eu", 5, null)]
+    [InlineData("environment:\n      <<: [*env, *env]", 5, null)]
+    [InlineData("environment:\n      - *env", 5, null)]
+    [InlineData("<<: *env", 4, null)]
+    [InlineData("env_file: ./web.env", 4, "./web.env")]
+    [InlineData("env_file:\n      - web.env", 5, "web.env")]
+    [InlineData("env_file:\n      - path: web.env\n        required: false", 5, "web.env")]
+    public async Task VariablesKeptSomewhereElse_AreSaidToBeMissing(string lines, int line, string file)
+    {
+        var facts = await Inspect.ZipAsync(("compose.yaml", $"services:\n  web:\n    build: .\n    {lines}\nx-env: &env\n  LOG_LEVEL: info\n"));
+
+        var finding = facts.Findings.First(f => f.Key == PackageFindingKeys.VariablesElsewhere);
+
+        finding.ShouldSatisfyAllConditions(f => f.Value.ShouldBe(file), f => f.Source.File.ShouldBe("compose.yaml"), f => f.Source.Line.ShouldBe(line), f => f.NeedsPerson.ShouldBeTrue());
+        (facts.Variables ?? []).ShouldNotContain(v => v.Name == "LOG_LEVEL", "an alias is never followed");
+    }
+
+    [Theory]
+    [InlineData("web: *all", 1)]
+    [InlineData("web:\n    <<: *all", 1)]
+    [InlineData("db:\n    image: postgres\n    environment: *all", 0)]
+    [InlineData("db:\n    image: postgres\n    env_file: db.env", 0)]
+    [InlineData("web:\n    build: .\n    logging: *all", 0)]
+    public async Task VariablesKeptSomewhereElse_AreSaid_OnlyForWhatMayBeTheApp(string service, int expected)
+    {
+        var facts = await Inspect.ZipAsync(("compose.yaml", $"services:\n  {service}\nx-all: &all\n  a: b\n"));
+
+        Values(facts, PackageFindingKeys.VariablesElsewhere).Count().ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task AVariableWhoseValueIsAnAlias_IsAskedFor()
+    {
+        var facts = await Inspect.ZipAsync(("compose.yaml", "x-level: &level info\nservices:\n  web:\n    build: .\n    environment:\n      LOG_LEVEL: *level\n"));
+
+        facts.Variables.Single().ShouldSatisfyAllConditions(v => v.Name.ShouldBe("LOG_LEVEL"), v => v.Value.ShouldBeNull(), v => v.NeedsPerson.ShouldBeTrue());
+    }
+
+    [Fact]
+    public async Task ABuildThatIsAnAlias_IsStillABuild()
+    {
+        var facts = await Inspect.ZipAsync(("compose.yaml", "x-build: &build\n  context: .\nservices:\n  web:\n    build: *build\n    environment: { REGION: eu }\n"));
+
+        Values(facts, PackageFindingKeys.ComposeBuild).ShouldBe(["web"]);
+        facts.Variables.Single().Name.ShouldBe("REGION");
+    }
+
+    [Fact]
+    public async Task AVariableNamedByAnAlias_IsLeftOut_AndTheOthersAreRead()
+    {
+        var facts = await Inspect.ZipAsync(("compose.yaml", "x-name: &name LOG_LEVEL\nservices:\n  web:\n    build: .\n    environment:\n      REGION: eu\n      *name : info\n"));
+
+        facts.Variables.Select(v => (v.Name, v.Value)).ShouldBe([("REGION", "eu")]);
+        facts.Values.Keys.ShouldNotContain(k => k.StartsWith(PackageFactKeys.InspectorFailedPrefix));
+    }
+
+    [Fact]
+    public async Task ManyFilesOfVariables_AreBounded()
+    {
+        var text = "services:\n  web:\n    build: .\n    env_file:\n" + string.Concat(Enumerable.Range(0, 1000).Select(i => $"      - {i}.env\n"));
+
+        Values(await Inspect.ZipAsync(("compose.yaml", text)), PackageFindingKeys.VariablesElsewhere).Count().ShouldBe(ComposeFile.MaxVariablesElsewhere);
+    }
+
+    [Theory]
+    [InlineData("LOG_LEVEL: ${LOG_LEVEL:-info}", PackageVariableKind.Default, false, "info", false)]
+    [InlineData("LOG_LEVEL: ${LOG_LEVEL-info}", PackageVariableKind.Default, false, "info", false)]
+    [InlineData("- LOG_LEVEL=${LEVEL:-info}", PackageVariableKind.Default, false, "info", false)]
+    [InlineData("BACKEND: https://${BACKEND_HOST:-api.shop.io}/v1", PackageVariableKind.Default, false, "https://api.shop.io/v1", false)]
+    [InlineData("REGION: ${AREA:-eu}-${SIDE:-west}", PackageVariableKind.Default, false, "eu-west", false)]
+    [InlineData("GREETING_TEXT: ''", PackageVariableKind.Person, false, null, true)]
+    [InlineData("GREETING_TEXT: ${GREETING_TEXT:-}", PackageVariableKind.Person, false, null, false)]
+    [InlineData("API_TOKEN: ${API_TOKEN:-hunter4711}", PackageVariableKind.Person, true, null, true)]
+    [InlineData("SOMETHING: ${SOMETHING:-hunter4711}", PackageVariableKind.Person, true, null, true)]
+    [InlineData("LOG_LEVEL: ${LOG_LEVEL}", PackageVariableKind.Person, true, null, true)]
+    [InlineData("LOG_LEVEL: ${LOG_LEVEL:?say one}", PackageVariableKind.Person, true, null, true)]
+    [InlineData("LOG_LEVEL: ${LOG_LEVEL:-${OTHER}}", PackageVariableKind.Person, true, null, true)]
+    [InlineData("LOG_LEVEL: $${LOG_LEVEL:-info}", PackageVariableKind.Person, true, null, true)]
+    public async Task ADefaultInAComposeFile_IsTheValue(string line, PackageVariableKind kind, bool secret, string value, bool needsPerson)
+    {
+        var facts = await Inspect.ZipAsync(("compose.yaml", $"services:\n  web:\n    build: .\n    environment:\n      {line}\n"));
+
+        facts.Variables.Single().ShouldSatisfyAllConditions(v => v.Kind.ShouldBe(kind), v => v.Secret.ShouldBe(secret), v => v.Value.ShouldBe(value), v => v.NeedsPerson.ShouldBe(needsPerson));
+        PackageFactsJson.Serialize(facts).ShouldNotContain("4711");
+    }
 
     // === app.json ===
 
@@ -186,6 +275,43 @@ public class DeployFileInspectorTests
         Values(facts, PackageFindingKeys.Dockerfile).ShouldBe(expected);
         (facts.Findings ?? []).ShouldAllBe(f => f.NeedsPerson == needsPerson);
         facts.Is(PackageFactKeys.MarkerDockerfile).ShouldBe(files.Contains("Dockerfile"));
+    }
+
+    [Fact]
+    public async Task ManyProjectFiles_DoNotHideTheDockerfiles()
+    {
+        var projects = Enumerable.Range(0, PackageArchiveScanner.MaxPatternFiles).Select(i => ($"p{i:00}/a.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />" + new string(' ', 60_000)));
+
+        var facts = await Inspect.ZipAsync([.. projects, ("x/Dockerfile", "FROM scratch"), ("y/Dockerfile", "FROM scratch")]);
+
+        Values(facts, PackageFindingKeys.Dockerfile).ShouldBe(["x/Dockerfile", "y/Dockerfile"]);
+        facts.Findings.Where(f => f.Key == PackageFindingKeys.Dockerfile).ShouldAllBe(f => f.NeedsPerson);
+    }
+
+    [Fact]
+    public async Task BigProjectFiles_DoNotHideTheDockerfiles()
+    {
+        var project = "<Project Sdk=\"Microsoft.NET.Sdk\" />";
+
+        var facts = await Inspect.ZipAsync(("a/a.csproj", project + new string(' ', PackageArchiveScanner.MaxPatternTextLength - project.Length)), ("x/Dockerfile", "FROM scratch"));
+
+        Values(facts, PackageFindingKeys.Dockerfile).ShouldBe(["x/Dockerfile"]);
+        Values(facts, PackageFindingKeys.Language).ShouldBe(["dotnet"]);
+    }
+
+    // === files too big to read ===
+
+    [Theory]
+    [InlineData(".env.example")]
+    [InlineData("compose.yaml")]
+    [InlineData("app.json")]
+    [InlineData("Procfile")]
+    [InlineData("go.mod")]
+    public async Task AFileTooBigToRead_IsSaid_WhicheverInspectorWantsIt(string file)
+    {
+        var facts = await Inspect.ZipAsync((file, new string('#', PackageArchiveTextReader.MaxTextBytes + 1)), ("readme.md", "1"));
+
+        facts.Get(PackageFactKeys.FilesOversized).ShouldBe(file);
     }
 
     private static IEnumerable<string> Values(PackageFacts facts, string key) => (facts.Findings ?? []).Where(f => f.Key == key).Select(f => f.Value);

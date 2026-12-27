@@ -32,7 +32,7 @@ public sealed class SquidYamlInspector : IPackageInspector
     {
         try
         {
-            foreach (var scalar in YamlScalars.Walk(text, FileName).Where(s => !s.InList))
+            foreach (var scalar in YamlScalars.Walk(text, FileName).Where(s => !s.InList && !s.IsAlias))
                 if (Wanted.TryGetValue(string.Join('.', scalar.Path), out var fact)) context.Set(fact, scalar.Value);
         }
         catch (Exception ex) when (ex is YamlException or YamlLimitException)

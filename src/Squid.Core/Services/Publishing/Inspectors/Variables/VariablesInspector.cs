@@ -28,6 +28,8 @@ public sealed class VariablesInspector : IPackageInspector
     {
         foreach (var file in RealFiles.Where(context.HasFile)) context.AddFinding(RealFile(file));
 
+        AddElsewhere(context);
+
         var variables = new Dictionary<string, PackageVariable>(StringComparer.Ordinal);
 
         foreach (var (file, entries) in Sources(context).Select(s => (s.File, s.Entries.ToList())))
@@ -53,6 +55,14 @@ public sealed class VariablesInspector : IPackageInspector
         if (ComposeFile.Of(context) is { } compose) yield return (compose.Path, compose.Services.Where(s => s.BuildFolder != null).SelectMany(s => s.Environment));
     }
 
+    // A service that is neither built nor run from an image may get its build from the alias too, so it may be the app.
+    private static void AddElsewhere(PackageInspectionContext context)
+    {
+        if (ComposeFile.Of(context) is not { } compose) return;
+
+        foreach (var (file, line) in compose.Services.Where(s => s.BuildFolder != null || s.Image == null).SelectMany(s => s.VariablesElsewhere)) context.AddFinding(Elsewhere(compose.Path, file, line));
+    }
+
     private static void Collect(string file, IEnumerable<ExampleVariable> entries, Dictionary<string, PackageVariable> variables)
     {
         // Within one file the last assignment is the one that counts, as when the file is loaded.
@@ -73,6 +83,8 @@ public sealed class VariablesInspector : IPackageInspector
     }
 
     private static PackageFinding RealFile(string file) => new() { Key = PackageFindingKeys.EnvironmentFile, Value = file, Source = new PackageFindingSource { File = file }, Confidence = FindingConfidence.High, NeedsPerson = true };
+
+    private static PackageFinding Elsewhere(string compose, string file, int line) => new() { Key = PackageFindingKeys.VariablesElsewhere, Value = file == null ? null : PackageInspectionContext.Cap(file), Source = new PackageFindingSource { File = compose, Line = line }, Confidence = FindingConfidence.High, NeedsPerson = true };
 
     private static PackageFinding LinesSkipped(string file, ExampleVariable entry) => new() { Key = PackageFindingKeys.VariableLinesSkipped, Value = entry.DoubtfulLines.ToString(CultureInfo.InvariantCulture), Source = new PackageFindingSource { File = file, Line = entry.Line }, Confidence = FindingConfidence.Medium, NeedsPerson = true };
 
