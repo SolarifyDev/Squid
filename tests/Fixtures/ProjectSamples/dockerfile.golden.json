@@ -5,7 +5,9 @@
     "files.count": "3",
     "marker.dockerfile": "true",
     "node.package-json": "true",
-    "dockerfile.expose.port": "8080"
+    "dockerfile.expose.port": "8080",
+    "node.package-manager": "npm",
+    "node.lock-file": "none"
   },
   "Findings": [
     {
@@ -23,6 +25,24 @@
       "Source": {
         "File": "package.json",
         "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "build.no-lock-file",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "node.start",
+      "Value": "server.js",
+      "Source": {
+        "File": "server.js"
       },
       "Confidence": "High",
       "NeedsPerson": false

@@ -31,6 +31,10 @@ public static class PackageFactKeys
     public const string NodeStartScript = "node.start-script";
     public const string NodeEngines = "node.engines";
     public const string NodeError = "node.error";
+    /// <summary>What installs the project's packages: npm, pnpm, yarn or bun. Absent from a package pushed before this was recorded, as is <see cref="NodeLockFile"/>.</summary>
+    public const string NodePackageManager = "node.package-manager";
+    /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
+    public const string NodeLockFile = "node.lock-file";
 
     // squid.yaml
     public const string SquidRecipe = "squid.recipe";
