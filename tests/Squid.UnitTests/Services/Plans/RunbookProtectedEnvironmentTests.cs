@@ -239,7 +239,8 @@ public class RunbookProtectedEnvironmentTests
             Mock.Of<IPlanApprovals>(),
             Mock.Of<IPlanApprovalRequesters>(),
             Mock.Of<IAssistantRunAccessor>(),
-            Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>());
+            Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>(),
+            Mock.Of<Squid.Core.Services.Errors.IFaultReader>());
 
         return await service.PreviewAsync(new CreatePlanRequest
         {

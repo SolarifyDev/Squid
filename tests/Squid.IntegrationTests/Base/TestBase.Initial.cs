@@ -7,6 +7,7 @@ using Serilog;
 using Microsoft.AspNetCore.Http;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Errors;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
@@ -34,6 +35,12 @@ public partial class TestBase
     // Lets a test class that runs beside log-capturing fixtures keep its sink on the process-wide Log.Logger this base replaces.
     protected virtual void ConfigureLogger(LoggerConfiguration configuration)
     {
+    }
+
+    // Which error is a fault is told by the API host, which is not here: the E2E tests run with it.
+    private sealed class NothingIsAFault : IFaultReader
+    {
+        public string Read(Exception exception) => null;
     }
 
     private void RegisterBaseContainer(ContainerBuilder containerBuilder)
@@ -79,6 +86,8 @@ public partial class TestBase
             .InstancePerLifetimeScope();
 
         containerBuilder.RegisterInstance(ResolveSelfCertSetting(configuration)).AsSelf().SingleInstance();
+
+        containerBuilder.RegisterInstance<IFaultReader>(new NothingIsAFault()).SingleInstance();
 
         containerBuilder.RegisterType<MockSquidBackgroundJobClient>()
             .As<ISquidBackgroundJobClient>()

@@ -1,9 +1,14 @@
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Client;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using Shouldly;
+using Squid.Api.Errors;
 using Squid.Api.Mcp;
 using Squid.Core.Services.DataSeeding;
 using Squid.E2ETests.Infrastructure;
@@ -63,6 +68,118 @@ public class SameRefusalEverywhereE2ETests(KestrelApiHostE2EFixture<SameRefusalE
             int[] codes = [Of(rest.Body).Code, Of(JsonNode.Parse(mcp.StructuredContent!.Value.GetRawText())).Code, Of(StructuredOf(assistant)).Code];
             codes.ShouldBe([403, 403, 403], $"space {spaceId}: {rest.Raw} / {assistant.Text}");
         }
+    }
+
+    // The database fails under a plain read. What it says about itself stays in the log; the older routes, whose answers are recorded, are not asked here.
+    [Fact]
+    public async Task AFaultOfTheDatabase_SaysNothingOfIt_OnEverySurface()
+    {
+        var caller = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+
+        await ScalarAsync(fixture, "ALTER TABLE lifecycle RENAME TO lifecycle_gone; SELECT 1");
+
+        try
+        {
+            var answers = await AnswersAsync(caller, "LifeCycle_GetLifecycleDetail", "lifecycles", 1);
+
+            foreach (var answer in new[] { answers.Rest, answers.Mcp, answers.Assistant })
+            {
+                (answer.Code, answer.ErrorKind).ShouldBe((500, null));
+                answer.Message.ShouldStartWith(CanonicalErrorRule.UnexpectedError);
+                answer.Message.ShouldNotContain("lifecycle");
+            }
+
+            await ShouldBeInTheLogUnderItsIdAsync(caller);
+        }
+        finally
+        {
+            await ScalarAsync(fixture, "ALTER TABLE lifecycle_gone RENAME TO lifecycle; SELECT 1");
+        }
+    }
+
+    // An AI agent changes something through a plan, whose answer reports the failure of an operation inside it: the words are those REST answers with.
+    [Theory]
+    [InlineData("TargetTag_CreateTargetTag", "target-tags")]
+    [InlineData("Team_Create", "teams")]
+    public async Task ANameThatIsTaken_IsToldAsThat_AndNamesNoIndex_OverRestAndMcp(string operation, string route)
+    {
+        var caller = await IdentityTestUsers.CreateAdministratorAsync(fixture, $"admin-{Guid.NewGuid():N}");
+        var body = new { name = $"taken-{Guid.NewGuid():N}", spaceId = 1 };
+
+        ((int)(await caller.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, $"/api/v2/{route}", body)).Status).ShouldBeInRange(200, 201);
+
+        var rest = Of((await caller.SendAsync(fixture.Client, Credential.Jwt, HttpMethod.Post, $"/api/v2/{route}", body)).Body);
+        var failed = await ApplyOverMcpAsync(caller, operation, body);
+
+        rest.Code.ShouldBe(500);
+
+        foreach (var said in new[] { rest.Message, failed })
+        {
+            said.ShouldStartWith("Something with the same name or key already exists. Squid's log says more");
+            said.ShouldNotContain("ix_");
+            said.ShouldNotContain("_key");
+        }
+    }
+
+    [Fact]
+    public async Task AnArgumentOfTheWrongType_OverMcp_IsStillNamed()
+    {
+        var caller = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+        await using var client = await ConnectAsync(caller);
+
+        var answer = Of(JsonNode.Parse((await client.CallToolAsync(McpTools.ListReleases, new Dictionary<string, object> { ["projectId"] = "not a number" })).StructuredContent!.Value.GetRawText()));
+
+        answer.Code.ShouldBe(400);
+        answer.Message.ShouldContain("projectId");
+    }
+
+    private async Task<string> ApplyOverMcpAsync(RoutingCaller caller, string operation, object body)
+    {
+        await using var client = await ConnectAsync(caller);
+
+        var plan = await StructuredAsync(client, McpTools.PreviewPlan, new { operations = new[] { new { @ref = "a", operationId = operation, body } }, spaceId = 1 });
+        var apply = (JsonObject)(plan["applyWith"] ?? throw new ShouldAssertException(plan.ToJsonString())).DeepClone();
+        var applied = await StructuredAsync(client, McpTools.ApplyPlan, apply);
+
+        if (applied["errorKind"]?.GetValue<string>() == "ConfirmationRequired")
+        {
+            apply["confirmedPlanId"] = applied["data"]!["planId"]!.GetValue<string>();
+            applied = await StructuredAsync(client, McpTools.ApplyPlan, apply);
+        }
+
+        return (applied["data"]?["operations"]?[0]?["errors"]?[0]?["message"] ?? throw new ShouldAssertException(applied.ToJsonString())).GetValue<string>();
+    }
+
+    private static async Task<JsonNode> StructuredAsync(McpClient client, string tool, object arguments) => JsonNode.Parse((await client.CallToolAsync(tool, JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.Serialize(arguments)))).StructuredContent!.Value.GetRawText());
+
+    // Whoever reads the answer finds the line of the log by the id in it, and there is everything the answer does not say.
+    private async Task ShouldBeInTheLogUnderItsIdAsync(RoutingCaller caller)
+    {
+        var events = new ConcurrentQueue<LogEvent>();
+        var original = Log.Logger;
+        await using var logger = Squid.Api.Program.BaseLoggerConfiguration("Squid.Api").WriteTo.Sink(new EventSink(events)).CreateLogger();
+
+        try
+        {
+            Log.Logger = logger;
+
+            var answer = await caller.SendAsync(fixture.Client, Credential.ApiKey, HttpMethod.Get, "/api/v2/lifecycles/1");
+            var id = answer.Header("X-Correlation-ID");
+            var line = events.Single(e => e.Level == LogEventLevel.Error && e.MessageTemplate.Text.StartsWith("Unhandled exception") && e.Exception?.ToString().Contains("relation \"lifecycle\" does not exist") == true);
+
+            id.ShouldNotBeNullOrEmpty();
+            Of(answer.Body).Message.ShouldBe($"{CanonicalErrorRule.UnexpectedError} Its log says more, under the correlation id {id}.");
+            line.Properties["CorrelationId"].ToString().ShouldBe($"\"{id}\"");
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+    }
+
+    private sealed class EventSink(ConcurrentQueue<LogEvent> events) : ILogEventSink
+    {
+        public void Emit(LogEvent logEvent) => events.Enqueue(logEvent);
     }
 
     private async Task<Answers> AnswersAsync(RoutingCaller caller, string operation, string route, int id)

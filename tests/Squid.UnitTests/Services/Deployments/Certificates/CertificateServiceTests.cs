@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Certificates;
+using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Spaces;
 using Squid.Core.Services.Spaces.Exceptions;
@@ -132,6 +133,57 @@ public class CertificateServiceTests
     }
 
     // === CreateCertificateAsync — PFX Format ===
+
+    // === What cannot be read or made says so in Squid's words, with the library's inside for the log ===
+
+    private const string NotBase64 = "The certificate data is not valid base64.";
+    private const string NotReadable = "The file could not be read as a certificate. Check the file and its password.";
+
+    [Theory]
+    [InlineData(true, "not base64!", NotBase64)]
+    [InlineData(false, "not base64!", NotBase64)]
+    [InlineData(true, "no certificate", NotReadable)]
+    [InlineData(false, "no certificate", NotReadable)]
+    [InlineData(true, "broken pem", NotReadable)]
+    [InlineData(false, "broken pem", NotReadable)]
+    [InlineData(true, "wrong password", NotReadable)]
+    [InlineData(false, "wrong password", NotReadable)]
+    [InlineData(false, "nothing", NotReadable)]
+    public async Task ACertificateThatCannotBeRead_SaysWhatToCheck_WhenCreatedAndWhenReplaced(bool create, string given, string expected)
+    {
+        var data = given switch
+        {
+            "no certificate" => Convert.ToBase64String("hello"u8),
+            "broken pem" => Convert.ToBase64String("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"u8),
+            "wrong password" => Convert.ToBase64String(GenerateSelfSignedPfx().pfxBytes),
+            "nothing" => null,
+            _ => given
+        };
+
+        _dataProvider.Setup(p => p.GetCertificateByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Certificate());
+
+        var refused = await Should.ThrowAsync<CertificateUnusableException>(() => create
+            ? _service.CreateCertificateAsync(new CreateCertificateCommand { Name = "c", CertificateData = data, Password = "another" }, CancellationToken.None)
+            : (Task)_service.ReplaceCertificateAsync(new ReplaceCertificateCommand { Id = 1, CertificateData = data, Password = "another" }, CancellationToken.None));
+
+        refused.Message.ShouldBe(expected);
+        refused.InnerException.ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData("a\", b", null, 30)]
+    [InlineData("shop", "not a host name \u0001..", 30)]
+    [InlineData("shop", null, int.MaxValue)]
+    [InlineData("shop", null, -30)]
+    public async Task ACertificateThatCannotBeMade_SaysWhatToCheck(string commonName, string alternativeName, int days)
+    {
+        var command = new CreateCertificateCommand { Name = "c", CommonName = commonName, ValidityDays = days, SubjectAlternativeNames = alternativeName == null ? null : [alternativeName] };
+
+        var refused = await Should.ThrowAsync<CertificateUnusableException>(() => _service.CreateCertificateAsync(command, CancellationToken.None));
+
+        refused.Message.ShouldBe("No certificate could be made from these values. Check the name, the alternative names and the number of days.");
+        refused.InnerException.ShouldNotBeNull();
+    }
 
     [Fact]
     public async Task CreateCertificateAsync_Pfx_ParsesThumbprint()
@@ -486,36 +538,6 @@ public class CertificateServiceTests
         _dataProvider.Verify(
             p => p.AddCertificateAsync(It.IsAny<Certificate>(), true, It.IsAny<CancellationToken>()),
             Times.Once);
-    }
-
-    // === CreateCertificateAsync — Invalid Data ===
-
-    [Fact]
-    public async Task CreateCertificateAsync_InvalidBase64_Throws()
-    {
-        var command = new CreateCertificateCommand
-        {
-            Name = "Bad Cert",
-            CertificateData = "not-valid-base64!!!",
-            SpaceId = 1
-        };
-
-        await Should.ThrowAsync<FormatException>(
-            () => _service.CreateCertificateAsync(command, CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task CreateCertificateAsync_InvalidCertBytes_Throws()
-    {
-        var command = new CreateCertificateCommand
-        {
-            Name = "Bad Cert",
-            CertificateData = Convert.ToBase64String(new byte[] { 0x01, 0x02, 0x03 }),
-            SpaceId = 1
-        };
-
-        await Should.ThrowAsync<CryptographicException>(
-            () => _service.CreateCertificateAsync(command, CancellationToken.None));
     }
 
     // === Same-space environment references ===
