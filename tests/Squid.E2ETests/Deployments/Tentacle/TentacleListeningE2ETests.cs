@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
@@ -7,6 +8,7 @@ using Squid.Core.Services.Deployments.ServerTask;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums;
+using Squid.Tentacle.ScriptExecution;
 using Shouldly;
 using Xunit;
 
@@ -75,9 +77,13 @@ public class TentacleListeningE2ETests
         _fixture.LogSink.ContainsMessage("listening-stderr").ShouldBeTrue();
     }
 
-    [Fact]
-    public async Task Listening_VariablesFile_BringsASensitiveValueToTheScript_AndToNoLog()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]    // the script service every installed agent runs
+    public async Task Listening_VariablesFile_BringsASensitiveValueToTheScript_AndToNoLog(bool realAgent)
     {
+        await using var agent = realAgent ? await UseRealAgentAsync() : null;
+
         const string secret = "s3cret-of-the-app\nsecond line";
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(secret));
 
@@ -93,6 +99,41 @@ public class TentacleListeningE2ETests
         _fixture.LogSink.ContainsMessage("got Other").ShouldBeFalse("only the variables the step asked for are sent");
         _fixture.LogSink.ContainsMessage("s3cret-of-the-app").ShouldBeFalse("the value is in no log line");
         _fixture.LogSink.ContainsMessage(encoded).ShouldBeFalse("nor is its Base64 form");
+    }
+
+    private async Task<IAsyncDisposable> UseRealAgentAsync()
+    {
+        var agent = _fixture.StartListeningAgent(new LocalScriptService());
+        var before = await PointMachineAtAsync(JsonSerializer.Serialize(new { CommunicationStyle = "TentacleListening", Uri = $"https://localhost:{agent.ListeningPort}/", agent.Thumbprint }));
+
+        return new RealAgent(agent, () => PointMachineAtAsync(before));
+    }
+
+    private async Task<string> PointMachineAtAsync(string endpoint)
+    {
+        var before = string.Empty;
+
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var machine = await repository.GetByIdAsync<Machine>(_fixture.TentacleMachineId).ConfigureAwait(false);
+
+            before = machine.Endpoint;
+            machine.Endpoint = endpoint;
+
+            await repository.UpdateAsync(machine).ConfigureAwait(false);
+            await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        return before;
+    }
+
+    private sealed class RealAgent(TentacleStub agent, Func<Task> restore) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await restore().ConfigureAwait(false);
+            await agent.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     // ========================================================================

@@ -9,6 +9,9 @@ public class RecipeRenderContext
 
     public List<string> TargetRoles { get; set; } = new();
 
+    /// <summary>Whether the project has variables for the app itself (<see cref="AppVariableNames"/>). Only that they exist: names and values are read when a deployment runs, so changing one never changes the process.</summary>
+    public bool PassesVariables { get; set; }
+
     /// <summary>The input values the request gave, unchecked. A recipe may only look at whether one was given: the values themselves belong to one environment, so they reach the script as variables and never change the process.</summary>
     public IReadOnlyDictionary<string, string> GivenInputs { get; set; } = new Dictionary<string, string>();
 }
