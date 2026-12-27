@@ -79,16 +79,26 @@ public sealed class LocalSshd : IDisposable
         Port = port == 0 ? FreePort() : port;
         HostKeyFingerprint = ReadFingerprint(Path.Combine(_dir, "hostkey.pub"));
 
+        var arguments = $"-f {Path.Combine(_dir, "sshd_config")}";
         File.WriteAllText(Path.Combine(_dir, "sshd_config"), BuildConfig(extraConfig));
         File.SetUnixFileMode(Path.Combine(_dir, "hostkey"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
-        var test = Run(SshdPath, $"-t -f {Path.Combine(_dir, "sshd_config")}");
+        var test = Run(SshdPath, $"-t {arguments}");
 
         if (test.ExitCode != 0) throw new InvalidOperationException($"sshd rejected its config: {test.Output}");
 
-        _process = Process.Start(new ProcessStartInfo(SshdPath, $"-D -e -f {Path.Combine(_dir, "sshd_config")}") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false });
+        _process = Process.Start(new ProcessStartInfo(SshdPath, $"-D -e {arguments}{WithoutPenalties(arguments)}") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false });
 
         WaitUntilListening();
+    }
+
+    // OpenSSH 9.8 and later turn an address away for a while ("Not allowed at this time") after connections that did not sign in, and every test comes from the same
+    // address. An older sshd has no such option and refuses to start with it.
+    private static string WithoutPenalties(string arguments)
+    {
+        const string option = " -o PerSourcePenalties=no";
+
+        return Run(SshdPath, $"-t {arguments}{option}").ExitCode == 0 ? option : string.Empty;
     }
 
     private string BuildConfig(string extraConfig)

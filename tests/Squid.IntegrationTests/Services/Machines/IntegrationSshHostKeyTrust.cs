@@ -178,6 +178,23 @@ public class IntegrationSshHostKeyTrust : IntegrationTestBase<IntegrationSshHost
         result.Detail.ShouldContain("host key mismatch");
     }
 
+    // ── the test's own sshd ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheLocalSshd_StillAnswers_AfterManyConnectionsThatNeverSignIn()
+    {
+        using var sshd = LocalSshd.Start();
+
+        for (var i = 0; i < 40; i++)
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            await client.ConnectAsync(sshd.Host, sshd.Port).ConfigureAwait(false);
+            using var reader = new StreamReader(client.GetStream());
+
+            (await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false)).ShouldStartWith("SSH-2.0-", customMessage: $"connection {i + 1} was turned away");
+        }
+    }
+
     // ── the learn race ────────────────────────────────────────────────────
 
     [Fact]
