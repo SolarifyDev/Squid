@@ -54,7 +54,7 @@ public static class BuildRecognition
     // The framework comes first: "start" of a site is its development server. Without a framework that is known, a project that builds a page and starts nothing is a site.
     private static bool IsSite(PackageFacts facts, PackageFinding start)
     {
-        var framework = Find(facts, PackageFindingKeys.Framework, f => f.Source?.File == Manifest)?.Value;
+        var framework = Find(facts, PackageFindingKeys.Framework)?.Value;
 
         if (framework != null) return BuildSites.Contains(framework);
 
@@ -72,6 +72,9 @@ public static class BuildRecognition
         if (Find(facts, PackageFindingKeys.SubmoduleMissing, f => f.Confidence == FindingConfidence.High) is { } submodule) return $"'{submodule.Value}' is a git submodule and its files are missing: a zip from a Git host never holds them. Upload the project with that folder filled";
 
         if (AppsToChooseFrom(facts) is { } apps) return $"the project has several apps: {apps}. Upload one of them, or add a Dockerfile";
+
+        // The first framework decides how the whole project runs. With one of another language, building only the Node part would publish a page without its server.
+        if (Find(facts, PackageFindingKeys.Framework) is { } framework && framework.Source?.File != Manifest) return $"the project runs with {framework.Value} ({framework.Source?.File}), which Squid cannot build yet. Add a Dockerfile to the project, then it works";
 
         if (!Managers.ContainsKey(facts.Get(PackageFactKeys.NodePackageManager) ?? "")) return $"Squid cannot build with {facts.Get(PackageFactKeys.NodePackageManager)} yet. Add a Dockerfile to the project, then it works";
 

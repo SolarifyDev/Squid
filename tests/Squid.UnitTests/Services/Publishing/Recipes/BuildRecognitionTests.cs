@@ -1,5 +1,6 @@
 using System.Linq;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.UnitTests.Services.Publishing.Recipes;
@@ -110,6 +111,7 @@ public class BuildRecognitionTests
     [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=", "with pnpm")]
     [InlineData("package.json=" + Starts + "\nyarn.lock=", "with yarn")]
     [InlineData("package.json={}", "how the app starts")]
+    [InlineData("""package.json={ "scripts": { "build": "vite build" }, "devDependencies": { "vite": "7" } }""" + "\nrequirements.txt=django", "runs with django (requirements.txt)")]
     [InlineData("""package.json={ "devDependencies": { "vite": "7" } }""", "no 'build' script")]
     [InlineData("package.json=" + Starts + "\n.npmrc=@acme:registry=https://npm.acme.example/", "'npm.acme.example'")]
     [InlineData("package.json=" + Starts + "\nweb/package.json=" + Starts, "the one at the top, 'web'")]
@@ -132,6 +134,19 @@ public class BuildRecognitionTests
         var more = files.Split('\n').Select(f => (f[..f.IndexOf('=')], f[(f.IndexOf('=') + 1)..]));
 
         (await ReadAsync([("package.json", Starts), .. more])).Problem.ShouldBeNull();
+    }
+
+    // Of a very large package not all names are known, so the submodule's files may be there.
+    [Theory]
+    [InlineData(FindingConfidence.High, true)]
+    [InlineData(FindingConfidence.Low, false)]
+    public async Task OnlyASubmoduleThatIsSurelyMissing_IsAReasonToRefuse(FindingConfidence confidence, bool refused)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", Starts), (".gitmodules", "path = shared"));
+
+        facts.Findings.Single(f => f.Key == PackageFindingKeys.SubmoduleMissing).Confidence = confidence;
+
+        (BuildRecognition.Read(facts).Problem != null).ShouldBe(refused);
     }
 
     // A version uploaded before the lock file was recorded.
