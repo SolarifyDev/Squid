@@ -3,7 +3,7 @@ namespace Squid.Core.Services.Git;
 /// <summary>Which addresses and names are handed to Git.</summary>
 public static class GitNames
 {
-    private const int MaxUrlLength = 2048;
+    internal const int MaxUrlLength = 2048;
     private const int MaxReferenceLength = 255;
 
     public static bool TryParseUrl(string text, out Uri url)
@@ -46,6 +46,10 @@ public static class GitNames
 
         return name.Split('/').All(part => part.Length > 0 && !part.StartsWith('.') && !part.EndsWith(".lock", StringComparison.Ordinal));
     }
+
+    /// <summary>A folder below the root of a repository, with slashes between its parts.</summary>
+    public static bool IsFolder(string path)
+        => path is { Length: > 0 and <= MaxUrlLength } && !path.Any(char.IsControl) && path.Split('/').All(part => part.Length > 0 && part is not ("." or ".."));
 
     public static bool IsCommit(string value) => value is { Length: 40 or 64 } && value.All(char.IsAsciiHexDigit);
 }

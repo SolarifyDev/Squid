@@ -96,7 +96,7 @@ public class GitPolicyTests
 
     [Fact]
     public async Task ANameThatDoesNotResolve_SaysSo()
-        => (await Should.ThrowAsync<GitSourceException>(() => GitConnectionPolicy.PrepareAsync(new Uri("https://git.example.com/a"), new GitSourceSetting(), (_, _) => throw new SocketException(), CancellationToken.None))).Kind.ShouldBe(GitSourceErrorKind.HostNotFound);
+        => (await Should.ThrowAsync<GitSourceException>(() => GitConnectionPolicy.PrepareAsync(new Uri("https://git.example.com/a"), false, new GitSourceSetting(), (_, _) => throw new SocketException(), CancellationToken.None))).Kind.ShouldBe(GitSourceErrorKind.HostNotFound);
 
     [Theory]
     [InlineData("fatal: could not read Username for 'https://github.com': terminal prompts disabled", false, GitSourceErrorKind.RepositoryNotFoundOrPrivate)]
@@ -137,6 +137,98 @@ public class GitPolicyTests
         setting.MaxSizeMegabytes.ShouldBe(GitSourceSetting.DefaultMaxSizeMegabytes);
     }
 
+    [Theory]
+    [InlineData("https://github.com/acme/shop", "https://github.com/acme/shop", null)]
+    [InlineData(" https://github.com/acme/shop.git/ ", "https://github.com/acme/shop.git", null)]
+    [InlineData("https://GitHub.com/acme/shop?tab=readme-ov-file#install", "https://github.com/acme/shop", null)]
+    [InlineData("https://github.com/acme/shop/tree/main", "https://github.com/acme/shop", "main")]
+    [InlineData("https://github.com/acme/shop/tree/feature/one/apps/web/", "https://github.com/acme/shop", "feature/one/apps/web")]
+    [InlineData("https://github.com/acme/shop/tree/main/packages/@acme/my%20app", "https://github.com/acme/shop", "main/packages/@acme/my app")]
+    [InlineData("https://gitee.com/acme/shop/tree/feature%2Fone/web", "https://gitee.com/acme/shop", "feature/one/web")]
+    [InlineData("https://bitbucket.org/acme/shop/src/main/web", "https://bitbucket.org/acme/shop", "main/web")]
+    [InlineData("https://gitlab.com/group/sub/shop/-/tree/main/web?ref_type=heads", "https://gitlab.com/group/sub/shop", "main/web")]
+    [InlineData("https://git.example.com:8443/group/shop/-/tree/v1", "https://git.example.com:8443/group/shop", "v1")]
+    [InlineData("https://git.example.com/a/b/tree/c", "https://git.example.com/a/b/tree/c", null)]
+    [InlineData("https://amy@bitbucket.org/acme/shop.git", "https://bitbucket.org/acme/shop.git", null)]
+    [InlineData("https://amy:secret@git.example.com/shop.git", "https://git.example.com/shop.git", null)]
+    [InlineData("https://bücher.de/a/b", "https://xn--bcher-kva.de/a/b", null)]
+    public void AnAddress_IsReadAsPeopleCopyIt(string text, string url, string path)
+    {
+        GitAddress.TryRead(text, out var address).ShouldBeTrue();
+
+        address.ShouldBe(new GitAddress(url, path));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/acme")]
+    [InlineData("https://github.com/acme/shop/tree")]
+    [InlineData("https://github.com/acme/shop/blob/main/Dockerfile")]
+    [InlineData("https://github.com/acme/shop/pull/7")]
+    [InlineData("https://gitlab.com/acme/shop/-/issues/7")]
+    [InlineData("https://gitlab.com/acme/shop/-")]
+    [InlineData("https://github.com/acme/shop/tree/main/..%2F..%2Fetc")]
+    [InlineData("https://github.com/acme/shop/tree/main/a%00b")]
+    [InlineData("https://github.com/acme/shop/tree/main%2F%2Fa")]
+    [InlineData("https://github.com\\@evil.example/a/b")]
+    [InlineData("https://git.example.com")]
+    [InlineData("http://github.com/acme/shop")]
+    [InlineData("git@github.com:acme/shop.git")]
+    [InlineData("shop")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void AnAddressThatNamesNoRepository_IsRefused(string text) => GitAddress.TryRead(text, out _).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("140.82.112.3", true)]
+    [InlineData("172.32.0.1", true)]
+    [InlineData("100.128.0.1", true)]
+    [InlineData("2606:50c0::1", true)]
+    [InlineData("::ffff:140.82.112.3", true)]
+    [InlineData("64:ff9b::8c52:7003", true)]   // how a server with IPv6 alone reaches 140.82.112.3
+    [InlineData("10.0.0.5", false)]
+    [InlineData("172.16.0.1", false)]
+    [InlineData("172.31.255.255", false)]
+    [InlineData("192.168.1.1", false)]
+    [InlineData("100.64.0.1", false)]
+    [InlineData("198.18.0.1", false)]
+    [InlineData("0.1.2.3", false)]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("169.254.169.254", false)]
+    [InlineData("240.0.0.1", false)]
+    [InlineData("::1", false)]
+    [InlineData("fd12::1", false)]
+    [InlineData("fe80::1", false)]
+    [InlineData("::ffff:10.0.0.5", false)]
+    [InlineData("64:ff9b::a00:5", false)]
+    [InlineData("64:ff9b:1::a00:5", false)]
+    [InlineData("2002:a00:5::1", false)]
+    [InlineData("2001::1", false)]
+    [InlineData("2001:db8::1", false)]
+    public async Task APublicSource_ReachesPublicAddressesOnly(string address, bool expected)
+    {
+        var preparing = () => PreparePublicAsync(new GitSourceSetting(), "140.82.112.4", address);
+
+        if (expected) (await preparing()).Resolve.ShouldContain(address);
+        else (await Should.ThrowAsync<GitSourceException>(preparing)).Kind.ShouldBe(GitSourceErrorKind.HostNotPublic);
+    }
+
+    [Fact]
+    public async Task APublicSource_AnswersAboutAnUnknownNameAsAboutOneInsideTheNetwork()
+    {
+        var inside = await Should.ThrowAsync<GitSourceException>(() => PreparePublicAsync(new GitSourceSetting(), "10.0.0.5"));
+        var unknown = await Should.ThrowAsync<GitSourceException>(() => GitConnectionPolicy.PrepareAsync(new Uri("https://git.example.com/a"), true, new GitSourceSetting(), (_, _) => throw new SocketException(), CancellationToken.None));
+
+        inside.Message.ShouldBe("Squid found no public address for git.example.com. If it is inside your network, an administrator can list it in GitSource:TrustedHosts.");
+        unknown.Message.ShouldBe(inside.Message);
+        unknown.Kind.ShouldBe(inside.Kind);
+    }
+
+    [Fact]
+    public async Task APublicSource_ReachesAHostAnAdministratorTrusts() => (await PreparePublicAsync(new GitSourceSetting { TrustedHosts = ["git.example.com"] }, "10.0.0.5")).UseProxy.ShouldBeTrue();
+
+    private static Task<GitProcessOptions> PreparePublicAsync(GitSourceSetting setting, params string[] addresses)
+        => GitConnectionPolicy.PrepareAsync(new Uri("https://git.example.com/a"), true, setting, (_, _) => Task.FromResult(addresses.Select(IPAddress.Parse).ToArray()), CancellationToken.None);
+
     private static Task<GitProcessOptions> PrepareAsync(string url, GitSourceSetting setting, params string[] addresses)
-        => GitConnectionPolicy.PrepareAsync(new Uri(url), setting, (_, _) => Task.FromResult(addresses.Select(IPAddress.Parse).ToArray()), CancellationToken.None);
+        => GitConnectionPolicy.PrepareAsync(new Uri(url), false, setting, (_, _) => Task.FromResult(addresses.Select(IPAddress.Parse).ToArray()), CancellationToken.None);
 }
