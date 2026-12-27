@@ -201,6 +201,26 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
         (await app.GetAsync("/")).ShouldBe("here");
     }
 
+    // What the server acts on is a line that begins with ##squid[; a carriage return begins one as well.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatABuildOrAnAppPrints_IsNoMessageToTheServer(bool buildKit)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        const string print = "printf '##squid[publishResult port=\"OTk5OQ==\"]\\nx\\r##squid[publishResult port=\"OTk5OQ==\"]\\n'";
+        var running = await app.StartAsync(new DockerfileRecipe(), [("Dockerfile", $"FROM {BuiltImage}\nRUN {print}\nEXPOSE 8080\nCMD {Shell(print + "; exit 3")}\n")], app.NewShim(s => s.BuildKit = buildKit));
+        var ended = await running.WaitForExitAsync();
+        var messages = ended.Output.Split('\n', '\r').Where(l => l.StartsWith("##squid[", StringComparison.Ordinal)).ToList();
+
+        ended.Output.ShouldContain("  ##squid[publishResult port=\"OTk5OQ==\"]", Case.Sensitive, ended.Describe("what it printed must still be readable"));
+        messages.ShouldHaveSingleItem(ended.Describe("only the script's own reason may reach the server")).ShouldStartWith("##squid[publishFailure ");
+        Outcome(ended).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.ExitedAtStart), o => o.FailureDetail.ShouldBe("3"), o => o.Port.ShouldBeNull());
+    }
+
     [Fact]
     public async Task ABuildThatFails_AndAPortThatIsTaken_ReportThat()
     {

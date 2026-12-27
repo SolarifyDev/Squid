@@ -45,7 +45,7 @@ prepare_image() {
   find "$BUILD_DIR" -type f -exec touch {} + || log "The files' times could not be updated."
 
   log "Building image $IMAGE"
-  docker build -t "$IMAGE" "$BUILD_DIR" || fail_because build_failed "" "docker build failed for $IMAGE."
+  shown docker build -t "$IMAGE" "$BUILD_DIR" || fail_because build_failed "" "docker build failed for $IMAGE."
 }
 
 start_container() {

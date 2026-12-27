@@ -330,4 +330,41 @@ public class ScriptVariableSafetyTests : IDisposable
         tag.Length.ShouldBe(128);
         tag.ShouldMatch("^[A-Za-z0-9_][A-Za-z0-9_.-]*$");
     }
+
+    // Docker's own words can hold a name out of the project, such as a file of a site it could not copy.
+    [Fact]
+    public async Task WhatDockerSaysWhenAContainerDoesNotStart_IsNoMessageToTheServer()
+    {
+        if (!HasBash) return;
+
+        var script = ScriptOf(await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None));
+        var functions = Function(script, "shown") + Function(script, "log") + Function(script, "start_new");
+
+        var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
+
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add(functions + "start_container() { printf 'no such file: a\\n##squid[publishResult port=\"OTk5OQ==\"]\\r##squid[publishResult port=\"OTk5OQ==\"]' >&2; return 4; }\nstart_new name 80 || echo \"ended with $?\"; echo \"kept ${#START_ERROR}\"");
+
+        using var process = Process.Start(info)!;
+        var lines = process.StandardOutput.ReadToEnd().Split('\n', '\r');
+
+        process.WaitForExit();
+
+        lines.ShouldContain("  no such file: a");
+        lines.ShouldNotContain(l => l.StartsWith("##squid["));
+        lines.Count(l => l.StartsWith("  ##squid[")).ShouldBe(2);
+        lines.ShouldContain("ended with 4");
+    }
+
+    // One function of the script: from its name to the first line that closes it.
+    private static string Function(string script, string name)
+    {
+        var start = script.IndexOf($"\n{name}() {{", StringComparison.Ordinal) + 1;
+
+        start.ShouldBeGreaterThan(0, $"the script has no function {name}");
+
+        var firstLine = script[start..(script.IndexOf('\n', start) + 1)];
+
+        return firstLine.TrimEnd().EndsWith('}') ? firstLine : script[start..(script.IndexOf("\n}\n", start, StringComparison.Ordinal) + 3)];
+    }
 }
