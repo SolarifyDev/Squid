@@ -54,6 +54,43 @@ public class SensitiveValueMaskerTests
         masker.Mask("ab env dev api test").ShouldBe("ab env dev api test");
     }
 
+    // === a value over several lines, in a log that is masked line by line ===
+
+    private const string Key = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\r\nAQEFAASC\n-----END PRIVATE KEY-----\n";
+
+    [Theory]
+    [InlineData("MIIEvQIBADANBgkqhkiG9w0B", SensitiveValueMasker.MaskToken)]
+    [InlineData("  | AQEFAASC", "  | " + SensitiveValueMasker.MaskToken)]
+    [InlineData("{\"key\":\"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0B\\n\"}", "{\"key\":\"-----BEGIN PRIVATE KEY-----\\n" + SensitiveValueMasker.MaskToken + "\\n\"}")]
+    [InlineData("-----END PRIVATE KEY-----", "-----END PRIVATE KEY-----")]
+    public void Mask_ReplacesEachLineOfAKey(string line, string expected) => new SensitiveValueMasker([Key]).Mask(line).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("}", "}")]
+    [InlineData("data:", "data:")]
+    [InlineData("hunter2", SensitiveValueMasker.MaskToken)]
+    public void Mask_LeavesTheLinesOfAValueThatSayNothing(string line, string expected) => new SensitiveValueMasker(["{\ndata:\nhunter2\n}"]).Mask(line).ShouldBe(expected);
+
+    [Fact]
+    public void Mask_ReplacesAValueOfSeveralLinesAsAWholeFirst()
+    {
+        var masker = new SensitiveValueMasker(["first-line\nsecond-line"]);
+
+        masker.Mask("got first-line\nsecond-line.").ShouldBe($"got {SensitiveValueMasker.MaskToken}.");
+        masker.ValueCount.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("hunter2")]
+    [InlineData("two\nlines")]
+    [InlineData("pässword")]
+    public void Mask_ReplacesTheBase64FormGivenToScripts(string value)
+    {
+        var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
+
+        new SensitiveValueMasker([value]).Mask($"NAME {encoded}").ShouldBe($"NAME {SensitiveValueMasker.MaskToken}");
+    }
+
     [Fact]
     public void Mask_ReturnsOriginalWhenNoSensitiveValues()
     {

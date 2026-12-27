@@ -1,0 +1,182 @@
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json.Nodes;
+using Mediator.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DataSeeding;
+using Squid.Core.Services.Packages.BuiltIn;
+using Squid.E2ETests.Infrastructure;
+using Squid.E2ETests.LiveEvents;
+using Squid.E2ETests.Routing.Feeds;
+using Squid.Message.Commands.Apps;
+using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Constants;
+using Squid.Message.Models.LiveEvents;
+using Xunit;
+
+namespace Squid.E2ETests.Routing;
+
+/// <summary>
+/// High fidelity up to the deployment: <c>api/v2/apps/setups</c> over HTTP through the production API host over a real, isolated Postgres database, and the job that continues a run in a scope of that same host, without a
+/// request around it. The deployment itself is not run: no target answers, so its task is ended by the test.
+/// </summary>
+[Trait("Category", "E2E")]
+public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<AppSetupE2ETests.Host>
+{
+    private const string Setups = "/api/v2/apps/setups";
+
+    private readonly DeliveryApi _api = new(fixture.Client);
+
+    /// <summary>One package store and one server for all tests of the class.</summary>
+    public sealed class Host : ApiHostE2EFixture<AppSetupE2ETests>, IAsyncLifetime
+    {
+        private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-e2e-setups-{Guid.NewGuid():N}");
+
+        async Task IAsyncLifetime.InitializeAsync()
+        {
+            await InitializeAsync();
+            await PackageFiles.UseSeededStoreAtAsync(this, _root);
+            await PackageFiles.SeedPublishTargetAsync(this, "web");
+        }
+
+        async Task IAsyncLifetime.DisposeAsync()
+        {
+            await DisposeAsync();
+            if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task ARun_IsStarted_Followed_AndEndsWithItsDeployment(Credential credential)
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var command = await NewAppAsync();
+
+        var started = await _api.SendAsync(publisher, credential, 1, HttpMethod.Post, Setups, command);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        var path = $"{Setups}/{started.Data!["id"]}";
+        StatusOf(started).ShouldBe("Queued");
+
+        var second = await _api.SendAsync(publisher, credential, 1, HttpMethod.Post, Setups, command);
+        second.Status.ShouldBe(HttpStatusCode.Conflict, second.Raw);
+        second.Raw.ShouldContain($"run {started.Data["id"]}");
+
+        await using var stream = await LiveHttpStream.OpenAsync(fixture.Client, LiveHttpStream.Request(new RoutingCaller(publisher.Jwt, publisher.ApiKey), $"{path}/events", credential));
+        await stream.Reader.UntilAsync(r => r.Frames.Count == 1, "the first snapshot");
+        await AdvanceAsync(started);
+        await stream.Reader.UntilAsync(r => r.Frames.Any(f => f.Data["state"]?["taskId"] != null), "the deployment", TimeSpan.FromSeconds(2));
+
+        var waiting = await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path);
+        StatusOf(waiting).ShouldBe("Waiting", waiting.Raw);
+        (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"/api/v2/projects/{waiting.Data!["projectId"]}")).Status.ShouldBe(HttpStatusCode.OK);
+
+        await EndDeploymentAsync(waiting, "Success");
+        await AdvanceAsync(started);
+        await stream.Reader.UntilAsync(r => r.Frames.Any(f => f.Data["state"]?["status"]?.GetValue<string>() == "Succeeded"), "the end", TimeSpan.FromSeconds(2));
+
+        var list = await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"{Setups}?projectId={waiting.Data["projectId"]}");
+        list.Data!["items"]!.AsArray().Single()!["status"]!.GetValue<string>().ShouldBe("Succeeded");
+        (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"{Setups}?openOnly=true")).Data!["totalCount"]!.GetValue<int>().ShouldBe(0);
+    }
+
+    // Until approvals exist for it, an AI agent publishes through a plan, never by a run: it neither starts nor stops one, whatever its key may do.
+    [Fact]
+    public async Task AnAiAgent_StartsAndCancelsNoRun_ButMayReadIt()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var command = await NewAppAsync();
+        var started = await _api.PostAsync(publisher, Setups, command);
+        var path = $"{Setups}/{started.Data!["id"]}";
+        var key = await _api.PostAsync(publisher, "/api/v2/users/me/api-keys", new { purpose = "agent", kind = (int)Squid.Message.Enums.Account.ApiKeyKind.AiAgent });
+        key.Status.ShouldBe(HttpStatusCode.OK, key.Raw);
+        var agent = new DeliveryCaller(null, key.Data!["apiKey"]!.GetValue<string>());
+
+        (await AsAgentAsync(HttpMethod.Post, Setups, await NewAppAsync())).ShouldBe(HttpStatusCode.Forbidden);
+        (await AsAgentAsync(HttpMethod.Post, $"{path}/cancellation", new { })).ShouldBe(HttpStatusCode.Forbidden);
+        (await AsAgentAsync(HttpMethod.Get, path)).ShouldBe(HttpStatusCode.OK);
+
+        var cancelled = await _api.PostAsync(publisher, $"{path}/cancellation", new { });
+        cancelled.Status.ShouldBe(HttpStatusCode.OK, cancelled.Raw);
+        StatusOf(cancelled).ShouldBe("Cancelled");
+
+        async Task<HttpStatusCode> AsAgentAsync(HttpMethod method, string to, object body = null) => (await _api.SendAsync(agent, Credential.ApiKey, 1, method, to, body)).Status;
+    }
+
+    [Fact]
+    public async Task AKeyRevokedMeanwhile_PublishesNothing()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var started = await _api.SendAsync(publisher, Credential.ApiKey, 1, HttpMethod.Post, Setups, await NewAppAsync());
+        var keys = await _api.GetAsync(publisher, "/api/v2/users/me/api-keys");
+        keys.Status.ShouldBe(HttpStatusCode.OK, keys.Raw);
+        var items = keys.Data as JsonArray ?? keys.Data!["items"]!.AsArray();
+
+        (await _api.SendAsync(publisher, Credential.Jwt, 1, HttpMethod.Delete, $"/api/v2/users/me/api-keys/{items.Single()!["id"]}")).Status.ShouldBe(HttpStatusCode.OK);
+        await AdvanceAsync(started);
+
+        var over = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        (StatusOf(over), over.Data!["resultCode"]!.GetValue<string>(), over.Data["projectId"]).ShouldBe(("Failed", "access_lost", null));
+    }
+
+    [Theory]
+    [InlineData("nobody")]
+    [InlineData("another person")]
+    [InlineData("of another space")]
+    public async Task WhoMayNotReadTheRun_IsAnsweredTheSameByItsStream(string who)
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var path = $"{Setups}/{(await _api.PostAsync(publisher, Setups, await NewAppAsync())).Data!["id"]}";
+        var caller = who switch
+        {
+            "nobody" => new DeliveryCaller("none", "none"),
+            "another person" => await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1),
+            _ => await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 2)
+        };
+
+        var read = await _api.GetAsync(caller, path);
+        var stream = await _api.GetAsync(caller, $"{path}/events");
+        var cancel = await _api.PostAsync(caller, $"{path}/cancellation", new { });
+
+        read.Status.ShouldNotBe(HttpStatusCode.OK, read.Raw);
+        (stream.Status, stream.Code).ShouldBe((read.Status, read.Code), stream.Raw);
+        cancel.Status.ShouldNotBe(HttpStatusCode.OK, cancel.Raw);
+    }
+
+    private static string StatusOf(DeliveryResponse run) => run.Data!["status"]!.GetValue<string>();
+
+    // As the queued job: no request, so the server itself.
+    private async Task AdvanceAsync(DeliveryResponse run)
+    {
+        await using var scope = fixture.Services.CreateAsyncScope();
+
+        await scope.ServiceProvider.GetRequiredService<IMediator>().SendAsync<SweepAppSetupsCommand, SweepAppSetupsResponse>(new SweepAppSetupsCommand());
+        await scope.ServiceProvider.GetRequiredService<IMediator>().SendAsync<AdvanceAppSetupCommand, AdvanceAppSetupResponse>(new AdvanceAppSetupCommand { SetupId = run.Data!["id"]!.GetValue<int>() });
+    }
+
+    private Task EndDeploymentAsync(DeliveryResponse run, string state)
+    {
+        var taskId = run.Data!["taskId"]!.GetValue<int>();
+
+        return fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, state), CancellationToken.None));
+    }
+
+    private async Task<object> NewAppAsync()
+    {
+        var packageId = $"Setup-{Guid.NewGuid():N}"[..20];
+        var bytes = PackageFiles.Zip("shop");
+        var machineId = 0;
+
+        await fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.1.0.0.zip", Version = "1.0.0", Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
+        await fixture.Run<IRepository>(async repository => machineId = await repository.QueryNoTracking<Machine>(m => m.Name == "web").Select(m => m.Id).SingleAsync());
+
+        return new { name = packageId, machineId, packageId, version = "1.0.0" };
+    }
+}

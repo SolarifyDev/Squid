@@ -153,7 +153,7 @@ public sealed partial class ServiceMessageParser : IServiceMessageParser
         return new OutputVariable(name, value, sensitive);
     }
 
-    private static bool IsServiceMessage(string line)
+    internal static bool IsServiceMessage(string line)
         => !string.IsNullOrEmpty(line) && line.StartsWith(SquidPrefix, StringComparison.Ordinal);
 
     private static ServiceMessageKind MapKind(string verb) => verb switch
