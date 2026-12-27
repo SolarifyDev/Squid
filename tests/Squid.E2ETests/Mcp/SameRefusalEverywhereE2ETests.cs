@@ -1,9 +1,14 @@
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Client;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using Shouldly;
+using Squid.Api.Errors;
 using Squid.Api.Mcp;
 using Squid.Core.Services.DataSeeding;
 using Squid.E2ETests.Infrastructure;
@@ -63,6 +68,63 @@ public class SameRefusalEverywhereE2ETests(KestrelApiHostE2EFixture<SameRefusalE
             int[] codes = [Of(rest.Body).Code, Of(JsonNode.Parse(mcp.StructuredContent!.Value.GetRawText())).Code, Of(StructuredOf(assistant)).Code];
             codes.ShouldBe([403, 403, 403], $"space {spaceId}: {rest.Raw} / {assistant.Text}");
         }
+    }
+
+    // The database fails under a plain read. What it says about itself stays in the log; the older routes, whose answers are recorded, are not asked here.
+    [Fact]
+    public async Task AFaultOfTheDatabase_SaysNothingOfIt_OnEverySurface()
+    {
+        var caller = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+
+        await ScalarAsync(fixture, "ALTER TABLE lifecycle RENAME TO lifecycle_gone; SELECT 1");
+
+        try
+        {
+            var answers = await AnswersAsync(caller, "LifeCycle_GetLifecycleDetail", "lifecycles", 1);
+
+            foreach (var answer in new[] { answers.Rest, answers.Mcp, answers.Assistant })
+            {
+                (answer.Code, answer.ErrorKind).ShouldBe((500, null));
+                answer.Message.ShouldStartWith(CanonicalErrorRule.UnexpectedError);
+                answer.Message.ShouldNotContain("lifecycle");
+            }
+
+            await ShouldBeInTheLogUnderItsIdAsync(caller);
+        }
+        finally
+        {
+            await ScalarAsync(fixture, "ALTER TABLE lifecycle_gone RENAME TO lifecycle; SELECT 1");
+        }
+    }
+
+    // Whoever reads the answer finds the line of the log by the id in it, and there is everything the answer does not say.
+    private async Task ShouldBeInTheLogUnderItsIdAsync(RoutingCaller caller)
+    {
+        var events = new ConcurrentQueue<LogEvent>();
+        var original = Log.Logger;
+        await using var logger = Squid.Api.Program.BaseLoggerConfiguration("Squid.Api").WriteTo.Sink(new EventSink(events)).CreateLogger();
+
+        try
+        {
+            Log.Logger = logger;
+
+            var answer = await caller.SendAsync(fixture.Client, Credential.ApiKey, HttpMethod.Get, "/api/v2/lifecycles/1");
+            var id = answer.Header("X-Correlation-ID");
+            var line = events.Single(e => e.Level == LogEventLevel.Error && e.MessageTemplate.Text.StartsWith("Unhandled exception") && e.Exception?.ToString().Contains("relation \"lifecycle\" does not exist") == true);
+
+            id.ShouldNotBeNullOrEmpty();
+            Of(answer.Body).Message.ShouldBe($"{CanonicalErrorRule.UnexpectedError} Its log says more, under the correlation id {id}.");
+            line.Properties["CorrelationId"].ToString().ShouldBe($"\"{id}\"");
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+    }
+
+    private sealed class EventSink(ConcurrentQueue<LogEvent> events) : ILogEventSink
+    {
+        public void Emit(LogEvent logEvent) => events.Enqueue(logEvent);
     }
 
     private async Task<Answers> AnswersAsync(RoutingCaller caller, string operation, string route, int id)

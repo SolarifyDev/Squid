@@ -211,7 +211,10 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
             var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, path);
 
             answer.Body!["code"]!.GetValue<int>().ShouldBe(500, answer.Raw);
-            answer.Body["msg"]!.GetValue<string>().ShouldStartWith($"The feed \"Down\" could not be read: {address} refused the connection.");
+            var expected = $"The feed \"Down\" could not be read: {address} refused the connection.";
+
+            if (path.StartsWith(Base)) answer.Body["msg"]!.GetValue<string>().ShouldBe(expected);
+            else answer.Body["msg"]!.GetValue<string>().ShouldStartWith($"{expected} → ", customMessage: "an older route goes on saying what the library said too");
         }
     }
 
