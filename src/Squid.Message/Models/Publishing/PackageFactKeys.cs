@@ -18,6 +18,8 @@ public static class PackageFactKeys
     public const string MarkerCompose = "marker.compose";
     public const string MarkerIndexHtml = "marker.index-html";
     public const string MarkerIndexHtmlDir = "marker.index-html.dir";
+    /// <summary>A build output folder with an index.html of its own, when <see cref="MarkerIndexHtmlDir"/> names another one: the first is what a build made of the second.</summary>
+    public const string MarkerIndexHtmlBuiltDir = "marker.index-html.built-dir";
     public const string MarkerSquidYaml = "marker.squid-yaml";
 
     // Dockerfile

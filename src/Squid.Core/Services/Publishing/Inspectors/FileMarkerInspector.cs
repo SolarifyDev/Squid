@@ -10,6 +10,9 @@ public sealed class FileMarkerInspector : IPackageInspector
     // In order of preference: the first folder holding an index.html is the one reported.
     public static readonly string[] IndexHtmlFolders = ["", "dist", "build", "out", "public"];
 
+    /// <summary>Those of <see cref="IndexHtmlFolders"/> that a build writes. The others may hold the source of a page.</summary>
+    public static readonly string[] BuildOutputFolders = ["dist", "build", "out"];
+
     public const string RootFolder = ".";
 
     public IReadOnlyCollection<string> FilesToProbe { get; } = ["Dockerfile", "squid.yaml", .. ComposeFileNames, .. IndexHtmlFolders.Select(IndexHtmlPath)];
@@ -37,5 +40,9 @@ public sealed class FileMarkerInspector : IPackageInspector
 
         context.SetTrue(PackageFactKeys.MarkerIndexHtml);
         context.Set(PackageFactKeys.MarkerIndexHtmlDir, folder.Length == 0 ? RootFolder : folder);
+
+        var built = BuildOutputFolders.FirstOrDefault(f => context.HasFile(IndexHtmlPath(f)));
+
+        if (built != null && built != folder) context.Set(PackageFactKeys.MarkerIndexHtmlBuiltDir, built);
     }
 }

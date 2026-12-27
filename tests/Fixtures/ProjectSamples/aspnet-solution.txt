@@ -1,0 +1,16 @@
+-- Shop.sln --
+Microsoft Visual Studio Solution File
+-- global.json --
+{ "sdk": { "version": "9.0.100" } }
+-- src/Shop.Api/Shop.Api.csproj --
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="9.0.2" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
+-- src/Shop.Core/Shop.Core.csproj --
+<Project Sdk="Microsoft.NET.Sdk" />
