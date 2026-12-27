@@ -64,16 +64,30 @@ public class BuiltInPackageDataProvider(IRepository repository, IUnitOfWork unit
     {
         var notSelected = $"NOT {ReleaseSelectionSql.Selects("builtin_package.feed_id", "builtin_package.package_id", "builtin_package.version")}";
 
-        var updated = await repository.Database.ExecuteSqlRawAsync($$"""
+        var sql = $$"""
             {{BuiltInPackageVersionLock.TakeRowSql}}
             UPDATE builtin_package SET file_extension = {1}, size_bytes = {2}, sha256 = {3}, content_fingerprint = {4},
                 store_id = {5}, blob_key = {6}, published_date = {7}, published_by = {8}, source = {9},
                 facts = {10}::jsonb, delete_after_deploy = {11}, origin = {12}::jsonb, blob_deleted_date = NULL
             WHERE id = {0} AND {{notSelected}}
-            """, [id, content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, content.Origin], ct).ConfigureAwait(false);
+            """;
+
+        var updated = await WaitForReleasesAsync(content, () => repository.Database.ExecuteSqlRawAsync(sql, [id, content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, content.Origin], ct)).ConfigureAwait(false);
 
         if (updated == 0)
             throw new PackageVersionInUseException(content.PackageId, content.Version);
+    }
+
+    private static async Task<int> WaitForReleasesAsync(BuiltInPackage content, Func<Task<int>> replace)
+    {
+        try
+        {
+            return await replace().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (BuiltInPackageVersionLock.IsHeld(ex))
+        {
+            throw new PackageVersionBusyException(content.PackageId, content.Version);
+        }
     }
 
     // The fingerprint check is part of the UPDATE, so two pushes of different content racing to restore one version can never both win, and a restore never gives a

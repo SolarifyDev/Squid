@@ -394,7 +394,7 @@ public sealed partial class ExecuteStepsPhase
                 // wrongly emits sensitive='False' (compromised script or bug) can
                 // be caught by the three-mode guard.
                 var knownSensitiveValues = ExtractSensitiveValues(effectiveVariables);
-                var outputCapture = CaptureOutputVariables(execResult.LogLines, knownSensitiveValues);
+                var outputCapture = CaptureOutputVariables(execResult.LinesToRead, knownSensitiveValues);
                 var sensitiveOutputValues = outputCapture.SensitiveNames
                     .Select(name => outputCapture.Variables.GetValueOrDefault(name))
                     .Where(value => !string.IsNullOrEmpty(value))
@@ -560,7 +560,7 @@ public sealed partial class ExecuteStepsPhase
         public HashSet<string> SensitiveNames { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private OutputVariableCapture CaptureOutputVariables(List<string> logLines, IReadOnlyCollection<string> knownSensitiveValues)
+    private OutputVariableCapture CaptureOutputVariables(IReadOnlyList<string> logLines, IReadOnlyCollection<string> knownSensitiveValues)
     {
         var capture = new OutputVariableCapture();
         var outputVars = serviceMessageParser.ParseOutputVariables(logLines);

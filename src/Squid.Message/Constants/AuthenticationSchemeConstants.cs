@@ -11,6 +11,9 @@ public static class AuthenticationSchemeConstants
     /// <summary>The <c>AuthenticationType</c> of the identity the server builds for the in-product assistant to run a tool as a user; never a session (<see cref="JwtSessionAuthenticationType"/>), and no scheme issues it from a request.</summary>
     public const string AssistantAuthenticationType = "SquidAssistant";
 
+    /// <summary>The <c>AuthenticationType</c> of the identity the server builds to finish work a person asked for on a web sign-in that still stands; never a session (<see cref="JwtSessionAuthenticationType"/>), and no scheme issues it from a request.</summary>
+    public const string ActingPersonAuthenticationType = "SquidActingPerson";
+
     /// <summary>A one-time package upload ticket in the URL; accepted by the package upload endpoint only, never by the default policy.</summary>
     public const string PackageUploadTicketScheme = "PackageUploadTicket";
 

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Squid.Core.Services.Publishing.Recipes;
 
 /// <summary>
-/// A recipe's bash script: the shared prelude, its own template and the shared container template, with every <c>{{Name}}</c> replaced by its value in one pass. One
+/// A recipe's bash script: the shared prelude, its own template, the parts it asks for and the shared container template, with every <c>{{Name}}</c> replaced by its value in one pass. One
 /// pass, so a value that itself contains <c>{{Other}}</c> is never substituted again; a name with no value is an error, so a typo in a template cannot ship.
 /// </summary>
 public static class RecipeScript
@@ -15,9 +15,9 @@ public static class RecipeScript
 
     private static readonly Regex Placeholder = new(@"\{\{(\w+)\}\}", RegexOptions.Compiled);
 
-    public static string Render(string recipeTemplate, IReadOnlyDictionary<string, string> values)
+    public static string Render(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts)
     {
-        var template = Load(PreludeTemplate) + Load(recipeTemplate) + Load(ContainerAppTemplate);
+        var template = Load(PreludeTemplate) + Load(recipeTemplate) + string.Concat(parts.Select(Load)) + Load(ContainerAppTemplate);
 
         return Placeholder.Replace(template, match => ValueOf(match.Groups[1].Value, values));
     }

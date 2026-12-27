@@ -1,0 +1,26 @@
+-- package.json --
+{
+  "name": "web",
+  "scripts": { "build": "next build", "start": "next start" },
+  "engines": { "node": ">=20.9" },
+  "dependencies": {
+    "@prisma/client": "^6.1.0",
+    "ioredis": "^5.4.1",
+    "next": "16.0.7",
+    "next-auth": "^4.24.0",
+    "pg": "^8.13.1",
+    "react": "19.2.0"
+  }
+}
+-- pnpm-lock.yaml --
+lockfileVersion: '9.0'
+-- .nvmrc --
+v22.11.0
+-- prisma/schema.prisma --
+datasource db { provider = "postgresql" }
+-- .env.example --
+DATABASE_URL="postgresql://user:password@localhost:5432/web"
+NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_SECRET=
+NEXT_PUBLIC_SITE_NAME=My shop
+RESEND_API_KEY=re_xxxxxxxx
