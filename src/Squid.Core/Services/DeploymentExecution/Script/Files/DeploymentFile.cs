@@ -25,6 +25,9 @@ public sealed record DeploymentFile(
 {
     private static readonly char[] SeparatorChars = { '/', '\\' };
 
+    /// <summary>The content is for the deploying account alone: a transport that sets permissions gives nobody else access, from the first byte on.</summary>
+    public bool IsPrivate { get; init; }
+
     public static DeploymentFile Script(string relativePath, byte[] content, bool isExecutable = true)
         => new(relativePath, content, DeploymentFileKind.Script, isExecutable);
 

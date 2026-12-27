@@ -55,6 +55,12 @@ public sealed class PackageInspectionContext
 
     public void SetTrue(string key) => Facts.Values[key] = PackageFactKeys.True;
 
+    /// <summary>Records something found together with where it was found.</summary>
+    public void AddFinding(PackageFinding finding) => (Facts.Findings ??= []).Add(finding);
+
+    /// <summary>Records an environment variable the project says it reads.</summary>
+    public void AddVariable(PackageVariable variable) => (Facts.Variables ??= []).Add(variable);
+
     /// <summary>The file's text, or null when it is absent or too big to read.</summary>
     public async Task<string> TryReadTextAsync(string relativePath, CancellationToken ct)
     {

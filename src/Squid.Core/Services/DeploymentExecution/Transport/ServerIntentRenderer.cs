@@ -2,6 +2,7 @@ using Squid.Core.Services.DeploymentExecution.Intents;
 using Squid.Core.Services.DeploymentExecution.Rendering;
 using Squid.Core.Services.DeploymentExecution.Rendering.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Execution;
 
@@ -44,6 +45,7 @@ public sealed class ServerIntentRenderer : IIntentRenderer
             ExecutionMode = ExecutionMode.DirectScript,
             ContextPreparationPolicy = ContextPreparationPolicy.Apply,
             PayloadKind = PayloadKind.None,
+            DeploymentFiles = new DeploymentFileCollection(intent.Assets),
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
             EndpointContext = context.Target.EndpointContext,

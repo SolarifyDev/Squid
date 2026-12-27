@@ -225,7 +225,11 @@ public class SshExecutionStrategy : IExecutionStrategy
         {
             ValidateRelativePath(file.RelativePath);
             var remotePath = SshPaths.ScriptPath(workDir, file.RelativePath);
-            SshFileTransfer.UploadBytes(sftp, file.Content, remotePath);
+
+            if (file.IsPrivate)
+                SshFileTransfer.UploadPrivateBytes(sftp, file.Content, remotePath);
+            else
+                SshFileTransfer.UploadBytes(sftp, file.Content, remotePath);
         }
     }
 

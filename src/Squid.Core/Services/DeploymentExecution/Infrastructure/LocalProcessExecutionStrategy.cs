@@ -149,8 +149,22 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
 
-            File.WriteAllBytes(filePath, file.Content);
+            if (file.IsPrivate)
+                WritePrivateFile(filePath, file.Content);
+            else
+                File.WriteAllBytes(filePath, file.Content);
         }
+    }
+
+    // Its owner's alone from the moment it exists. When scripts run as another account, the runner hands that account the whole work directory, this file included.
+    private static void WritePrivateFile(string path, byte[] content)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+        using var stream = new FileStream(path, options);
+        stream.Write(content);
     }
 
     // Scripts run as another account and must enter their own work directory, so the root they pass through is traversable (x) but cannot be listed or written by them.
