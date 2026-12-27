@@ -1942,6 +1942,29 @@ ListPendingPlanApprovalsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaaa
 ListPendingPlanApprovalsRequest | in no space | a : InteractiveSessionRequiredException
 ListPermissionsRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 ListPermissionsRequest | in Main | a : Data(Items[,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=61)
+ListProjectAccessCandidatesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+ListProjectAccessCandidatesRequest | naming nothing | a : DeploymentEntityNotFoundException
+ListProjectAccessCandidatesRequest | naming nothing | b : PermissionDeniedException
+ListProjectAccessCandidatesRequest | Shop in Test : aaaabbbaabbbbbbababaabab
+ListProjectAccessCandidatesRequest | Shop in Test | a : Data(Items[3000,3001,3002,3003,3004,3005,3006,3008,3009,3010,3011,3012,3013,3014,3016,3017,3018,3019,3020,3021,3022,3024,3025,3026,3027,3028,3029,3030,3032,3033,3034,3035,3036,3037,3038,3040,3041,3042,3043,3044,3045,3046,3048,3049,3050,3051,3052,3053,3054,3056,3057,3058,3059,3060,3061,3062,3064,3065,3066,3067,3068,3069,3070,3073,3074,3075,3077,3078,3079,3080,3082,3083,2999,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=146)
+ListProjectAccessCandidatesRequest | Shop in Test | b : PermissionDeniedException
+ListProjectAccessCandidatesRequest | Billing in Production : aabbbbbaabbbbbbabbbbabab
+ListProjectAccessCandidatesRequest | Billing in Production | a : Data(Items[3000,3001,3002,3003,3004,3005,3006,3008,3009,3010,3011,3012,3013,3014,3016,3017,3018,3019,3020,3021,3022,3024,3025,3026,3027,3028,3029,3030,3032,3033,3034,3035,3036,3037,3038,3040,3041,3042,3043,3044,3045,3046,3048,3049,3050,3051,3052,3053,3054,3056,3057,3058,3059,3060,3061,3062,3064,3065,3066,3067,3068,3069,3070,3073,3074,3075,3077,3078,3079,3080,3082,3083,2999,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,] TotalCount=146)
+ListProjectAccessCandidatesRequest | Billing in Production | b : PermissionDeniedException
+ListProjectAccessCandidatesRequest | the other space : abbbbbbbaccccccacbccbbac
+ListProjectAccessCandidatesRequest | the other space | a : Data(Items[3076,3077,3078,2999,,,,] TotalCount=8)
+ListProjectAccessCandidatesRequest | the other space | b : ResourceInUngrantedSpaceException
+ListProjectAccessCandidatesRequest | the other space | c : PermissionDeniedException
+ListProjectAccessCandidatesRequest | a deleted project : aabbabbbabbbbbbababbaaab
+ListProjectAccessCandidatesRequest | a deleted project | a : DeploymentEntityNotFoundException
+ListProjectAccessCandidatesRequest | a deleted project | b : PermissionDeniedException
+ListProjectAccessCandidatesRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+ListProjectAccessCandidatesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+ListProjectAccessCandidatesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+ListProjectAccessCandidatesRequest | a deleted project of the other space | c : PermissionDeniedException
+ListProjectAccessCandidatesRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+ListProjectAccessCandidatesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+ListProjectAccessCandidatesRequest | ids that do not exist | b : PermissionDeniedException
 ListProjectAccessChangesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
 ListProjectAccessChangesRequest | naming nothing | a : DeploymentEntityNotFoundException
 ListProjectAccessChangesRequest | naming nothing | b : PermissionDeniedException
