@@ -246,6 +246,36 @@ public sealed class FailoverPendingRequestQueueDequeueTests : IAsyncDisposable
         }
     }
 
+    // The Redis dequeue has its own wait, which can end while the agent's is still running. Nothing listened to Redis from then on, and a request from another replica waited until the agent asked again.
+    [Fact]
+    public async Task ARedisWaitThatEndsFirst_IsStartedAgain_WhileTheAgentStillWaits()
+    {
+        _redis.DequeueWait = TimeSpan.FromMilliseconds(50);
+
+        await using var queue = new FailoverPendingRequestQueue(Endpoint, LocalQueue(TimeSpan.FromSeconds(30)), _factory, new FailoverQueueContext(_health, Options(), TimeProvider.System, null, PeerPresent()));
+
+        var request = Request();
+        var polling = queue.DequeueAsync(CancellationToken.None);
+
+        await WaitUntilAsync(() => _redis.DequeueCalls >= 3);
+        await _redis.Items.Writer.WriteAsync(Dequeued(request));
+
+        (await polling.WithinAsync(Limit, "dequeue")).RequestMessage.Id.ShouldBe(request.Id);
+    }
+
+    [Fact]
+    public async Task ARedisWaitThatFails_IsNotStartedAgain_OnceRedisCountsAsDown()
+    {
+        _redis.DequeueFailure = new InvalidOperationException("no connection");
+        _health.FailuresUntilDown = 3;
+
+        await using var queue = new FailoverPendingRequestQueue(Endpoint, LocalQueue(TimeSpan.FromSeconds(2)), _factory, new FailoverQueueContext(_health, Options(), TimeProvider.System, null, PeerPresent()));
+
+        (await queue.DequeueAsync(CancellationToken.None).WithinAsync(Limit, "dequeue")).ShouldBeNull();
+
+        _redis.DequeueCalls.ShouldBe(3);
+    }
+
     [Fact]
     public async Task ARedisRequestThatWasHandedOut_IsNotRetainedAfterItIsAnswered_WhileAPollerStaysConnected()
     {
