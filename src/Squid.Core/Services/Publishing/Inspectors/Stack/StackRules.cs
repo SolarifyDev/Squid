@@ -76,6 +76,9 @@ internal static class StackRules
         new("artisan", PackageFindingKeys.Migrations, "laravel")
     ];
 
+    /// <summary>The frameworks whose index.html in the project is only the source of the page: a browser shows nothing until it is built.</summary>
+    public static readonly string[] BuildTheirIndexPage = ["vite", "create-react-app"];
+
     public static readonly DependencyRule[] Dependencies =
     [
         Framework(Node, "next", "nextjs"),

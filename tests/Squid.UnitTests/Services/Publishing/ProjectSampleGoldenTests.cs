@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Models.Publishing;
 using Squid.UnitTests.Services.Publishing.Recipes;
 
@@ -59,12 +60,24 @@ public class ProjectSampleGoldenTests
 
         foreach (var candidate in new DeployRecipeRegistry(recipes).Select(facts).Candidates)
         {
-            var plan = await recipes.Single(r => r.Kind == candidate.Kind).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None);
-
-            plans.Add(new { candidate.Kind, candidate.Score, candidate.Reasons, Steps = plan.Steps.Select(s => s.Name), Inputs = plan.Inputs.Select(i => new { i.Name, i.Type, i.Optional }) });
+            plans.Add(await PlanAsync(recipes.Single(r => r.Kind == candidate.Kind), candidate, facts));
         }
 
         return JsonSerializer.Serialize(new { facts.Values, facts.Findings, facts.Variables, Plans = plans }, Json);
+    }
+
+    private static async Task<object> PlanAsync(IDeployRecipe recipe, RecipeCandidate candidate, PackageFacts facts)
+    {
+        try
+        {
+            var plan = await recipe.RenderAsync(RecipeFacts.Context(facts), CancellationToken.None);
+
+            return new { candidate.Kind, candidate.Score, candidate.Reasons, Steps = plan.Steps.Select(s => s.Name), Inputs = plan.Inputs.Select(i => new { i.Name, i.Type, i.Optional }) };
+        }
+        catch (RecipeInputInvalidException ex)
+        {
+            return new { candidate.Kind, candidate.Score, candidate.Reasons, Problem = ex.Message };
+        }
     }
 
     private static string Normalised(string json) => json.ReplaceLineEndings("\n").Trim();
