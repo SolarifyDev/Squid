@@ -139,6 +139,24 @@ public class AppVersionDto
     public bool CanGoBackTo { get; set; }
 
     public AppProblemDto Problem { get; set; }
+
+    /// <summary>Where the version came from; left out when it is not known.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppVersionOriginDto Origin { get; set; }
+}
+
+public class AppVersionOriginDto
+{
+    /// <summary>One of <c>PackageOriginKinds</c>.</summary>
+    public string Kind { get; set; }
+
+    /// <summary>The name of who sent it; left out when that person is gone or Squid did it itself.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string UploadedBy { get; set; }
+
+    /// <summary>The commit it was built from; left out when none was given.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Commit { get; set; }
 }
 
 public class AppServerDto

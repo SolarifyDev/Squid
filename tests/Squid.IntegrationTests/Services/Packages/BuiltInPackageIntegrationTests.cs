@@ -19,6 +19,7 @@ using Squid.Message.Requests.Publishing;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Commands.Deployments.ExternalFeed;
 using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Commands.Spaces;
@@ -135,6 +136,37 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         var command = new PushBuiltInPackageCommand { SpaceId = spaceId, FileName = fileName, PackageId = packageId, Version = version, Replace = replace, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
 
         return Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
+    }
+
+    // Whatever writes a version's file writes where it came from in the same statement: the old origin never stays beside a new file.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WritingAVersionAgain_ReplacesWhereItCameFrom(bool restores)
+    {
+        var setup = await SetUpAsync();
+
+        await PushFromAsync(Zip("one"), "aaaaaaaaaa");
+        (await OriginAsync()).Commit.ShouldBe("aaaaaaaaaa");
+
+        if (restores) await Run<IRepository>(r => r.Database.ExecuteSqlRawAsync("UPDATE builtin_package SET blob_deleted_date = now()"));
+
+        await PushFromAsync(Zip(restores ? "one" : "two"), "bbbbbbbbbb");
+        (await OriginAsync()).Commit.ShouldBe("bbbbbbbbbb");
+
+        async Task<PackageOrigin> OriginAsync()
+        {
+            var row = (await RowsAsync()).Single();
+
+            return PackageOrigins.Read(row.Origin, row.Sha256);
+        }
+
+        Task PushFromAsync(byte[] bytes, string gitSha)
+        {
+            var command = new PushBuiltInPackageCommand { SpaceId = setup.SpaceId, FileName = "Acme.Web.1.0.0.zip", Version = "1.0.0", Replace = !restores, GitSha = gitSha, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+
+            return Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
+        }
     }
 
     private Task<List<BuiltInPackage>> RowsAsync() => Run<IRepository, List<BuiltInPackage>>(r => r.QueryNoTracking<BuiltInPackage>().OrderBy(p => p.Id).ToListAsync());

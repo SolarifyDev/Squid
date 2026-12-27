@@ -118,6 +118,7 @@ public class AssistantToolExecutorTests
 
     [Theory]
     [InlineData(McpTools.PreparePackageUpload)]
+    [InlineData(McpTools.PrepareAppUpload)]
     public async Task AToolThatChangesState_IsRefused_AndRunsNothing(string tool)
     {
         await Should.ThrowAsync<AssistantToolNotAllowedException>(() => Executor().ExecuteAsync(Call(tool: tool), CancellationToken.None));

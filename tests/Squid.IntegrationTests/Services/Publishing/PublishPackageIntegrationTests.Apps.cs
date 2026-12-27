@@ -159,6 +159,63 @@ public partial class PublishPackageIntegrationTests
         second.ShouldSatisfyAllConditions(p => p.Items.Single().Id.ShouldBe(servers[1].Id), p => p.TotalCount.ShouldBe(servers.Count));
     }
 
+    private const string Commit = "0123456789abcdef0123456789abcdef01234567";
+
+    [Fact]
+    public async Task AnApp_SaysWhereEachVersionCameFrom()
+    {
+        var space = await SetUpAsync();
+        var amy = await InsertPersonAsync("Amy");
+
+        await PushFromAsync(space, StaticSite("one"), "1.0.0", Commit.ToUpperInvariant());
+        await PushFromAsync(space, StaticSite("two"), "1.0.1", "not a commit");
+        await PushFromAsync(space, StaticSite("six"), "1.0.2", Commit);
+        await PushFromAsync(space, StaticSite("ten"), "1.0.3", Commit);
+        await ExecuteAsync($"UPDATE builtin_package SET published_by = {amy} WHERE version <> '1.0.3'");
+        await ExecuteAsync("INSERT INTO user_account SELECT (u).* FROM (SELECT jsonb_populate_record(a, '{\"id\": 8888, \"user_name\": \"internal\", \"normalized_user_name\": \"INTERNAL\", \"display_name\": \"Internal\"}') AS u FROM user_account a WHERE NOT EXISTS (SELECT 1 FROM user_account WHERE id = 8888) LIMIT 1) one".Replace("{", "{{").Replace("}", "}}"));
+        await ExecuteAsync("UPDATE builtin_package SET published_by = 8888 WHERE version = '1.0.3'");
+        await ExecuteAsync("UPDATE builtin_package SET origin = NULL WHERE version = '1.0.2'");
+        await PushFromAsync(space, StaticSite("one"), "1.0.3", Commit, "Other");
+
+        var app = await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, Name = "Shop", MachineId = await ServerIdAsync(space), PackageId = PackageId, Version = "1.0.0", ContainerPort = 8080 });
+
+        foreach (var version in new[] { "1.0.1", "1.0.2", "1.0.3" })
+            await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = version });
+
+        (await OriginsAsync(space, app.ProjectId)).ShouldBe([("1.0.3", "upload", null, Commit), ("1.0.2", null, null, null), ("1.0.1", "upload", "Amy", null), ("1.0.0", "upload", "Amy", Commit)]);
+
+        // An older server beside this one overwrites a file without knowing the column.
+        await ExecuteAsync("UPDATE builtin_package SET sha256 = 'other' WHERE version = '1.0.0'");
+        // Somebody added a step with another package to the project: its version is one of this package too, so which one is meant is not known.
+        await ExecuteAsync("INSERT INTO release_selected_package (release_id, feed_id, action_name, package_reference_name, version) SELECT release_id, feed_id, 'Added', 'Other', '1.0.3' FROM release_selected_package WHERE version = '1.0.1' LIMIT 1");
+
+        (await OriginsAsync(space, app.ProjectId)).Where(o => o.Kind != null).ShouldBe([("1.0.3", "upload", null, Commit)]);
+    }
+
+    private async Task<List<(string Version, string Kind, string By, string Commit)>> OriginsAsync(Space space, int projectId)
+    {
+        return (await GetAppAsync(space, projectId)).Versions.Select(v => (v.Version, v.Origin?.Kind, v.Origin?.UploadedBy, v.Origin?.Commit)).ToList();
+    }
+
+    private Task PushFromAsync(Space space, byte[] bytes, string version, string gitSha, string packageId = PackageId)
+    {
+        var command = new Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand { SpaceId = space.SpaceId, FileName = $"{packageId}.{version}.zip", Version = version, GitSha = gitSha, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+
+        return Run<Squid.Core.Services.Packages.BuiltIn.IBuiltInPackagePushService, Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
+    }
+
+    private async Task<int> InsertPersonAsync(string displayName)
+    {
+        var name = $"person-{Guid.NewGuid():N}";
+        var account = new Squid.Core.Persistence.Entities.Account.UserAccount { UserName = name, NormalizedUserName = name.ToUpperInvariant(), DisplayName = displayName, PasswordHash = "x" };
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) => { await repository.InsertAsync(account); await unitOfWork.SaveChangesAsync(); });
+
+        return account.Id;
+    }
+
+    private Task ExecuteAsync(string sql) => Run<IRepository>(repository => repository.Database.ExecuteSqlRawAsync(sql));
+
     private async Task<List<AppDto>> GetAppsAsync(Space space)
     {
         List<AppDto> apps = null;

@@ -3,9 +3,12 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using ModelContextProtocol.Client;
 using Shouldly;
+using Squid.Api.Mcp;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -14,6 +17,7 @@ using Squid.Core.Services.Packages.BuiltIn;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing.Feeds;
 using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Enums.Account;
 using Xunit;
 
 namespace Squid.E2ETests.Routing;
@@ -190,12 +194,71 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
         async Task<DeliveryCaller> CreateOwnerAsync()
         {
             var (made, id) = await CreatePersonAsync();
-            var userRoleId = 0;
-            await fixture.Run<IRepository>(async repository => userRoleId = await repository.QueryNoTracking<UserRole>(r => r.Name == BuiltInRoles.ProjectOwner.Name).Select(r => r.Id).SingleAsync());
-            (await _api.PostAsync(publisher, $"/api/v2/projects/{app}/access/roles", new { userIds = new[] { id }, userRoleId, allEnvironments = true })).Status.ShouldBe(HttpStatusCode.OK);
+            await GiveOwnerAsync(publisher, app, id);
 
             return made;
         }
+    }
+
+    // The same way with no UI: the AI agent of somebody who owns one app is refused the package upload, is told of the app's own, and brings the next version online with it.
+    [Fact]
+    public async Task TheAgentOfAProjectOwner_UploadsAndPublishesTheNextVersion_OverMcp()
+    {
+        await PushAsync("Agent", "1.0.0");
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var app = (await _api.PostAsync(publisher, "/api/v2/apps/publish", new { name = "Agent", machineId = await MachineIdAsync(), packageId = "Agent", version = "1.0.0" })).Data!["projectId"]!.GetValue<int>();
+        var other = (await DeliverySeed.CreateAsync(fixture, "not-the-agents")).ProjectId;
+        var (person, personId) = await CreatePersonAsync();
+        await GiveOwnerAsync(publisher, app, personId);
+
+        await using var agent = await ConnectAgentAsync(person);
+        var file = PackageFiles.Zip("two");
+        var about = new { version = "1.1.0", sizeBytes = file.Length, sha256 = Convert.ToHexString(SHA256.HashData(file)) };
+
+        var refused = await CallAsync(McpTools.PreparePackageUpload, new { packageId = "Agent", about.version, about.sizeBytes, about.sha256 });
+        refused["missingPermission"]!.GetValue<string>().ShouldBe("FeedEdit", refused.ToJsonString());
+        refused["nextStep"]!.GetValue<string>().ShouldContain(McpTools.PrepareAppUpload);
+        (await CallAsync(McpTools.PrepareAppUpload, new { projectId = other, about.version, about.sizeBytes, about.sha256 }))["code"]!.GetValue<int>().ShouldBeOneOf(403, 404);
+
+        var ticket = await CallAsync(McpTools.PrepareAppUpload, new { projectId = app, about.version, about.sizeBytes, about.sha256 });
+        using var uploaded = await fixture.Client.PostAsync(ticket["data"]!["uploadUrl"]!.GetValue<string>(), new ByteArrayContent(file));
+        uploaded.StatusCode.ShouldBe(HttpStatusCode.OK, await uploaded.Content.ReadAsStringAsync());
+
+        var stored = (await CallAsync(McpTools.WaitUpload, new { ticketId = ticket["data"]!["ticketId"]!.GetValue<string>(), waitSeconds = 1 }))["data"]!;
+        (stored["state"]!.GetValue<string>(), stored["packageId"]!.GetValue<string>(), stored["version"]!.GetValue<string>()).ShouldBe(("Uploaded", "Agent", "1.1.0"), stored.ToJsonString());
+
+        var plan = await CallAsync(McpTools.PreviewPlan, new { operations = new[] { new { @ref = "publish", operationId = "App_PublishApp", body = new { projectId = app, packageId = "Agent", version = "1.1.0" } } } });
+        var unconfirmed = await CallAsync(McpTools.ApplyPlan, plan["applyWith"] ?? throw new InvalidOperationException(plan.ToJsonString()));
+        var confirmed = plan["applyWith"]!.DeepClone();
+        confirmed["confirmedPlanId"] = unconfirmed["data"]!["planId"]!.GetValue<string>();
+        var applied = await CallAsync(McpTools.ApplyPlan, confirmed);
+
+        applied["data"]!["operations"]![0]!["data"]!["projectId"]!.GetValue<int>().ShouldBe(app, applied.ToJsonString());
+
+        async Task<JsonNode> CallAsync(string tool, object arguments)
+        {
+            var taken = JsonSerializer.SerializeToNode(arguments)!.AsObject().ToDictionary(a => a.Key, a => (object)a.Value);
+            var result = await agent.CallToolAsync(tool, taken);
+
+            return JsonNode.Parse(result.StructuredContent!.Value.GetRawText())!;
+        }
+    }
+
+    private async Task GiveOwnerAsync(DeliveryCaller publisher, int app, int personId)
+    {
+        var userRoleId = 0;
+        await fixture.Run<IRepository>(async repository => userRoleId = await repository.QueryNoTracking<UserRole>(r => r.Name == BuiltInRoles.ProjectOwner.Name).Select(r => r.Id).SingleAsync());
+        (await _api.PostAsync(publisher, $"/api/v2/projects/{app}/access/roles", new { userIds = new[] { personId }, userRoleId, allEnvironments = true })).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    private async Task<McpClient> ConnectAgentAsync(DeliveryCaller person)
+    {
+        var made = await _api.SendAsync(person, Credential.Jwt, 1, HttpMethod.Post, "/api/v2/users/me/api-keys", new { purpose = "agent", kind = (int)ApiKeyKind.AiAgent });
+        made.Status.ShouldBe(HttpStatusCode.OK, made.Raw);
+
+        var options = new HttpClientTransportOptions { Endpoint = new Uri(fixture.Client.BaseAddress!, McpEndpoint.Path), TransportMode = HttpTransportMode.StreamableHttp, AdditionalHeaders = new Dictionary<string, string> { ["X-API-KEY"] = made.Data!["apiKey"]!.GetValue<string>(), ["X-Space-Id"] = "1" } };
+
+        return await McpClient.CreateAsync(new HttpClientTransport(options, fixture.Client));
     }
 
     // Somebody with both credentials and no role at all.
