@@ -2,13 +2,14 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Constants;
 
 namespace Squid.Core.Services.Packages.BuiltIn;
 
 /// <summary>Everything the index row of a push is made of.</summary>
-internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, string Source, BuiltInPackage Replacing, PackageFacts Facts, bool DeleteAfterDeploy);
+internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, string Source, BuiltInPackage Replacing, PackageFacts Facts, bool DeleteAfterDeploy, PackageOrigin Origin);
 
 /// <summary>Decides whether a push may write its version, and writes the index row.</summary>
 internal interface IBuiltInPackageRecorder : IScopedDependency
@@ -93,6 +94,7 @@ internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider package
             PublishedBy = currentUser?.Id ?? CurrentUsers.InternalUser.Id,
             Source = r.Source,
             Facts = PackageFactsJson.Serialize(r.Facts),
+            Origin = PackageOrigins.Serialize(r.Origin),
             DeleteAfterDeploy = r.DeleteAfterDeploy
         };
     }
