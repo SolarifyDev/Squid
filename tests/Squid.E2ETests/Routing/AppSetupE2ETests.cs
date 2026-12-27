@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Packages.BuiltIn;
@@ -126,6 +127,32 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         (StatusOf(over), over.Data!["resultCode"]!.GetValue<string>(), over.Data["projectId"]).ShouldBe(("Failed", "access_lost", null));
     }
 
+    // The run ends with the very sentence the same publish answers when it is sent directly.
+    [Theory]
+    [InlineData("DELETE FROM project WHERE id = {0}")]
+    [InlineData("DELETE FROM builtin_package WHERE package_id = (SELECT package_id FROM app_setup_run WHERE project_id = {0} LIMIT 1) AND version = '1.0.1'")]
+    public async Task WhatPublishingRefuses_IsTheEndOfTheRun_InTheSameWords(string meanwhile)
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var command = await NewAppAsync();
+        var app = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        app.Status.ShouldBe(HttpStatusCode.OK, app.Raw);
+        var projectId = app.Data!["projectId"]!.GetValue<int>();
+        await PushAsync(command.PackageId, "1.0.1");
+        command = command with { ProjectId = projectId, Version = "1.0.1" };
+
+        var started = await _api.PostAsync(publisher, Setups, command);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        await fixture.Run<IRepository>(r => r.Database.ExecuteSqlRawAsync(meanwhile, projectId));
+        await AdvanceAsync(started);
+
+        var direct = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        ((int)direct.Status).ShouldBeLessThan(500, direct.Raw);
+        AppSetupRun run = null;
+        await fixture.Run<IRepository>(async r => run = await r.QueryNoTracking<AppSetupRun>(x => x.ProjectId == projectId).SingleAsync());
+        (run.ResultCode, run.ResultDetail).ShouldBe(("refused", JsonNode.Parse(direct.Raw)!["msg"]!.GetValue<string>()));
+    }
+
     [Theory]
     [InlineData("nobody")]
     [InlineData("another person")]
@@ -168,15 +195,23 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         return fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, state), CancellationToken.None));
     }
 
-    private async Task<object> NewAppAsync()
+    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null);
+
+    private async Task<AppBody> NewAppAsync()
     {
         var packageId = $"Setup-{Guid.NewGuid():N}"[..20];
-        var bytes = PackageFiles.Zip("shop");
         var machineId = 0;
 
-        await fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.1.0.0.zip", Version = "1.0.0", Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
+        await PushAsync(packageId, "1.0.0");
         await fixture.Run<IRepository>(async repository => machineId = await repository.QueryNoTracking<Machine>(m => m.Name == "web").Select(m => m.Id).SingleAsync());
 
-        return new { name = packageId, machineId, packageId, version = "1.0.0" };
+        return new AppBody(packageId, machineId, packageId, "1.0.0");
+    }
+
+    private Task PushAsync(string packageId, string version)
+    {
+        var bytes = PackageFiles.Zip($"shop {version}");
+
+        return fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
     }
 }

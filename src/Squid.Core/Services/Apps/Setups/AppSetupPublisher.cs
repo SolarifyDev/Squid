@@ -65,14 +65,17 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         return null;
     }
 
-    // Squid stopped after it stored the deployment and before it queued it: nothing else would ever start it. Queueing one that is queued already does no harm, only the first job to come gets the task.
+    // Squid stopped after it stored the deployment and before it queued it: nothing else would ever start it. One planned for later still starts then.
+    // Queueing one that is queued already does no harm, only the first job to come gets the task.
     private async Task EnsureStartedAsync(int taskId, CancellationToken ct)
     {
         var task = await tasks.GetServerTaskByIdNoTrackingAsync(taskId, ct).ConfigureAwait(false);
 
         if (task?.State != TaskState.Pending || !string.IsNullOrEmpty(task.JobId)) return;
 
-        var jobId = jobs.Enqueue<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
+        var jobId = task.QueueTime > DateTimeOffset.UtcNow
+            ? jobs.Schedule<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None), task.QueueTime)
+            : jobs.Enqueue<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
 
         await tasks.SetJobIdAsync(taskId, jobId, ct).ConfigureAwait(false);
     }

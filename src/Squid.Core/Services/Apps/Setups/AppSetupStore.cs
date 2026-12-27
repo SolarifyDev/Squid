@@ -60,8 +60,11 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
         """;
 
     private const string EndInterruptedSql = """
-        UPDATE app_setup_run SET status = 'Failed', result_code = $2, finished_date = now(), lease_owner = NULL, lease_until = NULL
-        WHERE failures >= $1 AND (status = 'Queued' OR (status = 'Running' AND lease_until < now())) RETURNING id
+        WITH ended AS (
+            UPDATE app_setup_run SET status = 'Failed', result_code = $2, finished_date = now(), lease_owner = NULL, lease_until = NULL
+            WHERE failures >= $1 AND (status = 'Queued' OR (status = 'Running' AND lease_until < now())) RETURNING id),
+        attempts AS (UPDATE app_setup_attempt a SET result_code = $2, finished_date = now() FROM ended WHERE a.run_id = ended.id AND a.finished_date IS NULL)
+        SELECT id FROM ended
         """;
 
     private const string DueSql = "SELECT id FROM app_setup_run WHERE status = 'Queued' OR (status = 'Running' AND lease_until < now()) ORDER BY id LIMIT $1";

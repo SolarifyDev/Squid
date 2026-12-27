@@ -9,6 +9,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps.Setups;
+using Squid.Core.Services.Errors;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authentication;
@@ -75,6 +76,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
     private static void RegisterServer(ContainerBuilder builder)
     {
         builder.RegisterType<StoppableServer>().SingleInstance();
+        builder.RegisterType<EverythingIsARefusal>().As<IRefusalReader>().SingleInstance();
         builder.RegisterType<StoppableJobs>().AsSelf().As<ISquidBackgroundJobClient>().SingleInstance();
         builder.RegisterDecorator<StoppableStore, IAppSetupStore>();
         builder.RegisterDecorator<StoppableDeployments, IDeploymentService>();
@@ -327,12 +329,27 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             AsyncJobId = "job-1";
         }
 
+        public List<DateTimeOffset> ScheduledFor { get; } = [];
+
+        public new string Schedule<T>(Expression<Func<T, Task>> methodCall, DateTimeOffset enqueueAt, string queue = "default")
+        {
+            ScheduledFor.Add(enqueueAt);
+
+            return AsyncJobId;
+        }
+
         public new string Enqueue<T>(Expression<Func<T, Task>> methodCall, string queue = "default")
         {
             if (typeof(T) == typeof(IDeploymentTaskExecutor)) _server.Reach("deployment stored");
 
             return base.Enqueue(methodCall, queue);
         }
+    }
+
+    // The mapping of errors belongs to the API host, which is not here: AppSetupE2ETests runs with it.
+    private sealed class EverythingIsARefusal : IRefusalReader
+    {
+        public string Read(Exception exception) => exception.Message;
     }
 
     public sealed class StoppableStore(IAppSetupStore inner, StoppableServer server) : IAppSetupStore

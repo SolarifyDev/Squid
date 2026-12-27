@@ -23,6 +23,7 @@ public partial class PublishPackageIntegrationTests
 {
     private const string BeforeTheRelease = "release";
     private const string BeforeItsPackages = "release_selected_package";
+    private const string BeforeTheCleanUpMarks = "UPDATE builtin_package b SET blob_deleted_date";
 
     [Theory]
     [InlineData("delete", BeforeTheRelease)]
@@ -195,6 +196,93 @@ public partial class PublishPackageIntegrationTests
         ((await StoredAsync("2.0.0")).BlobDeletedDate != null).ShouldBe(removed == 1);
     }
 
+    // The clean-up has started and seen no release; then the release that held the version commits, and only then does the clean-up come to the row. It must not go on with what it saw before.
+    [Fact]
+    public async Task AReleaseCommittedWhileTheCleanUpRuns_KeepsTheFile()
+    {
+        var (version, selection) = await SetUpUnusedVersionAsync();
+        var connectionString = await ConnectionStringAsync();
+        var deployment = await QueryAsync(r => r.QueryNoTracking<Deployment>().SingleAsync());
+
+        // The deployment of 1.0.0's release used 2.0.0 too and is over; the new release has none yet.
+        await Run<IReleaseSelectedPackageDataProvider>(p => p.InsertAllAsync([selection]));
+        await Run<IRepository>(r => r.Database.ExecuteSqlRawAsync("UPDATE builtin_package SET delete_after_deploy = true WHERE id = {0}; UPDATE server_task SET state = 'Success'", version.Id));
+        var next = new ReleaseSelectedPackage { ReleaseId = await CopyReleaseAsync(selection.ReleaseId), ActionName = "Another step", FeedId = selection.FeedId, PackageReferenceName = PackageId, Version = "2.0.0" };
+
+        await using var gate = new NpgsqlConnection(connectionString);
+        await gate.OpenAsync();
+        await ExecuteAsync(gate, "SELECT pg_advisory_lock(4711)");
+        await ExecuteAsync(gate, StopAtDeployments);
+        Task<int> cleaning = null;
+
+        try
+        {
+            await WhileAReleaseIsMadeAsync(next, async () =>
+            {
+                cleaning = Task.Run(() => Run<IBuiltInEphemeralPackageService, int>(e => e.ReleaseAfterDeploymentAsync(deployment.Id, CancellationToken.None)));
+                await WaitUntilBlockedOrDoneAsync(cleaning, connectionString);
+                cleaning.IsCompleted.ShouldBeFalse("it must be under way when the release commits");
+            });
+        }
+        finally
+        {
+            await ExecuteAsync(gate, "SELECT pg_advisory_unlock(4711)");
+            if (cleaning != null) await cleaning.WaitAsync(NeverWaitsThisLong);
+            await ExecuteAsync(gate, "DROP VIEW deployment; ALTER TABLE deployment_table RENAME TO deployment; DROP FUNCTION wait_at_gate()");
+        }
+
+        (await cleaning).ShouldBe(0);
+        (await StoredAsync("2.0.0")).BlobDeletedDate.ShouldBeNull();
+        (await Run<IBuiltInEphemeralPackageService, int>(e => e.ReleaseAfterDeploymentAsync(deployment.Id, CancellationToken.None))).ShouldBe(0, "the new release still waits for its deployment");
+    }
+
+    // The rows stay taken between the look and the mark: a release that comes in between waits until the file is gone, instead of being made with a version whose file goes right after.
+    [Fact]
+    public async Task AReleaseThatComesWhileTheCleanUpDecides_WaitsForIt()
+    {
+        var (version, selection) = await SetUpUnusedVersionAsync();
+        var release = new Meanwhile(BeforeTheCleanUpMarks, async () =>
+        {
+            await WhileAReleaseIsMadeAsync(selection, () => Task.CompletedTask);
+            return true;
+        }, await ConnectionStringAsync());
+
+        await Run<IRepository>(r => r.Database.ExecuteSqlRawAsync("UPDATE builtin_package SET delete_after_deploy = true, published_date = now() - interval '1 year' WHERE id = {0}", version.Id));
+
+        (await Run<IBuiltInEphemeralPackageService, int>(e => e.ReleaseUnusedAsync(CancellationToken.None), release.Registration)).ShouldBe(1);
+
+        release.Waited.ShouldBeTrue();
+        (await release.TookItAwayAsync()).ShouldBeTrue();
+    }
+
+    // Whoever reads deployments waits at the gate, with the statement's view of the database taken already.
+    private const string StopAtDeployments = """
+        CREATE FUNCTION wait_at_gate() RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$ BEGIN PERFORM pg_advisory_lock_shared(4711); PERFORM pg_advisory_unlock_shared(4711); RETURN true; END $$;
+        ALTER TABLE deployment RENAME TO deployment_table;
+        CREATE VIEW deployment AS SELECT * FROM deployment_table WHERE wait_at_gate();
+        """;
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<int> CopyReleaseAsync(int releaseId)
+    {
+        var copy = await QueryAsync(r => r.QueryNoTracking<ReleaseEntity>(release => release.Id == releaseId).SingleAsync());
+        (copy.Id, copy.Version) = (0, "2.0.0");
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            await repository.InsertAsync(copy);
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        return copy.Id;
+    }
+
     // An overwrite takes the file's lock and then the row, so a delete must never want the file while it still has the row.
     [Fact]
     public async Task ADelete_LetsGoOfTheRowBeforeItWaitsForTheFile()
@@ -354,7 +442,7 @@ public partial class PublishPackageIntegrationTests
         task.IsCompleted.ShouldBeTrue("the other connection neither finished nor waited for a lock within 30 s: look at pg_stat_activity");
     }
 
-    /// <summary>Starts something on a connection of its own, once, right before the first INSERT into a table is sent, and lets the INSERT go on when it is done or waits for a lock.</summary>
+    /// <summary>Starts something on a connection of its own, once, right before the first INSERT into a table (or the first command that begins so) is sent, and lets it go on when it is done or waits for a lock.</summary>
     private sealed class Meanwhile(string table, Func<Task<bool>> act, string connectionString) : DbCommandInterceptor
     {
         private Task<bool> _acting;
@@ -365,7 +453,7 @@ public partial class PublishPackageIntegrationTests
 
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            if (_acting == null && (command.CommandText.Contains($"INSERT INTO {table} (") || command.CommandText.Contains($"INSERT INTO \"{table}\" (")))
+            if (_acting == null && (command.CommandText.Contains($"INSERT INTO {table} (") || command.CommandText.Contains($"INSERT INTO \"{table}\" (") || command.CommandText.TrimStart().StartsWith(table)))
             {
                 _acting = Task.Run(act, CancellationToken.None);
                 await WaitUntilBlockedOrDoneAsync(_acting, connectionString);

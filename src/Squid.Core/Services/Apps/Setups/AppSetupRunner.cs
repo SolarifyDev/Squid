@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Middlewares.SpaceScope;
+using Squid.Core.Services.Errors;
 using Squid.Core.Services.Identity.Acting;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Enums.Apps;
@@ -16,7 +17,7 @@ public interface IAppSetupRunner : IScopedDependency
     Task AdvanceAsync(int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupPublisher publisher, IAppSetupVerifier verifier, AppSetupSetting setting) : IAppSetupRunner
+public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupPublisher publisher, IAppSetupVerifier verifier, IRefusalReader refusals, AppSetupSetting setting) : IAppSetupRunner
 {
     private static readonly string Owner = $"{System.Environment.MachineName}/{System.Environment.ProcessId}";
 
@@ -57,10 +58,23 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !IsTroubleOfSquid(ex))
         {
-            Log.Information(ex, "App setup: publishing run {RunId} was refused", run.Id);
-
-            return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, ex.Message);
+            return OutcomeOf(ex, run.Id);
         }
+    }
+
+    // A fault in Squid's own code is no answer: it would only fail again, and its text is for the log.
+    private AppSetupOutcome OutcomeOf(Exception ex, int runId)
+    {
+        if (refusals.Read(ex) is { } answer)
+        {
+            Log.Information(ex, "App setup: publishing run {RunId} was refused", runId);
+
+            return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, answer);
+        }
+
+        Log.Error(ex, "App setup: publishing run {RunId} ended in an unexpected error", runId);
+
+        return AppSetupOutcome.Failed(AppSetupResultCodes.UnexpectedError, "Squid ran into an unexpected error while it published this version. Its log says more.");
     }
 
     private static bool IsTroubleOfSquid(Exception ex) => PostgresTransientFailureClassifier.IsTransient(ex) || ex is DbException or DbUpdateException or IOException or HttpRequestException;
