@@ -7,10 +7,12 @@ using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Publishing;
@@ -37,7 +39,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -63,10 +65,12 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadPackageAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
+        await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
         await ApplyPlanAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
+        await StoreVariablesAsync(ct).ConfigureAwait(false);
         await EnsureReleaseAsync(ct).ConfigureAwait(false);
         await EnsureDeployableAsync(ct).ConfigureAwait(false);
     }
@@ -131,9 +135,25 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private static bool RunsOn(IDeployRecipe recipe, IReadOnlyCollection<ActionTargetKind> kinds) => recipe.Declaration.TargetKinds.Any(kinds.Contains);
 
+    private async Task PlanVariablesAsync(CancellationToken ct)
+    {
+        var project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
+        var target = new PublishTarget(_ctx.Command.EnvironmentId, _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false));
+
+        _ctx.Variables = await appVariables.PlanAsync(project, _ctx.Package.SpaceId, target, _ctx.Command.Variables, ct).ConfigureAwait(false);
+
+        if (_ctx.Variables.HasAnyInEnvironment && !_ctx.Recipe.Declaration.PassesVariables)
+            throw new RecipeInputInvalidException(AppVariableService.Field, $"the recipe '{_ctx.Recipe.Kind}' cannot give an app variables, and this one has some. Remove them, or choose a recipe that runs it in a container of its own");
+    }
+
+    private async Task StoreVariablesAsync(CancellationToken ct)
+    {
+        _ctx.VariablesChanged = await appVariables.ApplyAsync(_ctx.Applied.VariableSetId, _ctx.Command.EnvironmentId, _ctx.Variables, ct).ConfigureAwait(false);
+    }
+
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new() };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
     }
@@ -180,10 +200,27 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var applied = _ctx.Applied;
         var existing = await releaseData.GetReleaseByVersionAsync(applied.ProjectId, applied.ChannelId, _ctx.Package.Version, ct).ConfigureAwait(false);
 
-        if (existing != null && applied.InputsChanged)
+        if (existing != null) await EnsureReleasePassesVariablesAsync(existing, ct).ConfigureAwait(false);
+
+        if (existing != null && RefreshesRelease(applied.InputsChanged || _ctx.VariablesChanged))
             await releases.UpdateReleaseVariableAsync(new UpdateReleaseVariableCommand { SpaceId = _ctx.Package.SpaceId, ReleaseId = existing.Id }, ct).ConfigureAwait(false);
 
         _ctx.ReleaseId = existing?.Id ?? await CreateReleaseAsync(ct).ConfigureAwait(false);
+    }
+
+    // Also with nothing changed here: a value corrected on the Variables page is meant for the next publish, whichever version it is.
+    private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment;
+
+    // It deploys the process it was made with, so one made before the app had variables would start the app without them.
+    private async Task EnsureReleasePassesVariablesAsync(Persistence.Entities.Deployments.Release release, CancellationToken ct)
+    {
+        if (!_ctx.Variables.HasAnyInEnvironment) return;
+
+        var process = await readers.Snapshots.LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, ct).ConfigureAwait(false);
+        var passes = process.Data.StepSnapshots.SelectMany(s => s.ActionSnapshots).Any(a => a.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptVariablesFilePrefix) == AppVariableNames.Prefix);
+
+        if (!passes)
+            throw new RecipeInputInvalidException(AppVariableService.Field, $"version {release.Version} was first published when the app had no variables, so it would start without them. Upload the app again as a new version");
     }
 
     // The checks a deployment makes when it is created (the lifecycle lets this release go to the environment, the roles have targets), made before the commit so a refusal keeps nothing.
@@ -275,6 +312,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public IDeployRecipe Recipe { get; set; }
         public DeploymentPlan Plan { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
+        public AppVariablePlan Variables { get; set; }
+        public bool VariablesChanged { get; set; }
         public AppliedPlan Applied { get; set; }
         public PlanApplicationPreview Previewed { get; set; }
 

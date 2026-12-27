@@ -5,6 +5,7 @@ using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
@@ -33,6 +34,7 @@ public partial class PublishServiceTests
     private readonly Mock<IDeploymentService> _deployments = new();
     private readonly Mock<IPublishedProjectDataProvider> _data = new();
     private readonly Mock<IPublisherOwnership> _ownership = new();
+    private readonly Mock<IAppVariableService> _appVariables = new();
     private readonly List<PlanApplication> _applications = new();
     private readonly List<CreateReleaseCommand> _releaseCommands = new();
     private readonly List<ReleaseDraftOptions> _releaseOptions = new();
@@ -44,6 +46,7 @@ public partial class PublishServiceTests
         _feeds.Setup(f => f.GetAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new ExternalFeed { Id = FeedId });
         _applier.Setup(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).Callback<PlanApplication, CancellationToken>((a, _) => _applications.Add(a)).ReturnsAsync(() => _applied);
         _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>())).Callback<CreateReleaseCommand, ReleaseDraftOptions, CancellationToken>((c, o, _) => { _releaseCommands.Add(c); _releaseOptions.Add(o); }).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
+        _appVariables.Setup(v => v.PlanAsync(It.IsAny<Project>(), It.IsAny<int>(), It.IsAny<PublishTarget>(), It.IsAny<IReadOnlyList<AppVariableModel>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _variables);
         _data.Setup(d => d.RunInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>())).Returns((Func<CancellationToken, Task> work, CancellationToken token) => work(token));
         _deployments.Setup(d => d.PreviewDeploymentAsync(It.IsAny<DeploymentRequestPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentPreviewResult { CanDeploy = true });
         _deployments.Setup(d => d.CreateDeploymentAsync(It.IsAny<CreateDeploymentCommand>(), It.IsAny<CancellationToken>())).Callback<CreateDeploymentCommand, CancellationToken>((c, _) => _deploymentCommands.Add(c)).ReturnsAsync(new DeploymentCreatedEvent { TaskId = 9000, Deployment = new DeploymentDto { Id = 800 } });
@@ -53,7 +56,7 @@ public partial class PublishServiceTests
     {
         var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe()]);
 
-        return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, Readers());
+        return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, Readers());
     }
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")

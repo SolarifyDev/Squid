@@ -81,6 +81,6 @@ public class PublishOutcomeTests
     public void TheStoredKeyAndTheCodes_ArePinned()
     {
         PublishOutcomeJson.JsonKey.ShouldBe("squidPublishOutcomes", "tasks already stored with it are read by it");
-        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["build_failed", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "port_mismatch", "port_taken", "unknown"]);
+        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["build_failed", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "out_of_memory", "port_mismatch", "port_taken", "restart_loop", "unknown"]);
     }
 }

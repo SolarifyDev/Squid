@@ -18,6 +18,8 @@ public static class ScriptVariablesFile
 
     private static readonly Regex UsableName = new(@"^[^\s=#\p{C}][^\s=\p{C}]*\z", RegexOptions.CultureInvariant);
 
+    public static bool IsUsableName(string name) => UsableName.IsMatch(name);
+
     public static DeploymentFile Build(string prefix, List<VariableDto> variables)
     {
         var values = VariableDictionaryFactory.Create(variables);
@@ -38,7 +40,7 @@ public static class ScriptVariablesFile
 
     private static string Checked(string name)
     {
-        if (UsableName.IsMatch(name)) return name;
+        if (IsUsableName(name)) return name;
 
         throw new DeploymentValidationException($"The variable name '{name}' cannot be sent to the script: a name has no spaces and no '=', and does not start with '#'. Rename the variable.");
     }

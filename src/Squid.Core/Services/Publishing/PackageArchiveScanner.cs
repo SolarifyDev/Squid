@@ -39,10 +39,10 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 {
     public const int MaxRetainedNames = 5000;
 
-    /// <summary>The most files read for patterns, all of them together. The first ones in the archive are taken.</summary>
+    /// <summary>The most files read for one pattern. The first ones in the archive are taken. Each pattern has its own count, so many project files do not hide a Dockerfile.</summary>
     public const int MaxPatternFiles = 20;
 
-    /// <summary>The most text kept of the files read for patterns, all of them together. Theirs alone, so that they take nothing from a file looked for by its name.</summary>
+    /// <summary>The most text kept of the files read for one pattern. Its alone, so that they take nothing from another pattern or from a file looked for by its name.</summary>
     public const int MaxPatternTextLength = 1024 * 1024;
 
     /// <summary>The most text kept of the files read by name, all of them together. A file that would go over it counts as too big to read.</summary>
@@ -55,10 +55,8 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     private const string MacFolderSettings = ".DS_Store";
 
     private readonly PackageArchiveScan _scan = new() { Reads = reads };
-    private readonly string[] _patterns = reads.Where(PackageFilePattern.IsPattern).ToArray();
-    private readonly HashSet<string> _patternFiles = new(StringComparer.Ordinal);
+    private readonly PatternFiles[] _patterns = reads.Where(PackageFilePattern.IsPattern).Select(p => new PatternFiles(p)).ToArray();
     private int _textLength;
-    private int _patternTextLength;
     private bool _hasTopLevelFile;
     private bool _hasSecondFolder;
     private string _firstFolder;
@@ -82,7 +80,7 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     /// <summary>The text of a file <see cref="Observe"/> asked for, or null when it was too big to keep.</summary>
     public void Captured(string path, string text)
     {
-        if (_patternFiles.Contains(path)) Keep(path, text, ref _patternTextLength, MaxPatternTextLength, _scan.PatternFilesNotRead);
+        if (Array.Find(_patterns, p => p.Paths.Contains(path)) is { } pattern) Keep(path, text, ref pattern.TextLength, MaxPatternTextLength, _scan.PatternFilesNotRead);
         else Keep(path, text, ref _textLength, MaxTotalTextLength, _scan.Oversized);
     }
 
@@ -124,11 +122,11 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 
     private bool MatchesPattern(string path)
     {
-        if (!_patterns.Any(p => PackageFilePattern.Matches(p, path))) return false;
+        if (Array.Find(_patterns, p => PackageFilePattern.Matches(p.Pattern, path)) is not { } pattern) return false;
 
-        if (_patternFiles.Count < MaxPatternFiles) return _patternFiles.Add(path);
+        if (pattern.Paths.Count < MaxPatternFiles) return pattern.Paths.Add(path);
 
-        if (!_patternFiles.Contains(path)) _scan.PatternFilesNotRead.Add(path);
+        if (!pattern.Paths.Contains(path)) _scan.PatternFilesNotRead.Add(path);
 
         return false;
     }
@@ -138,5 +136,15 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
         if (wanted.Count == 0) return false;
 
         return wanted.Contains(path) || (_firstFolder != null && path.StartsWith(_firstFolder + "/", StringComparison.Ordinal) && wanted.Contains(path[(_firstFolder.Length + 1)..]));
+    }
+
+    /// <summary>The files taken for one pattern so far, and how much text they had.</summary>
+    private sealed class PatternFiles(string pattern)
+    {
+        public string Pattern { get; } = pattern;
+
+        public HashSet<string> Paths { get; } = new(StringComparer.Ordinal);
+
+        public int TextLength;
     }
 }

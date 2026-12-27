@@ -125,6 +125,18 @@ public class RecipeCatalogGuardTests
     }
 
     [Theory]
+    [MemberData(nameof(RecipeFixtures))]
+    public async Task ARecipe_AsksForTheAppsVariables_ExactlyWhenItSaysItPassesThem(string kind, int fixture)
+    {
+        var context = RecipeFacts.Context(Fixtures[kind][fixture]);
+        context.PassesVariables = true;
+
+        var plan = await Recipe(kind).RenderAsync(context, CancellationToken.None);
+
+        Actions(plan).Any(a => a.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptVariablesFilePrefix) == AppVariableNames.Prefix).ShouldBe(Recipe(kind).Declaration.PassesVariables, "publishing refuses an app with variables only by what the recipe declares");
+    }
+
+    [Theory]
     [MemberData(nameof(RecipeKinds))]
     public void DeclaredTargetKinds_AreTargetsEveryProducedActionTypeRunsOn(string kind)
     {

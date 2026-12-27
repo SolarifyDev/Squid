@@ -1,5 +1,6 @@
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
+using Squid.Message.Models.Publishing;
 using Squid.Message.Response;
 
 namespace Squid.Message.Commands.Publishing;
@@ -37,6 +38,11 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
 
     /// <summary>The values the chosen recipe asked for, by input name (the static-site and Dockerfile recipes ask for <c>hostPort</c>, the Kubernetes one for <c>image</c>), kept for the environment being published to.</summary>
     public Dictionary<string, string> Inputs { get; set; } = new();
+
+    /// <summary>
+    /// Optional: the variables the app itself runs with, for the environment being published to. One that is not named here keeps what it has. Changing one needs the permission to edit the project's variables.
+    /// </summary>
+    public List<AppVariableModel> Variables { get; set; } = new();
 
     /// <summary>Optional: used only when the project is created; the space's first project group when absent.</summary>
     [ResourceScope(ResourceKind.ProjectGroup)]

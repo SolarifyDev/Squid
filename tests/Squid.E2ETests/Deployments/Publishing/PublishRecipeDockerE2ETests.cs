@@ -10,6 +10,7 @@ using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors;
+using Squid.Core.Services.Publishing.Inspectors.Compose;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Core.Services.Publishing.Outcomes;
@@ -204,6 +205,28 @@ public class PublishRecipeDockerE2ETests
     }
 
     [Fact]
+    public async Task AVariableTakenAway_IsGoneFromTheApp_WhetherOthersAreLeftOrNone()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        // Two variables, one of them, an empty file (the project has some, but none for this environment), and an app that has none at all any more.
+        Dictionary<string, string>[] given = [new() { ["MODE"] = "a", ["TOKEN"] = "b" }, new() { ["MODE"] = "a" }, new(), null];
+
+        for (var i = 0; i < given.Length; i++)
+        {
+            app.Variables = given[i];
+
+            var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp($"version-{i}"), version: $"1.0.{i}");
+
+            run.ExitCode.ShouldBe(0, run.Describe($"publish {i} should go online"));
+            app.EnvironmentOfTheApp().Keys.Where(k => k is "MODE" or "TOKEN").Order().ShouldBe((given[i] ?? []).Keys.Order(), $"publish {i}");
+            (await app.GetAsync("/")).ShouldBe($"version-{i}");
+        }
+    }
+
+    [Fact]
     public async Task GoingBackToAnEarlierVersion_BringsItsOwnVariablesBack()
     {
         if (!DockerHost.IsUsable()) return;
@@ -238,7 +261,7 @@ public class PublishRecipeDockerE2ETests
 
         failed.ExitCode.ShouldNotBe(0, failed.Describe("taking a port another container holds must fail the deployment"));
         failed.Output.ShouldContain("restored", Case.Sensitive, failed.Describe("the output must say the previous version was restored"));
-        (await PublishedApp.GetAsync(previousPort, "/")).ShouldBe("version-one", "the previous version must be running again on its own port");
+        (await PublishedApp.GetFromRestoredAsync(previousPort, "/")).ShouldBe("version-one", "the previous version must be running again on its own port");
         (await occupier.GetAsync("/")).ShouldBe("occupier");
         app.ContainersOf().ShouldBe([app.ContainerName]);
     }
@@ -297,6 +320,130 @@ public class PublishRecipeDockerE2ETests
         Outcome(run).FailureCode.ShouldBe(code, run.Describe("the reported reason"));
         if (detail != null) Outcome(run).FailureDetail.ShouldBe(detail, run.Describe("the fact behind the reason"));
     }
+
+    // === a version that answers and then crashes ===
+
+    private const string Serve = "httpd -p 8080 -h /www; sleep 2;";
+
+    [Theory]
+    [InlineData("exit 4", PublishFailureCodes.RestartLoop)]
+    [InlineData("exec tail /dev/zero", PublishFailureCodes.OutOfMemory)]
+    public async Task AVersionThatAnswersAndThenCrashes_IsRefused_WhileTheFirstOneKeepsServing(string crash, string code)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+        var started = app.StartedAt();
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", Shell(Serve + crash)), app.NewShim(s => s.RunArguments = "--memory 24m --memory-swap 24m"), "2.0.0");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("it answers for two seconds and then crashes, again and again"));
+        Outcome(ended).FailureCode.ShouldBe(code, ended.Describe("the reported reason"));
+        ended.Output.ShouldContain("was left untouched");
+        app.StartedAt().ShouldBe(started, "the running version was not even stopped");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    [Fact]
+    public async Task AVersionThatCrashesTwice_IsRefused_WithoutWaitingWhetherItSettles()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var ended = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("settles later", Shell("echo >> /starts; if [ $(wc -l < /starts) -lt 3 ]; then " + Serve + " exit 3; fi; exec httpd -f -p 8080 -h /www")));
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("one restart is an app setting itself up, two are a loop"));
+        Outcome(ended).FailureCode.ShouldBe(PublishFailureCodes.RestartLoop, ended.Describe("the reported reason"));
+    }
+
+    [Fact]
+    public async Task AVersionThatCrashesOnlyOnTheRealPort_IsReplacedByThePreviousOne()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", Shell(Serve + "if [ $SHIM_RUN = 2 ]; then exit 5; fi; exec sleep 600")), app.NewShim(_ => { }), "2.0.0");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("the check beside the old version passed, the real one crashed"));
+        ended.Output.ShouldContain("Any previous version is being restored");
+        Outcome(ended).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.RestartLoop), o => new[] { "5", null }.ShouldContain(o.FailureDetail));
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    [Theory]
+    [InlineData("1", "was left untouched")]
+    [InlineData("2", "Any previous version is being restored")]
+    public async Task AVersionThatCrashesOnItsVariables_LeavesThePreviousOneWithItsOwn(string run, string told)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var first = new Dictionary<string, string> { ["MODE"] = "first", ["ONLY_FIRST"] = "s3cret\nof two lines" };
+        app.Variables = first;
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        app.Variables = new Dictionary<string, string> { ["MODE"] = "second", ["ONLY_SECOND"] = "s3cret\nof the new one" };
+
+        var crash = $"if [ $SHIM_RUN = {run} ] && [ \"$MODE\" = second ]; then exit 5; fi; exec httpd -f -p 8080 -h /www";
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", Shell("httpd -p 8080 -h /www; sleep 2; killall httpd; " + crash)), app.NewShim(_ => { }), "2.0.0");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("it answers for two seconds and then crashes on its variable"));
+        ended.Output.ShouldContain(told, Case.Sensitive, ended.Describe("when it crashed"));
+        Outcome(ended).FailureCode.ShouldBe(PublishFailureCodes.RestartLoop, ended.Describe("the reported reason"));
+        ended.Output.ShouldNotContain("s3cret");
+
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.EnvironmentOfTheApp().Where(v => v.Key is "MODE" or "ONLY_FIRST" or "ONLY_SECOND").ToDictionary().ShouldBe(first, ignoreOrder: true);
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+        app.FilesHolding("s3cret").ShouldBeEmpty("no file with a value is left behind, whichever version failed");
+    }
+
+    [Theory]
+    [InlineData("restarts itself once after it answered", "if [ ! -f /once ]; then touch /once; " + Serve + " exit 0; fi; exec httpd -f -p 8080 -h /www")]
+    [InlineData("restarts itself once before it answers", "if [ ! -f /once ]; then touch /once; exit 1; fi; exec httpd -f -p 8080 -h /www")]
+    [InlineData("runs for a while, then restarts itself before it answers, so its temporary port changes", "if [ ! -f /once ]; then touch /once; sleep 3; exit 1; fi; exec httpd -f -p 8080 -h /www")]
+    [InlineData("takes its time", "sleep 7; exec httpd -f -p 8080 -h /www")]
+    public async Task AnAppThatIsOnlyUnusual_IsPublished(string what, string command)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("here", Shell(command)));
+
+        run.ExitCode.ShouldBe(0, run.Describe(what));
+        (await app.GetAsync("/")).ShouldBe("here");
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ARestartCountThatCannotBeReadOnce_IsNoRestart_AndTheOneAllowedIsStillLeft(int reading)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("here", Shell("if [ ! -f /once ]; then touch /once; httpd -p 8080 -h /www; sleep 4; exit 0; fi; exec httpd -f -p 8080 -h /www")), app.NewShim(s => s.FailRestartCount = reading));
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldBe(0, ended.Describe("a busy Docker that did not answer one question says nothing about the app"));
+        (await app.GetAsync("/")).ShouldBe("here");
+    }
+
+    private static string Shell(string command) => System.Text.Json.JsonSerializer.Serialize(new[] { "sh", "-c", command });
 
     [Fact]
     public async Task ABuildThatFails_AndAPortThatIsTaken_ReportThat()
@@ -447,7 +594,7 @@ public class PublishRecipeDockerE2ETests
         var next = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-three", command: "[\"sh\",\"-c\",\"exit 1\"]"), version: "3.0.0");
 
         next.ExitCode.ShouldNotBe(0);
-        (await app.GetAsync("/")).ShouldBe("version-one", "recovery brought the stopped version back even though the new deploy then failed");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one", "recovery brought the stopped version back even though the new deploy then failed");
     }
 
     [Fact]
@@ -467,7 +614,7 @@ public class PublishRecipeDockerE2ETests
 
         ended.ExitCode.ShouldBe(143, ended.Describe("SIGTERM ends the script with 143 after its trap ran"));
         ended.Output.ShouldContain("restoring the previous version", Case.Sensitive, ended.Describe("the trap must say it put the old version back"));
-        (await app.GetAsync("/")).ShouldBe("version-one");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
         app.ContainersOf().ShouldBe([app.ContainerName]);
     }
 
@@ -488,7 +635,7 @@ public class PublishRecipeDockerE2ETests
         var ended = running.Terminate();
 
         ended.ExitCode.ShouldBe(143);
-        (await app.GetAsync("/")).ShouldBe("version-one");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
         app.ContainersOf().ShouldBe([app.ContainerName], "the new container and -previous are both gone: the old one is back under the live name");
     }
 
@@ -536,7 +683,7 @@ public class PublishRecipeDockerE2ETests
         var next = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-three", command: "[\"sh\",\"-c\",\"exit 1\"]"), version: "3.0.0");
 
         next.ExitCode.ShouldNotBe(0);
-        (await app.GetAsync("/")).ShouldBe("version-one", "the previous container was the last known-good and must have been restored, not deleted");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one", "the previous container was the last known-good and must have been restored, not deleted");
     }
 
     [Fact]
@@ -554,7 +701,7 @@ public class PublishRecipeDockerE2ETests
 
         ended.ExitCode.ShouldNotBe(0, ended.Describe("a new version that dies on the real port must fail the deployment"));
         ended.Output.ShouldContain("Any previous version is being restored", Case.Sensitive, ended.Describe("the real-port health check must have noticed"));
-        (await app.GetAsync("/")).ShouldBe("version-one", "the previous version is serving again");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one", "the previous version is serving again");
         app.ContainersOf().ShouldBe([app.ContainerName]);
     }
 
@@ -757,7 +904,7 @@ public class PublishRecipeDockerE2ETests
 
         private static async Task<PackageFacts> InspectAsync(string archive)
         {
-            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new EnvExampleInspector(), new StackInspector()];
+            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector()];
 
             return (await new BuiltInArchiveVerifier(new PackageInspectionService(inspectors)).VerifyAsync(archive, BuiltInPackageFormat.Zip, "pkg", CancellationToken.None)).Facts;
         }
@@ -871,7 +1018,27 @@ public class PublishRecipeDockerE2ETests
             return await response.Content.ReadAsStringAsync();
         }
 
+        /// <summary>For a version that was just started again: the script ends when its container runs, and the program in it may need a moment more. Never for one that must have stayed online.</summary>
+        public static async Task<string> GetFromRestoredAsync(int port, string path)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+
+            while (true)
+            {
+                try
+                {
+                    return await GetAsync(port, path);
+                }
+                catch (HttpRequestException) when (DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(200);
+                }
+            }
+        }
+
         public bool IsRunning(string name) => Run("docker", ["inspect", "--format", "{{.State.Running}}", name], null, TimeSpan.FromSeconds(30)).Output.Trim() == "true";
+
+        public string StartedAt() => Run("docker", ["inspect", "--format", "{{.State.StartedAt}}", ContainerName], null, TimeSpan.FromSeconds(30)).Output.Trim();
 
         public string[] ContainersOf()
         {
@@ -972,6 +1139,12 @@ public class PublishRecipeDockerE2ETests
         /// <summary>Stop the container the Nth <c>docker run</c> started, right after it started.</summary>
         public int? StopAfterRun { get; set; }
 
+        /// <summary>More arguments for every <c>docker run</c>. SHIM_RUN tells the container which run it is, counted from 1.</summary>
+        public string RunArguments { get; set; }
+
+        /// <summary>Which reading of a container's restart count fails, counted from 1.</summary>
+        public int? FailRestartCount { get; set; }
+
         /// <summary>The arguments of every docker command the script ran, one command a line.</summary>
         public string Arguments => File.ReadAllText(Path.Combine(_directory, "state", "arguments"));
 
@@ -984,12 +1157,14 @@ public class PublishRecipeDockerE2ETests
             ["SHIM_STATE"] = Path.Combine(_directory, "state"),
             ["SHIM_PAUSE_AFTER"] = PauseAfter ?? string.Empty,
             ["SHIM_PAUSE_NTH"] = PauseNth.ToString(),
-            ["SHIM_STOP_AFTER_RUN"] = StopAfterRun?.ToString() ?? string.Empty
+            ["SHIM_STOP_AFTER_RUN"] = StopAfterRun?.ToString() ?? string.Empty,
+            ["SHIM_RUN_ARGUMENTS"] = RunArguments ?? string.Empty,
+            ["SHIM_FAIL_RESTART_COUNT"] = FailRestartCount?.ToString() ?? string.Empty
         };
 
         private static string RealDocker() => Run("/bin/bash", ["-c", "command -v docker"], null, TimeSpan.FromSeconds(10)).Output.Trim();
 
-        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\n\"$real\" \"$@\"\ncode=$?\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
+        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
     }
 
     /// <summary>A script started in the background: it can be waited for, or signalled while it sits at the shim's pause.</summary>

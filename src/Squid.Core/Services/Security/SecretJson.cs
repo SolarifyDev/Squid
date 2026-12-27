@@ -138,15 +138,20 @@ public static class SecretJson
 
     private static bool IsSecret(ICustomAttributeProvider member) => member?.IsDefined(typeof(SecretFieldAttribute), true) == true;
 
-    // A value that is a secret only where its object's flag is set (a sensitive variable's value). The flag is read under the owner's JSON name for it.
+    // A value that is a secret only where its object's flag is set (a sensitive variable's value). The flag is read under the owner's JSON name for it; one that is left out has the
+    // value the type gives it, which is what the request binds to.
     private static bool IsSecretOn(PropertyInfo property, JsonObject owner)
     {
         if (owner == null || property?.GetCustomAttribute<SecretWhenAttribute>() is not { } when) return false;
+
+        if (!owner.Any(p => string.Equals(p.Key, when.FlagProperty, StringComparison.OrdinalIgnoreCase))) return IsSetByDefault(property.ReflectedType, when.FlagProperty);
 
         var flag = owner.FirstOrDefault(p => string.Equals(p.Key, when.FlagProperty, StringComparison.OrdinalIgnoreCase)).Value;
 
         return flag is JsonValue value && value.TryGetValue<bool>(out var set) && set;
     }
+
+    private static bool IsSetByDefault(Type owner, string flagProperty) => owner?.GetConstructor(Type.EmptyTypes) != null && owner.GetProperty(flagProperty)?.GetValue(Activator.CreateInstance(owner)) is true;
 
     // A step property's value, a secret where the action type catalog marks its key Secret. The key is read under the owner's JSON name for it.
     private static bool IsSecretKeyOn(PropertyInfo property, JsonObject owner)
