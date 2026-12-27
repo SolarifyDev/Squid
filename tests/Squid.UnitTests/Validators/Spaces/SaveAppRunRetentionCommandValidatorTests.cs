@@ -4,7 +4,7 @@ using Squid.Message.Models.Deployments.Runbook;
 
 namespace Squid.UnitTests.Validators.Spaces;
 
-public class SetAppRunRetentionCommandValidatorTests
+public class SaveAppRunRetentionCommandValidatorTests
 {
     [Theory]
     [InlineData(RunbookRunRetentionMode.Default, null, true)]
@@ -21,6 +21,6 @@ public class SetAppRunRetentionCommandValidatorTests
     [InlineData(RunbookRunRetentionMode.Days, -1, false)]
     public void OnlyAModeWithTheNumberItNeeds_IsValid(RunbookRunRetentionMode? mode, int? quantity, bool valid)
     {
-        new SetAppRunRetentionCommandValidator().Validate(new SetAppRunRetentionCommand { SpaceId = 1, Mode = mode, Quantity = quantity }).IsValid.ShouldBe(valid);
+        new SaveAppRunRetentionCommandValidator().Validate(new SaveAppRunRetentionCommand { SpaceId = 1, Mode = mode, Quantity = quantity }).IsValid.ShouldBe(valid);
     }
 }

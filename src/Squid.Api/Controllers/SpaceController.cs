@@ -97,10 +97,10 @@ public class SpaceController : ControllerBase
 
     /// <summary>Chooses how long the space keeps them. A shorter time deletes what is over it at the next clean-up, once a day.</summary>
     [CanonicalRoute("PUT", "{spaceId:int}/app-run-retention-policy")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SetAppRunRetentionResponse))]
-    public async Task<IActionResult> SetAppRunRetentionAsync([FromBody] SetAppRunRetentionCommand command, CancellationToken cancellationToken)
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SaveAppRunRetentionResponse))]
+    public async Task<IActionResult> SaveAppRunRetentionAsync([FromBody] SaveAppRunRetentionCommand command, CancellationToken cancellationToken)
     {
-        var response = await _mediator.SendAsync<SetAppRunRetentionCommand, SetAppRunRetentionResponse>(command, cancellationToken).ConfigureAwait(false);
+        var response = await _mediator.SendAsync<SaveAppRunRetentionCommand, SaveAppRunRetentionResponse>(command, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

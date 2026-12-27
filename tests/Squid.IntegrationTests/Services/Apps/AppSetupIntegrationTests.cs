@@ -886,7 +886,7 @@ public partial class AppSetupIntegrationTests
         Run<IMediator, RunbookRunRetentionPolicy>(async mediator => (await mediator.RequestAsync<GetAppRunRetentionRequest, GetAppRunRetentionResponse>(new GetAppRunRetentionRequest { SpaceId = spaceId })).Data);
 
     private Task<RunbookRunRetentionPolicy> SetRetentionAsync(int spaceId, RunbookRunRetentionMode mode, int? quantity = null) =>
-        Run<IMediator, RunbookRunRetentionPolicy>(async mediator => (await mediator.SendAsync<SetAppRunRetentionCommand, SetAppRunRetentionResponse>(new SetAppRunRetentionCommand { SpaceId = spaceId, Mode = mode, Quantity = quantity })).Data);
+        Run<IMediator, RunbookRunRetentionPolicy>(async mediator => (await mediator.SendAsync<SaveAppRunRetentionCommand, SaveAppRunRetentionResponse>(new SaveAppRunRetentionCommand { SpaceId = spaceId, Mode = mode, Quantity = quantity })).Data);
 
     private async Task<string> KeptAsync(int spaceId) => string.Join(' ', await ReadAsync(r => r.QueryNoTracking<AppSetupRun>(run => run.SpaceId == spaceId).OrderBy(run => run.Version.Length).ThenBy(run => run.Version).Select(run => run.Version).ToListAsync()));
 

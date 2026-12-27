@@ -4,9 +4,9 @@ using Squid.Message.Models.Deployments.Runbook;
 
 namespace Squid.Core.Validators.Spaces;
 
-public class SetAppRunRetentionCommandValidator : FluentMessageValidator<SetAppRunRetentionCommand>
+public class SaveAppRunRetentionCommandValidator : FluentMessageValidator<SaveAppRunRetentionCommand>
 {
-    public SetAppRunRetentionCommandValidator()
+    public SaveAppRunRetentionCommandValidator()
     {
         RuleFor(c => c.Mode).NotNull().IsInEnum();
         RuleFor(c => c.Quantity).Null().When(c => c.Mode is RunbookRunRetentionMode.Default or RunbookRunRetentionMode.Forever);

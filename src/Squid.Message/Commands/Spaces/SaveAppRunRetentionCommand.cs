@@ -10,7 +10,7 @@ namespace Squid.Message.Commands.Spaces;
 [SpaceLevelResource("system-level administration outside any project or environment")]
 [MessageSummary("Set how long a space keeps the finished runs that published its apps.")]
 [ChangeRisk(ChangeRisk.High)]
-public class SetAppRunRetentionCommand : ICommand
+public class SaveAppRunRetentionCommand : ICommand
 {
     [LocatesSpace]
     public int SpaceId { get; set; }
@@ -22,6 +22,6 @@ public class SetAppRunRetentionCommand : ICommand
     public int? Quantity { get; set; }
 }
 
-public class SetAppRunRetentionResponse : SquidResponse<RunbookRunRetentionPolicy>
+public class SaveAppRunRetentionResponse : SquidResponse<RunbookRunRetentionPolicy>
 {
 }
