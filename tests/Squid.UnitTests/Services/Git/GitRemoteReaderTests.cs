@@ -166,9 +166,12 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
     {
         server.Create(_name, ("a.txt", "1"));
 
-        var options = new GitProcessOptions(TimeSpan.Zero);
+        // A command that cannot be over before its time: one that is quick, such as "--version", sometimes was.
+        var options = new GitProcessOptions(TimeSpan.FromMilliseconds(200));
+        var asked = System.Diagnostics.Stopwatch.StartNew();
 
-        (await Should.ThrowAsync<GitSourceException>(() => GitProcess.RunAsync(_output, ["--version"], options, CancellationToken.None))).Kind.ShouldBe(GitSourceErrorKind.TimedOut);
+        (await Should.ThrowAsync<GitSourceException>(() => GitProcess.RunAsync(_output, ["-c", "alias.wait=!sleep 60", "wait"], options, CancellationToken.None))).Kind.ShouldBe(GitSourceErrorKind.TimedOut);
+        asked.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(30), "the command is ended, not waited for");
 
         await Should.ThrowAsync<OperationCanceledException>(() => Reader.FetchAsync(new GitSource(Url, "main"), 1, new CancellationToken(true)));
     }
