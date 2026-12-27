@@ -181,3 +181,8 @@ jobs:
         run: >-
           dotnet test tests/Squid.E2ETests/Squid.E2ETests.csproj --configuration Release --no-restore
           --filter 'FullyQualifiedName~RunbookApiE2ETests|FullyQualifiedName~RunbookExecutionE2ETests|FullyQualifiedName~RunbookPollingE2ETests'
+
+      - name: Run Assistant E2E
+        run: >-
+          dotnet test tests/Squid.E2ETests/Squid.E2ETests.csproj --configuration Release --no-build
+          --filter 'FullyQualifiedName~Squid.E2ETests.Assistant'
