@@ -121,6 +121,7 @@ public class SquidErrorResponsesTests
         { typeof(InvalidPackageIdException), HttpStatusCode.BadRequest },
         { typeof(PackageVersionAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(PackageVersionInUseException), HttpStatusCode.Conflict },
+        { typeof(PackageVersionBusyException), HttpStatusCode.Conflict },
         { typeof(BuiltInPackageNoLongerStoredException), HttpStatusCode.Conflict },
         { typeof(BuiltInFeedStoreInvalidException), HttpStatusCode.BadRequest },
         { typeof(BuiltInPackageTooLargeToDeployException), HttpStatusCode.Conflict },

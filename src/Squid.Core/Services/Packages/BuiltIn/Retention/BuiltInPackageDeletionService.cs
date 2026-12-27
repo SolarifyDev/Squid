@@ -11,10 +11,10 @@ namespace Squid.Core.Services.Packages.BuiltIn.Retention;
 /// <summary>Deletes stored versions: by a person (refused while a release selects the version) and by retention (skips such a version).</summary>
 public interface IBuiltInPackageDeletionService : IScopedDependency
 {
-    /// <summary>Throws <c>BuiltInPackageNotFoundException</c> when the version is not there and <c>PackageVersionInUseException</c> when a release selects it.</summary>
+    /// <summary>Throws <c>BuiltInPackageNotFoundException</c> when the version is not there, <c>PackageVersionInUseException</c> when a release selects it and <c>PackageVersionBusyException</c> when one is still being made with it.</summary>
     Task DeleteVersionAsync(DeleteBuiltInPackageVersionCommand command, CancellationToken ct);
 
-    /// <summary>False, deleting nothing, when the version is gone already or a release selects it.</summary>
+    /// <summary>False, deleting nothing, when the version is gone already, or a release selects it or is being made with it. Never waits for one.</summary>
     Task<bool> TryDeleteAsync(int id, CancellationToken ct);
 
     /// <summary>False, deleting nothing, unless the version was uploaded through its app by this person since then, is the newest of its package, and no release selects it.</summary>
@@ -31,7 +31,11 @@ public sealed class BuiltInPackageDeletionService(IBuiltInFeedLocator feeds, IBu
         if (package == null)
             throw new BuiltInPackageNotFoundException(feed.Id, command.PackageId, command.Version);
 
-        if (await DeleteRowAsync(package, ct).ConfigureAwait(false)) return;
+        if (await WaitForReleasesAsync(package, () => remover.DeleteIfUnusedAsync(package.Id, ct)).ConfigureAwait(false))
+        {
+            await FinishDeletionAsync(package, ct).ConfigureAwait(false);
+            return;
+        }
 
         throw await DescribeRefusalAsync(feed.Id, package, ct).ConfigureAwait(false);
     }
@@ -40,25 +44,32 @@ public sealed class BuiltInPackageDeletionService(IBuiltInFeedLocator feeds, IBu
     {
         var package = await remover.FindAsync(id, ct).ConfigureAwait(false);
 
-        return package != null && await DeleteRowAsync(package, ct).ConfigureAwait(false);
+        if (package == null || !await remover.DeleteIfFreeAsync(id, ct).ConfigureAwait(false)) return false;
+
+        await FinishDeletionAsync(package, ct).ConfigureAwait(false);
+
+        return true;
     }
 
     public async Task<bool> TryDeleteAppVersionAsync(BuiltInPackage package, int uploadedBy, DateTimeOffset since, CancellationToken ct)
     {
-        if (!await remover.DeleteAppVersionIfUnusedAsync(package.Id, uploadedBy, since, ct).ConfigureAwait(false)) return false;
+        if (!await WaitForReleasesAsync(package, () => remover.DeleteAppVersionIfUnusedAsync(package.Id, uploadedBy, since, ct)).ConfigureAwait(false)) return false;
 
         await FinishDeletionAsync(package, ct).ConfigureAwait(false);
 
         return true;
     }
 
-    private async Task<bool> DeleteRowAsync(BuiltInPackage package, CancellationToken ct)
+    private static async Task<bool> WaitForReleasesAsync(BuiltInPackage package, Func<Task<bool>> delete)
     {
-        if (!await remover.DeleteIfUnusedAsync(package.Id, ct).ConfigureAwait(false)) return false;
-
-        await FinishDeletionAsync(package, ct).ConfigureAwait(false);
-
-        return true;
+        try
+        {
+            return await delete().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (BuiltInPackageVersionLock.IsHeld(ex))
+        {
+            throw new PackageVersionBusyException(package.PackageId, package.Version);
+        }
     }
 
     private async Task FinishDeletionAsync(BuiltInPackage package, CancellationToken ct)
