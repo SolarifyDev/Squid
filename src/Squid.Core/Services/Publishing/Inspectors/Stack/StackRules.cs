@@ -46,7 +46,8 @@ internal static class StackRules
         new("pom.xml", Java, ManifestReader.Lines(@"<artifactId>\s*(?<name>[A-Za-z0-9._-]+)")),
         new("build.gradle", Java, ManifestReader.Lines(@"[""'](?:[A-Za-z0-9._-]+:)?(?<name>[A-Za-z0-9._-]+)[:""']")),
         new("build.gradle.kts", Java, ManifestReader.Lines(@"[""'](?:[A-Za-z0-9._-]+:)?(?<name>[A-Za-z0-9._-]+)[:""']")),
-        new("go.mod", Go, ManifestReader.Lines(@"^\s*(?:require\s+)?(?<name>[a-z0-9.-]+\.[a-z]+/\S+)\s+v")),
+        // "indirect" marks a library of a library, which the project itself may never use.
+        new("go.mod", Go, ManifestReader.Lines(@"^\s*(?:require\s+)?(?<name>[a-z0-9.-]+\.[a-z]+/\S+)\s+v", except: @"//\s*indirect\b")),
         new("composer.json", Php, ManifestReader.JsonObjects("require")),
         new("Gemfile", Ruby, ManifestReader.Lines(@"^\s*gem\s+[""'](?<name>[A-Za-z0-9._-]+)")),
         new("Cargo.toml", Rust, ManifestReader.Lines(@"^\s*(?<name>[A-Za-z0-9_-]+)\s*=")),

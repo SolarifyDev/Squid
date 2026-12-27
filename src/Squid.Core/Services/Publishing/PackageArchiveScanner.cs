@@ -22,6 +22,9 @@ public sealed class PackageArchiveScan
     /// <summary>Full paths of matching files too big to read.</summary>
     public HashSet<string> Oversized { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Full paths of files that match a pattern and were not read: too many, or too big.</summary>
+    public HashSet<string> PatternFilesNotRead { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The relative paths the scan was asked to read, so a later read of anything else is known to be a different request.</summary>
     public IReadOnlySet<string> Reads { get; init; } = new HashSet<string>();
 }
@@ -39,7 +42,10 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     /// <summary>The most files read for patterns, all of them together. The first ones in the archive are taken.</summary>
     public const int MaxPatternFiles = 20;
 
-    /// <summary>The most text kept of one archive. A file that would go over it counts as too big to read.</summary>
+    /// <summary>The most text kept of the files read for patterns, all of them together. Theirs alone, so that they take nothing from a file looked for by its name.</summary>
+    public const int MaxPatternTextLength = 1024 * 1024;
+
+    /// <summary>The most text kept of the files read by name, all of them together. A file that would go over it counts as too big to read.</summary>
     public const int MaxTotalTextLength = 4 * 1024 * 1024;
 
     // What macOS adds to an archive: a resource-fork copy of every file (its zip puts them under this folder, its tar next to the real one as "._name") and Finder's
@@ -52,6 +58,7 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     private readonly string[] _patterns = reads.Where(PackageFilePattern.IsPattern).ToArray();
     private readonly HashSet<string> _patternFiles = new(StringComparer.Ordinal);
     private int _textLength;
+    private int _patternTextLength;
     private bool _hasTopLevelFile;
     private bool _hasSecondFolder;
     private string _firstFolder;
@@ -75,13 +82,19 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     /// <summary>The text of a file <see cref="Observe"/> asked for, or null when it was too big to keep.</summary>
     public void Captured(string path, string text)
     {
-        if (text == null || _textLength + text.Length > MaxTotalTextLength)
+        if (_patternFiles.Contains(path)) Keep(path, text, ref _patternTextLength, MaxPatternTextLength, _scan.PatternFilesNotRead);
+        else Keep(path, text, ref _textLength, MaxTotalTextLength, _scan.Oversized);
+    }
+
+    private void Keep(string path, string text, ref int total, int limit, HashSet<string> tooBig)
+    {
+        if (text == null || total + text.Length > limit)
         {
-            _scan.Oversized.Add(path);
+            tooBig.Add(path);
             return;
         }
 
-        _textLength += text.Length;
+        total += text.Length;
         _scan.Texts[path] = text;
     }
 
@@ -109,7 +122,16 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
         else if (!path.StartsWith(_firstFolder + "/", StringComparison.Ordinal)) _hasSecondFolder = true;
     }
 
-    private bool MatchesPattern(string path) => _patternFiles.Count < MaxPatternFiles && _patterns.Any(p => PackageFilePattern.Matches(p, path)) && _patternFiles.Add(path);
+    private bool MatchesPattern(string path)
+    {
+        if (!_patterns.Any(p => PackageFilePattern.Matches(p, path))) return false;
+
+        if (_patternFiles.Count < MaxPatternFiles) return _patternFiles.Add(path);
+
+        if (!_patternFiles.Contains(path)) _scan.PatternFilesNotRead.Add(path);
+
+        return false;
+    }
 
     private bool Matches(IReadOnlySet<string> wanted, string path)
     {

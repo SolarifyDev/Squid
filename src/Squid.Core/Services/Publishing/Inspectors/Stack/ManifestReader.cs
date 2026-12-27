@@ -13,16 +13,17 @@ internal static class ManifestReader
     /// <summary>The property names of the given top-level objects of a JSON manifest. A file that is not valid JSON names nothing.</summary>
     public static Func<string, IEnumerable<ManifestDependency>> JsonObjects(params string[] sections) => text => ReadJson(text, sections);
 
-    /// <summary>Every match, line by line, of a pattern whose <c>name</c> group is the package.</summary>
-    public static Func<string, IEnumerable<ManifestDependency>> Lines(string pattern)
+    /// <summary>Every match, line by line, of a pattern whose <c>name</c> group is the package. A line that matches <paramref name="except"/> names none.</summary>
+    public static Func<string, IEnumerable<ManifestDependency>> Lines(string pattern, string except = null)
     {
         var regex = StackRules.Pattern(pattern);
+        var skipped = except == null ? null : StackRules.Pattern(except);
 
-        return text => Matches(regex, text).Select(m => new ManifestDependency(m.Match.Groups["name"].Value, m.Line));
+        return text => Matches(regex, text, skipped).Select(m => new ManifestDependency(m.Match.Groups["name"].Value, m.Line));
     }
 
-    /// <summary>The matches of a pattern in each line of a text, with the line's number from 1.</summary>
-    public static IEnumerable<(Match Match, int Line)> Matches(Regex regex, string text) => text.Split('\n').SelectMany((line, index) => regex.Matches(line).Select(m => (m, index + 1)));
+    /// <summary>The matches of a pattern in each line of a text, with the line's number from 1. A line that matches <paramref name="except"/> is left out.</summary>
+    public static IEnumerable<(Match Match, int Line)> Matches(Regex regex, string text, Regex except = null) => text.Split('\n').SelectMany((line, index) => except?.IsMatch(line) == true ? [] : regex.Matches(line).Select(m => (m, index + 1)));
 
     private static List<ManifestDependency> ReadJson(string text, string[] sections)
     {

@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Text;
+using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Message.Enums;
@@ -63,13 +64,56 @@ public class StackInspectorTests
 
         Values(facts, PackageFindingKeys.Language).ShouldBe(["dotnet"]);
         Values(facts, PackageFindingKeys.Framework).ShouldBeEmpty();
+        NotRead(facts).ShouldBe(("1", "z/web.csproj"));
+    }
+
+    [Fact]
+    public async Task ProjectFilesTooBigToRead_AreSaid_AndTheOthersAreRead()
+    {
+        var facts = await Inspect.ZipAsync(("app/a.csproj", new string(' ', PackageArchiveTextReader.MaxTextBytes + 1)), ("app/b.csproj", new string(' ', PackageArchiveScanner.MaxPatternTextLength)), ("app/c.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />"), ("app/d.csproj", "<Project />"));
+
+        Values(facts, PackageFindingKeys.Language).ShouldBe(["dotnet"]);
+        NotRead(facts).ShouldBe(("3", "a.csproj"));
+    }
+
+    [Fact]
+    public async Task EveryProjectFileRead_IsNotWorthSaying()
+    {
+        var facts = await Inspect.ZipAsync(("a.csproj", "<Project />"), ("App.csproj.user", "1"), ("1/2/3/4/5/App.csproj", "<Project />"));
+
+        facts.Findings.ShouldNotContain(f => f.Key == PackageFindingKeys.FilesNotRead);
+    }
+
+    /// <summary>Where a file sits in the archive must not decide whether it is read, and publishing needs the port.</summary>
+    [Fact]
+    public async Task ManyBigProjectFiles_TakeNothingFromAFileThatIsLookedForByName()
+    {
+        var files = Enumerable.Range(0, 4).Select(i => ($"p{i}/a.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />" + new string(' ', 1_000_000)));
+
+        var facts = await Inspect.ZipAsync([.. files, ("Dockerfile", "FROM scratch\nEXPOSE 8080\n" + new string('#', 300_000))]);
+
+        facts.Get(PackageFactKeys.DockerfileExposePort).ShouldBe("8080");
+        facts.Get(PackageFactKeys.FilesOversized).ShouldBeNull();
+        NotRead(facts).ShouldBe(("3", "p1/a.csproj"));
+    }
+
+    [Theory]
+    [InlineData("github.com/redis/go-redis/v9 v9.0.0", true)]
+    [InlineData("github.com/redis/go-redis/v9 v9.0.0 // pinned", true)]
+    [InlineData("github.com/redis/go-redis/v9 v9.0.0 // indirect", false)]
+    [InlineData("github.com/redis/go-redis/v9 v9.0.0 //indirect; pinned", false)]
+    public async Task ALibraryOfALibrary_IsNotOneOfTheProject(string line, bool found)
+    {
+        var facts = await Inspect.ZipAsync(("go.mod", $"module a.com/b\nrequire (\n\t{line}\n)"));
+
+        Values(facts, PackageFindingKeys.Service).ShouldBe(found ? ["redis"] : []);
     }
 
     [Fact]
     public async Task OnlySoMuchText_IsKept_AndWhatIsLeftOutIsSaid()
     {
         var filler = new string(' ', 1_000_000);
-        var files = Enumerable.Range(0, 4).Select(i => ($"p{i}/a.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />" + filler));
+        var files = new[] { "go.mod", "Cargo.toml", "Gemfile", "pom.xml" }.Select(name => (name, filler));
 
         var facts = await Inspect.ZipAsync([.. files, ("package.json", """{"dependencies":{"next":"1"}}""" + filler)]);
 
@@ -133,6 +177,13 @@ public class StackInspectorTests
 
         StackRules.Dependencies.Select(r => r.Language).ShouldAllBe(l => languages.Contains(l));
         StackRules.Versions.Select(r => r.Language).ShouldAllBe(l => languages.Contains(l));
+    }
+
+    private static (string Count, string First) NotRead(PackageFacts facts)
+    {
+        var finding = facts.Findings.Single(f => f.Key == PackageFindingKeys.FilesNotRead);
+
+        return (finding.Value, finding.Source.File);
     }
 
     private static IEnumerable<string> Values(PackageFacts facts, string key) => (facts.Findings ?? []).Where(f => f.Key == key).Select(f => f.Value);

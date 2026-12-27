@@ -1,3 +1,4 @@
+using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing;
@@ -32,6 +33,8 @@ public sealed class PackageInspectionContext
         Set(PackageFactKeys.FilesCount, scan.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         if (scan.Count > scan.Names.Count) SetTrue(PackageFactKeys.FilesTruncated);
+
+        if (scan.PatternFilesNotRead.Count > 0) AddFinding(NotRead(scan.PatternFilesNotRead));
     }
 
     public PackageFacts Facts { get; }
@@ -88,6 +91,13 @@ public sealed class PackageInspectionContext
         if (value == null) return string.Empty;
 
         return value.Length <= MaxValueLength ? value : value[..(MaxValueLength - TruncationMarker.Length)] + TruncationMarker;
+    }
+
+    private PackageFinding NotRead(IReadOnlyCollection<string> paths)
+    {
+        var first = paths.Min(StringComparer.Ordinal)[RootPrefix.Length..];
+
+        return new PackageFinding { Key = PackageFindingKeys.FilesNotRead, Value = paths.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), Source = new PackageFindingSource { File = Cap(first) }, Confidence = FindingConfidence.High };
     }
 
     private string RecordOversized(string path)

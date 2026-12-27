@@ -56,6 +56,9 @@ public static class PackageFindingKeys
     /// <summary>A quoted value of an example file runs over several lines, so variables named in them were not read; the value is how many lines. The source is where the quote opens.</summary>
     public const string VariableLinesSkipped = "env.lines-skipped";
 
+    /// <summary>Project files such as <c>*.csproj</c> that were not read, because there are too many or they are too big, so what they say is missing here; the value is how many. The source is the first of them.</summary>
+    public const string FilesNotRead = "files.not-read";
+
     /// <summary>A language the project is written in, such as <c>node</c>. Its version, when a file says one, is under <see cref="LanguageVersion"/>.</summary>
     public const string Language = "language";
 
