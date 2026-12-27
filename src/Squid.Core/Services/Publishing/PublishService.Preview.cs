@@ -35,6 +35,7 @@ public sealed partial class PublishService
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         SelectRecipe();
+        await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
         _ctx.Previewed = await applier.PreviewAsync(BuildApplication(), ct).ConfigureAwait(false);
@@ -42,6 +43,7 @@ public sealed partial class PublishService
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
+        if (_ctx.ExistingRelease != null) await EnsureReleasePassesVariablesAsync(_ctx.ExistingRelease, ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);
         await DescribeStepsAsync(ct).ConfigureAwait(false);
@@ -223,6 +225,7 @@ public sealed partial class PublishService
             Process = _ctx.Previewed.Process,
             Steps = _ctx.Steps,
             Inputs = ShownInputs(),
+            Variables = _ctx.Variables.Variables.Select(v => new PublishPreviewVariableDto { Name = v.Name, Change = v.Change, IsSensitive = v.IsSensitive, AlsoOnVariablesPage = v.AlsoOnVariablesPage }).ToList(),
             Release = DescribeRelease(),
             Deployment = new PublishPreviewDeploymentDto { EnvironmentId = _ctx.Command.EnvironmentId, EnvironmentName = _ctx.EnvironmentName, TargetRoles = ProcessRoles(), Targets = _ctx.Targets.Select(m => m.Name).ToList() }
         };
@@ -240,7 +243,7 @@ public sealed partial class PublishService
 
         var steps = (_ctx.ReleasePreview?.Steps ?? []).OrderBy(s => s.StepOrder).Select(s => s.IsApplicable ? s.StepName : $"{s.StepName} (skipped: {s.Reason})").ToList();
 
-        return new PublishPreviewReleaseDto { Id = _ctx.ExistingRelease.Id, Version = _ctx.Package.Version, RefreshesVariables = _ctx.Previewed.InputsChanged, Steps = steps };
+        return new PublishPreviewReleaseDto { Id = _ctx.ExistingRelease.Id, Version = _ctx.Package.Version, RefreshesVariables = RefreshesRelease(_ctx.Previewed.InputsChanged || _ctx.Variables.ChangesAnything), Steps = steps };
     }
 
     // Everything found, when the project and release last changed, and which targets would run it: a change to any of it between a plan's preview and its apply makes the apply drift.

@@ -53,8 +53,39 @@ public class PublishPackagePreviewerTests
         details.ShouldContain("Use project \"Acme.Web\" (#12)");
         details.ShouldContain("Keep the process as it is, 2 steps:");
         details.ShouldContain("Use release 1.2.3 (#40): it deploys the process it was saved with: Deploy package, Notify (skipped: not here)");
-        details.ShouldContain("Refresh release 1.2.3's variable snapshot (an input's value changes)");
+        details.ShouldContain("Refresh release 1.2.3's variable snapshot");
     }
+
+    [Fact]
+    public void TheDetails_NameEachOfTheAppsVariables_AndWhatHappensToIt()
+    {
+        var publish = Sample();
+
+        publish.Variables = [Variable("DATABASE_URL", AppVariableChange.Set, true), Variable("NODE_ENV", AppVariableChange.Set, false), Variable("SECRET_KEY", AppVariableChange.Generate, true), Variable("OLD", AppVariableChange.Remove, true), Variable("SAME", AppVariableChange.Keep, false)];
+
+        PublishPackagePreviewer.DetailsOf(publish).Where(l => l.Contains("variable")).ShouldBe(["Set the app's variable DATABASE_URL (a secret) for Production", "Set the app's variable NODE_ENV for Production", "Make a random value for the app's variable SECRET_KEY (a secret) for Production", "Remove the app's variable OLD (a secret) for Production", "Keep the app's variable SAME for Production"]);
+    }
+
+    [Fact]
+    public void AVariableThatIsAlsoOnTheVariablesPage_IsSaid()
+    {
+        var publish = Sample();
+        var both = Variable("A", AppVariableChange.Set, false);
+
+        both.AlsoOnVariablesPage = true;
+        publish.Variables = [both];
+
+        PublishPackagePreviewer.DetailsOf(publish).ShouldContain("Set the app's variable A for Production. The project's Variables page also has one by this name for more than this environment, which stays as it is");
+    }
+
+    [Fact]
+    public void ARefusedVariable_IsAProblemOfTheVariablesField()
+    {
+        PublishPackagePreviewer.BlockerOf(new RecipeInputInvalidException("variables", "x")).Field.ShouldBe("variables");
+        PublishPackagePreviewer.BlockerOf(new RecipeInputInvalidException("hostPort", "x")).Field.ShouldBe("inputs.hostPort");
+    }
+
+    private static PublishPreviewVariableDto Variable(string name, AppVariableChange change, bool secret) => new() { Name = name, Change = change, IsSensitive = secret };
 
     [Fact]
     public void TheDetailsOfARebuild_SayWhichStepsAreNew_AndWhichAPersonAdded()

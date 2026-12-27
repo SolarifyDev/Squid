@@ -38,6 +38,8 @@ public class AppliedPlan
 
     public int ChannelId { get; set; }
 
+    public int VariableSetId { get; set; }
+
     public bool ProjectCreated { get; set; }
 
     /// <summary>True when an existing project's process was rebuilt because the plan changed; false when it was left as it was, and for a project just created.</summary>
