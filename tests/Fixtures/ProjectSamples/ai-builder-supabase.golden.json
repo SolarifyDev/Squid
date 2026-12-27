@@ -97,26 +97,12 @@
   "Plans": [
     {
       "Kind": "static-site",
-      "Score": 70,
+      "Score": 10,
       "Reasons": [
-        "The package has an index.html in '.'"
+        "The package has an index.html in '.'",
+        "It is the source of a vite site, which has to be built before it can be shown"
       ],
-      "Steps": [
-        "Deploy package",
-        "Serve site"
-      ],
-      "Inputs": [
-        {
-          "Name": "hostPort",
-          "Type": "TcpPort",
-          "Optional": false
-        },
-        {
-          "Name": "healthPath",
-          "Type": "HttpPath",
-          "Optional": true
-        }
-      ]
+      "Problem": "The input 'package' is missing or invalid: it is the source of a vite site. Build it first (usually 'npm run build'), then upload the folder the build made, or the whole project with that folder in it"
     }
   ]
 }
