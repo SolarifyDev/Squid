@@ -421,6 +421,18 @@ record_previous_image_tag() {
   esac
 }
 
+# When Squid writes the Dockerfile, Docker's older builder leaves the image the project was built in without a name, which makes the next build fast. The newest stays; older ones go, only this app's, and
+# none that a container uses. Docker does not always remove the images below one with it; they are then without a name themselves, so it is asked again until nothing changes.
+remove_older_leftovers() {
+  local id older before=""
+
+  while older="$(docker images -q --filter dangling=true --filter "label=squid.app=$CONTAINER_NAME" 2>/dev/null | tail -n +2 || true)" && [ "$older" != "$before" ]; do
+    for id in $older; do docker rmi "$id" >/dev/null 2>&1 || true; done
+
+    before="$older"
+  done
+}
+
 # After a successful swap: the images of this app except the running one and the one it replaced (kept for a quick rollback).
 cleanup_images() {
   if [ -z "$IMAGE_REPO" ]; then return 0; fi
@@ -431,6 +443,8 @@ cleanup_images() {
 
     docker rmi "${IMAGE_REPO}:${tag}" >/dev/null 2>&1 || true
   done
+
+  remove_older_leftovers
 }
 
 swap_in() {
