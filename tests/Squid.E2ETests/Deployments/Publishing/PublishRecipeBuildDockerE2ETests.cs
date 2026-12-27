@@ -199,9 +199,10 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
         if (!stopped) app.Constants["BUILD_TIMEOUT_SECONDS"] = "60";
 
-        var running = await app.StartAsync(new ChosenBuild(App), [("package.json", Package($"sleep {seconds}"))], app.NewShim(s => s.BuildKit = buildKit));
+        var running = await app.StartAsync(new ChosenBuild(App), [("package.json", Package($"echo long step; sleep {seconds}"))], app.NewShim(s => s.BuildKit = buildKit));
 
-        await WaitForAsync(() => IsRunningInDocker(seconds), 55, "the build must have reached its long step", running);
+        await WaitForAsync(() => running.Output.Split('\n').Any(l => l.Trim().EndsWith("long step") && !l.Contains("echo")), 50, "the build must have reached its long step", running);
+        await WaitForAsync(() => IsRunningInDocker(seconds), 9, "the long step must be seen inside Docker, or its end would not be seen either", running);
 
         var ended = stopped ? running.TerminateTheScriptAlone() : await running.WaitForExitAsync();
 
@@ -288,7 +289,12 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
     private static string[] Leftovers(PublishedApp app) => Run("docker", ["images", "-q", "--filter", "dangling=true", "--filter", $"label=squid.app={app.ContainerName}"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     // Asked from inside Docker's machine, which on a Mac is another one than this.
-    private static bool IsRunningInDocker(int seconds) => Run("docker", ["run", "--rm", "--pid=host", BuiltImage, "sh", "-c", $"ps -o args | grep -c '^sleep {seconds}'"], null, TimeSpan.FromSeconds(60)).Output.Trim() != "0";
+    private static bool IsRunningInDocker(int seconds)
+    {
+        var answer = Run("docker", ["run", "--rm", "--pid=host", BuiltImage, "sh", "-c", $"ps -o args | grep -c '^sleep {seconds}'"], null, TimeSpan.FromSeconds(60)).Output.Trim();
+
+        return int.Parse(answer.Split('\n')[^1]) > 0;
+    }
 
     private static async Task WaitForAsync(Func<bool> condition, int seconds, string what, RunningScript running)
     {
