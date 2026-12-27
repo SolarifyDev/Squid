@@ -15,11 +15,16 @@ public interface IPackageUploadTicketIssuer : IScopedDependency
     /// the ticket's record (pending): the space must have its built-in feed and the file must fit its limit, or nothing is issued.
     /// </summary>
     Task<PackageUploadTicketDto> IssueAsync(CreatePackageUploadTicketCommand command, CancellationToken ct);
+
+    /// <summary>The same ticket for an app's own package, bound to the app too: it is worth nothing without what uploading to that app needs (<see cref="ITicketedPackageUploader.UploadForAppAsync"/>).</summary>
+    Task<PackageUploadTicketDto> IssueForAppAsync(CreatePackageUploadTicketCommand command, int projectId, CancellationToken ct);
 }
 
 internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, IBuiltInPackageCatalog catalog, IPackageUploadTicketRecords records, PackageUploadUrls urls, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, TimeProvider time = null) : IPackageUploadTicketIssuer
 {
-    public async Task<PackageUploadTicketDto> IssueAsync(CreatePackageUploadTicketCommand command, CancellationToken ct)
+    public Task<PackageUploadTicketDto> IssueAsync(CreatePackageUploadTicketCommand command, CancellationToken ct) => IssueForAppAsync(command, 0, ct);
+
+    public async Task<PackageUploadTicketDto> IssueForAppAsync(CreatePackageUploadTicketCommand command, int projectId, CancellationToken ct)
     {
         var packageId = BuiltInPackageIds.Resolve(command.PackageId, null);
 
@@ -27,7 +32,7 @@ internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, 
 
         await catalog.GetFeedAsync(command.SpaceId, ct).ConfigureAwait(false);
 
-        var payload = BuildPayload(command, packageId);
+        var payload = BuildPayload(command, packageId, projectId);
 
         await records.RecordIssuedAsync(payload, ct).ConfigureAwait(false);
 
@@ -40,7 +45,7 @@ internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, 
             throw new PackageTooLargeException(BuiltInFeed.MaxPackageSizeBytes);
     }
 
-    private PackageUploadTicketPayload BuildPayload(CreatePackageUploadTicketCommand command, string packageId)
+    private PackageUploadTicketPayload BuildPayload(CreatePackageUploadTicketCommand command, string packageId, int projectId)
     {
         var caller = provenance.Current;
 
@@ -57,7 +62,8 @@ internal sealed class PackageUploadTicketIssuer(PackageUploadTicketCodec codec, 
             Sha256 = NamesFile(command) ? command.Sha256.Trim().ToLowerInvariant() : null,
             ExpiresAt = (time ?? TimeProvider.System).GetUtcNow().Add(PackageUploadTicketCodec.Lifetime).ToUnixTimeSeconds(),
             Mode = command.Mode,
-            MaxSizeBytes = NamesFile(command) ? 0 : BuiltInFeed.MaxPackageSizeBytes
+            MaxSizeBytes = NamesFile(command) ? 0 : BuiltInFeed.MaxPackageSizeBytes,
+            ProjectId = projectId
         };
     }
 

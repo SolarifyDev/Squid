@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Squid.Api.Authentication.UploadTicket;
 using Squid.Api.Errors;
 using Squid.Core.Services.Packages.BuiltIn.Uploads;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Constants;
 using Squid.Message.Response;
@@ -16,7 +17,7 @@ namespace Squid.Api.PackageUploads;
 /// <summary>
 /// The one-time package upload endpoint: <c>POST /api/v2/package-uploads/{ticket}</c>, the file as the raw body (not multipart), no API key. It
 /// accepts only the ticket scheme, so no other credential reaches it and the ticket reaches nothing else. It sends one
-/// <see cref="UploadPackageWithTicketCommand"/> through the Mediator pipe (authorization of the ticket's caller, space, validation), with the
+/// <see cref="UploadPackageWithTicketCommand"/> (or, for a ticket of an app, <see cref="UploadAppVersionWithTicketCommand"/>) through the Mediator pipe (authorization of the ticket's caller, space, validation), with the
 /// file's size and SHA-256 the upload page declares (<see cref="PackageUploadHeaders"/>) and the user of the signed-in session it also carries
 /// (a JWT, read only to bind a ticket that names no file to its owner), and answers
 /// with real HTTP statuses (200 with the push result; 4xx/5xx with the error envelope), so <c>curl -f</c> fails on a refused upload. The body
@@ -33,12 +34,13 @@ public static class PackageUploadEndpoint
 
     private static async Task UploadAsync(HttpContext context, string ticket, IMediator mediator)
     {
-        var sessionUserId = await SessionUserIdAsync(context).ConfigureAwait(false);
-        var command = new UploadPackageWithTicketCommand { SessionUserId = sessionUserId, Ticket = ticket, SpaceId = PackageUploadTicketAuthenticationHandler.SpaceIdOf(context.User), DeclaredSizeBytes = context.Request.ContentLength, FileSizeBytes = DeclaredFileSize(context.Request), FileSha256 = context.Request.Headers[PackageUploadHeaders.Sha256].FirstOrDefault(), Content = context.Request.Body };
+        var projectId = PackageUploadTicketAuthenticationHandler.ProjectIdOf(context.User);
 
         try
         {
-            var response = await mediator.SendAsync<UploadPackageWithTicketCommand, UploadPackageWithTicketResponse>(command, context.RequestAborted).ConfigureAwait(false);
+            SquidResponse response = projectId == 0
+                ? await mediator.SendAsync<UploadPackageWithTicketCommand, UploadPackageWithTicketResponse>(await ReadAsync(context, ticket, new UploadPackageWithTicketCommand()).ConfigureAwait(false), context.RequestAborted).ConfigureAwait(false)
+                : await mediator.SendAsync<UploadAppVersionWithTicketCommand, UploadAppVersionWithTicketResponse>(await ReadAsync(context, ticket, new UploadAppVersionWithTicketCommand { ProjectId = projectId }).ConfigureAwait(false), context.RequestAborted).ConfigureAwait(false);
 
             await WriteAsync(context, StatusCodes.Status200OK, response).ConfigureAwait(false);
         }
@@ -46,6 +48,19 @@ public static class PackageUploadEndpoint
         {
             await WriteErrorAsync(context, ex).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpContext context, string ticket, T upload) where T : TicketedPackageUpload
+    {
+        upload.Ticket = ticket;
+        upload.SpaceId = PackageUploadTicketAuthenticationHandler.SpaceIdOf(context.User);
+        upload.SessionUserId = await SessionUserIdAsync(context).ConfigureAwait(false);
+        upload.DeclaredSizeBytes = context.Request.ContentLength;
+        upload.FileSizeBytes = DeclaredFileSize(context.Request);
+        upload.FileSha256 = context.Request.Headers[PackageUploadHeaders.Sha256].FirstOrDefault();
+        upload.Content = context.Request.Body;
+
+        return upload;
     }
 
     // The signed-in session (JWT) the upload carries besides the ticket, if any: a page-mode ticket stores a file only for its owner's session. An

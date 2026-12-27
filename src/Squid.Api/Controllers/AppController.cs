@@ -70,6 +70,19 @@ public class AppController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>
+    /// Issues a one-time upload URL for a new version of the app's own package. The file is then sent to that URL as the raw body, without an API key, within ten minutes, once; the answer carries a ready
+    /// curl command. In page mode the size and SHA-256 may be left out. Refused with 409 when the package is used elsewhere too.
+    /// </summary>
+    [CanonicalRoute("POST", "{projectId:int}/upload-tickets")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateAppUploadTicketResponse))]
+    public async Task<IActionResult> CreateAppUploadTicketAsync([FromBody] CreateAppUploadTicketCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<CreateAppUploadTicketCommand, CreateAppUploadTicketResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>Deletes a version the caller has just uploaded to the app and could not publish: within the hour, while it is the newest and no release uses it. Any other version is refused with 409.</summary>
     [CanonicalRoute("DELETE", "{projectId:int}/versions/{version}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteAppVersionResponse))]

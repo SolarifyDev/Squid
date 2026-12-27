@@ -2,6 +2,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
@@ -167,7 +168,11 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
         takenBack.Data!["deleted"]!.GetValue<bool>().ShouldBeTrue();
         (await SendAsync(HttpMethod.Delete, $"{versions}/1.1.0")).Status.ShouldBe(HttpStatusCode.NotFound);
 
-        (await SendAsync(HttpMethod.Post, $"{versions}?fileName=whatever.zip&version=1.2.0", PackageFiles.Zip("two"))).Status.ShouldBe(HttpStatusCode.OK);
+        var file = PackageFiles.Zip("two");
+        var ticket = await SendAsync(HttpMethod.Post, $"/api/v2/apps/{app}/upload-tickets", new { version = "1.2.0", sizeBytes = file.Length, sha256 = Convert.ToHexString(SHA256.HashData(file)) });
+        ticket.Status.ShouldBe(HttpStatusCode.OK, ticket.Raw);
+        using var uploaded = await fixture.Client.PostAsync(ticket.Data!["uploadUrl"]!.GetValue<string>(), new ByteArrayContent(file));
+        uploaded.StatusCode.ShouldBe(HttpStatusCode.OK, await uploaded.Content.ReadAsStringAsync());
         var published = await SendAsync(HttpMethod.Post, "/api/v2/apps/publish", new { projectId = app, packageId, version = "1.2.0" });
         published.Status.ShouldBe(HttpStatusCode.OK, published.Raw);
         (await SendAsync(HttpMethod.Delete, $"{versions}/1.2.0")).Status.ShouldBe(HttpStatusCode.Conflict, "its release uses it");

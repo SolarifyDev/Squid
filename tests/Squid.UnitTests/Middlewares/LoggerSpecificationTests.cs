@@ -203,13 +203,16 @@ public class LoggerSpecificationTests
         rendered.ShouldContain("THUMB-SHOWN");
     }
 
-    [Fact]
-    public async Task AfterExecute_WhenAnUploadTicketIsIssued_LogsItsExpiry_NeverTheUrlOrTheCurl()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AfterExecute_WhenAnUploadTicketIsIssued_LogsItsExpiry_NeverTheUrlOrTheCurl(bool forAnApp)
     {
         const string ticket = "squ1.ticket-in-url.signature";
         var expiresAt = new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero);
         var (sink, context, sut) = CreateHarness(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand());
-        context.SetupGet(c => c.Result).Returns(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse { Data = new Squid.Message.Commands.BuiltInPackages.PackageUploadTicketDto { UploadUrl = $"https://squid/api/v2/package-uploads/{ticket}", PageUrl = $"https://squid/uploads/{ticket}", Method = "POST", Curl = $"curl '{ticket}'", ExpiresAt = expiresAt } });
+        var data = new Squid.Message.Commands.BuiltInPackages.PackageUploadTicketDto { UploadUrl = $"https://squid/api/v2/package-uploads/{ticket}", PageUrl = $"https://squid/uploads/{ticket}", Method = "POST", Curl = $"curl '{ticket}'", ExpiresAt = expiresAt };
+        context.SetupGet(c => c.Result).Returns(forAnApp ? new CreateAppUploadTicketResponse { Data = data } : new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse { Data = data });
 
         await sut.AfterExecute(context.Object, CancellationToken.None);
 
