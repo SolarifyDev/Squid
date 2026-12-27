@@ -92,12 +92,12 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
 
     private static bool IsTroubleOfSquid(Exception ex) => PostgresTransientFailureClassifier.IsTransient(ex) || ex is DbException or DbUpdateException or IOException or HttpRequestException;
 
-    // A run that was lost is left alone: it is another server's. One that is let go is queued, and the next sweep has it continued.
+    // A run this server no longer holds is left alone, whoever ended that. One that is let go is queued, and the next sweep has it continued.
     private async Task LetGoAsync(int runId, int claim, AppSetupHold hold, Exception ex, CancellationToken ct)
     {
         if (hold.IsLost)
         {
-            Log.Warning(ex, "App setup: run {RunId} was taken over by another server", runId);
+            Log.Information(ex, "App setup: run {RunId} is no longer held by this server (cancelled, waiting, finished or taken over)", runId);
             return;
         }
 

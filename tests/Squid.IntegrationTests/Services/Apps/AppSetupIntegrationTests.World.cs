@@ -225,6 +225,16 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
     /// <summary>One server takes the run, as the job does: without a person around it.</summary>
     private Task AdvanceAsync(int setupId) => Run<IMediator>(mediator => mediator.SendAsync<AdvanceAppSetupCommand, AdvanceAppSetupResponse>(new AdvanceAppSetupCommand { SetupId = setupId }));
 
+    // Whether the stop comes out as an exception is chance: after the run is waiting or over, a renewal may find first that nobody holds it any more, and then the server lets go without a word.
+    private async Task RunQueuedUntilTheServerStopsAsync(string at)
+    {
+        Server.StopAt = at;
+
+        var thrown = await Record.ExceptionAsync(RunQueuedAsync);
+
+        Server.StoppedAt.ShouldBe(at, $"the server never came to the point it was to stop at; what ended the work instead: {thrown}");
+    }
+
     /// <summary>What another server does a while after the first one stopped: the minute sweep, and then the jobs it queued.</summary>
     private async Task AnotherServerGoesOnAsync()
     {
@@ -274,6 +284,9 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
     {
         private volatile bool _isDown;
 
+        /// <summary>The point it did stop at; null while it is up.</summary>
+        public string StoppedAt { get; private set; }
+
         public string StopAt { get; set; }
 
         /// <summary>Runs at a point instead of a stop.</summary>
@@ -285,6 +298,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         public void StartAgain()
         {
             StopAt = null;
+            StoppedAt = null;
             Meanwhile = default;
             CannotRenew = false;
             _isDown = false;
@@ -315,6 +329,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             if (StopAt != point) return;
 
             _isDown = true;
+            StoppedAt = point;
 
             throw new ServerStoppedException(point);
         }

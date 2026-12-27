@@ -111,7 +111,7 @@ public class BuiltInContainerWiringTests
         using var container = Build();
         using var scope = container.BeginLifetimeScope();
 
-        scope.Resolve<IEnumerable<IPackageInspector>>().Select(i => i.GetType()).ShouldBe([typeof(FileMarkerInspector), typeof(NodeInspector), typeof(SquidYamlInspector), typeof(DockerfileInspector), typeof(VariablesInspector), typeof(StackInspector), typeof(ComposeInspector), typeof(ProcfileInspector), typeof(NodeBuildInspector), typeof(SubmoduleInspector)], ignoreOrder: true);
+        scope.Resolve<IEnumerable<IPackageInspector>>().Select(i => i.GetType()).ShouldBe([typeof(FileMarkerInspector), typeof(NodeInspector), typeof(SquidYamlInspector), typeof(DockerfileInspector), typeof(VariablesInspector), typeof(StackInspector), typeof(ComposeInspector), typeof(ProcfileInspector), typeof(NodeBuildInspector), typeof(SubmoduleInspector), typeof(WrittenFilesInspector)], ignoreOrder: true);
         scope.Resolve<IPackageInspectionService>().ShouldBeOfType<PackageInspectionService>();
         scope.Resolve<IDeployRecipeRegistry>().ShouldBeOfType<DeployRecipeRegistry>();
         scope.Resolve<IRecipeRecommendationService>().ShouldBeOfType<RecipeRecommendationService>();
