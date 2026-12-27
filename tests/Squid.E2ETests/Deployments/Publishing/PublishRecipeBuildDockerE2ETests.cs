@@ -64,6 +64,8 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
             () => page.ShouldContain("./notes.txt: a file like any other"),
             () => page.ShouldNotContain("private-"));
         app.ImageHistory().ShouldNotContain("given-when-it-runs");
+        FilesOfTheApp(app).ShouldContain("server.js");
+        FilesOfTheApp(app).Intersect([".env", ".env.local", ".npmrc"]).ShouldBeEmpty("what only the build needs is not part of the app");
         app.FilesHolding("private-1").ShouldBeEmpty("the extracted project must not keep it either");
     }
 
@@ -129,6 +131,7 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
     }
 
     // The files of an uploaded archive carry the same time in every version, and Docker sends a file again only when its size or time changed.
+    // It knows the folder by its own name, which stays the same for a project that lies in a folder of the archive.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -141,7 +144,7 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         foreach (var word in new[] { "first", "other" })
         {
             var shim = app.NewShim(s => s.BuildKit = buildKit);
-            var ended = await (await app.StartAsync(new ChosenBuild(App), [("package.json", Package("cp word.txt seen.txt")), ("server.js", Server), ("word.txt", word)], shim)).WaitForExitAsync();
+            var ended = await (await app.StartAsync(new ChosenBuild(App), [("app/package.json", Package("cp word.txt seen.txt")), ("app/server.js", Server), ("app/word.txt", word)], shim)).WaitForExitAsync();
 
             ended.ExitCode.ShouldBe(0, ended.Describe($"the project with the word {word}"));
             (await app.GetAsync("/")).ShouldStartWith(word, customMessage: "the content of this upload must be built, not that of the one before");
@@ -305,6 +308,8 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
         Outcome(ended).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.ExitedAtStart), o => o.FailureDetail.ShouldBe("7"));
     }
+
+    private static string[] FilesOfTheApp(PublishedApp app) => Run("docker", ["exec", app.ContainerName, "ls", "-A", "/app"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static string[] Leftovers(PublishedApp app) => Run("docker", ["images", "-q", "--filter", "dangling=true", "--filter", $"label=squid.app={app.ContainerName}"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 

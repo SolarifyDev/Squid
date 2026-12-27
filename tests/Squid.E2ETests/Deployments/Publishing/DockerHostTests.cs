@@ -1,5 +1,6 @@
 using Shouldly;
-using Squid.Core.Services.Publishing.Recipes.StaticSite;
+using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Message.Models.Publishing;
 using Xunit;
 
 namespace Squid.E2ETests.Deployments.Publishing;
@@ -17,12 +18,15 @@ public class DockerHostTests
     public void AMissingDockerFails_WhereItIsRequired() => Should.Throw<InvalidOperationException>(() => DockerHost.IsUsable(answers: false, isRequired: true)).Message.ShouldContain("docker info");
 
     [Fact]
-    public void TheWorkflowPullsTheImageThatStaticSitesAreServedWith()
+    public void TheWorkflowPullsEveryImageTheTestsUse()
     {
         var folder = new DirectoryInfo(AppContext.BaseDirectory);
 
         while (folder != null && !File.Exists(Path.Combine(folder.FullName, "Squid.sln"))) folder = folder.Parent;
 
-        File.ReadAllText(Path.Combine(folder!.FullName, ".github", "workflows", "e2e-publish-docker.yml")).ShouldContain($"IMAGES: busybox:latest {StaticSiteRecipe.ServerImage}\n");
+        var builds = from node in Enum.GetValues<NodeRelease>() from manager in Enum.GetValues<BuildPackageManager>() from kind in Enum.GetValues<BuildKind>() select BuildDockerfile.Images(new BuildChoices { Node = node, PackageManager = manager, Kind = kind });
+        var pulled = File.ReadLines(Path.Combine(folder!.FullName, ".github", "workflows", "e2e-publish-docker.yml")).Single(l => l.Trim().StartsWith("IMAGES: ", StringComparison.Ordinal)).Trim()["IMAGES: ".Length..].Split(' ');
+
+        pulled.ShouldBe(builds.SelectMany(i => i).Append("busybox:latest").Distinct(), ignoreOrder: true);
     }
 }
