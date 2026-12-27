@@ -310,21 +310,38 @@ rollback_swap() {
   restore_previous
 }
 
+# with_children PID: it and everything it started, the youngest first. The docker command can be a wrapper around the real one, which would go on without it.
+with_children() {
+  local child
+
+  for child in $({ ps -A -o pid= -o ppid= 2>/dev/null || ps -o pid,ppid 2>/dev/null; } | awk -v parent="$1" '$2 == parent { print $1 }' || true); do with_children "$child"; done
+
+  printf '%s\n' "$1"
+}
+
+# ended_within SECONDS PID...: whether all of them ended in that time.
+ended_within() {
+  local until=$((SECONDS + $1))
+  shift
+
+  while kill -0 "$@" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$until" ]; then return 1; fi
+    sleep 0.5
+  done
+}
+
 # A command the recipe part started in the background and names in WORK_PID must not go on when this script ends.
 stop_work() {
-  local tries=0
+  local pids
 
   if [ -z "$WORK_PID" ]; then return 0; fi
 
-  kill "$WORK_PID" 2>/dev/null || true
-
-  while [ "$tries" -lt 20 ] && kill -0 "$WORK_PID" 2>/dev/null; do
-    tries=$((tries + 1))
-    sleep 0.5
-  done
-
-  kill -9 "$WORK_PID" 2>/dev/null || true
+  pids="$(with_children "$WORK_PID")"
   WORK_PID=""
+
+  # Not quoted: one id a word.
+  kill $pids 2>/dev/null || true
+  ended_within 10 $pids || kill -9 $pids 2>/dev/null || true
 }
 
 on_exit() {

@@ -130,6 +130,17 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         Functions(new BuildChoices(), $"report() {{ printf 'REASON %s/%s\\n' \"$3\" \"$5\"; }}; explain_failed_build {status} $'{output}'").Output.ShouldContain($"REASON {code}/{detail}\n".Replace("\n", Environment.NewLine));
     }
 
+    // A docker command can be a wrapper around the real one; stopping only the wrapper would leave the build running.
+    [Theory]
+    [InlineData("sleep 300; echo")]
+    [InlineData("trap '' TERM; sleep 300; echo")]
+    public void StoppingTheBuild_StopsWhatItStartedToo(string wrapper)
+    {
+        var ended = Functions(new BuildChoices(), $"bash -c \"{wrapper}\" & WORK_PID=$!; sleep 1; pids=\"$(with_children \"$WORK_PID\")\"; echo \"STARTED $(echo $pids | wc -w | tr -d ' ')\"; stop_work; sleep 1; kill -0 $pids 2>/dev/null && echo 'STILL THERE'; echo END");
+
+        ended.Output.ShouldSatisfyAllConditions(o => o.ShouldContain("STARTED 2"), o => o.ShouldContain("END"), o => o.ShouldNotContain("STILL THERE"));
+    }
+
     [Fact]
     public void AFolderThatLeadsElsewhere_IsNeverTouched()
     {

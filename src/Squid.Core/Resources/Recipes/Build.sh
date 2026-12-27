@@ -179,7 +179,7 @@ build_image() {
   while kill -0 "$WORK_PID" 2>/dev/null; do
     if [ "$SECONDS" -ge "$deadline" ]; then
       stop_work
-      wait "$reader" || true
+      ended_within 10 "$reader" || true
       rm -rf "$work"
       fail_because build_too_long "$((BUILD_TIMEOUT_SECONDS / 60))" "The build was stopped after $((BUILD_TIMEOUT_SECONDS / 60)) minutes."
     fi
@@ -189,7 +189,7 @@ build_image() {
 
   wait "$WORK_PID" || status=$?
   WORK_PID=""
-  wait "$reader" || true
+  ended_within 10 "$reader" || true
   said="$(tail -n 400 "$work/log")"
   rm -rf "$work"
 
