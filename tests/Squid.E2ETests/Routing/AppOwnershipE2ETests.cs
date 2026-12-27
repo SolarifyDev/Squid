@@ -200,6 +200,32 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
         }
     }
 
+    // Somebody whose rights are of the whole space, so that losing the app does not take them away too.
+    [Fact]
+    public async Task ATicketOfAnAppDeletedSince_IsAnsweredNotFound_AndStoresNothing()
+    {
+        const string packageId = "Deleted-Since";
+        await PushAsync(packageId, "1.0.0");
+        var owner = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 1);
+        var made = await _api.PostAsync(owner, "/api/v2/apps/publish", new { name = packageId, machineId = await MachineIdAsync(), packageId, version = "1.0.0" });
+        made.Status.ShouldBe(HttpStatusCode.OK, made.Raw);
+        var app = made.Data!["projectId"]!.GetValue<int>();
+        var file = PackageFiles.Zip("next");
+        var ticket = await _api.PostAsync(owner, $"/api/v2/apps/{app}/upload-tickets", new { version = "1.1.0", sizeBytes = file.Length, sha256 = Convert.ToHexString(SHA256.HashData(file)) });
+        ticket.Status.ShouldBe(HttpStatusCode.OK, ticket.Raw);
+
+        var deleted = await _api.SendAsync(owner, Credential.Jwt, 1, HttpMethod.Delete, $"/api/v2/projects/{app}");
+        deleted.Status.ShouldBe(HttpStatusCode.OK, deleted.Raw);
+
+        using var refused = await fixture.Client.PostAsync(ticket.Data!["uploadUrl"]!.GetValue<string>(), new ByteArrayContent(file));
+        var answer = JsonNode.Parse(await refused.Content.ReadAsStringAsync())!;
+
+        refused.StatusCode.ShouldBe(HttpStatusCode.NotFound, answer.ToJsonString());
+        answer["code"]!.GetValue<int>().ShouldBe(404);
+        answer["msg"]!.GetValue<string>().ShouldBe($"App {app} not found");
+        (await VersionsOfAsync(packageId)).ShouldBe(["1.0.0"]);
+    }
+
     // The same way with no UI: the AI agent of somebody who owns one app is refused the package upload, is told of the app's own, and brings the next version online with it.
     [Fact]
     public async Task TheAgentOfAProjectOwner_UploadsAndPublishesTheNextVersion_OverMcp()
@@ -279,6 +305,14 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
         var bytes = PackageFiles.Zip("shop");
 
         return fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
+    }
+
+    private async Task<List<string>> VersionsOfAsync(string packageId)
+    {
+        var versions = new List<string>();
+        await fixture.Run<IRepository>(async repository => versions = await repository.QueryNoTracking<BuiltInPackage>(p => p.PackageId == packageId).Select(p => p.Version).ToListAsync());
+
+        return versions;
     }
 
     private async Task<int> CountProjectsAsync()
