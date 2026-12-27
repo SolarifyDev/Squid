@@ -148,6 +148,7 @@ public static class SquidErrorResponses
         InvalidPackageIdException => HttpStatusCode.BadRequest,
         PackageVersionAlreadyExistsException => HttpStatusCode.Conflict,
         PackageVersionInUseException => HttpStatusCode.Conflict,
+        PackageVersionBusyException => HttpStatusCode.Conflict,
         BuiltInPackageNoLongerStoredException => HttpStatusCode.Conflict,
         BuiltInFeedStoreInvalidException => HttpStatusCode.BadRequest,
         BuiltInPackageTooLargeToDeployException => HttpStatusCode.Conflict,

@@ -29,6 +29,9 @@ public interface IBuiltInEphemeralPackageService : IScopedDependency
 
 public sealed class BuiltInEphemeralPackageService(IRepository repository, IBuiltInBlobRemover blobs, IEventService events, IUnitOfWork unitOfWork, BuiltInFeedSetting setting, TimeProvider time = null) : IBuiltInEphemeralPackageService
 {
+    // Publishing commits the release first and makes its deployment right after. For so long a release without one is taken to be in between.
+    private static readonly TimeSpan DeploymentFollowsWithin = TimeSpan.FromMinutes(10);
+
     private DateTimeOffset Now => (time ?? TimeProvider.System).GetUtcNow();
 
     // Only the versions the deployment could have used: the acquisition fetches a built-in package by the selection's reference name, so a selection whose name is
@@ -63,7 +66,8 @@ public sealed class BuiltInEphemeralPackageService(IRepository repository, IBuil
 
     // One statement: the check that no deployment of a release selecting the version is still running is part of the UPDATE, so two deployments of one release ending
     // at the same moment release the file exactly once, and only when the last of them has ended. A deployment whose task is missing is still being created and counts
-    // as running. The row is the only thing written: blob_deleted_date marks the file as removed.
+    // as running, and so does a new release that has no deployment yet. The row is the only thing written: blob_deleted_date marks the file as removed. A version that is being published right now is held (IBuiltInPackageVersionLock)
+    // and skipped, so its file stays for the deployment about to be made; the next run, or the daily backstop, takes it.
     private Task<List<int>> MarkReleasedAsync(string scope, object scopeValue, CancellationToken ct)
     {
         var running = $$"""
@@ -72,11 +76,17 @@ public sealed class BuiltInEphemeralPackageService(IRepository repository, IBuil
                       AND (t.id IS NULL OR t.state NOT IN ({1}, {2}, {3}, {4})))
             """;
 
+        var aboutToBeDeployed = $$"""
+            EXISTS (SELECT 1 FROM release_selected_package r3 JOIN release l ON l.id = r3.release_id
+                    WHERE {{ReleaseSelectionSql.Matches("r3", "b.feed_id", "b.package_id", "b.version")}}
+                      AND l.created_date > {6} AND NOT EXISTS (SELECT 1 FROM deployment d3 WHERE d3.release_id = l.id))
+            """;
+
         return repository.Database.SqlQueryRaw<int>($$"""
             UPDATE builtin_package b SET blob_deleted_date = {0}
-            WHERE b.delete_after_deploy AND b.blob_deleted_date IS NULL AND {{scope}} AND NOT {{running}}
+            WHERE b.id IN (SELECT b.id FROM builtin_package b WHERE b.delete_after_deploy AND b.blob_deleted_date IS NULL AND {{scope}} AND NOT {{running}} AND NOT {{aboutToBeDeployed}} FOR UPDATE SKIP LOCKED)
             RETURNING b.id AS "Value"
-            """, Now, TaskState.Success, TaskState.Failed, TaskState.Cancelled, TaskState.TimedOut, scopeValue).ToListAsync(ct);
+            """, Now, TaskState.Success, TaskState.Failed, TaskState.Cancelled, TaskState.TimedOut, scopeValue, Now - DeploymentFollowsWithin).ToListAsync(ct);
     }
 
     private async Task FinishReleaseAsync(BuiltInPackage package, CancellationToken ct)
