@@ -1,3 +1,4 @@
+using System.Text;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
@@ -74,11 +75,32 @@ public class TentacleListeningE2ETests
         _fixture.LogSink.ContainsMessage("listening-stderr").ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task Listening_ASecretOverTwoLinesThatTheScriptPrints_IsInNoLogLine()
+    {
+        const string secret = "first-half-of-it\nsecond-half-of-it";
+        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(secret));
+
+        var serverTaskId = await SeedRunScriptAsync("""
+            printf 'the app says %s.\n' "#{AppKey}"
+            printf 'encoded %s.\n' "$(printf %s "#{AppKey}" | base64 | tr -d '\n')"
+            """, ("AppKey", secret, VariableType.Password, true));
+
+        await ExecutePipelineAsync(serverTaskId);
+
+        await AssertTaskStateAsync(serverTaskId, TaskState.Success);
+        _fixture.LogSink.ContainsMessage("the app says ********").ShouldBeTrue("the first line of the value is masked, and the text before it is not");
+        _fixture.LogSink.ContainsMessage("encoded ********.").ShouldBeTrue();
+        _fixture.LogSink.ContainsMessage("first-half-of-it").ShouldBeFalse();
+        _fixture.LogSink.ContainsMessage("second-half-of-it").ShouldBeFalse();
+        _fixture.LogSink.ContainsMessage(encoded).ShouldBeFalse();
+    }
+
     // ========================================================================
     // Seeder
     // ========================================================================
 
-    private async Task<int> SeedRunScriptAsync(string scriptBody)
+    private async Task<int> SeedRunScriptAsync(string scriptBody, params (string Name, string Value, VariableType Type, bool IsSensitive)[] variables)
     {
         _fixture.LogSink.Clear();
 
@@ -89,6 +111,7 @@ public class TentacleListeningE2ETests
             var builder = new TestDataBuilder(repository, unitOfWork);
 
             var variableSet = await builder.CreateVariableSetAsync().ConfigureAwait(false);
+            await builder.CreateVariablesAsync(variableSet.Id, variables).ConfigureAwait(false);
             var project = await builder.CreateProjectAsync(variableSet.Id).ConfigureAwait(false);
             await builder.UpdateVariableSetOwnerAsync(variableSet, project.Id).ConfigureAwait(false);
 
