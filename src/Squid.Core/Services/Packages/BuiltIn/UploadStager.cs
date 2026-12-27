@@ -24,7 +24,7 @@ internal static class UploadStager
 
         try
         {
-            return await CopyAsync(content, path, maxBytes, ct).ConfigureAwait(false);
+            return await CopyAsync(content, path, FileMode.CreateNew, maxBytes, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -34,10 +34,10 @@ internal static class UploadStager
         }
     }
 
-    private static async Task<StagedUpload> CopyAsync(Stream content, string path, long maxBytes, CancellationToken ct)
+    internal static async Task<StagedUpload> CopyAsync(Stream content, string path, FileMode mode, long maxBytes, CancellationToken ct)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var file = Open(path, mode);
 
         var buffer = new byte[BufferSize];
         long total = 0;
@@ -61,8 +61,21 @@ internal static class UploadStager
         return new StagedUpload(path, total, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
     }
 
+    // Unbuffered: a buffer of the file's own would put a full disk off to the moment it is closed, where the system's error takes the place of this one. The copy has a buffer already.
+    private static FileStream Open(string path, FileMode mode)
+    {
+        try
+        {
+            return new FileStream(path, mode, FileAccess.Write, FileShare.None, bufferSize: 0, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        catch (IOException ex)
+        {
+            throw new UploadedFileNotKeptException(ex);
+        }
+    }
+
     // Apart from the read: an upload that breaks off is an IOException too, and is not the disk's fault.
-    internal static async Task KeepAsync(Stream file, ReadOnlyMemory<byte> bytes, CancellationToken ct)
+    private static async Task KeepAsync(FileStream file, ReadOnlyMemory<byte> bytes, CancellationToken ct)
     {
         try
         {
