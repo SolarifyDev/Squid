@@ -281,6 +281,46 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
         foreach (var (path, target) in kept) new FileInfo(Path.Combine(unpacked.FullName, folder == null ? prefix + path : path)).LinkTarget.ShouldBe(target);
     }
 
+    // On a Mac "Up/out" is unpacked through the link "up", to the top, and leads out of it.
+    [Fact]
+    public async Task Snapshot_LeavesOutALinkThatIsAFolderInAnotherCase()
+    {
+        var repository = server.Create(_name, ("a.txt", "text"));
+        var up = LinkTo(repository, ".");
+        var folder = repository.GitWithInput(Written($"120000 blob {LinkTo(repository, "..")}\tout\n"), "mktree");
+
+        CommitTree(repository, $"100644 blob {repository.Git("rev-parse", "HEAD:a.txt")}\ta.txt\n040000 tree {folder}\tUp\n120000 blob {up}\tup\n");
+
+        (await WriteAsync(null)).LinksLeftOut.ShouldBe(["up"]);
+        Entries().ShouldContain("Up/out");
+    }
+
+    // No Git makes a link and a folder of one name, but git archive packs them: "x/y" leads to the top, and "x/y/out" from there out of it, though by its path it would not.
+    [Fact]
+    public async Task Snapshot_OfATreeWithALinkAndAFolderOfOneName_IsRefused()
+    {
+        var repository = server.Create(_name, ("a.txt", "text"));
+        var folder = repository.GitWithInput(Written($"120000 blob {LinkTo(repository, "../..")}\tout\n"), "mktree");
+        var both = repository.GitWithInput(Written($"120000 blob {LinkTo(repository, "..")}\ty\n040000 tree {folder}\ty\n"), "mktree");
+
+        CommitTree(repository, $"040000 tree {both}\tx\n");
+
+        (await Should.ThrowAsync<GitSourceException>(() => WriteAsync(null))).Kind.ShouldBe(GitSourceErrorKind.Failed);
+    }
+
+    private string LinkTo(TestRepository repository, string target) => repository.GitWithInput(Written(target), "hash-object", "-w", "--stdin");
+
+    private void CommitTree(TestRepository repository, string tree) => repository.Git("update-ref", "refs/heads/main", repository.Git("commit-tree", repository.GitWithInput(Written(tree), "mktree"), "-m", "made by hand"));
+
+    private string Written(string text)
+    {
+        var file = Path.Combine(_output, "input");
+
+        File.WriteAllText(file, text);
+
+        return file;
+    }
+
     // A build or a site is taken from the folder that was named: a link of that name would lead the server that unpacks it elsewhere.
     [Theory]
     [InlineData("/srv")]

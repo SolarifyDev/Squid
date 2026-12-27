@@ -37,7 +37,6 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
         var kept = await WithoutAsync(repository, tree, listing.Secrets, ct).ConfigureAwait(false);
         var usesLfs = await UsesLfsAsync(repository, kept, ct).ConfigureAwait(false);
 
-
         await ArchiveAsync(repository, kept, Path.GetFullPath(zipPath), ct).ConfigureAwait(false);
 
         var links = listing.HasLinks ? await LeaveOutLinksAsync(repository, kept, Path.GetFullPath(zipPath), ct).ConfigureAwait(false) : new LeftOutLinks([], 0);

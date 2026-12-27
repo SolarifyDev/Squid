@@ -11,8 +11,25 @@ public static class GitLinks
     // No system takes a longer path.
     private const int MaxTargetBytes = 4096;
 
-    /// <summary>The links that lead out of the zip, by path.</summary>
-    public static IReadOnlyList<ZipArchiveEntry> LeadingOut(ZipArchive zip) => zip.Entries.Where(e => IsLink(e) && !StaysInside(e.FullName, ReadTarget(e))).ToList();
+    /// <summary>
+    /// The links that lead out of the zip, and the ones that something else in it would be unpacked through: a link there is not where its path says, so nothing could be known of where it leads. A tree made by hand can
+    /// hold a link and a folder of one name; on a system that takes two names for one when only the case differs, any tree can.
+    /// </summary>
+    public static IReadOnlyList<ZipArchiveEntry> LeadingOut(ZipArchive zip)
+    {
+        var links = zip.Entries.Where(IsLink).ToList();
+
+        if (links.Count == 0) return links;
+
+        var folders = zip.Entries.SelectMany(e => FoldersAbove(e.FullName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return links.Where(l => folders.Contains(l.FullName) || !StaysInside(l.FullName, ReadTarget(l))).ToList();
+    }
+
+    private static IEnumerable<string> FoldersAbove(string path)
+    {
+        for (var end = path.IndexOf('/'); end > 0; end = path.IndexOf('/', end + 1)) yield return path[..end];
+    }
 
     /// <summary>
     /// Whether a link at <paramref name="path"/> can only lead to something in the same folder tree. Going up is allowed at the start of the target alone: there it leaves folders that are known to be real ones,
