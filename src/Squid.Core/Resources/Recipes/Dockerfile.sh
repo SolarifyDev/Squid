@@ -48,5 +48,5 @@ prepare_image() {
 }
 
 start_container() {
-  docker run -d --name "$1" --restart unless-stopped --label "squid.app=$CONTAINER_NAME" -p "$2" "$IMAGE"
+  {{DockerRun}} -d --name "$1" --restart unless-stopped --label "squid.app=$CONTAINER_NAME" -p "$2" "$IMAGE"
 }
