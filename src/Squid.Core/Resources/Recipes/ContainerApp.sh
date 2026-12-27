@@ -290,6 +290,11 @@ live_is_healthy() {
   container_running "$CONTAINER_NAME" && wait_healthy "$CONTAINER_NAME" 20
 }
 
+# Only what goes wrong is worth showing; on success docker prints the name.
+start_again() {
+  docker start "$CONTAINER_NAME" >/dev/null
+}
+
 # Puts the previous container back under the live name and starts it. Safe to call when nothing is in progress.
 restore_previous() {
   if container_exists "$PREVIOUS_NAME"; then
@@ -298,7 +303,7 @@ restore_previous() {
   fi
 
   if container_exists "$CONTAINER_NAME" && ! container_running "$CONTAINER_NAME"; then
-    docker start "$CONTAINER_NAME" >/dev/null || log "ERROR: the previous version could not be started again. Its container is '$CONTAINER_NAME'; start it by hand."
+    shown start_again || log "ERROR: the previous version could not be started again. Its container is '$CONTAINER_NAME'; start it by hand."
   fi
 }
 
@@ -374,7 +379,7 @@ recover_interrupted_swap() {
 
   if container_exists "$CONTAINER_NAME" && ! container_running "$CONTAINER_NAME"; then
     log "The running version was found stopped; starting it again."
-    docker start "$CONTAINER_NAME" >/dev/null || true
+    shown start_again || true
   fi
 }
 
