@@ -37,21 +37,10 @@ public class PublishRecipeDockerE2ETests
 {
     private const string BuiltImage = "busybox";
 
-    private static readonly Lazy<bool> DockerUsable = new(ProbeDocker);
-
-    private static bool ProbeDocker()
-    {
-        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash")) return false;
-
-        var probe = Run("/bin/bash", ["-c", "docker info >/dev/null 2>&1"], null, TimeSpan.FromSeconds(30));
-
-        return probe.ExitCode == 0;
-    }
-
     [Fact]
     public async Task StaticSite_FromARealWrappedArchive_IsServedOnTheHostPort()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -68,7 +57,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task DockerfileApp_IsBuiltFromTheArchive_AndServed_OnTheHostPort()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -83,7 +72,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task SecondVersion_ReplacesTheFirst_OnTheSamePort_AndLeavesNoOldContainer()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -99,7 +88,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task SecondVersionThatCrashes_FailsTheDeployment_AndTheFirstKeepsServing()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -116,7 +105,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task SecondVersionThatNeverBecomesHealthy_FailsTheDeployment_AndTheFirstKeepsServing()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -133,7 +122,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task TheAppsVariables_ReachItExactly_AndNowhereElseOnTheHost()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -171,7 +160,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task TheAppsVariables_AreNoArgumentOfAnyCommand()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -197,7 +186,7 @@ public class PublishRecipeDockerE2ETests
     [InlineData(null, null, "did not give this script the app's variables")]
     public async Task VariablesThatCannotBePassed_StopTheDeployment_BeforeAnythingIsReplaced(string name, string value, string reason)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -217,7 +206,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task GoingBackToAnEarlierVersion_BringsItsOwnVariablesBack()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -233,7 +222,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task NewVersionThatCannotTakeTheNewPort_RestoresThePreviousOne()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var occupier = new PublishedApp();
         using var app = new PublishedApp();
@@ -257,7 +246,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task ASuccessfulDeploy_ReportsThePortItAnswersOn()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -269,7 +258,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task AnAutomaticPort_IsAFreeOne_AndTheAppKeepsItWithEveryVersion()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var neighbour = new PublishedApp { AutomaticPort = true };
         using var app = new PublishedApp { AutomaticPort = true };
@@ -298,7 +287,7 @@ public class PublishRecipeDockerE2ETests
     [InlineData("[\"sleep\",\"600\"]", null, PublishFailureCodes.NoAnswer, null)]
     public async Task AVersionThatDoesNotBecomeHealthy_ReportsWhy(string command, string healthPath, string code, string detail)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -312,7 +301,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task ABuildThatFails_AndAPortThatIsTaken_ReportThat()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var occupier = new PublishedApp();
         using var app = new PublishedApp();
@@ -346,7 +335,7 @@ public class PublishRecipeDockerE2ETests
     [MemberData(nameof(HostileNames))]
     public async Task AHostileProjectOrEnvironmentNameInTheExtractionPath_NeverExecutes_AndTheDeployWorks(string hostile)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         // The extraction folder holds the project and environment names; the deployment hands the script that path through its own variable substitution.
         using var site = new PublishedApp();
@@ -373,7 +362,7 @@ public class PublishRecipeDockerE2ETests
     [InlineData("-leading-dash")]
     public async Task AHostileReleaseNumber_NeverExecutes_AndTheImageGetsAValidTag(string release)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -391,7 +380,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task AfterEachSuccessfulSwap_OnlyTheRunningAndThePreviousImageAreKept()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -405,7 +394,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task AFailedDeploy_NeverRemovesAnImage()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -418,7 +407,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task KilledOutrightAfterTheRunningVersionWasStopped_TheNextDeployStartsItAgain_BeforeAnythingElse()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -444,7 +433,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task KilledOutrightAfterTheRunningVersionWasStopped_AndTheNextDeployFails_TheOldVersionIsServingAgain()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -464,7 +453,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task StoppedAfterTheRunningVersionWasStopped_ThePreviousOneIsRestored_ByTheTrap()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -485,7 +474,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task StoppedWhileWaitingForTheNewVersionOnTheRealPort_ThePreviousOneIsRestored_AndTheNewOneRemoved()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -506,7 +495,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task KilledOutrightWhileTheNewVersionIsHealthy_TheNextDeployConfirmsItBeforeRemovingThePreviousOne()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -529,7 +518,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task KilledOutrightWhileTheNewVersionIsNotHealthy_TheNextDeployRestoresThePreviousOne_NeverDeletingTheLastKnownGood()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -553,7 +542,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task ANewVersionThatPassesTheCandidateCheckButDiesOnTheRealPort_IsReplacedByThePreviousOne()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -572,7 +561,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task ScriptWithoutTheDeploymentIds_RefusesToRun()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -585,7 +574,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task NoDocker_FailsEarly_WithAClearMessage()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -601,7 +590,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task ADockerThatDoesNotAnswer_ReportsThat()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
         var path = app.EmptyPathDirectory;
