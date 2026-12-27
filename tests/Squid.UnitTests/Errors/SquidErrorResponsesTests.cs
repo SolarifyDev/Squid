@@ -142,6 +142,8 @@ public class SquidErrorResponsesTests
         { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
         { typeof(AppServerChangeException), HttpStatusCode.Conflict },
         { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
+        { typeof(AppUploadRefusedException), HttpStatusCode.Conflict },
+        { typeof(AppVersionNotDeletableException), HttpStatusCode.Conflict },
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
         { typeof(PackageBlobNotFoundException), HttpStatusCode.NotFound },

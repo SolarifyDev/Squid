@@ -15,6 +15,9 @@ public interface IBuiltInPackageRemover : IScopedDependency
     /// </summary>
     Task<bool> DeleteIfUnusedAsync(int id, CancellationToken ct);
 
+    /// <summary>As <see cref="DeleteIfUnusedAsync"/>, and only while the row is the newest of its package and was uploaded through the app by this person since then: every condition is part of the DELETE.</summary>
+    Task<bool> DeleteAppVersionIfUnusedAsync(int id, int uploadedBy, DateTimeOffset since, CancellationToken ct);
+
     /// <summary>
     /// True when any stored version still points at the blob. Blobs are named by content, so several versions, even of different packages, can share one. A version
     /// whose file was removed after its deployments keeps its blob key as a record, but no longer holds the file.
@@ -32,11 +35,21 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
         return repository.QueryNoTracking<BuiltInPackage>(p => p.Id == id).FirstOrDefaultAsync(ct);
     }
 
+    private static readonly string NotSelected = $"NOT {ReleaseSelectionSql.Selects("builtin_package.feed_id", "builtin_package.package_id", "builtin_package.version")}";
+
     public async Task<bool> DeleteIfUnusedAsync(int id, CancellationToken ct)
     {
-        var notSelected = $"NOT {ReleaseSelectionSql.Selects("builtin_package.feed_id", "builtin_package.package_id", "builtin_package.version")}";
+        var deleted = await repository.Database.ExecuteSqlRawAsync($"DELETE FROM builtin_package WHERE id = {{0}} AND {NotSelected}", [id], ct).ConfigureAwait(false);
 
-        var deleted = await repository.Database.ExecuteSqlRawAsync($"DELETE FROM builtin_package WHERE id = {{0}} AND {notSelected}", [id], ct).ConfigureAwait(false);
+        return deleted > 0;
+    }
+
+    public async Task<bool> DeleteAppVersionIfUnusedAsync(int id, int uploadedBy, DateTimeOffset since, CancellationToken ct)
+    {
+        var deleted = await repository.Database.ExecuteSqlRawAsync($$"""
+            DELETE FROM builtin_package WHERE id = {0} AND source = {1} AND published_by = {2} AND published_date >= {3} AND {{NotSelected}}
+              AND NOT EXISTS (SELECT 1 FROM builtin_package n WHERE n.feed_id = builtin_package.feed_id AND lower(n.package_id) = lower(builtin_package.package_id) AND (n.published_date, n.id) > (builtin_package.published_date, builtin_package.id))
+            """, [id, BuiltInPackageRecorder.AppSource, uploadedBy, since], ct).ConfigureAwait(false);
 
         return deleted > 0;
     }

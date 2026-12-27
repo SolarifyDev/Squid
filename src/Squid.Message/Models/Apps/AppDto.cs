@@ -85,8 +85,26 @@ public static class AppProblemCodes
     public const string TimedOut = "timed_out";
 }
 
+/// <summary>Why a version cannot be uploaded through an app.</summary>
+public static class AppUploadRefusals
+{
+    /// <summary>The steps publishing made do not name exactly the one built-in package the app is known by.</summary>
+    public const string NoSinglePackage = "no_single_package";
+
+    /// <summary>Something else in the space uses the package too. It is not said what: the caller may not be allowed to see it.</summary>
+    public const string UsedElsewhere = "used_elsewhere";
+}
+
 public class AppDetailDto : AppDto
 {
+    /// <summary>Whether the caller may upload a new version here now (<c>POST apps/{projectId}/versions</c>); left out when not.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanUpload { get; set; }
+
+    /// <summary>Why nobody can upload a version here, one of <see cref="AppUploadRefusals"/>; left out when somebody can, and for a caller who may not change the app.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string UploadRefusal { get; set; }
+
     /// <summary>The task of the last publish, for its progress and log.</summary>
     public int? LastTaskId { get; set; }
 

@@ -130,6 +130,69 @@ public class AppOwnershipE2ETests(AppOwnershipE2ETests.Host fixture) : IClassFix
         }
     }
 
+    // The whole way of somebody who owns one app and nothing else: the packages of the space stay closed to them.
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task ProjectOwner_UploadsAVersionOfTheirApp_TakesItBack_AndPublishesTheNext(Credential credential)
+    {
+        var packageId = $"Own-{credential}";
+        await PushAsync(packageId, "1.0.0");
+        await PushAsync($"Elsewhere-{credential}", "1.0.0");
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var app = await PublishNewAsync(packageId);
+        var other = await PublishNewAsync($"Elsewhere-{credential}");
+        var person = await CreateOwnerAsync();
+        var versions = $"/api/v2/apps/{app}/versions";
+
+        var before = await SendAsync(HttpMethod.Get, $"/api/v2/apps/{app}");
+        before.Data!["canUpload"]!.GetValue<bool>().ShouldBeTrue(before.Raw);
+        before.Data.AsObject().ContainsKey("uploadRefusal").ShouldBeFalse();
+        (await _api.GetAsync(publisher, "/api/v2/apps")).Raw.ShouldNotContain("canUpload", Case.Insensitive, "the list does not say it");
+
+        var pushed = await SendAsync(HttpMethod.Post, $"{versions}?fileName=whatever.zip&version=1.1.0&projectId={other}&replace=true&source=cli&packageId=Elsewhere-{credential}", PackageFiles.Zip("one"));
+        pushed.Status.ShouldBe(HttpStatusCode.OK, pushed.Raw);
+        pushed.Data!["package"]!["packageId"]!.GetValue<string>().ShouldBe(packageId, "the path says which app, and the app which package");
+        pushed.Data["package"]!["source"]!.GetValue<string>().ShouldBe("app");
+
+        (await SendAsync(HttpMethod.Post, $"{versions}?fileName=whatever.zip&version=1.1.0&replace=true", PackageFiles.Zip("two"))).Status.ShouldBe(HttpStatusCode.Conflict);
+
+        (await SendAsync(HttpMethod.Delete, $"/api/v2/packages/{packageId}/versions/1.1.0")).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await SendAsync(HttpMethod.Post, $"/api/v2/packages/{packageId}/versions?fileName=whatever.zip&version=1.2.0", PackageFiles.Zip("two"))).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await SendAsync(HttpMethod.Post, $"/api/v2/apps/{other}/versions?fileName=whatever.zip&version=1.2.0", PackageFiles.Zip("two"))).Status.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+        (await SendAsync(HttpMethod.Delete, $"{versions}/1.0.0")).Status.ShouldBe(HttpStatusCode.Conflict);
+
+        var takenBack = await SendAsync(HttpMethod.Delete, $"{versions}/1.1.0");
+        takenBack.Status.ShouldBe(HttpStatusCode.OK, takenBack.Raw);
+        takenBack.Data!["deleted"]!.GetValue<bool>().ShouldBeTrue();
+        (await SendAsync(HttpMethod.Delete, $"{versions}/1.1.0")).Status.ShouldBe(HttpStatusCode.NotFound);
+
+        (await SendAsync(HttpMethod.Post, $"{versions}?fileName=whatever.zip&version=1.2.0", PackageFiles.Zip("two"))).Status.ShouldBe(HttpStatusCode.OK);
+        var published = await SendAsync(HttpMethod.Post, "/api/v2/apps/publish", new { projectId = app, packageId, version = "1.2.0" });
+        published.Status.ShouldBe(HttpStatusCode.OK, published.Raw);
+        (await SendAsync(HttpMethod.Delete, $"{versions}/1.2.0")).Status.ShouldBe(HttpStatusCode.Conflict, "its release uses it");
+
+        Task<DeliveryResponse> SendAsync(HttpMethod method, string path, object body = null) => _api.SendAsync(person, credential, 1, method, path, body);
+
+        async Task<int> PublishNewAsync(string id)
+        {
+            var made = await _api.PostAsync(publisher, "/api/v2/apps/publish", new { name = id, machineId = await MachineIdAsync(), packageId = id, version = "1.0.0" });
+            made.Status.ShouldBe(HttpStatusCode.OK, made.Raw);
+
+            return made.Data!["projectId"]!.GetValue<int>();
+        }
+
+        async Task<DeliveryCaller> CreateOwnerAsync()
+        {
+            var (made, id) = await CreatePersonAsync();
+            var userRoleId = 0;
+            await fixture.Run<IRepository>(async repository => userRoleId = await repository.QueryNoTracking<UserRole>(r => r.Name == BuiltInRoles.ProjectOwner.Name).Select(r => r.Id).SingleAsync());
+            (await _api.PostAsync(publisher, $"/api/v2/projects/{app}/access/roles", new { userIds = new[] { id }, userRoleId, allEnvironments = true })).Status.ShouldBe(HttpStatusCode.OK);
+
+            return made;
+        }
+    }
+
     // Somebody with both credentials and no role at all.
     private async Task<(DeliveryCaller Person, int Id)> CreatePersonAsync()
     {

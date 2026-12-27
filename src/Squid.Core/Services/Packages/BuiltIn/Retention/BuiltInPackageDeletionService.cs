@@ -16,6 +16,9 @@ public interface IBuiltInPackageDeletionService : IScopedDependency
 
     /// <summary>False, deleting nothing, when the version is gone already or a release selects it.</summary>
     Task<bool> TryDeleteAsync(int id, CancellationToken ct);
+
+    /// <summary>False, deleting nothing, unless the version was uploaded through its app by this person since then, is the newest of its package, and no release selects it.</summary>
+    Task<bool> TryDeleteAppVersionAsync(BuiltInPackage package, int uploadedBy, DateTimeOffset since, CancellationToken ct);
 }
 
 public sealed class BuiltInPackageDeletionService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageRemover remover, IBuiltInBlobRemover blobs, IEventService events, IUnitOfWork unitOfWork) : IBuiltInPackageDeletionService
@@ -40,14 +43,28 @@ public sealed class BuiltInPackageDeletionService(IBuiltInFeedLocator feeds, IBu
         return package != null && await DeleteRowAsync(package, ct).ConfigureAwait(false);
     }
 
+    public async Task<bool> TryDeleteAppVersionAsync(BuiltInPackage package, int uploadedBy, DateTimeOffset since, CancellationToken ct)
+    {
+        if (!await remover.DeleteAppVersionIfUnusedAsync(package.Id, uploadedBy, since, ct).ConfigureAwait(false)) return false;
+
+        await FinishDeletionAsync(package, ct).ConfigureAwait(false);
+
+        return true;
+    }
+
     private async Task<bool> DeleteRowAsync(BuiltInPackage package, CancellationToken ct)
     {
         if (!await remover.DeleteIfUnusedAsync(package.Id, ct).ConfigureAwait(false)) return false;
 
-        await RecordDeletionAsync(package, ct).ConfigureAwait(false);
-        await blobs.RemoveIfUnreferencedAsync(package, ct).ConfigureAwait(false);
+        await FinishDeletionAsync(package, ct).ConfigureAwait(false);
 
         return true;
+    }
+
+    private async Task FinishDeletionAsync(BuiltInPackage package, CancellationToken ct)
+    {
+        await RecordDeletionAsync(package, ct).ConfigureAwait(false);
+        await blobs.RemoveIfUnreferencedAsync(package, ct).ConfigureAwait(false);
     }
 
     // The delete found nothing to delete: either a release selects the version, or another call removed it first.
