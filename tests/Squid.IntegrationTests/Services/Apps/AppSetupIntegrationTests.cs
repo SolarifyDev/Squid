@@ -135,28 +135,29 @@ public partial class AppSetupIntegrationTests
     [Fact]
     public async Task AServerThatCannotRenew_StopsBeforeAnotherOneTakesTheRun()
     {
+        // The server gives up after three quarters of it, so a machine that stands still has five seconds before this could look wrong.
+        Setting.Lease = TimeSpan.FromSeconds(20);
+
         var world = await SetUpAsync();
         var run = await StartAsync(world);
-        var stoppedAfter = TimeSpan.Zero;
+        var leftOfTheLease = TimeSpan.Zero;
 
         Server.CannotRenew = true;
         Server.Meanwhile = ("release made", async ct =>
         {
-            var since = System.Diagnostics.Stopwatch.StartNew();
-
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                await Task.Delay(TimeSpan.FromSeconds(60), ct);
             }
             finally
             {
-                stoppedAfter = since.Elapsed;
+                leftOfTheLease = await LeftOfTheLeaseAsync(run.Id);
             }
         });
 
         await RunQueuedAsync();
 
-        stoppedAfter.ShouldBeLessThan(TimeSpan.FromSeconds(4), "the lease of these tests: nobody else could have it yet");
+        leftOfTheLease.ShouldBeGreaterThan(TimeSpan.Zero, "nobody else could have it yet");
         (await MadeAsync()).Deployments.ShouldBe(0);
         (await StateAsync(run.Id)).Run.Status.ShouldBe(AppSetupStatus.Running, "what it lost it does not touch");
 
@@ -165,6 +166,7 @@ public partial class AppSetupIntegrationTests
         (await MadeAsync()).ShouldBe(new Made(1, 1, 1, 1));
     }
 
+    // Not by outwaiting a short lease: a machine that stands still for as long as that really loses the run. That a lease which ran out is taken over is held by other tests.
     [Fact]
     public async Task ALongStep_KeepsItsRun_ByRenewing()
     {
@@ -173,7 +175,8 @@ public partial class AppSetupIntegrationTests
 
         Server.Meanwhile = ("release made", async ct =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            await UntilTheLeaseIsRenewedAsync(run.Id, ct);
+            await UntilTheLeaseIsRenewedAsync(run.Id, ct);
             await SweepAsync();
             await AdvanceAsync(run.Id);
         });
@@ -181,7 +184,7 @@ public partial class AppSetupIntegrationTests
         await RunQueuedAsync();
 
         var state = await StateAsync(run.Id);
-        (state.Run.Status, state.Run.Claim).ShouldBe((AppSetupStatus.Waiting, 1), "longer than the lease, and still its own");
+        (state.Run.Status, state.Run.Claim).ShouldBe((AppSetupStatus.Waiting, 1), $"it renewed again and again, so nobody else got it. {state.Run.ResultDetail}");
         (await MadeAsync()).ShouldBe(new Made(1, 1, 1, 1));
     }
 
