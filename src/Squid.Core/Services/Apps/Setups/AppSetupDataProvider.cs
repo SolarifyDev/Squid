@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Message.Enums.Apps;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Requests.Apps;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
@@ -27,6 +28,9 @@ public interface IAppSetupDataProvider : IScopedDependency
 
     /// <summary>The open run of a package; null when it ended meanwhile.</summary>
     Task<AppSetupState> FindOpenAsync(int spaceId, string packageId, CancellationToken ct);
+
+    /// <summary>How long the space keeps finished runs; null when it did not choose, or is gone.</summary>
+    Task<RunbookRunRetentionPolicy> GetRetentionPolicyAsync(int spaceId, CancellationToken ct);
 
     /// <summary>Whether the caller may see this run through its app, also when the app was deleted since; false for a run that has none.</summary>
     Task<bool> IsVisibleAsync(int runId, CancellationToken ct);
@@ -78,6 +82,8 @@ public sealed class AppSetupDataProvider(IRepository repository, IResourceScopeF
 
         return await visible.AnyAsync(ct).ConfigureAwait(false);
     }
+
+    public Task<RunbookRunRetentionPolicy> GetRetentionPolicyAsync(int spaceId, CancellationToken ct) => repository.QueryNoTracking<SpaceEntity>(s => s.Id == spaceId).Select(s => s.AppRunRetentionPolicy).SingleOrDefaultAsync(ct);
 
     public Task<bool> AppExistsAsync(int spaceId, int projectId, CancellationToken ct)
     {

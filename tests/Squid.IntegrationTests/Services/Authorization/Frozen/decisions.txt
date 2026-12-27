@@ -493,6 +493,9 @@ GetAppRequest | the other space                                                 
 GetAppRequest | a deleted project                                                : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
 GetAppRequest | a deleted project of the other space                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
 GetAppRequest | ids that do not exist                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppRunRetentionRequest | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppRunRetentionRequest | in Other                                             : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppRunRetentionRequest | in no space                                          : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetAppServersRequest | in Main                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppServersRequest | in Other                                                  : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
 GetAppServersRequest | in no space                                               : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1289,6 +1292,9 @@ RunRunbookCommand | the other space                                             
 RunRunbookCommand | a deleted project                                            : -------Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- -------- -------- -----Y-- --YYY-
 RunRunbookCommand | a deleted project of the other space                         : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
 RunRunbookCommand | ids that do not exist                                        : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+SaveAppRunRetentionCommand | in Main                                             : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+SaveAppRunRetentionCommand | in Other                                            : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+SaveAppRunRetentionCommand | in no space                                         : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 SaveDeploymentSettingsCommand | naming nothing                                   : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 SaveDeploymentSettingsCommand | Shop in Test                                     : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 SaveDeploymentSettingsCommand | Billing in Production                            : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-

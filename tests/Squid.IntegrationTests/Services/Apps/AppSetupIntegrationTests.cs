@@ -21,6 +21,11 @@ using Squid.Message.Requests.Deployments.ServerTask;
 using Squid.Message.Requests.Machines;
 using Squid.Message.Response;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
+using Squid.Message.Commands.Spaces;
+using Squid.Message.Requests.Spaces;
+using Squid.Core.Services.Spaces.Exceptions;
+using Squid.Message.Models.Deployments.Runbook;
+using Squid.Message.Models.Spaces;
 
 namespace Squid.IntegrationTests.Services.Apps;
 
@@ -750,10 +755,88 @@ public partial class AppSetupIntegrationTests
             (await ReadAsync(r => r.QueryNoTracking<AppSetupRun>().CountAsync())).ShouldBe(1200, "another server is at it");
         });
 
-        (await Run<IAppSetupStore, int>(store => store.DeleteFinishedAsync(TimeSpan.FromDays(30), 500, CancellationToken.None))).ShouldBe(500);
+        (await Run<IAppSetupStore, int>(store => store.DeleteFinishedAsync(1, TimeSpan.FromDays(30), 500, CancellationToken.None))).ShouldBe(500);
 
         await DeleteFinishedAsync();
         (await ReadAsync(r => r.QueryNoTracking<AppSetupRun>().CountAsync())).ShouldBe(0);
+    }
+
+    // Five runs of one app that ended 10 to 50 days ago, one of another app 100 days ago, and one that is not over.
+    [Theory]
+    [InlineData(null, null, "10 20")]
+    [InlineData(RunbookRunRetentionMode.Default, null, "10 20")]
+    [InlineData(RunbookRunRetentionMode.Forever, null, "10 20 30 40 50 100")]
+    [InlineData(RunbookRunRetentionMode.Days, 35, "10 20 30")]
+    [InlineData(RunbookRunRetentionMode.Days, int.MaxValue, "10 20 30 40 50 100")]
+    [InlineData(RunbookRunRetentionMode.Runs, 2, "10 20 100")]
+    [InlineData(RunbookRunRetentionMode.Runs, 50, "10 20 30 40 50 100")]
+    public async Task ASpaceKeepsItsFinishedRuns_AsItChose(RunbookRunRetentionMode? mode, int? quantity, string kept)
+    {
+        var world = await SetUpAsync();
+        var other = await AddAsync(new Squid.Core.Persistence.Entities.Deployments.Space { Name = "Other", Slug = "other", Json = "{}" });
+
+        if (mode is { } chosen) await SetRetentionAsync(world.SpaceId, chosen, quantity);
+        await SetRetentionAsync(other.Id, RunbookRunRetentionMode.Forever);
+
+        foreach (var spaceId in new[] { world.SpaceId, other.Id })
+        {
+            await SqlAsync($"INSERT INTO app_setup_run (space_id, user_id, package_id, version, seen_project_id, seen_deployment_id, status, step, finished_date) SELECT {spaceId}, 1, CASE WHEN n = 100 THEN 'Other' WHEN n % 20 = 0 THEN 'SHOP' ELSE 'shop' END, n::text, 0, 0, 'Failed', 'Prepare', now() - make_interval(days => n) FROM unnest(ARRAY[100, 50, 40, 30, 20, 10]) WITH ORDINALITY x(n, i) ORDER BY i");
+            await SqlAsync($"INSERT INTO app_setup_run (space_id, user_id, package_id, version, seen_project_id, seen_deployment_id, status, step, created_date) VALUES ({spaceId}, 1, 'shop', 'open', 0, 0, 'Waiting', 'Verify', now() - interval '1 year')");
+        }
+
+        await DeleteFinishedAsync();
+
+        (await KeptAsync(world.SpaceId)).ShouldBe($"{kept} open");
+        (await KeptAsync(other.Id)).ShouldBe("10 20 30 40 50 100 open", "every space for itself");
+    }
+
+    [Fact]
+    public async Task RunsOfASpaceThatIsGone_AreKeptAsTheServerDoes()
+    {
+        await SqlAsync($"INSERT INTO app_setup_run (space_id, user_id, package_id, version, seen_project_id, seen_deployment_id, status, step, finished_date) SELECT 987654, 1, 'shop', n::text, 0, 0, 'Failed', 'Prepare', now() - make_interval(days => n) FROM unnest(ARRAY[31, 29]) n");
+
+        await DeleteFinishedAsync();
+
+        (await KeptAsync(987654)).ShouldBe("29");
+    }
+
+    [Fact]
+    public async Task TheRetentionOfASpace_IsItsOwn_AndSavingTheSpaceLeavesItAsItIs()
+    {
+        var world = await SetUpAsync();
+        var other = await AddAsync(new Squid.Core.Persistence.Entities.Deployments.Space { Name = "Other", Slug = "other", Json = "{}" });
+        var chosen = new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Runs, 7);
+
+        (await GetRetentionAsync(world.SpaceId)).ShouldBe(new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Default));
+        (await SetRetentionAsync(world.SpaceId, RunbookRunRetentionMode.Runs, 7)).ShouldBe(chosen);
+
+        await Run<IMediator>(mediator => mediator.SendAsync<UpdateSpaceCommand, UpdateSpaceResponse>(new UpdateSpaceCommand { Id = world.SpaceId, Name = "Renamed", Slug = "renamed", Description = "" }));
+
+        (await GetRetentionAsync(world.SpaceId)).ShouldBe(chosen);
+        (await GetRetentionAsync(other.Id)).Mode.ShouldBe(RunbookRunRetentionMode.Default);
+
+        var space = await ReadAsync(r => r.QueryNoTracking<Squid.Core.Persistence.Entities.Deployments.Space>(s => s.Id == world.SpaceId).SingleAsync());
+        space.Name.ShouldBe("Renamed");
+        space.DefaultRunbookRunRetentionPolicy.ShouldBeNull("the setting of runbooks is another one");
+    }
+
+    [Fact]
+    public async Task ARetentionThatMakesNoSense_IsRefused_AndChangesNothing()
+    {
+        var world = await SetUpAsync();
+
+        await Should.ThrowAsync<Exception>(() => SetRetentionAsync(world.SpaceId, RunbookRunRetentionMode.Days, 0));
+
+        (await GetRetentionAsync(world.SpaceId)).Mode.ShouldBe(RunbookRunRetentionMode.Default);
+    }
+
+    [Fact]
+    public async Task TheRetentionOfASpaceThatIsNotThere_IsNotFound()
+    {
+        await SetUpAsync();
+
+        await Should.ThrowAsync<SpaceNotFoundException>(() => GetRetentionAsync(987654));
+        await Should.ThrowAsync<SpaceNotFoundException>(() => SetRetentionAsync(987654, RunbookRunRetentionMode.Forever));
     }
 
     // ── Helpers ───────────────────────────────────────────
@@ -796,6 +879,14 @@ public partial class AppSetupIntegrationTests
     }
 
     private Task<LiveReading> LiveAsync(int setupId) => Run<IEnumerable<ILiveSource>, LiveReading>(sources => sources.Single(s => s.Kind == LiveTopic.AppSetupKind).ReadAsync($"{setupId}", null, 10, CancellationToken.None));
+
+    private Task<RunbookRunRetentionPolicy> GetRetentionAsync(int spaceId) =>
+        Run<IMediator, RunbookRunRetentionPolicy>(async mediator => (await mediator.RequestAsync<GetAppRunRetentionRequest, GetAppRunRetentionResponse>(new GetAppRunRetentionRequest { SpaceId = spaceId })).Data);
+
+    private Task<RunbookRunRetentionPolicy> SetRetentionAsync(int spaceId, RunbookRunRetentionMode mode, int? quantity = null) =>
+        Run<IMediator, RunbookRunRetentionPolicy>(async mediator => (await mediator.SendAsync<SaveAppRunRetentionCommand, SaveAppRunRetentionResponse>(new SaveAppRunRetentionCommand { SpaceId = spaceId, Mode = mode, Quantity = quantity })).Data);
+
+    private async Task<string> KeptAsync(int spaceId) => string.Join(' ', await ReadAsync(r => r.QueryNoTracking<AppSetupRun>(run => run.SpaceId == spaceId).OrderBy(run => run.Version.Length).ThenBy(run => run.Version).Select(run => run.Version).ToListAsync()));
 
     private Task DeleteFinishedAsync() => Run<IMediator>(mediator => mediator.SendAsync<DeleteFinishedAppSetupsCommand, DeleteFinishedAppSetupsResponse>(new DeleteFinishedAppSetupsCommand()));
 }

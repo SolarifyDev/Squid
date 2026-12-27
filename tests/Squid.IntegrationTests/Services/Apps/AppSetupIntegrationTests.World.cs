@@ -432,7 +432,11 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
 
         public Task<List<int>> FindDueAsync(int limit, CancellationToken ct) => inner.FindDueAsync(limit, ct);
 
-        public Task<int> DeleteFinishedAsync(TimeSpan keep, int batch, CancellationToken ct) => inner.DeleteFinishedAsync(keep, batch, ct);
+        public Task<List<int>> FindSpacesWithFinishedAsync(CancellationToken ct) => inner.FindSpacesWithFinishedAsync(ct);
+
+        public Task<int> DeleteFinishedAsync(int spaceId, TimeSpan keep, int batch, CancellationToken ct) => inner.DeleteFinishedAsync(spaceId, keep, batch, ct);
+
+        public Task<int> DeleteAllButLastAsync(int spaceId, int keep, int batch, CancellationToken ct) => inner.DeleteAllButLastAsync(spaceId, keep, batch, ct);
     }
 
     public sealed class StoppableDeployments(IDeploymentService inner, StoppableServer server) : IDeploymentService
