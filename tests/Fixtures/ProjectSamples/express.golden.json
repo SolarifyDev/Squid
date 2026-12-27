@@ -1,0 +1,50 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "3",
+    "node.package-json": "true",
+    "node.start-script": "true"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "yarn",
+      "Source": {
+        "File": "yarn.lock"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "express",
+      "Source": {
+        "File": "package.json",
+        "Line": 4
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "mongodb",
+      "Source": {
+        "File": "package.json",
+        "Line": 4
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Inspectors;
+using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.Recipes;
@@ -631,7 +632,7 @@ public class PublishRecipeDockerE2ETests
 
         private static async Task<PackageFacts> InspectAsync(string archive)
         {
-            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new EnvExampleInspector()];
+            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new EnvExampleInspector(), new StackInspector()];
 
             return (await new BuiltInArchiveVerifier(new PackageInspectionService(inspectors)).VerifyAsync(archive, BuiltInPackageFormat.Zip, "pkg", CancellationToken.None)).Facts;
         }

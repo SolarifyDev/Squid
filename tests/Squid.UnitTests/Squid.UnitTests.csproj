@@ -46,6 +46,8 @@
     <!-- Sanitised synthetic Octopus 2026.1 REST responses (same JSON shapes as a real server, fake data). Shared by the
          unit, integration and E2E tiers: each project links the folder into its own output. -->
     <None Include="..\Fixtures\OctopusServer2026\*.json" Link="Fixtures\OctopusServer2026\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Small projects of every supported kind, one text file each, with the facts and recipes Squid finds for them. -->
+    <None Include="..\Fixtures\ProjectSamples\*.*" Link="Fixtures\ProjectSamples\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

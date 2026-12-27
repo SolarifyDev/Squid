@@ -55,4 +55,22 @@ public static class PackageFindingKeys
 
     /// <summary>A quoted value of an example file runs over several lines, so variables named in them were not read; the value is how many lines. The source is where the quote opens.</summary>
     public const string VariableLinesSkipped = "env.lines-skipped";
+
+    /// <summary>A language the project is written in, such as <c>node</c>. Its version, when a file says one, is under <see cref="LanguageVersion"/>.</summary>
+    public const string Language = "language";
+
+    /// <summary>What installs the project's packages, told from its lock file.</summary>
+    public const string PackageManager = "package-manager";
+
+    /// <summary>A framework the project uses. When there are several, the first is the one that decides how the app runs.</summary>
+    public const string Framework = "framework";
+
+    /// <summary>A database or other service the project has a library for. Somebody has to say where it is.</summary>
+    public const string Service = "service";
+
+    /// <summary>What changes the structure of the project's database. Never run without a person's yes.</summary>
+    public const string Migrations = "migrations";
+
+    /// <summary>The version of a language the project wants, as its file writes it: a version or a range.</summary>
+    public static string LanguageVersion(string language) => "language." + language + ".version";
 }

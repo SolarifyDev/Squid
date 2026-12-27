@@ -1,0 +1,58 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "3"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "ruby",
+      "Source": {
+        "File": "Gemfile"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.ruby.version",
+      "Value": "3.3.6",
+      "Source": {
+        "File": ".ruby-version",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "bundler",
+      "Source": {
+        "File": "Gemfile.lock"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "rails",
+      "Source": {
+        "File": "Gemfile",
+        "Line": 2
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "Gemfile",
+        "Line": 3
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

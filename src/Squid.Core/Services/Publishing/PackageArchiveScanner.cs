@@ -36,6 +36,12 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 {
     public const int MaxRetainedNames = 5000;
 
+    /// <summary>The most files read for patterns, all of them together. The first ones in the archive are taken.</summary>
+    public const int MaxPatternFiles = 20;
+
+    /// <summary>The most text kept of one archive. A file that would go over it counts as too big to read.</summary>
+    public const int MaxTotalTextLength = 4 * 1024 * 1024;
+
     // What macOS adds to an archive: a resource-fork copy of every file (its zip puts them under this folder, its tar next to the real one as "._name") and Finder's
     // .DS_Store. None of it is content, so it must not count or hide a wrapper folder.
     private const string MacResourceForkFolder = "__MACOSX/";
@@ -43,6 +49,9 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     private const string MacFolderSettings = ".DS_Store";
 
     private readonly PackageArchiveScan _scan = new() { Reads = reads };
+    private readonly string[] _patterns = reads.Where(PackageFilePattern.IsPattern).ToArray();
+    private readonly HashSet<string> _patternFiles = new(StringComparer.Ordinal);
+    private int _textLength;
     private bool _hasTopLevelFile;
     private bool _hasSecondFolder;
     private string _firstFolder;
@@ -60,14 +69,20 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 
         if (Matches(probes, path) || Matches(reads, path)) _scan.Present.Add(path);
 
-        return Matches(reads, path) && !_scan.Texts.ContainsKey(path) && !_scan.Oversized.Contains(path);
+        return (Matches(reads, path) || MatchesPattern(path)) && !_scan.Texts.ContainsKey(path) && !_scan.Oversized.Contains(path);
     }
 
     /// <summary>The text of a file <see cref="Observe"/> asked for, or null when it was too big to keep.</summary>
     public void Captured(string path, string text)
     {
-        if (text == null) _scan.Oversized.Add(path);
-        else _scan.Texts[path] = text;
+        if (text == null || _textLength + text.Length > MaxTotalTextLength)
+        {
+            _scan.Oversized.Add(path);
+            return;
+        }
+
+        _textLength += text.Length;
+        _scan.Texts[path] = text;
     }
 
     public PackageArchiveScan Finish()
@@ -93,6 +108,8 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
         else if (_firstFolder == null) _firstFolder = path[..slash];
         else if (!path.StartsWith(_firstFolder + "/", StringComparison.Ordinal)) _hasSecondFolder = true;
     }
+
+    private bool MatchesPattern(string path) => _patternFiles.Count < MaxPatternFiles && _patterns.Any(p => PackageFilePattern.Matches(p, path)) && _patternFiles.Add(path);
 
     private bool Matches(IReadOnlySet<string> wanted, string path)
     {

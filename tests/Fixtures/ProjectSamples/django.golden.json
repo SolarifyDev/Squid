@@ -1,0 +1,57 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "3"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "python",
+      "Source": {
+        "File": "pyproject.toml"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.python.version",
+      "Value": ">=3.12",
+      "Source": {
+        "File": "pyproject.toml",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "uv",
+      "Source": {
+        "File": "uv.lock"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "migrations",
+      "Value": "django",
+      "Source": {
+        "File": "manage.py"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "framework",
+      "Value": "django",
+      "Source": {
+        "File": "pyproject.toml",
+        "Line": 5
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": []
+}

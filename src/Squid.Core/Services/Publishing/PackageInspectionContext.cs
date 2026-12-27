@@ -75,6 +75,14 @@ public sealed class PackageInspectionContext
         return await _readFile(path, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The files read during the scan for one entry of <see cref="IPackageInspector.FilesToRead"/>, in the order of their paths: one at most for a path, several for a pattern such as <c>*.csproj</c>.</summary>
+    public IEnumerable<PackageTextFile> TextsOf(string wanted)
+    {
+        var files = PackageFilePattern.IsPattern(wanted) ? _scan.Texts.Keys.Where(p => PackageFilePattern.Matches(wanted, p)).Order(StringComparer.Ordinal) : _scan.Texts.Keys.Where(p => p == RootPrefix + wanted);
+
+        return files.Where(p => p.StartsWith(RootPrefix, StringComparison.Ordinal)).Select(p => new PackageTextFile(p[RootPrefix.Length..], _scan.Texts[p]));
+    }
+
     internal static string Cap(string value)
     {
         if (value == null) return string.Empty;
@@ -91,3 +99,6 @@ public sealed class PackageInspectionContext
         return null;
     }
 }
+
+/// <summary>A file of the package that was read, by its path relative to the effective root.</summary>
+public sealed record PackageTextFile(string Path, string Text);
