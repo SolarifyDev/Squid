@@ -8,7 +8,7 @@ public interface IAppSetupMaintenance : IScopedDependency
     /// <summary>The net under everything that wakes a run: whatever was missed because a server stopped is found here within a minute.</summary>
     Task SweepAsync(CancellationToken ct);
 
-    /// <summary>A deployment's task is over: the run that waits for it goes on.</summary>
+    /// <summary>A deployment's task may be over: if it is, the run that waits for it goes on. The task has already ended by then, so a failure here is only logged.</summary>
     Task ContinueAfterTaskAsync(int taskId, CancellationToken ct);
 
     Task DeleteFinishedAsync(CancellationToken ct);
@@ -31,7 +31,14 @@ public sealed class AppSetupMaintenance(IAppSetupStore store, IAppSetupDataProvi
 
     public async Task ContinueAfterTaskAsync(int taskId, CancellationToken ct)
     {
-        foreach (var runId in await store.WakeByTaskAsync(taskId, ct).ConfigureAwait(false)) queue.Continue(runId);
+        try
+        {
+            foreach (var runId in await store.WakeByTaskAsync(taskId, ct).ConfigureAwait(false)) queue.Continue(runId);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "The app setup runs that wait for task {TaskId} could not be woken; the next sweep finds them", taskId);
+        }
     }
 
     public async Task DeleteFinishedAsync(CancellationToken ct)

@@ -12,6 +12,7 @@ using Squid.Core.Services.Identity.Acting;
 using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Message.Commands.Apps;
+using Squid.Message.Commands.Deployments.ServerTask;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
@@ -369,6 +370,48 @@ public partial class AppSetupIntegrationTests
         var over = await StateAsync(run.Run.Id);
         (over.Run.Status, over.Run.ResultCode, over.Attempt.ResultCode).ShouldBe((status, code, code));
         over.Run.ResultDetail.ShouldBe(code == "error_status" ? "/up" : null);
+    }
+
+    // A deployment that nobody runs just then ends with the stop itself, and no pipeline is there to announce it. No sweep here.
+    [Theory]
+    [InlineData("Paused", "the app", true)]
+    [InlineData("Paused", "the task", true)]
+    [InlineData("Pending", "the app", true)]
+    [InlineData("Pending", "the task", true)]
+    [InlineData("Cancelling", "by force", true)]
+    [InlineData("Executing", "the app", false)]
+    [InlineData("Executing", "the task", false)]
+    public async Task StoppingTheDeployment_EndsTheRunAtOnce_WhenItIsOverWithIt(string state, string from, bool isOver)
+    {
+        var world = await SetUpAsync();
+        var run = await PublishedRunAsync(world);
+        var taskId = run.Attempt.TaskId.Value;
+        await SqlAsync($"UPDATE server_task SET state = {state}, last_modified_date = now() - interval '1 hour' WHERE id = {taskId}");
+
+        if (from == "the app") await CancelAsync(world, run.Run.Id);
+        else if (from == "the task") await AsAsync(world.Owner, m => m.SendAsync<CancelServerTaskCommand, CancelServerTaskResponse>(new CancelServerTaskCommand { TaskId = taskId }));
+        else await AsAsync(world.Owner, m => m.SendAsync<ForceCancelServerTaskCommand, ForceCancelServerTaskResponse>(new ForceCancelServerTaskCommand { TaskId = taskId }));
+
+        await RunQueuedAsync();
+
+        (await StateAsync(run.Run.Id)).Run.Status.ShouldBe(isOver ? AppSetupStatus.Cancelled : AppSetupStatus.Waiting);
+    }
+
+    [Theory]
+    [InlineData("Paused")]
+    [InlineData("Pending")]
+    public async Task StoppingADeploymentNoRunWaitsFor_StopsIt_AndWakesNobody(string state)
+    {
+        var world = await SetUpAsync();
+        var waiting = await PublishedRunAsync(world);
+        var other = await PublishDirectlyAsync(world, world.Owner, "1.0.0", waiting.Run.ProjectId);
+        await SqlAsync($"UPDATE server_task SET state = {state} WHERE id = {other.TaskId}");
+
+        await AsAsync(world.Owner, m => m.SendAsync<CancelServerTaskCommand, CancelServerTaskResponse>(new CancelServerTaskCommand { TaskId = other.TaskId }));
+
+        Jobs.EnqueuedJobs.OfType<System.Linq.Expressions.Expression<Func<IMediator, Task>>>().ShouldBeEmpty();
+        (await StateAsync(waiting.Run.Id)).Run.Status.ShouldBe(AppSetupStatus.Waiting, "its own deployment goes on");
+        (await Run<IRepository, string>(r => r.QueryNoTracking<ServerTask>(t => t.Id == other.TaskId).Select(t => t.State).SingleAsync())).ShouldBe("Cancelled");
     }
 
     // The deployment is over before the run says that it waits for it: nobody would announce it again.

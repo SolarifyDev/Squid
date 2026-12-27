@@ -34,6 +34,18 @@ namespace Squid.UnitTests.Services.Apps.Setups;
 
 public class AppSetupTests
 {
+    // The task is stopped by then: whoever stopped it is not told that it failed, and the sweep finds the run.
+    [Fact]
+    public async Task ARunThatCannotBeWoken_IsNoFailureOfStoppingItsTask()
+    {
+        var store = new Mock<IAppSetupStore>();
+        store.Setup(s => s.WakeByTaskAsync(42, It.IsAny<CancellationToken>())).ThrowsAsync(new NpgsqlException("gone"));
+
+        await new AppSetupMaintenance(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IAppSetupQueue>(), null).ContinueAfterTaskAsync(42, CancellationToken.None);
+
+        store.VerifyAll();
+    }
+
     // Starting a run is the approval of one publish, so it must ask for all that the publish asks for, and offer the same.
     [Fact]
     public void StartingARun_AsksForThePermissionsOfPublishing_AndTakesTheSameFields()

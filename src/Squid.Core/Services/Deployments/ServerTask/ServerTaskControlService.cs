@@ -1,3 +1,4 @@
+using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.Deployments.Checkpoints;
@@ -33,7 +34,8 @@ public class ServerTaskControlService(
     IInFlightScriptCanceller inFlightScriptCanceller = null,
     IAuthorizationService authorization = null,
     ICurrentUser currentUser = null,
-    IDeploymentLogWriter logWriter = null) : IServerTaskControlService
+    IDeploymentLogWriter logWriter = null,
+    IAppSetupMaintenance appSetups = null) : IServerTaskControlService
 {
     internal static readonly TimeSpan ForceCancelStuckGracePeriod = TimeSpan.FromSeconds(60);
 
@@ -172,6 +174,7 @@ public class ServerTaskControlService(
             TaskState.Cancelling,
             TaskState.Cancelled,
             ct).ConfigureAwait(false);
+        await ContinueAppSetupAsync(task.Id, ct).ConfigureAwait(false);
 
         if (policy.RequireVerifiedStopProof)
         {
@@ -280,6 +283,7 @@ public class ServerTaskControlService(
     private async Task CancelPendingTaskAsync(Persistence.Entities.Deployments.ServerTask task, CancellationToken ct)
     {
         await serverTaskService.TransitionStateAsync(task.Id, TaskState.Pending, TaskState.Cancelled, ct).ConfigureAwait(false);
+        await ContinueAppSetupAsync(task.Id, ct).ConfigureAwait(false);
 
         if (!string.IsNullOrEmpty(task.JobId))
             backgroundJobClient.DeleteJob(task.JobId);
@@ -302,6 +306,7 @@ public class ServerTaskControlService(
     private async Task CancelPausedTaskAsync(Persistence.Entities.Deployments.ServerTask task, CancellationToken ct)
     {
         await serverTaskService.TransitionStateAsync(task.Id, TaskState.Paused, TaskState.Cancelled, ct).ConfigureAwait(false);
+        await ContinueAppSetupAsync(task.Id, ct).ConfigureAwait(false);
 
         await interruptionService.CancelPendingInterruptionsAsync(task.Id, ct).ConfigureAwait(false);
         await CancelInFlightScriptsAsync(task.Id, ct).ConfigureAwait(false);
@@ -309,6 +314,9 @@ public class ServerTaskControlService(
 
         Log.Information("Cancelled paused task {TaskId}", task.Id);
     }
+
+    // No pipeline runs a task that ends here, so nobody else announces the end to the app setup run that waits for it.
+    private Task ContinueAppSetupAsync(int serverTaskId, CancellationToken ct) => appSetups?.ContinueAfterTaskAsync(serverTaskId, ct) ?? Task.CompletedTask;
 
     // A pause leaves the agent script running and its ticket on the checkpoint; the checkpoint is about to be deleted, so this is the last chance
     // to stop the script. Best effort and bounded inside the canceller — an unreachable agent never blocks the cancel.
