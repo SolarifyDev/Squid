@@ -1,3 +1,4 @@
+using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing;
@@ -32,6 +33,8 @@ public sealed class PackageInspectionContext
         Set(PackageFactKeys.FilesCount, scan.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         if (scan.Count > scan.Names.Count) SetTrue(PackageFactKeys.FilesTruncated);
+
+        if (scan.PatternFilesNotRead.Count > 0) AddFinding(NotRead(scan.PatternFilesNotRead));
     }
 
     public PackageFacts Facts { get; }
@@ -75,11 +78,26 @@ public sealed class PackageInspectionContext
         return await _readFile(path, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The files read during the scan for one entry of <see cref="IPackageInspector.FilesToRead"/>, in the order of their paths: one at most for a path, several for a pattern such as <c>*.csproj</c>.</summary>
+    public IEnumerable<PackageTextFile> TextsOf(string wanted)
+    {
+        var files = PackageFilePattern.IsPattern(wanted) ? _scan.Texts.Keys.Where(p => PackageFilePattern.Matches(wanted, p)).Order(StringComparer.Ordinal) : _scan.Texts.Keys.Where(p => p == RootPrefix + wanted);
+
+        return files.Where(p => p.StartsWith(RootPrefix, StringComparison.Ordinal)).Select(p => new PackageTextFile(p[RootPrefix.Length..], _scan.Texts[p]));
+    }
+
     internal static string Cap(string value)
     {
         if (value == null) return string.Empty;
 
         return value.Length <= MaxValueLength ? value : value[..(MaxValueLength - TruncationMarker.Length)] + TruncationMarker;
+    }
+
+    private PackageFinding NotRead(IReadOnlyCollection<string> paths)
+    {
+        var first = paths.Min(StringComparer.Ordinal)[RootPrefix.Length..];
+
+        return new PackageFinding { Key = PackageFindingKeys.FilesNotRead, Value = paths.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), Source = new PackageFindingSource { File = Cap(first) }, Confidence = FindingConfidence.High };
     }
 
     private string RecordOversized(string path)
@@ -91,3 +109,6 @@ public sealed class PackageInspectionContext
         return null;
     }
 }
+
+/// <summary>A file of the package that was read, by its path relative to the effective root.</summary>
+public sealed record PackageTextFile(string Path, string Text);

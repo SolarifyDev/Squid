@@ -1,0 +1,22 @@
+-- package.json --
+{
+  "name": "vite_react_shadcn_ts",
+  "scripts": { "dev": "vite", "build": "vite build" },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.4",
+    "react": "^18.3.1"
+  },
+  "devDependencies": { "vite": "^5.4.1" }
+}
+-- bun.lockb --
+binary
+-- package-lock.json --
+{}
+-- index.html --
+<div id="root"></div>
+-- .env --
+VITE_SUPABASE_URL=https://never-read.supabase.co
+-- .env.example --
+# Supabase
+VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-key-here

@@ -1,0 +1,148 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "5",
+    "node.package-json": "true",
+    "node.build-script": "true",
+    "node.start-script": "true",
+    "node.engines": ">=20.9"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.node.version",
+      "Value": "22.11.0",
+      "Source": {
+        "File": ".nvmrc",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "pnpm",
+      "Source": {
+        "File": "pnpm-lock.yaml"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "migrations",
+      "Value": "prisma",
+      "Source": {
+        "File": "prisma/schema.prisma"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "framework",
+      "Value": "nextjs",
+      "Source": {
+        "File": "package.json",
+        "Line": 8
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "package.json",
+        "Line": 10
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "service",
+      "Value": "redis",
+      "Source": {
+        "File": "package.json",
+        "Line": 7
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Variables": [
+    {
+      "Name": "DATABASE_URL",
+      "Kind": "Service",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": true,
+      "Source": {
+        "File": ".env.example",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Name": "NEXTAUTH_URL",
+      "Kind": "Platform",
+      "Secret": false,
+      "BuildTime": false,
+      "NamesLocalhost": true,
+      "Source": {
+        "File": ".env.example",
+        "Line": 2
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "NEXTAUTH_SECRET",
+      "Kind": "RandomSecret",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": ".env.example",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "NEXT_PUBLIC_SITE_NAME",
+      "Kind": "Person",
+      "Secret": true,
+      "BuildTime": true,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": ".env.example",
+        "Line": 4
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Name": "RESEND_API_KEY",
+      "Kind": "Person",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": ".env.example",
+        "Line": 5
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}
