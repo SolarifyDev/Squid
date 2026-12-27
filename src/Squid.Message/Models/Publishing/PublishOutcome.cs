@@ -14,7 +14,7 @@ public class PublishOutcome
     /// <summary>One of <see cref="PublishFailureCodes"/>; null when it succeeded.</summary>
     public string FailureCode { get; set; }
 
-    /// <summary>The fact behind the code, where it has one: the port the app does listen on, the status it answered, the exit code, the port that was taken, what the target has too little of.</summary>
+    /// <summary>The fact behind the code, where it has one: the port the app does listen on, the status it answered, the exit code, the port that was taken, what the target has too little of, the minutes a build may take.</summary>
     public string FailureDetail { get; set; }
 }
 
@@ -36,9 +36,12 @@ public static class PublishFailureCodes
     /// <summary>Too little is free on the target to build the app; the detail is one of <see cref="PublishShortages"/>. Whatever ran before still runs.</summary>
     public const string ServerTooSmall = "server_too_small";
 
+    /// <summary>The build was given up because it took longer than its limit; the detail is the limit in minutes. Whatever ran before still runs.</summary>
+    public const string BuildTooLong = "build_too_long";
+
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, Unknown };
 }
 
 /// <summary>What <see cref="PublishFailureCodes.ServerTooSmall"/> is about: the only words a script can give as a detail, every other detail is a number.</summary>
