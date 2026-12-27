@@ -272,6 +272,7 @@ public class TicketedPackageUploaderTests
     [InlineData("io", TicketedPackageUploader.BrokeOff)]
     [InlineData("cancelled", TicketedPackageUploader.BrokeOff)]
     [InlineData("refused", "The upload is 1 bytes but the ticket is for a file of 2 bytes; nothing was stored")]
+    [InlineData("disk full", "The file arrived, but Squid could not keep it: no space is left on the disk.")]
     [InlineData("unexpected", TicketedPackageUploader.ServerFault)]
     [InlineData("not squids", TicketedPackageUploader.ServerFault)]
     public void AFailure_IsRecordedInSquidsOwnWords_NeverAnUnexpectedErrorsText(string kind, string expected)
@@ -280,6 +281,7 @@ public class TicketedPackageUploaderTests
         {
             "io" => new IOException("Unexpected end of request content."),
             "cancelled" => new OperationCanceledException(),
+            "disk full" => new UploadedFileNotKeptException(new IOException("/secret-folder", 28)),
             "refused" => new PackageUploadSizeMismatchException(2, 1),
             "not squids" => new InvalidOperationException("Sequence contains no elements (from the database driver)"),
             _ => new NullReferenceException("connection string Host=db;Password=secret")

@@ -52,12 +52,25 @@ internal static class UploadStager
 
             hash.AppendData(buffer, 0, read);
 
-            await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            await KeepAsync(file, buffer.AsMemory(0, read), ct).ConfigureAwait(false);
         }
 
         if (total == 0)
             throw new EmptyPackageUploadException();
 
         return new StagedUpload(path, total, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+    }
+
+    // Apart from the read: an upload that breaks off is an IOException too, and is not the disk's fault.
+    internal static async Task KeepAsync(Stream file, ReadOnlyMemory<byte> bytes, CancellationToken ct)
+    {
+        try
+        {
+            await file.WriteAsync(bytes, ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            throw new UploadedFileNotKeptException(ex);
+        }
     }
 }

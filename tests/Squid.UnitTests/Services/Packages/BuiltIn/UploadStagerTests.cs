@@ -36,6 +36,31 @@ public class UploadStagerTests
         }
     }
 
+    [Theory]
+    [InlineData(28, "no space is left on the disk")]
+    [InlineData(unchecked((int)0x80070070), "no space is left on the disk")]
+    [InlineData(5, "the disk could not be written")]
+    public async Task ADiskThatDoesNotTakeTheFile_IsToldInSquidsWords(int systemCode, string expected)
+    {
+        var disk = new Mock<Stream>();
+        disk.Setup(d => d.WriteAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("/var/squid/secret-folder", systemCode));
+
+        var thrown = await Should.ThrowAsync<UploadedFileNotKeptException>(() => UploadStager.KeepAsync(disk.Object, new byte[1], CancellationToken.None));
+
+        thrown.Message.ShouldBe($"The file arrived, but Squid could not keep it: {expected}.");
+        thrown.InnerException!.Message.ShouldContain("secret-folder", customMessage: "the log has it");
+    }
+
+    // The client went away: that is the upload's end, not the disk's.
+    [Fact]
+    public async Task AnUploadThatBreaksOff_StaysWhatItWas()
+    {
+        var body = new Mock<Stream>();
+        body.Setup(b => b.ReadAsync(It.IsAny<Memory<byte>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("Unexpected end of request content."));
+
+        await Should.ThrowAsync<IOException>(() => UploadStager.StageAsync(body.Object, Limit, null, CancellationToken.None));
+    }
+
     [Fact]
     public async Task Stage_ExactlyAtTheLimit_IsAccepted()
     {

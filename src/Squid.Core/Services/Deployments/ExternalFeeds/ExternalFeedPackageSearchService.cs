@@ -29,7 +29,7 @@ public class ExternalFeedPackageSearchService(
         if (strategy == null)
             return new SearchFeedPackagesResponseData { Packages = [] };
 
-        var packages = await strategy.SearchAsync(feed, query, take, ct).ConfigureAwait(false);
+        var packages = await ExternalFeedReading.ReadAsync(feed, () => strategy.SearchAsync(feed, query, take, ct), ct).ConfigureAwait(false);
 
         return new SearchFeedPackagesResponseData { Packages = packages };
     }

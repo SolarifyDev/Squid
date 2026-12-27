@@ -198,6 +198,23 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
         _upstream.TakeRequests().ShouldAllBe(r => r.EndsWith($"auth=Basic {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("reader:upstream-secret"))}"));
     }
 
+    // A real failure of the network: a port nobody listens on. The other kinds are in the unit tests: whether a made-up name resolves depends on the computer's proxy.
+    [Fact]
+    public async Task AFeedThatCannotBeReached_IsToldWithItsHostAndTheReason()
+    {
+        var address = $"127.0.0.1:{FreePort()}";
+        var created = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, new { spaceId = 1, feedType = "Helm", feedUri = $"http://{address}/charts", name = "Down", slug = $"down-{Guid.NewGuid():N}" });
+        var feed = created.Data!["externalFeed"]!["id"]!.GetValue<int>();
+
+        foreach (var path in new[] { $"{Base}/{feed}/packages?query=web", $"{Base}/{feed}/packages/web/versions", $"/api/external-feeds/package-versions?feedId={feed}&packageId=web" })
+        {
+            var answer = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, path);
+
+            answer.Body!["code"]!.GetValue<int>().ShouldBe(500, answer.Raw);
+            answer.Body["msg"]!.GetValue<string>().ShouldStartWith($"The feed \"Down\" could not be read: {address} refused the connection.");
+        }
+    }
+
     [Theory]
     [InlineData("POST", "/api/external-feeds/create", "/api/v2/external-feeds")]
     [InlineData("POST", "/api/external-feeds/update", "/api/v2/external-feeds")]
@@ -229,6 +246,14 @@ public class ExternalFeedCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtu
     private Task<RoutingAnswer> SendAsync(Call call) => _owner.SendAsync(_fixture.Client, Credential.Jwt, new HttpMethod(call.Method), call.Path, call.Body);
 
     private object Feed(string name, string feedType = "Helm", string password = null) => new { spaceId = 1, feedType, feedUri = _upstream.BaseUri + name, username = "reader", password, name = $"{name}-{Guid.NewGuid():N}", slug = $"{name}-{Guid.NewGuid():N}" };
+
+    private static int FreePort()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
 
     private async Task<int> CreateAsync(string name, string feedType = "Helm", string password = null) => (await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Base, Feed(name, feedType, password))).Data!["externalFeed"]!["id"]!.GetValue<int>();
 
