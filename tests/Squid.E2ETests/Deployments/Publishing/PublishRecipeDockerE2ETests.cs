@@ -207,7 +207,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task AVariableTakenAway_IsGoneFromTheApp_WhetherOthersAreLeftOrNone()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -330,7 +330,7 @@ public class PublishRecipeDockerE2ETests
     [InlineData("exec tail /dev/zero", PublishFailureCodes.OutOfMemory)]
     public async Task AVersionThatAnswersAndThenCrashes_IsRefused_WhileTheFirstOneKeepsServing(string crash, string code)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -350,7 +350,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task AVersionThatCrashesTwice_IsRefused_WithoutWaitingWhetherItSettles()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -363,7 +363,7 @@ public class PublishRecipeDockerE2ETests
     [Fact]
     public async Task AVersionThatCrashesOnlyOnTheRealPort_IsReplacedByThePreviousOne()
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -384,7 +384,7 @@ public class PublishRecipeDockerE2ETests
     [InlineData("2", "Any previous version is being restored")]
     public async Task AVersionThatCrashesOnItsVariables_LeavesThePreviousOneWithItsOwn(string run, string told)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -417,7 +417,7 @@ public class PublishRecipeDockerE2ETests
     [InlineData("takes its time", "sleep 7; exec httpd -f -p 8080 -h /www")]
     public async Task AnAppThatIsOnlyUnusual_IsPublished(string what, string command)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
@@ -432,7 +432,7 @@ public class PublishRecipeDockerE2ETests
     [InlineData(2)]
     public async Task ARestartCountThatCannotBeReadOnce_IsNoRestart_AndTheOneAllowedIsStillLeft(int reading)
     {
-        if (!DockerUsable.Value) return;
+        if (!DockerHost.IsUsable()) return;
 
         using var app = new PublishedApp();
 
