@@ -8,7 +8,7 @@ on:
     paths:
       - 'src/Squid.Core/Resources/Recipes/**'
       - 'src/Squid.Core/Services/Publishing/**'
-      - 'src/Squid.Core/Services/Apps/**'
+      - 'src/Squid.Core/Services/Apps/*.cs'
       - 'src/Squid.Core/Services/DeploymentExecution/**'
       - 'tests/Squid.E2ETests/Deployments/Publishing/**'
       - 'tests/Squid.E2ETests/Infrastructure/**'
@@ -17,6 +17,11 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request replaces its run; every commit on main keeps its own.
+concurrency:
+  group: publish-docker-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   publish-docker-e2e:

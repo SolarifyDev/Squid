@@ -129,10 +129,17 @@ listening_sockets() {
 }
 
 # Whether a container was ever stopped for using too much memory: ID STATE. The state can forget it as soon as Docker starts the container again; Docker's events do not.
+# They only make the reason better: when they do not come within 5 seconds, or cannot be read, what the state says stands.
+# A docker that hangs must not keep the script's own output open either, or whoever runs the script would go on waiting for it.
 ran_out_of_memory() {
-  if [ "$2" = "true" ]; then return 0; fi
+  local event=""
 
-  [ -n "$1" ] && [ -n "$(docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --format '{{.Action}}' 2>/dev/null || true)" ]
+  if [ "$2" = "true" ]; then return 0; fi
+  if [ -z "$1" ]; then return 1; fi
+
+  read -r -t 5 event < <(exec 2>/dev/null; exec docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --format '{{.Action}}') || true
+
+  [ -n "$event" ]
 }
 
 # Sets FAILURE_CODE and FAILURE_DETAIL to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.

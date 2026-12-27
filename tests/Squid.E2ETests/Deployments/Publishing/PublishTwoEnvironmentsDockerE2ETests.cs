@@ -56,7 +56,7 @@ public class PublishTwoEnvironmentsDockerE2ETests : IClassFixture<DeploymentPipe
             Docker("rm", "-f", name);
 
         foreach (var name in _containers)
-            foreach (var image in Docker("images", name, "-q").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var image in Docker("images", name, "--format", "{{.Repository}}:{{.Tag}}").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 Docker("rmi", "-f", image);
 
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
