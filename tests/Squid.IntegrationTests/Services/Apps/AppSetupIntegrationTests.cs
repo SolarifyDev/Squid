@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.Authorization.Exceptions;
@@ -15,7 +16,9 @@ using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.ServerTask;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Apps;
+using Squid.Message.Enums.Events;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Events;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Apps;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -866,6 +869,66 @@ public partial class AppSetupIntegrationTests
         space.DefaultRunbookRunRetentionPolicy.ShouldBeNull("the setting of runbooks is another one");
     }
 
+    // A shorter period deletes runs, so somebody will ask who chose it.
+    [Fact]
+    public async Task EveryChangeOfTheRetention_IsInTheHistoryOfTheSpace_WithWhoMadeIt()
+    {
+        var world = await SetUpAsync();
+        var owner = await AddPersonAsync(world.SpaceId, [Permission.SpaceEdit]);
+
+        await SqlAsync($"UPDATE scoped_user_role SET space_id = NULL WHERE team_id IN (SELECT team_id FROM team_member WHERE user_id = {owner.UserId})");     // it is given for the whole system
+
+        await SetRetentionAsync(world.SpaceId, RunbookRunRetentionMode.Default, person: owner);
+        (await RetentionEventsAsync(world.SpaceId)).ShouldBeEmpty("nothing changed");
+
+        await SetRetentionAsync(world.SpaceId, RunbookRunRetentionMode.Runs, 7, owner);
+        await SetRetentionAsync(world.SpaceId, RunbookRunRetentionMode.Runs, 7, owner);
+        await SetRetentionAsync(world.SpaceId, RunbookRunRetentionMode.Forever, person: owner);
+
+        var recorded = await RetentionEventsAsync(world.SpaceId);
+        var changes = recorded.Select(e => JsonSerializer.Deserialize<DocumentEventReferences>(e.ReferencesJson, new JsonSerializerOptions(JsonSerializerDefaults.Web)).Changes.Single());
+
+        changes.Select(c => $"{c.Field} {c.OldValue} -> {c.NewValue}").ShouldBe(["AppRunRetentionPolicy Default -> Runs: 7", "AppRunRetentionPolicy Runs: 7 -> Forever"]);
+        recorded.ShouldAllBe(e => e.DocumentId == world.SpaceId && e.UserId == owner.UserId && e.Category == EventCategory.DocumentModified);
+    }
+
+    // Saved apart, a change whose trace failed would never get one: sent again, it changes nothing any more.
+    [Fact]
+    public async Task ARetentionWhoseTraceCannotBeKept_IsNotChanged()
+    {
+        var world = await SetUpAsync();
+
+        await SqlAsync($"ALTER TABLE event ADD CONSTRAINT no_more_events CHECK (false) NOT VALID");
+
+        try
+        {
+            await Should.ThrowAsync<DbUpdateException>(() => SetRetentionAsync(world.SpaceId, RunbookRunRetentionMode.Runs, 7));
+        }
+        finally
+        {
+            await SqlAsync($"ALTER TABLE event DROP CONSTRAINT no_more_events");
+        }
+
+        (await GetRetentionAsync(world.SpaceId)).Mode.ShouldBe(RunbookRunRetentionMode.Default);
+    }
+
+    // The page of the space's name and the one of this setting can be saved at the same moment.
+    [Fact]
+    public async Task SettingTheRetention_KeepsWhatSomebodyElseJustSavedOfTheSpace()
+    {
+        var world = await SetUpAsync();
+
+        await Run<SquidDbContext, IAppRunRetentionService>(async (db, retention) =>
+        {
+            await db.Set<Squid.Core.Persistence.Entities.Deployments.Space>().SingleAsync(s => s.Id == world.SpaceId);     // read before the other one saves
+            await SqlAsync($"UPDATE space SET name = 'Renamed' WHERE id = {world.SpaceId}");
+
+            await retention.SetAsync(world.SpaceId, new RunbookRunRetentionPolicy(RunbookRunRetentionMode.Forever), CancellationToken.None);
+        });
+
+        (await ReadAsync(r => r.QueryNoTracking<Squid.Core.Persistence.Entities.Deployments.Space>(s => s.Id == world.SpaceId).SingleAsync())).Name.ShouldBe("Renamed");
+    }
+
     [Fact]
     public async Task ARetentionThatMakesNoSense_IsRefused_AndChangesNothing()
     {
@@ -929,8 +992,14 @@ public partial class AppSetupIntegrationTests
     private Task<RunbookRunRetentionPolicy> GetRetentionAsync(int spaceId) =>
         Run<IMediator, RunbookRunRetentionPolicy>(async mediator => (await mediator.RequestAsync<GetAppRunRetentionRequest, GetAppRunRetentionResponse>(new GetAppRunRetentionRequest { SpaceId = spaceId })).Data);
 
-    private Task<RunbookRunRetentionPolicy> SetRetentionAsync(int spaceId, RunbookRunRetentionMode mode, int? quantity = null) =>
-        Run<IMediator, RunbookRunRetentionPolicy>(async mediator => (await mediator.SendAsync<SaveAppRunRetentionCommand, SaveAppRunRetentionResponse>(new SaveAppRunRetentionCommand { SpaceId = spaceId, Mode = mode, Quantity = quantity })).Data);
+    private Task<RunbookRunRetentionPolicy> SetRetentionAsync(int spaceId, RunbookRunRetentionMode mode, int? quantity = null, Person person = null)
+    {
+        return person == null ? Run<IMediator, RunbookRunRetentionPolicy>(Send) : AsAsync(person, Send);
+
+        async Task<RunbookRunRetentionPolicy> Send(IMediator mediator) => (await mediator.SendAsync<SaveAppRunRetentionCommand, SaveAppRunRetentionResponse>(new SaveAppRunRetentionCommand { SpaceId = spaceId, Mode = mode, Quantity = quantity })).Data;
+    }
+
+    private async Task<List<Event>> RetentionEventsAsync(int spaceId) => (await ReadAsync(r => r.QueryNoTracking<Event>(e => e.SpaceId == spaceId).OrderBy(e => e.Id).ToListAsync())).Where(e => e.ReferencesJson.Contains("AppRunRetentionPolicy")).ToList();
 
     private async Task<string> KeptAsync(int spaceId) => string.Join(' ', await ReadAsync(r => r.QueryNoTracking<AppSetupRun>(run => run.SpaceId == spaceId).OrderBy(run => run.Version.Length).ThenBy(run => run.Version).Select(run => run.Version).ToListAsync()));
 
