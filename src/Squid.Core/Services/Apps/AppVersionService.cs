@@ -4,6 +4,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Retention;
+using Squid.Core.Services.Packages.BuiltIn.Uploads;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
@@ -15,11 +16,17 @@ public interface IAppVersionService : IScopedDependency
     /// <summary>Stores a new version of the app's own package, as any push does. Refused before a byte is read when the package is not the app's alone.</summary>
     Task<PushBuiltInPackageResponseData> PushAsync(PushAppVersionCommand command, CancellationToken ct);
 
+    /// <summary>A one-time URL to upload a new version of the app's own package with; refused as the upload itself would be.</summary>
+    Task<PackageUploadTicketDto> PrepareUploadAsync(CreateAppUploadTicketCommand command, CancellationToken ct);
+
+    /// <summary>Stores what was sent to such a URL. Whether the package is still the app's alone is asked again.</summary>
+    Task<PushBuiltInPackageResponseData> UploadWithTicketAsync(UploadAppVersionWithTicketCommand command, CancellationToken ct);
+
     /// <summary>Takes back the version the caller has just uploaded, so one that could not be published does not stay behind.</summary>
     Task<DeleteBuiltInPackageVersionResponseData> DeleteAsync(DeleteAppVersionCommand command, CancellationToken ct);
 }
 
-public sealed class AppVersionService(IAppPlacementDataProvider apps, IAppPackageGuard guard, IBuiltInPackagePushService packages, IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider stored, IBuiltInPackageUsage usage, IBuiltInPackageDeletionService deletion, ICurrentUser currentUser, TimeProvider time = null) : IAppVersionService
+public sealed class AppVersionService(IAppPlacementDataProvider apps, IAppPackageGuard guard, IBuiltInPackagePushService packages, IPackageUploadTicketIssuer tickets, ITicketedPackageUploader uploads, IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider stored, IBuiltInPackageUsage usage, IBuiltInPackageDeletionService deletion, ICurrentUser currentUser, TimeProvider time = null) : IAppVersionService
 {
     public static readonly TimeSpan JustUploaded = TimeSpan.FromHours(1);
 
@@ -29,6 +36,22 @@ public sealed class AppVersionService(IAppPlacementDataProvider apps, IAppPackag
         var packageId = await guard.GetExclusivePackageAsync(app, ct).ConfigureAwait(false);
 
         return await packages.PushAppVersionAsync(BuildPush(command, app, packageId), ct).ConfigureAwait(false);
+    }
+
+    public async Task<PackageUploadTicketDto> PrepareUploadAsync(CreateAppUploadTicketCommand command, CancellationToken ct)
+    {
+        var app = await FindAppAsync(command.SpaceId, command.ProjectId, ct).ConfigureAwait(false);
+        var packageId = await guard.GetExclusivePackageAsync(app, ct).ConfigureAwait(false);
+        var ticket = new CreatePackageUploadTicketCommand { SpaceId = app.SpaceId, PackageId = packageId, Version = command.Version, SizeBytes = command.SizeBytes, Sha256 = command.Sha256, Mode = command.Mode };
+
+        return await tickets.IssueForAppAsync(ticket, app.Id, ct).ConfigureAwait(false);
+    }
+
+    public Task<PushBuiltInPackageResponseData> UploadWithTicketAsync(UploadAppVersionWithTicketCommand command, CancellationToken ct)
+    {
+        async Task<string> FindPackageAsync(CancellationToken token) => await guard.GetExclusivePackageAsync(await FindAppAsync(command.SpaceId, command.ProjectId, token).ConfigureAwait(false), token).ConfigureAwait(false);
+
+        return uploads.UploadForAppAsync(command, FindPackageAsync, ct);
     }
 
     public async Task<DeleteBuiltInPackageVersionResponseData> DeleteAsync(DeleteAppVersionCommand command, CancellationToken ct)

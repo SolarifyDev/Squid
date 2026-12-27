@@ -79,7 +79,7 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
     // Task log reads are polled (the UI, an agent following a deployment): their lines are already stored, so the log gets counts and cursors, not the lines again.
     private static object GetSafeResult(object result) => result switch
     {
-        CreatePackageUploadTicketResponse ticket => new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning },
+        SquidResponse<PackageUploadTicketDto> ticket => new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning },
         SquidResponse<ServerTaskLogPageDto> page => new { page.Code, Lines = page.Data?.Items?.Count, page.Data?.HasMore, page.Data?.NextAfterSequenceNumber },
         SquidResponse<ServerTaskProgressUpdateDto> wait => new { wait.Code, wait.Data?.State, wait.Data?.IsCompleted, Lines = wait.Data?.NewLines?.Count, wait.Data?.HasMoreLines, wait.Data?.NextSequenceNumber },
         _ => GetSafeValue(result)
