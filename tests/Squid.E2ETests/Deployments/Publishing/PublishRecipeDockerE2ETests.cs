@@ -215,6 +215,28 @@ public class PublishRecipeDockerE2ETests
     }
 
     [Fact]
+    public async Task AVariableTakenAway_IsGoneFromTheApp_WhetherOthersAreLeftOrNone()
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        // Two variables, one of them, an empty file (the project has some, but none for this environment), and an app that has none at all any more.
+        Dictionary<string, string>[] given = [new() { ["MODE"] = "a", ["TOKEN"] = "b" }, new() { ["MODE"] = "a" }, new(), null];
+
+        for (var i = 0; i < given.Length; i++)
+        {
+            app.Variables = given[i];
+
+            var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp($"version-{i}"), version: $"1.0.{i}");
+
+            run.ExitCode.ShouldBe(0, run.Describe($"publish {i} should go online"));
+            app.EnvironmentOfTheApp().Keys.Where(k => k is "MODE" or "TOKEN").Order().ShouldBe((given[i] ?? []).Keys.Order(), $"publish {i}");
+            (await app.GetAsync("/")).ShouldBe($"version-{i}");
+        }
+    }
+
+    [Fact]
     public async Task GoingBackToAnEarlierVersion_BringsItsOwnVariablesBack()
     {
         if (!DockerUsable.Value) return;

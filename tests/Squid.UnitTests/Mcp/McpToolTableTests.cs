@@ -204,6 +204,8 @@ public class McpToolTableTests
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("targetRoles");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("inputs");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("spaceId");
+        publish["properties"]!["variables"]!["items"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["name", "value", "isSensitive", "generate", "remove"], ignoreOrder: true);
+        _host.Catalog.Find(McpTools.PlanPublish).ProtocolTool.Description.ShouldContain("\"$secret\"");
 
         foreach (var name in new[] { McpTools.RecommendRecipes, McpTools.PlanPublish })
             _host.Catalog.Find(name).ProtocolTool.Description.ShouldContain("squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish");
