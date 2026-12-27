@@ -83,6 +83,29 @@ public class BuildInspectorTests
         JsonSerializer.Serialize(facts).ShouldNotContain(JsonSerializer.Serialize(command).Trim('"'));
     }
 
+    [Theory]
+    [InlineData("npm run serve", true)]
+    [InlineData("node server.js", false)]
+    [InlineData("npm run round", false)]
+    public async Task AScriptThatRunsAnother_IsFollowed_EachOnlyOnce(string start, bool runsBun)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", JsonSerializer.Serialize(new { scripts = new { start, serve = "npm run really", really = "bun a.ts", round = "npm run about", about = "npm run round", other = "bun b.ts" } })));
+
+        facts.Is(PackageFactKeys.NodeStartRunsBun).ShouldBe(runsBun);
+    }
+
+    [Theory]
+    [InlineData("package.json .dockerignore", true)]
+    [InlineData("package.json .dockerignore Dockerfile", false)]
+    [InlineData("package.json", false)]
+    [InlineData(".dockerignore", false)]
+    public async Task AnIgnoreFileWithoutADockerfile_IsSaidNotToBeUsed(string files, bool said)
+    {
+        var facts = await Inspect.ZipAsync(files.Split(' ').Select(f => (f, f == "package.json" ? "{}" : "")).ToArray());
+
+        Values(facts, PackageFindingKeys.IgnoreFileNotUsed).ShouldBe(said ? [".dockerignore"] : []);
+    }
+
     // === Several apps ===
 
     [Fact]

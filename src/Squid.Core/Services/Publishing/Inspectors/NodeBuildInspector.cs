@@ -21,11 +21,14 @@ public sealed class NodeBuildInspector : IPackageInspector
     private const string NpmSettings = ".npmrc";
     private const string BuildScript = "build";
     private const string Page = "index.html";
+    private const string Dockerfile = "Dockerfile";
+    private const string IgnoreFile = ".dockerignore";
+
+    private static readonly string[] Bun = ["bun", "bunx"];
 
     // In order of preference: a project with a script for production means that one.
     private static readonly string[] StartScripts = ["start:prod", "start"];
     private static readonly string[] StartFiles = ["server.js", "index.js", "app.js"];
-    private static readonly string[] Scripts = [.. StartScripts, BuildScript];
 
     // In order of preference, for a project with several lock files that does not say which one counts.
     private static readonly (string Manager, string File)[] LockFiles = [("npm", "package-lock.json"), ("npm", "npm-shrinkwrap.json"), ("pnpm", "pnpm-lock.yaml"), ("yarn", "yarn.lock"), ("bun", "bun.lock"), ("bun", "bun.lockb")];
@@ -37,15 +40,13 @@ public sealed class NodeBuildInspector : IPackageInspector
     // Anybody can install from these: npm's own and its public mirrors.
     private static readonly string[] PublicRegistries = ["registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "npm.jsr.io"];
 
-    // A script that runs another one: what that one needs is not looked for.
+    // They start other scripts and packages, not all of which can be told from the text ("run-s start:*").
     private static readonly string[] RunOthers = ["npm", "npx", "bun", "bunx", "pnpm", "yarn", "run-s", "run-p", "npm-run-all"];
-
-    private static readonly char[] BetweenWords = [' ', '\t', '\n', '\r', '&', '|', ';', '"', '\'', '(', ')', '/'];
 
     private static readonly Regex Registry = StackRules.Pattern(@"^\s*(?:@[^:=\s]+:)?registry\s*=\s*(?<address>\S+)");
     private static readonly Regex Credential = StackRules.Pattern(@"^\s*//(?<host>[A-Za-z0-9.-]+)[^=\s]*:(?:_authToken|_auth|_password)\s*=");
 
-    public IReadOnlyCollection<string> FilesToProbe { get; } = [.. LockFiles.Select(l => l.File), .. StartFiles, Page];
+    public IReadOnlyCollection<string> FilesToProbe { get; } = [.. LockFiles.Select(l => l.File), .. StartFiles, Page, Dockerfile, IgnoreFile];
 
     public IReadOnlyCollection<string> FilesToRead => [Manifest, InAnyFolder, NpmSettings];
 
@@ -60,13 +61,16 @@ public sealed class NodeBuildInspector : IPackageInspector
         return Task.CompletedTask;
     }
 
-    private static PackageJson Read(string text) => PackageJson.Read(text, Scripts, Managers);
+    private static PackageJson Read(string text) => PackageJson.Read(text, Managers);
 
     private static void RecordRoot(PackageInspectionContext context, PackageJson root)
     {
         RecordPackageManager(context, root);
         RecordStart(context, root);
         RecordRegistries(context);
+
+        // With a Dockerfile of its own the project is built with that, and then Docker does use the file.
+        if (context.HasFile(IgnoreFile) && !context.HasFile(Dockerfile)) context.AddFinding(Finding(PackageFindingKeys.IgnoreFileNotUsed, IgnoreFile, IgnoreFile));
     }
 
     private static void RecordPackageManager(PackageInspectionContext context, PackageJson root)
@@ -90,14 +94,15 @@ public sealed class NodeBuildInspector : IPackageInspector
     {
         context.AddFinding(Finding(PackageFindingKeys.NodeStart, script, Manifest));
 
-        if (NeedsDevelopmentPackages(root, root.Scripts[script])) context.SetTrue(PackageFactKeys.NodeStartNeedsDevelopmentPackages);
+        var words = root.WordsOf(script);
+
+        if (NeedsDevelopmentPackages(root, words)) context.SetTrue(PackageFactKeys.NodeStartNeedsDevelopmentPackages);
+        if (Bun.Any(words.Contains)) context.SetTrue(PackageFactKeys.NodeStartRunsBun);
     }
 
     // A program of a package usually has the package's name (tsx, nodemon, vite); TypeScript's does not. Too often yes only makes an image larger, wrongly no breaks the app.
-    private static bool NeedsDevelopmentPackages(PackageJson root, string command)
+    private static bool NeedsDevelopmentPackages(PackageJson root, IReadOnlySet<string> words)
     {
-        var words = command.Split(BetweenWords, StringSplitOptions.RemoveEmptyEntries);
-
         return words.Any(w => root.DevelopmentPackages.Contains(w) || RunOthers.Contains(w) || (w == "tsc" && root.DevelopmentPackages.Contains("typescript")));
     }
 

@@ -111,6 +111,8 @@ public class BuildRecognitionTests
     [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=", "with pnpm")]
     [InlineData("package.json=" + Starts + "\nyarn.lock=", "with yarn")]
     [InlineData("package.json={}", "how the app starts")]
+    [InlineData("""package.json={ "scripts": { "start": "bun run server.ts" } }""", "start script runs bun")]
+    [InlineData("""package.json={ "scripts": { "start": "npm run serve", "serve": "bunx serve" } }""", "start script runs bun")]
     [InlineData("""package.json={ "scripts": { "build": "vite build" }, "devDependencies": { "vite": "7" } }""" + "\nrequirements.txt=django", "runs with django (requirements.txt)")]
     [InlineData("""package.json={ "devDependencies": { "vite": "7" } }""", "no 'build' script")]
     [InlineData("package.json=" + Starts + "\n.npmrc=@acme:registry=https://npm.acme.example/", "'npm.acme.example'")]
@@ -129,6 +131,7 @@ public class BuildRecognitionTests
     [InlineData(".npmrc=//registry.npmjs.org/:_authToken=${NPM_TOKEN}")]
     [InlineData("packages/a/package.json={}\npackages/a/index.js=\npackages/b/package.json={}\npackages/b/index.js=")]
     [InlineData("client/package.json={}")]
+    [InlineData("bun.lock=")]
     public async Task WhatOnlyLooksLikeAProblem_IsNoReasonToRefuse(string files)
     {
         var more = files.Split('\n').Select(f => (f[..f.IndexOf('=')], f[(f.IndexOf('=') + 1)..]));

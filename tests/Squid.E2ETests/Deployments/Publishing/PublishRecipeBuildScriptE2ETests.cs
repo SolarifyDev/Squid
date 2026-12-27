@@ -116,6 +116,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         File.CreateSymbolicLink(Path.Combine(_folder, "link"), "src/b.js");
         seen.Add(Checksum()).ShouldBeTrue("a link");
         seen.Add(Checksum(new BuildChoices { Node = NodeRelease.Node22 })).ShouldBeTrue("the Dockerfile");
+        seen.Add(Checksum(version: "2.0.0")).ShouldBeTrue("the version");
     }
 
     [Theory]
@@ -187,7 +188,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         return File.Exists(path) ? File.ReadAllText(path) : null;
     }
 
-    private string Checksum(BuildChoices choices = null) => Functions(choices ?? new BuildChoices(), $"BUILD_DIR='{_folder}'; printf 'SUM %s\\n' \"$(build_checksum)\"").Output.Split('\n').Single(l => l.StartsWith("SUM ", StringComparison.Ordinal))[4..].Trim();
+    private string Checksum(BuildChoices choices = null, string version = "1.0.0") => Functions(choices ?? new BuildChoices(), $"BUILD_DIR='{_folder}'; RELEASE_VERSION='{version}'; printf 'SUM %s\\n' \"$(build_checksum)\"").Output.Split('\n').Single(l => l.StartsWith("SUM ", StringComparison.Ordinal))[4..].Trim();
 
     private void Write(string path, string content)
     {

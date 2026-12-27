@@ -37,6 +37,8 @@ public static class PackageFactKeys
     public const string NodeLockFile = "node.lock-file";
     /// <summary>The start script runs a program of the development packages, or another script that may, so an image without them would not start.</summary>
     public const string NodeStartNeedsDevelopmentPackages = "node.start.needs-development-packages";
+    /// <summary>The start script, or one it runs, calls bun. An app Squid builds runs with Node, in an image without bun.</summary>
+    public const string NodeStartRunsBun = "node.start.runs-bun";
 
     // squid.yaml
     public const string SquidRecipe = "squid.recipe";

@@ -82,6 +82,8 @@ public static class BuildRecognition
 
         if (isSite) return facts.Is(PackageFactKeys.NodeBuildScript) ? null : "package.json has no 'build' script, so Squid does not know how the site is made";
 
+        if (facts.Is(PackageFactKeys.NodeStartRunsBun)) return "the start script runs bun. Squid installs and builds with bun, but runs the app with Node. Let the script start the app with node, or add a Dockerfile to the project";
+
         return start == null ? "package.json has no 'start' script, and none of server.js, index.js and app.js is there, so Squid does not know how the app starts" : null;
     }
 

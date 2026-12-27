@@ -24,8 +24,14 @@ public static class BuildDockerfile
     /// </summary>
     private const string EndMeFirst = "{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; ";
 
-    // The folder nearest the top that holds a page is the site, whatever the tool calls it.
-    private const string FindSite = "for d in dist build out .output public; do f=$(find \"$d\" -name index.html -not -path '*/node_modules/*' 2>/dev/null | awk -F/ '{ print NF, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-); " +
+    private const string SiteFolders = "dist build out .output public";
+    private const string AnyPage = "-name index.html -not -path '*/node_modules/*'";
+
+    // Which pages are there before the build, each with a time long ago, so that one the build writes again is told from one it leaves alone.
+    private const string RememberPages = "find " + SiteFolders + " " + AnyPage + " -exec touch -d @0 {} + -print > /tmp/pages 2>/dev/null; touch -d @0 /tmp/old; ";
+
+    // The folder nearest the top that holds a page the build made is the site, whatever the tool calls it. A page of the project itself, such as the template in public/, is none.
+    private const string FindSite = "for d in " + SiteFolders + "; do f=$({ find \"$d\" " + AnyPage + " -newer /tmp/old; find \"$d\" " + AnyPage + " -not -newer /tmp/old | grep -vxFf /tmp/pages; } 2>/dev/null | awk -F/ '{ print NF, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-); " +
         "if [ -n \"$f\" ]; then cp -r \"$(dirname \"$f\")\" /tmp/site; exit 0; fi; done; echo 'The build made no index.html, so there is no site to show.'; exit 1";
 
     // A site with a 404.html of its own shows that; any other is one page that finds its way by the address, so every address gets it.
@@ -75,7 +81,11 @@ public static class BuildDockerfile
         Line(text, "COPY --chown=node:node . .");
         Line(text, $"RUN {EndMeFirst}{Install(choices)}");
 
-        if (choices.HasBuildScript) Line(text, $"RUN {EndMeFirst}{(choices.PackageManager == BuildPackageManager.Bun ? "bun" : "npm")} run build");
+        if (!choices.HasBuildScript) return;
+
+        // The version is part of what follows, so Docker builds each one anew, also when no file changed: a build can fetch the content of a site from somewhere else.
+        Line(text, "ARG SQUID_VERSION");
+        Line(text, $"RUN {EndMeFirst}{(choices.Kind == BuildKind.Site ? RememberPages : "")}{(choices.PackageManager == BuildPackageManager.Bun ? "bun" : "npm")} run build");
     }
 
     private static void AppendSite(StringBuilder text)
