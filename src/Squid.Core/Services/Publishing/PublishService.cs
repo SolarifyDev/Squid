@@ -95,6 +95,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (package.BlobDeletedDate != null)
             throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
 
+        if (_ctx.Placement?.PackageSha256 is { } chosen && !string.Equals(chosen, package.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new PublishPackageReplacedException(package.PackageId, package.Version);
+
         _ctx.Facts = PackageFactsJson.Deserialize(package.Facts) ?? throw new PublishFactsMissingException(package.PackageId, package.Version);
     }
 

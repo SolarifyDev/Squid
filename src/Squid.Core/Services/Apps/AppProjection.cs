@@ -65,7 +65,7 @@ public static class AppProjection
     /// <summary>What may be said about where a stored version came from; null when nothing is known about the file it has now.</summary>
     public static AppVersionOriginDto OriginOf(AppReleasePackage package)
     {
-        if (PackageOrigins.Read(package.Origin, package.Sha256) is not { } origin) return null;
+        if (package == null || PackageOrigins.Read(package.Origin, package.Sha256) is not { } origin) return null;
 
         return new AppVersionOriginDto { Kind = origin.Kind, UploadedBy = package.UploadedBy, Commit = origin.Commit };
     }

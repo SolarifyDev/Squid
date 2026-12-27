@@ -80,6 +80,20 @@ public class AppSetupTests
         start.Errors.Select(e => e.ErrorMessage).ShouldBe(publish.Errors.Select(e => e.ErrorMessage));
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef0123", true)]
+    [InlineData("", false)]
+    [InlineData("abc", false)]
+    [InlineData("z123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef0123", false)]
+    public async Task OnlyAWholeSha256_CanBeAskedFor(string sha256, bool isValid)
+    {
+        var publish = await new PublishAppCommandValidator().ValidateAsync(new PublishAppCommand { PackageId = "Acme", Version = "1.0", PackageSha256 = sha256 });
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { PackageId = "Acme", Version = "1.0", PackageSha256 = sha256 });
+
+        (publish.IsValid, start.IsValid).ShouldBe((isValid, isValid));
+    }
+
     // The server has no rights of its own that could be asked again later, not even when a call of it carries a key.
     [Theory]
     [InlineData(false, 5, true)]

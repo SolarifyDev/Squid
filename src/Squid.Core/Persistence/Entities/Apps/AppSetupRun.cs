@@ -20,6 +20,7 @@ public class AppSetupRun : IEntity<int>
     public int? MachineId { get; set; }
     public string PackageId { get; set; }
     public string Version { get; set; }
+    public string PackageSha256 { get; set; }
     public int? ContainerPort { get; set; }
     public string HealthPath { get; set; }
 

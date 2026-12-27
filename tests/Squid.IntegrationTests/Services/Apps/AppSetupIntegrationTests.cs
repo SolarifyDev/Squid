@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
@@ -332,6 +333,51 @@ public partial class AppSetupIntegrationTests
 
         (await StateAsync(run.Id)).Run.ShouldSatisfyAllConditions(r => r.ResultCode.ShouldBe(AppSetupResultCodes.Refused), r => r.ProjectId.ShouldBeNull());
         (await MadeAsync()).ShouldBe(new Made(1, 1, 1, 1));
+    }
+
+    // A version can be uploaded again with another file. What goes online is the file that was there when the person pressed Publish, or nothing.
+    [Theory]
+    [InlineData(true, "another file", true)]
+    [InlineData(false, "another file", true)]
+    [InlineData(true, "another file, before it was started from a page that showed the first", true)]
+    [InlineData(true, "the same file", false)]
+    [InlineData(true, "another file in another space", false)]
+    [InlineData(true, "another file, and the run is an older server's", false)]
+    public async Task ARun_PublishesTheFileItWasStartedWith_OrNothing(bool isNew, string what, bool isRefused)
+    {
+        var world = await SetUpAsync();
+        var app = isNew ? null : await PublishDirectlyAsync(world, world.Owner, "1.0.0");
+        var chosen = Zip(("index.html", "chosen"));
+        var uploadedLater = what == "the same file" ? chosen : Zip(("index.html", "uploaded later"));
+        var spaceId = what == "another file in another space" ? await AddOtherSpaceAsync() : world.SpaceId;
+        await PushAsync(world.SpaceId, PackageId, "1.0.1", chosen, replace: true);
+        var shown = what.Contains("from a page") ? Convert.ToHexString(SHA256.HashData(chosen)) : null;
+
+        if (shown != null) await PushAsync(spaceId, PackageId, "1.0.1", uploadedLater, replace: true);
+        var run = await StartAsync(world, change: c => (c.ProjectId, c.PackageId, c.Version, c.PackageSha256) = (app?.ProjectId, PackageId.ToUpperInvariant(), "1.0.1", shown));
+        if (shown == null) await PushAsync(spaceId, PackageId, "1.0.1", uploadedLater, replace: true);
+
+        if (what.EndsWith("older server's")) await SqlAsync($"UPDATE app_setup_run SET package_sha256 = NULL");
+
+        var before = await MadeAsync();
+        await RunQueuedAsync();
+
+        var state = await StateAsync(run.Id);
+
+        if (!isRefused)
+        {
+            state.Run.Status.ShouldBe(AppSetupStatus.Waiting, state.Run.ResultDetail);
+            return;
+        }
+
+        (state.Run.Status, state.Run.ResultCode).ShouldBe((AppSetupStatus.Failed, AppSetupResultCodes.Refused), state.Run.ResultDetail);
+        state.Run.ResultDetail.ShouldContain("uploaded again with another file");
+        (await MadeAsync()).ShouldBe(before);
+
+        // Started again it is the new file that was chosen.
+        var again = await StartAsync(world, change: c => (c.ProjectId, c.Version) = (app?.ProjectId, "1.0.1"));
+        await RunQueuedAsync();
+        (await StateAsync(again.Id)).Run.Status.ShouldBe(AppSetupStatus.Waiting);
     }
 
     // An app they already had when they asked for a new one is not the one the run made: publishing decides, and refuses.

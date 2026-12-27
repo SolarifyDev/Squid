@@ -108,7 +108,7 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         if (facts.Latest == null) return [];
 
         var publishes = await data.GetPublishesAsync(facts.Project.Id, facts.Latest.EnvironmentId, MaxVersions, ct).ConfigureAwait(false);
-        var origins = await LoadOriginsAsync(facts.Project, publishes, ct).ConfigureAwait(false);
+        var packages = await LoadPackagesAsync(facts.Project, publishes, ct).ConfigureAwait(false);
         var offered = new HashSet<int>();
         var canGoBack = AppProjection.SeesEveryServer(facts);
 
@@ -123,18 +123,19 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
             IsOnline = p.DeploymentId == facts.Online?.DeploymentId,
             CanGoBackTo = canGoBack && p.State == TaskState.Success && p.ReleaseId != facts.Online?.ReleaseId && offered.Add(p.ReleaseId),
             Problem = AppProjection.ProblemOf(p),
-            Origin = origins.GetValueOrDefault(p.ReleaseId)
+            PackageSha256 = packages.GetValueOrDefault(p.ReleaseId)?.Sha256,
+            Origin = AppProjection.OriginOf(packages.GetValueOrDefault(p.ReleaseId))
         }).ToList();
     }
 
     // Somebody can add steps with other packages to an app's project. A release whose selections could then mean more than one version of the app's package says nothing.
-    private async Task<Dictionary<int, AppVersionOriginDto>> LoadOriginsAsync(ProjectEntity app, List<AppPublish> publishes, CancellationToken ct)
+    private async Task<Dictionary<int, AppReleasePackage>> LoadPackagesAsync(ProjectEntity app, List<AppPublish> publishes, CancellationToken ct)
     {
         if (PublishedProjectMarker.TryParse(app.Json)?.PackageId is not { Length: > 0 } packageId) return [];
 
         var releaseIds = publishes.Select(p => p.ReleaseId).Distinct().ToList();
         var used = await data.GetReleasePackagesAsync(releaseIds, app.SpaceId, packageId, ct).ConfigureAwait(false);
 
-        return used.GroupBy(u => u.ReleaseId).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => AppProjection.OriginOf(g.Single()));
+        return used.GroupBy(u => u.ReleaseId).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
     }
 }

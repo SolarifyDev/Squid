@@ -134,6 +134,7 @@ public class SquidErrorResponsesTests
         { typeof(DeploymentValidationException), HttpStatusCode.BadRequest },
         { typeof(RecipeInputInvalidException), HttpStatusCode.BadRequest },
         { typeof(PublishFactsMissingException), HttpStatusCode.Conflict },
+        { typeof(PublishPackageReplacedException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeUnknownException), HttpStatusCode.BadRequest },
         { typeof(PublishNoRecipeFitsException), HttpStatusCode.BadRequest },
         { typeof(PublishDefaultsMissingException), HttpStatusCode.BadRequest },

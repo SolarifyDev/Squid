@@ -61,7 +61,7 @@ public partial class PublishServiceTests
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")
     {
-        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Facts = facts == null ? null : PackageFactsJson.Serialize(facts) };
+        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Sha256 = "ab12", Facts = facts == null ? null : PackageFactsJson.Serialize(facts) };
 
         _packages.Setup(p => p.GetAsync(FeedId, packageId, version, It.IsAny<CancellationToken>())).ReturnsAsync(package);
     }
@@ -312,6 +312,26 @@ public partial class PublishServiceTests
         StoredPackage(Facts((PackageFactKeys.FilesCount, "3")));
 
         (await Service().PublishAsync(Command("static-site"), CancellationToken.None)).RecipeKind.ShouldBe("static-site");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("AB12", true)]
+    [InlineData("cd34", false)]
+    public async Task AFileThatWasChosen_IsPublished_OrNothing(string chosen, bool isPublished)
+    {
+        StoredPackage(StaticOnly());
+        var publish = () => Service().PublishAsync(Command(), new PublishPlacement([41], PackageSha256: chosen), CancellationToken.None);
+
+        if (isPublished)
+        {
+            await publish();
+            _applications.Count.ShouldBe(1);
+            return;
+        }
+
+        (await Should.ThrowAsync<PublishPackageReplacedException>(publish)).ShouldSatisfyAllConditions(e => e.PackageId.ShouldBe("Acme.Web"), e => e.Version.ShouldBe("1.2.3"));
+        _applier.VerifyNoOtherCalls();
     }
 
     [Fact]

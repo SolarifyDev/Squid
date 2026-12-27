@@ -50,7 +50,8 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         PackageId = command.PackageId.Trim(),
         Version = command.Version.Trim(),
         ContainerPort = command.ContainerPort,
-        HealthPath = command.HealthPath
+        HealthPath = command.HealthPath,
+        PackageSha256 = command.PackageSha256
     };
 
     private async Task<AppSetupInProgressException> InProgressAsync(AppSetupRun run, CancellationToken ct)

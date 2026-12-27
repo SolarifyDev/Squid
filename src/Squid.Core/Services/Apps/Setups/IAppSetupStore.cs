@@ -22,7 +22,7 @@ public sealed record AppSetupOutcome(AppSetupStatus Status, string Code = null, 
 public interface IAppSetupStore : ISingletonDependency
 {
     /// <summary>
-    /// Adds a queued run, with the newest project and deployment there are now, and answers its id; null when a run of the same package is open. Throws <see cref="Exceptions.AppSetupLimitReachedException"/>. Counted under a
+    /// Adds a queued run, with the newest project and deployment there are now, and the version's file unless the run names one, and answers its id; null when a run of the same package is open. Throws <see cref="Exceptions.AppSetupLimitReachedException"/>. Counted under a
     /// lock per space, so runs started together cannot pass the limits.
     /// </summary>
     /// <param name="protectedVariables">What <see cref="IAppSetupVariables.Protect"/> made; null for a run that gives none.</param>
