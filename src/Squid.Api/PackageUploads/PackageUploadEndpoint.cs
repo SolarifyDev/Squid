@@ -77,7 +77,7 @@ public static class PackageUploadEndpoint
 
     private static async Task WriteErrorAsync(HttpContext context, Exception exception)
     {
-        var error = SquidErrorResponses.From(exception);
+        var error = CanonicalErrorRule.From(exception);
 
         if ((int)error.Code >= 500) Log.Error(exception, "Package upload with a ticket failed");
         else Log.Warning("Package upload with a ticket refused: {Message}", exception.Message);
