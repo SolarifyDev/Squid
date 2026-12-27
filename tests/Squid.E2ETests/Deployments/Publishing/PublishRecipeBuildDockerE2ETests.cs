@@ -208,7 +208,7 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
         await WaitForAsync(() => !IsRunningInDocker(seconds), 20, "the work inside Docker must end with the build", running);
 
-        if (!stopped) Outcome(ended).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe("build_too_long"), o => o.FailureDetail.ShouldBe("1"));
+        if (!stopped) Outcome(ended).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.BuildTooLong), o => o.FailureDetail.ShouldBe("1"));
     }
 
     [Theory]
