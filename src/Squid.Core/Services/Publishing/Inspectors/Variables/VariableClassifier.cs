@@ -13,10 +13,10 @@ internal static class VariableClassifier
     {
         var value = entry.Value?[..Math.Min(entry.Value.Length, MaxMatchedLength)];
         var prefix = VariableRules.BuildTimePrefixes.FirstOrDefault(p => entry.Name.StartsWith(p, StringComparison.Ordinal) && entry.Name.Length > p.Length);
-        var name = entry.Name[(prefix?.Length ?? 0)..];
-        var rule = VariableRules.Names.FirstOrDefault(r => r.Name.IsMatch(name));
+        var words = VariableName.WordsOf(entry.Name[(prefix?.Length ?? 0)..]);
+        var rule = VariableRules.Names.FirstOrDefault(r => r.Name.IsMatch(string.Join('_', words)));
         var usable = IsUsable(value);
-        var secret = IsSecret(name, value, rule);
+        var secret = rule?.Secret == true || IsSecretName(words, value) || IsSecretValue(value, usable);
         var kind = KindOf(rule, secret, usable);
         var localhost = value != null && VariableRules.Localhost.IsMatch(value);
 
@@ -34,13 +34,33 @@ internal static class VariableClassifier
         };
     }
 
-    private static bool IsUsable(string value) => !string.IsNullOrWhiteSpace(value) && value.Length <= PackageInspectionContext.MaxValueLength && !value.Any(char.IsControl) && !VariableRules.Placeholder.IsMatch(value) && !VariableRules.Expression.IsMatch(value);
+    private static bool IsUsable(string value) => !string.IsNullOrWhiteSpace(value) && IsHarmless(value) && !VariableRules.Placeholder.IsMatch(value);
 
-    private static bool IsSecret(string name, string value, VariableNameRule rule)
+    private static bool IsHarmless(string value) => VariableRules.Boolean.IsMatch(value) || VariableRules.Number.IsMatch(value) || VariableRules.HarmlessValues.Any(shape => shape.IsMatch(value));
+
+    private static bool IsSecretName(string[] words, string value)
     {
-        if (rule?.Secret == true || (value != null && VariableRules.SecretValue.IsMatch(value))) return true;
+        var name = string.Join('_', words);
 
-        return VariableRules.SecretName.IsMatch(name) && !VariableRules.PublicKeyName.IsMatch(name);
+        if (!words.Any(VariableRules.SecretWord.IsMatch) && !VariableRules.SecretLastWord.IsMatch(name)) return false;
+
+        return !VariableRules.PublicKeyName.IsMatch(name) && !IsAboutASecret(words, value);
+    }
+
+    // PASSWORD_MIN_LENGTH=8, or a switch such as PASSWORD_LOGIN=true. ADMIN_PIN=4711 is the secret itself.
+    private static bool IsAboutASecret(string[] words, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return words.Any(VariableRules.MeasureWord.IsMatch);
+
+        return VariableRules.Boolean.IsMatch(value) || (VariableRules.Number.IsMatch(value) && words.Any(VariableRules.MeasureWord.IsMatch));
+    }
+
+    // A value that is neither known to be harmless nor a placeholder may be a real one, whatever the name says.
+    private static bool IsSecretValue(string value, bool usable)
+    {
+        if (string.IsNullOrWhiteSpace(value) || usable) return false;
+
+        return !VariableRules.Placeholder.IsMatch(value) || VariableRules.SecretValue.IsMatch(value);
     }
 
     private static PackageVariableKind KindOf(VariableNameRule rule, bool secret, bool usable)

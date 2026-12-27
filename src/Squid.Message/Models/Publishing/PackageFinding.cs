@@ -52,4 +52,7 @@ public static class PackageFindingKeys
 
     /// <summary>The project names more variables than are kept; the value is how many are.</summary>
     public const string VariablesTruncated = "env.truncated";
+
+    /// <summary>A quoted value of an example file runs over several lines, so variables named in them were not read; the value is how many lines. The source is where the quote opens.</summary>
+    public const string VariableLinesSkipped = "env.lines-skipped";
 }

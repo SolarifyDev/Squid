@@ -38,8 +38,12 @@ public sealed class EnvExampleInspector : IPackageInspector
 
         if (text == null) return;
 
+        var parsed = EnvExampleParser.Parse(text).ToList();
+
+        if (parsed.Find(e => e.DoubtfulLines > 0) is { } doubtful) context.AddFinding(LinesSkipped(file, doubtful));
+
         // Within one file the last assignment is the one that counts, as when the file is loaded.
-        var entries = EnvExampleParser.Parse(text).GroupBy(e => e.Name, StringComparer.Ordinal).Select(g => g.Last()).OrderBy(e => e.Line);
+        var entries = parsed.GroupBy(e => e.Name, StringComparer.Ordinal).Select(g => g.Last()).OrderBy(e => e.Line);
 
         // One more than is kept, so it is known that there were more.
         foreach (var entry in entries.Where(e => !variables.ContainsKey(e.Name)).Take(MaxVariables + 1 - variables.Count))
@@ -54,6 +58,8 @@ public sealed class EnvExampleInspector : IPackageInspector
     }
 
     private static PackageFinding RealFile(string file) => new() { Key = PackageFindingKeys.EnvironmentFile, Value = file, Source = new PackageFindingSource { File = file }, Confidence = FindingConfidence.High, NeedsPerson = true };
+
+    private static PackageFinding LinesSkipped(string file, EnvExampleEntry entry) => new() { Key = PackageFindingKeys.VariableLinesSkipped, Value = entry.DoubtfulLines.ToString(CultureInfo.InvariantCulture), Source = new PackageFindingSource { File = file, Line = entry.Line }, Confidence = FindingConfidence.Medium, NeedsPerson = true };
 
     private static PackageFinding Truncated(PackageFindingSource source) => new() { Key = PackageFindingKeys.VariablesTruncated, Value = MaxVariables.ToString(CultureInfo.InvariantCulture), Source = source, Confidence = FindingConfidence.High, NeedsPerson = true };
 }

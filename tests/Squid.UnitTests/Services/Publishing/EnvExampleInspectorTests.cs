@@ -34,6 +34,15 @@ public class EnvExampleInspectorTests
     [InlineData("MAX_TOKENS=1000", PackageVariableKind.Default, false, false)]
     [InlineData("TOKEN_TTL=3600", PackageVariableKind.Default, false, false)]
     [InlineData("PASSWORD_MIN_LENGTH=8", PackageVariableKind.Default, false, false)]
+    [InlineData("PASSWORD_LOGIN=true", PackageVariableKind.Default, false, false)]
+    [InlineData("TokenLifetime=7d", PackageVariableKind.Default, false, false)]
+    [InlineData("TOKEN_TTL=", PackageVariableKind.Person, false, true)]
+    [InlineData("AUTH_DOMAIN=shop.io", PackageVariableKind.Default, false, false)]
+    [InlineData("ConnectionStrings__Default=", PackageVariableKind.Service, true, true)]
+    [InlineData("Google__ClientSecret=", PackageVariableKind.Person, true, true)]
+    [InlineData("smtppassword=", PackageVariableKind.Person, true, true)]
+    [InlineData("DBPASS=", PackageVariableKind.Person, true, true)]
+    [InlineData("GREETING=\"Hello there\"", PackageVariableKind.Person, true, true)]
     [InlineData("STRIPE_SECRET_KEY=sk_test_xxx", PackageVariableKind.Person, true, true)]
     [InlineData("CLERK_JWT_SECRET=", PackageVariableKind.Person, true, true)]
     [InlineData("STRIPE_WEBHOOK_SECRET_APPS=abc", PackageVariableKind.Person, true, true)]
@@ -73,14 +82,14 @@ public class EnvExampleInspectorTests
     [InlineData("export LOG_LEVEL=info", "info")]
     [InlineData("  LOG_LEVEL = info  ", "info")]
     [InlineData("LOG_LEVEL=info # how much to say", "info")]
-    [InlineData("APP_TITLE=\"My shop # 1\"", "My shop # 1")]
-    [InlineData("APP_TITLE='My shop'\r", "My shop")]
+    [InlineData("APP_TITLE=\"Shop\" # 1", "Shop")]
+    [InlineData("APP_TITLE='Shop'\r", "Shop")]
     [InlineData("COLOR=#ff0000", null)]
     [InlineData("PORT=3000", null)]
     [InlineData("NODE_ENV=development", null)]
     [InlineData("APP_TITLE=", null)]
     [InlineData("APP_TITLE=your-title-here", null)]
-    [InlineData("APP_TITLE=yourtown news", "yourtown news")]
+    [InlineData("APP_TITLE=yourtown", "yourtown")]
     [InlineData("API_HOST=<your host>", null)]
     [InlineData("REGION=changeme", null)]
     [InlineData("REGION=xxxxxxxx", null)]
@@ -88,6 +97,13 @@ public class EnvExampleInspectorTests
     [InlineData("API_HOST=https://${DOMAIN}/api", null)]
     [InlineData("API_HOST=#{Octopus.Machine}", null)]
     [InlineData("API_HOST=$(curl evil)", null)]
+    [InlineData("DEBUG=false", "false")]
+    [InlineData("TIMEOUT=1.5s", "1.5s")]
+    [InlineData("REGION=us-east-1", "us-east-1")]
+    [InlineData("UPLOADS=./data/uploads", "./data/uploads")]
+    [InlineData("COOKIE_PATH=/", "/")]
+    [InlineData("API_HOST=https://api2.shop.io:8443/api/v1/", "https://api2.shop.io:8443/api/v1/")]
+    [InlineData("API_HOST=10.0.0.7:5432", "10.0.0.7:5432")]
     public async Task DefaultValue_IsKeptOnlyWhenItCanBeUsedAsItStands(string line, string expected) => (await OnlyAsync(line)).Value.ShouldBe(expected);
 
     [Theory]
@@ -98,6 +114,28 @@ public class EnvExampleInspectorTests
     [InlineData("SOMETHING=ghp_" + RealSecret)]
     [InlineData("SOMETHING=eyJhbGciOiJIUzI1NiJ9." + RealSecret)]
     [InlineData("SOMETHING=0123456789abcdef0123456789abcdef" + "4711")]
+    [InlineData("ConnectionStrings__Default=Server=db;Database=app;User Id=sa;Password=hunter4711")]
+    [InlineData("DB_DSN_TEXT=host=db user=app password=hunter4711")]
+    [InlineData("Authentication__Google__ClientSecret=abc-4711")]
+    [InlineData("dbPassword=hunter4711")]
+    [InlineData("authToken=abc-4711")]
+    [InlineData("SMTPPASSWORD=hunter4711")]
+    [InlineData("DISCORD_WEBHOOK=https://discord.com/api/webhooks/4711/abc-DEF")]
+    [InlineData("SLACK_HOOK=https://hooks.slack.com/services/T0/B0/abcDEF4711")]
+    [InlineData("NOTIFY=https://hooks.slack.com/services/T0/B0/abcDEF4711")]
+    [InlineData("NOTIFY=https://eo1a2b4711c.m.pipedream.net")]
+    [InlineData("API_ENDPOINT=https://api.shop.io/v1?api_key=abc4711")]
+    [InlineData("ADMIN_PIN=4711")]
+    [InlineData("PASSWORD_SALT=abc-4711")]
+    [InlineData("ADMIN_PASSWORD_HASH=5f4711cc3b")]
+    [InlineData("HTTP_AUTH=admin:hunter4711")]
+    [InlineData("SOMETHING=admin:hunter4711")]
+    [InlineData("SOMETHING=admin:4711")]
+    [InlineData("SOMETHING=pa$sword4711")]
+    [InlineData("SOMETHING=hunter4711")]
+    [InlineData("SOMETHING=correct horse battery 4711")]
+    [InlineData("SOMETHING=host=db.example.com password=hunter4711")]
+    [InlineData("TOKEN_TTL=abc4711")]
     [InlineData("SIGNING_KEY=\"-----BEGIN PRIVATE KEY-----\nQUJD" + "4711==\n-----END PRIVATE KEY-----\"\nLOG_LEVEL=info")]
     [InlineData("SIGNING_KEY=-----BEGIN PRIVATE KEY-----\nQUJD" + "4711==\n-----END PRIVATE KEY-----\nLOG_LEVEL=info")]
     public async Task ARealSecretInAnExample_IsMarkedSecret_AndNothingOfItIsKept(string text)
@@ -119,6 +157,30 @@ public class EnvExampleInspectorTests
 
     [Fact]
     public async Task AStrayQuote_DoesNotSwallowTheRestOfTheFile() => (await ExampleAsync("TITLE=\"Shop\nLOG_LEVEL=info")).Variables.Select(v => v.Name).ShouldBe(["TITLE", "LOG_LEVEL"]);
+
+    [Theory]
+    [InlineData("TITLE=\"Shop\nLOG_LEVEL=info\nREGION=eu\nNAME=\"x\"", 3)]
+    [InlineData("KEY=-----BEGIN\nLOG_LEVEL=info", 1)]
+    [InlineData("TITLE=\"Shop\nLOG_LEVEL=info", null)]
+    [InlineData("KEY=\"-----BEGIN\nQUJD==\n-----END\"\nLOG_LEVEL=info", null)]
+    public async Task LinesTakenIntoAValue_AreSaid_UnlessTheyAreAKeyBlock(string text, int? lines)
+    {
+        var skipped = (await ExampleAsync(text)).Findings?.Single();
+
+        skipped?.Key.ShouldBe(PackageFindingKeys.VariableLinesSkipped);
+        skipped?.Source.Line.ShouldBe(1);
+        skipped?.Value.ShouldBe(lines?.ToString());
+        (skipped == null).ShouldBe(lines == null);
+    }
+
+    [Theory]
+    [InlineData("SOMETHING=hunter2")]
+    [InlineData("SOMETHING=abc-123")]
+    [InlineData("SOMETHING=abcdefghijklmnop")]
+    [InlineData("SOMETHING=aBcDef")]
+    [InlineData("SOMETHING=1234567890")]
+    [InlineData("SOMETHING=/run/aB3dE")]
+    public async Task AValueThatMayBeAPassword_IsASecret(string line) => (await OnlyAsync(line)).ShouldSatisfyAllConditions(v => v.Secret.ShouldBeTrue(), v => v.Value.ShouldBeNull());
 
     // === localhost ===
 
@@ -191,7 +253,7 @@ public class EnvExampleInspectorTests
     [Fact]
     public async Task VariablesAtTheirLongest_StayWithinTheStoredCap()
     {
-        var facts = await ExampleAsync(string.Join('\n', Enumerable.Range(0, 100).Select(i => $"NAME_{i}={string.Concat(Enumerable.Repeat("ab ", 170))}")));
+        var facts = await ExampleAsync(string.Join('\n', Enumerable.Range(0, 100).Select(i => $"{new string('N', 120)}_{i}=https://{string.Join('.', Enumerable.Repeat(string.Join('-', Enumerable.Repeat("abcdefghijklmnopqrst", 4)), 5))}")));
 
         PackageFactsJson.Serialize(facts).Length.ShouldBeLessThanOrEqualTo(PackageInspectionService.MaxFactsJsonLength);
         facts.Is(PackageFactKeys.FactsTruncated).ShouldBeTrue();

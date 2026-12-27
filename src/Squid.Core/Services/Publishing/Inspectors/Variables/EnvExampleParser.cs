@@ -3,7 +3,11 @@ using System.Text.RegularExpressions;
 namespace Squid.Core.Services.Publishing.Inspectors.Variables;
 
 /// <summary>One assignment of an example file. <see cref="Value"/> is null when it runs over several lines.</summary>
-internal sealed record EnvExampleEntry(string Name, string Value, int Line);
+internal sealed record EnvExampleEntry(string Name, string Value, int Line)
+{
+    /// <summary>How many lines after its own were read as part of this value although they may not be: a stray quote takes in everything up to the next one.</summary>
+    public int DoubtfulLines { get; init; }
+}
 
 /// <summary>Reads the <c>NAME=value</c> lines of a dotenv file: an optional <c>export</c>, quotes, comments, and values quoted over several lines. Any other line is skipped; nothing in it is ever evaluated.</summary>
 internal static class EnvExampleParser
@@ -29,7 +33,7 @@ internal static class EnvExampleParser
             var value = match.Groups["value"].Value;
             var end = EndOfValue(lines, i, value);
 
-            yield return new EnvExampleEntry(match.Groups["name"].Value, end > i ? null : Unquote(value), line);
+            yield return new EnvExampleEntry(match.Groups["name"].Value, end > i ? null : Unquote(value), line) { DoubtfulLines = IsClosedKeyBlock(lines, end, value) ? 0 : end - i };
 
             i = end;
         }
@@ -45,6 +49,8 @@ internal static class EnvExampleParser
 
         return value.StartsWith(KeyBlockStart, StringComparison.Ordinal) && !value.Contains(KeyBlockEnd, StringComparison.Ordinal) ? NextLineWith(lines, start, KeyBlockEnd) ?? lines.Length - 1 : start;
     }
+
+    private static bool IsClosedKeyBlock(string[] lines, int end, string value) => value.TrimStart('"', '\'', '`').StartsWith(KeyBlockStart, StringComparison.Ordinal) && lines[end].Contains(KeyBlockEnd, StringComparison.Ordinal);
 
     private static int? NextLineWith(string[] lines, int start, string text)
     {
