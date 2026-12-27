@@ -92,6 +92,31 @@ public class BuildInspectorTests
         Findings(facts, PackageFindingKeys.App).Single().NeedsPerson.ShouldBe(needsPerson);
     }
 
+    // The root is judged as a folder is: by a start script, a start file, or a page that is built.
+    [Theory]
+    [InlineData("""{ "scripts": { "build": "vite build" } }""", "index.html", "server", """{ "scripts": { "start": "node ." } }""", "", true)]
+    [InlineData("{}", "server.js", "client", """{ "scripts": { "build": "vite build" } }""", "index.html", true)]
+    [InlineData("""{ "scripts": { "build": "vite build" } }""", "index.html", "server", "{}", "index.js", true)]
+    [InlineData("""{ "workspaces": ["apps/*"] }""", "readme.md", "apps/web", """{ "scripts": { "start": "next start" } }""", "", false)]
+    [InlineData("""{ "scripts": { "build": "tsc -b" } }""", "readme.md", "apps/web", "{}", "app.js", false)]
+    [InlineData("{}", "index.html", "server", "{}", "server.js", false)]
+    public async Task TheRootAndAFolder_AreAppsByTheSameRule(string root, string rootFile, string folder, string package, string file, bool needsPerson)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", root), (rootFile, ""), ($"{folder}/package.json", package), ($"{folder}/{(file.Length > 0 ? file : "x")}", ""));
+
+        Findings(facts, PackageFindingKeys.App).Select(f => (f.Value, f.NeedsPerson)).ShouldBe([(folder, needsPerson)]);
+    }
+
+    // The page of the root is looked for by its name, so a large package does not hide it.
+    [Fact]
+    public async Task ASiteAtTheRoot_IsFound_InAVeryLargePackage()
+    {
+        var facts = await Inspect.ZipAsync([("package.json", """{ "scripts": { "build": "vite build" } }"""), ("server/package.json", """{ "scripts": { "start": "node ." } }"""), .. Enumerable.Range(0, PackageArchiveScanner.MaxRetainedNames).Select(i => ($"a/{i}", "")), ("index.html", "")]);
+
+        Findings(facts, PackageFindingKeys.App).Single().NeedsPerson.ShouldBeTrue();
+        new NodeBuildInspector().FilesToProbe.ShouldContain("index.html", "another inspector asks for it too, but this one must not depend on that");
+    }
+
     [Fact]
     public async Task AppsInFolders_AreFound_WithoutAProjectAtTheRoot()
     {
@@ -110,6 +135,8 @@ public class BuildInspectorTests
     [InlineData("registry=not an address", null)]
     [InlineData("@acme:registry=https://npm.pkg.github.com/", "npm.pkg.github.com")]
     [InlineData("registry = https://robot:hunter2@npm.acme.example:8443/x?token=abc", "npm.acme.example")]
+    [InlineData("registry=\"https://robot:hunter2@npm.acme.example/\"", "npm.acme.example")]
+    [InlineData("@acme:registry='https://robot:12'34@npm.acme.example/'", "npm.acme.example")]
     [InlineData("//registry.npmjs.org/:_authToken=npm_secret", "registry.npmjs.org")]
     [InlineData("registry=https://npm.acme.example\n//npm.acme.example/:_password=c2VjcmV0", "npm.acme.example")]
     public async Task ARegistryThatWantsAPassword_IsNamedByItsHostAlone(string npmrc, string host)

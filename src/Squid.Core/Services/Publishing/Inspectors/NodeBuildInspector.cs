@@ -20,6 +20,7 @@ public sealed class NodeBuildInspector : IPackageInspector
     private const string InAnyFolder = "*/package.json";
     private const string NpmSettings = ".npmrc";
     private const string BuildScript = "build";
+    private const string Page = "index.html";
 
     // In order of preference: a project with a script for production means that one.
     private static readonly string[] StartScripts = ["start:prod", "start"];
@@ -39,7 +40,7 @@ public sealed class NodeBuildInspector : IPackageInspector
     private static readonly Regex Registry = StackRules.Pattern(@"^\s*(?:@[^:=\s]+:)?registry\s*=\s*(?<address>\S+)");
     private static readonly Regex Credential = StackRules.Pattern(@"^\s*//(?<host>[A-Za-z0-9.-]+)[^=\s]*:(?:_authToken|_auth|_password)\s*=");
 
-    public IReadOnlyCollection<string> FilesToProbe { get; } = [.. LockFiles.Select(l => l.File), .. StartFiles];
+    public IReadOnlyCollection<string> FilesToProbe { get; } = [.. LockFiles.Select(l => l.File), .. StartFiles, Page];
 
     public IReadOnlyCollection<string> FilesToRead => [Manifest, InAnyFolder, NpmSettings];
 
@@ -49,7 +50,7 @@ public sealed class NodeBuildInspector : IPackageInspector
 
         if (root != null) RecordRoot(context, root);
 
-        RecordApps(context, root != null && StartOf(root) != null);
+        RecordApps(context, root != null && IsApp(context, root));
 
         return Task.CompletedTask;
     }
@@ -77,26 +78,27 @@ public sealed class NodeBuildInspector : IPackageInspector
     private static void RecordStart(PackageInspectionContext context, PackageJson root)
     {
         if (StartOf(root) is { } script) context.AddFinding(Finding(PackageFindingKeys.NodeStart, script, Manifest));
-        else if (StartFiles.FirstOrDefault(context.HasFile) is { } file) context.AddFinding(Finding(PackageFindingKeys.NodeStart, file, file));
+        else if (StartFileOf(context) is { } file) context.AddFinding(Finding(PackageFindingKeys.NodeStart, file, file));
     }
 
     private static string StartOf(PackageJson package) => StartScripts.FirstOrDefault(package.Scripts.Contains);
 
-    private static void RecordApps(PackageInspectionContext context, bool rootStarts)
-    {
-        var folders = context.TextsOf(InAnyFolder).Where(f => f.Path.Contains('/')).Select(f => (Folder: f.Path[..f.Path.LastIndexOf('/')], f.Text)).Where(f => IsApp(context, f.Folder, f.Text)).Select(f => f.Folder).ToList();
+    private static string StartFileOf(PackageInspectionContext context, string folder = "") => StartFiles.FirstOrDefault(file => context.HasFile(folder + file));
 
-        foreach (var folder in folders) context.AddFinding(Finding(PackageFindingKeys.App, PackageInspectionContext.Cap(folder), $"{folder}/{Manifest}", needsPerson: rootStarts || folders.Count > 1));
+    private static void RecordApps(PackageInspectionContext context, bool rootIsApp)
+    {
+        var folders = context.TextsOf(InAnyFolder).Where(f => f.Path.Contains('/')).Select(f => (Folder: f.Path[..f.Path.LastIndexOf('/')], f.Text)).Where(f => !IsSideFolder(f.Folder) && IsApp(context, Read(f.Text), f.Folder + "/")).Select(f => f.Folder).ToList();
+
+        foreach (var folder in folders) context.AddFinding(Finding(PackageFindingKeys.App, PackageInspectionContext.Cap(folder), $"{folder}/{Manifest}", needsPerson: rootIsApp || folders.Count > 1));
     }
 
-    // A library has a build too, but no page of its own.
-    private static bool IsApp(PackageInspectionContext context, string folder, string text)
+    private static bool IsSideFolder(string folder) => folder.Split('/').Any(SideFolders.Contains);
+
+    // One rule for the root and for folders: it starts, or it builds a page of its own. A library has a build too, but no page. A library with an index.js counts as well: asking once too often is better than
+    // publishing the wrong one unasked. The files of a folder are found only among the names that are kept of a package (PackageArchiveScanner.MaxRetainedNames); those of the root always.
+    private static bool IsApp(PackageInspectionContext context, PackageJson package, string folder = "")
     {
-        if (folder.Split('/').Any(SideFolders.Contains)) return false;
-
-        var package = Read(text);
-
-        return StartOf(package) != null || (package.Scripts.Contains(BuildScript) && context.HasFile($"{folder}/index.html"));
+        return StartOf(package) != null || StartFileOf(context, folder) != null || (package.Scripts.Contains(BuildScript) && context.HasFile(folder + Page));
     }
 
     // Only the host: the rest of the address, and the lines about it, may hold a password.
@@ -115,7 +117,8 @@ public sealed class NodeBuildInspector : IPackageInspector
         return named.Concat(withCredential);
     }
 
-    private static string HostOf(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? uri.Host : null;
+    // Quotes are allowed around the address. They are taken off its ends only: cut at one inside a password, the rest would name the user as the host.
+    private static string HostOf(string address) => Uri.TryCreate(address.Trim('"', '\''), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? uri.Host : null;
 
     private static PackageFinding Finding(string key, string value, string file, int? line = null, bool needsPerson = false)
     {
