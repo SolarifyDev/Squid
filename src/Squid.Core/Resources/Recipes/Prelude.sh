@@ -31,9 +31,9 @@ report() {
   printf '%s]\n' "$line"
 }
 
-# fail_because CODE DETAIL MESSAGE: fails, and tells the server which of the known reasons it was.
+# fail_because CODE DETAIL MESSAGE [KEY VALUE ...]: fails, and tells the server which of the known reasons it was and what more is known.
 fail_because() {
-  report publishFailure code "$1" detail "$2"
+  report publishFailure code "$1" detail "$2" "${@:4}"
   fail "$3"
 }
 
