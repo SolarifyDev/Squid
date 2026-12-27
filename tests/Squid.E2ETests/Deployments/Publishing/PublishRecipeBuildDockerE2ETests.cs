@@ -203,7 +203,7 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
         await WaitForAsync(() => IsRunningInDocker(seconds), 55, "the build must have reached its long step", running);
 
-        var ended = stopped ? running.Terminate() : await running.WaitForExitAsync();
+        var ended = stopped ? running.TerminateTheScriptAlone() : await running.WaitForExitAsync();
 
         await WaitForAsync(() => !IsRunningInDocker(seconds), 20, "the work inside Docker must end with the build", running);
 

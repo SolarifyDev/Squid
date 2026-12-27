@@ -534,7 +534,7 @@ public abstract class PublishRecipeDockerTest
         {
             if (!await Task.Run(() => _process.WaitForExit(300_000))) throw new TimeoutException($"The script did not end. Output:\n{Output}");
 
-            _process.WaitForExit();
+            WaitForTheRestOfTheOutput();
 
             return new ScriptRun(_process.ExitCode, Output);
         }
@@ -555,8 +555,18 @@ public abstract class PublishRecipeDockerTest
         /// <summary>SIGTERM to the script and to the paused command under it, as a stopping agent would; the script's trap then runs.</summary>
         public ScriptRun Terminate() => Signal("TERM", children: true);
 
+        /// <summary>SIGTERM to the script alone, as a stopped SSH deployment sends it: what the script started, it has to end itself.</summary>
+        public ScriptRun TerminateTheScriptAlone() => Signal("TERM", children: false);
+
         /// <summary>SIGKILL to the script and the paused command: nothing can trap it, so only the next run can put things right.</summary>
         public ScriptRun Kill() => Signal("KILL", children: true);
+
+        // The output ends when the last process that writes to it has ended; one that was left behind would keep this waiting for ever.
+        private void WaitForTheRestOfTheOutput()
+        {
+            if (!Task.Run(_process.WaitForExit).Wait(TimeSpan.FromSeconds(60)))
+                throw new TimeoutException($"The script ended, and something it started still runs (see `ps -ef`). Output:\n{Output}");
+        }
 
         private ScriptRun Signal(string signal, bool children)
         {
@@ -568,7 +578,7 @@ public abstract class PublishRecipeDockerTest
 
             if (!_process.WaitForExit(120_000)) throw new TimeoutException($"The script did not end after SIG{signal}. Output:\n{Output}");
 
-            _process.WaitForExit();
+            WaitForTheRestOfTheOutput();
 
             return new ScriptRun(_process.ExitCode, Output);
         }

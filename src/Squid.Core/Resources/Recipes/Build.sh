@@ -163,6 +163,11 @@ require_room() {
 }
 
 # ---- The build ----
+# Everything the build printed was shown once its reader ended. One that still waits, for something that kept the output open, is not waited for.
+end_of_output() {
+  ended_within 10 "$1" || kill $(with_children "$1") 2>/dev/null || true
+}
+
 build_image() {
   local work status=0 deadline=$((SECONDS + BUILD_TIMEOUT_SECONDS)) reader said
 
@@ -179,7 +184,7 @@ build_image() {
   while kill -0 "$WORK_PID" 2>/dev/null; do
     if [ "$SECONDS" -ge "$deadline" ]; then
       stop_work
-      ended_within 10 "$reader" || true
+      end_of_output "$reader"
       rm -rf "$work"
       fail_because build_too_long "$((BUILD_TIMEOUT_SECONDS / 60))" "The build was stopped after $((BUILD_TIMEOUT_SECONDS / 60)) minutes."
     fi
@@ -189,7 +194,7 @@ build_image() {
 
   wait "$WORK_PID" || status=$?
   WORK_PID=""
-  ended_within 10 "$reader" || true
+  end_of_output "$reader"
   said="$(tail -n 400 "$work/log")"
   rm -rf "$work"
 
