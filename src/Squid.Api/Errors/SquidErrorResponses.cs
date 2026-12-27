@@ -249,6 +249,8 @@ public static class SquidErrorResponses
     {
         // Keep missing Runbook / Runbook Run responses indistinguishable from cross-space ResourceNotFoundException.
         RunbookEntityNotFoundException => ResourceNotFoundException.PublicMessage,
+        // What the system said names a folder of the server; the log has it.
+        UploadedFileNotKeptException or PackageBlobUnreadableException => exception.Message,
         _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
     };
 

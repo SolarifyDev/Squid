@@ -66,6 +66,24 @@ public class UploadStagerTests
         await ShouldBeToldAsync(1, Path.Combine(Path.GetTempPath(), $"secret-folder-{Guid.NewGuid():N}", "x.upload"), FileMode.CreateNew, "the disk could not be written");
     }
 
+    // A real folder this process may not write to.
+    [Fact]
+    public async Task AFolderWithoutTheRightToWrite_IsToldInSquidsWords()
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess) return;     // root may write everywhere
+
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"secret-folder-{Guid.NewGuid():N}"), UnixFileMode.UserRead | UnixFileMode.UserExecute).FullName;
+
+        try
+        {
+            await ShouldBeToldAsync(1, Path.Combine(folder, "x.upload"), FileMode.CreateNew, "it has no right to write to the folder the file goes to");
+        }
+        finally
+        {
+            Directory.Delete(folder);
+        }
+    }
+
     private static async Task ShouldBeToldAsync(int size, string path, FileMode mode, string expected)
     {
         var thrown = await Should.ThrowAsync<UploadedFileNotKeptException>(() => UploadStager.CopyAsync(new MemoryStream(new byte[size]), path, mode, long.MaxValue, CancellationToken.None));
