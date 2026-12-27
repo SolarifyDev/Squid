@@ -78,13 +78,19 @@ public sealed class PackageInspectionContext
         return await _readFile(path, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The files read during the scan for one entry of <see cref="IPackageInspector.FilesToRead"/>, in the order of their paths: one at most for a path, several for a pattern such as <c>*.csproj</c>.</summary>
+    /// <summary>The files read during the scan for one entry of <see cref="IPackageInspector.FilesToRead"/>, in the order of their paths: one at most for a path, several for a pattern such as <c>*.csproj</c>. A named file too big to read is recorded, as for <see cref="TryReadTextAsync"/>.</summary>
     public IEnumerable<PackageTextFile> TextsOf(string wanted)
     {
-        var files = PackageFilePattern.IsPattern(wanted) ? _scan.Texts.Keys.Where(p => PackageFilePattern.Matches(wanted, p)).Order(StringComparer.Ordinal) : _scan.Texts.Keys.Where(p => p == RootPrefix + wanted);
+        if (PackageFilePattern.IsPattern(wanted)) return _scan.Texts.Keys.Where(p => PackageFilePattern.Matches(wanted, p) && p.StartsWith(RootPrefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal).Select(TextFile);
 
-        return files.Where(p => p.StartsWith(RootPrefix, StringComparison.Ordinal)).Select(p => new PackageTextFile(p[RootPrefix.Length..], _scan.Texts[p]));
+        var path = RootPrefix + wanted;
+
+        if (_scan.Oversized.Contains(path)) RecordOversized(path);
+
+        return _scan.Texts.ContainsKey(path) ? [TextFile(path)] : [];
     }
+
+    private PackageTextFile TextFile(string path) => new(path[RootPrefix.Length..], _scan.Texts[path]);
 
     internal static string Cap(string value)
     {

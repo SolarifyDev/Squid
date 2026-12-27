@@ -56,6 +56,9 @@ public static class PackageFindingKeys
     /// <summary>A quoted value of an example file runs over several lines, so variables named in them were not read; the value is how many lines. The source is where the quote opens.</summary>
     public const string VariableLinesSkipped = "env.lines-skipped";
 
+    /// <summary>A service of the Compose file takes variables from another place (an alias, or an <c>env_file</c>), and those were not read. The value is the file, when it names one.</summary>
+    public const string VariablesElsewhere = "env.elsewhere";
+
     /// <summary>Project files such as <c>*.csproj</c> that were not read, because there are too many or they are too big, so what they say is missing here; the value is how many. The source is the first of them.</summary>
     public const string FilesNotRead = "files.not-read";
 
@@ -73,6 +76,21 @@ public static class PackageFindingKeys
 
     /// <summary>What changes the structure of the project's database. Never run without a person's yes.</summary>
     public const string Migrations = "migrations";
+
+    /// <summary>A service of the Compose file that is built from the package. More than one means the project has several apps.</summary>
+    public const string ComposeBuild = "compose.build";
+
+    /// <summary>A database or other known service the Compose file runs beside the app.</summary>
+    public const string ComposeService = "compose.service";
+
+    /// <summary>The Compose file could not be read to its end.</summary>
+    public const string ComposeBroken = "compose.broken";
+
+    /// <summary>A Dockerfile that is not at the root of the package.</summary>
+    public const string Dockerfile = "dockerfile";
+
+    /// <summary>The command that starts one of the project's processes, by the process' name in the Procfile.</summary>
+    public static string Process(string name) => "process." + name;
 
     /// <summary>The version of a language the project wants, as its file writes it: a version or a range.</summary>
     public static string LanguageVersion(string language) => "language." + language + ".version";
