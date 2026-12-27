@@ -264,7 +264,7 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var prefix = folder == null ? "" : folder + "/";
-        (string Path, string Target)[] leadingOut = [("up", "../outside.txt"), ("absolute", "/etc/hostname"), ("deep/up", "../../outside.txt"), ("deep/linked/outside", "../../..")];
+        (string Path, string Target)[] leadingOut = [("up", "../outside.txt"), ("absolute", "/etc/hostname"), ("site", "/srv"), ("deep/up", "../../outside.txt"), ("deep/linked/outside", "../../..")];
         (string Path, string Target)[] kept = [("near", "a.txt"), ("deep/near", "../a.txt"), ("folder", "deep"), ("missing", "gone.txt")];
 
         server.Create(_name, ("outside.txt", "x"), (prefix + "a.txt", "text"), (prefix + "deep/b.txt", "text"));
@@ -279,6 +279,20 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
         snapshot.ContentBytes.ShouldBe(contentBytes);
 
         foreach (var (path, target) in kept) new FileInfo(Path.Combine(unpacked.FullName, folder == null ? prefix + path : path)).LinkTarget.ShouldBe(target);
+    }
+
+    // A build or a site is taken from the folder that was named: a link of that name would lead the server that unpacks it elsewhere.
+    [Theory]
+    [InlineData("/srv")]
+    [InlineData("../real")]
+    public async Task Snapshot_OfAFolderThatIsALink_IsRefused_WhereverItLeads(string target)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        server.Create(_name, ("real/a.txt", "text"));
+        server.Open(_name).CommitLinks(("apps/web", target));
+
+        (await Should.ThrowAsync<GitSourceException>(() => WriteAsync("apps/web"))).Kind.ShouldBe(GitSourceErrorKind.FolderNotFound);
     }
 
     private DirectoryInfo Unzip()
