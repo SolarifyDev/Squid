@@ -1,0 +1,83 @@
+using System.Data.Common;
+using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Middlewares.SpaceScope;
+using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Settings.Apps;
+using Squid.Message.Enums.Apps;
+using Squid.Message.Models.Apps;
+
+namespace Squid.Core.Services.Apps.Setups;
+
+public interface IAppSetupRunner : IScopedDependency
+{
+    /// <summary>Takes the run and does what can be done now: publishes, or reads how the deployment ended. Does nothing for a run that is over, waits, or that another server has.</summary>
+    Task AdvanceAsync(int runId, CancellationToken ct);
+}
+
+public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupPublisher publisher, IAppSetupVerifier verifier, AppSetupSetting setting) : IAppSetupRunner
+{
+    private static readonly string Owner = $"{System.Environment.MachineName}/{System.Environment.ProcessId}";
+
+    public async Task AdvanceAsync(int runId, CancellationToken ct)
+    {
+        if (await store.ClaimAsync(runId, Owner, setting.Lease, setting.MaxFailures, ct).ConfigureAwait(false) is not { } claim) return;
+
+        await using var hold = new AppSetupHold(token => store.RenewAsync(runId, claim, setting.Lease, token), setting.Lease, setting.RenewEvery, ct);
+
+        try
+        {
+            await WorkAsync(runId, claim, hold.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await LetGoAsync(runId, claim, hold, ex, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task WorkAsync(int runId, int claim, CancellationToken ct)
+    {
+        var state = await data.FindAsync(runId, ct).ConfigureAwait(false);
+        var outcome = state.Run.Step == AppSetupStep.Verify ? await verifier.VerifyAsync(state, claim, ct).ConfigureAwait(false) : await PublishAsync(state.Run, claim, ct).ConfigureAwait(false);
+
+        if (outcome != null) await store.FinishAsync(runId, claim, outcome, ct).ConfigureAwait(false);
+    }
+
+    // An answer of publishing is final, as it is when the same publish is sent directly. What only says that Squid itself is in trouble is tried again.
+    private async Task<AppSetupOutcome> PublishAsync(AppSetupRun run, int claim, CancellationToken ct)
+    {
+        try
+        {
+            return await publisher.PublishAsync(run, claim, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ActingPersonLostException or PermissionDeniedException or CrossSpaceAccessDeniedException)
+        {
+            return AppSetupOutcome.Failed(AppSetupResultCodes.AccessLost, ex.Message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !IsTroubleOfSquid(ex))
+        {
+            Log.Information(ex, "App setup: publishing run {RunId} was refused", run.Id);
+
+            return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, ex.Message);
+        }
+    }
+
+    private static bool IsTroubleOfSquid(Exception ex) => PostgresTransientFailureClassifier.IsTransient(ex) || ex is DbException or DbUpdateException or IOException or HttpRequestException;
+
+    // A run that was lost is left alone: it is another server's. One that is let go is queued, and the next sweep has it continued.
+    private async Task LetGoAsync(int runId, int claim, AppSetupHold hold, Exception ex, CancellationToken ct)
+    {
+        if (hold.IsLost)
+        {
+            Log.Warning(ex, "App setup: run {RunId} was taken over by another server", runId);
+            return;
+        }
+
+        var isStopping = ct.IsCancellationRequested;
+
+        if (!isStopping) Log.Error(ex, "App setup: run {RunId} failed on this server and is tried again", runId);
+
+        await store.ReleaseAsync(runId, claim, !isStopping).ConfigureAwait(false);
+    }
+}

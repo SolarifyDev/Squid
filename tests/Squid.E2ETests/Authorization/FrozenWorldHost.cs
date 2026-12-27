@@ -131,7 +131,7 @@ public sealed class FrozenWorldHost : ApiHostE2EFixture<FrozenWorldHost>
     {
         ConnectionString = db.Database.GetConnectionString();
 
-        await db.Database.ExecuteSqlRawAsync(FrozenWorld.Sql().Replace("{", "{{").Replace("}", "}}")).ConfigureAwait(false);
+        await db.Database.ExecuteSqlRawAsync((FrozenWorld.Sql() + FrozenWorld.SqlSinceTheLastRelease()).Replace("{", "{{").Replace("}", "}}")).ConfigureAwait(false);
         ProcessIds = await db.Set<DeploymentProcess>().Select(p => p.Id).ToHashSetAsync();
         StepProcesses = await db.Set<DeploymentStep>().ToDictionaryAsync(s => s.Id, s => s.ProcessId);
     }
