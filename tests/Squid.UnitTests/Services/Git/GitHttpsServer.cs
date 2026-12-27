@@ -81,6 +81,9 @@ public sealed class GitHttpsServer : IAsyncLifetime
         return repository;
     }
 
+    /// <summary>A repository made by <see cref="Create"/>, once more.</summary>
+    public TestRepository Open(string name) => new(Path.Combine(Root, name + ".git"));
+
     private async Task HandleAsync(HttpContext context)
     {
         var path = context.Request.Path.Value!;
