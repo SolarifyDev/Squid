@@ -196,7 +196,7 @@ public abstract class PublishRecipeDockerTest
 
         private static async Task<PackageFacts> InspectAsync(string archive)
         {
-            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector()];
+            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector(), new NodeBuildInspector(), new SubmoduleInspector()];
 
             return (await new BuiltInArchiveVerifier(new PackageInspectionService(inspectors)).VerifyAsync(archive, BuiltInPackageFormat.Zip, "pkg", CancellationToken.None)).Facts;
         }

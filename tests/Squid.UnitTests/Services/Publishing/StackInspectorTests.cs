@@ -147,7 +147,7 @@ public class StackInspectorTests
     {
         var facts = await Inspect.ZipAsync(("package.json", """{"dependencies":{"express":"5","pg":"8"}}"""));
 
-        facts.Findings.Where(f => f.Key != PackageFindingKeys.Language).Select(f => (f.Value, f.Confidence, f.NeedsPerson)).ShouldBe([("express", FindingConfidence.High, false), ("postgresql", FindingConfidence.Medium, true)]);
+        facts.Findings.Where(f => f.Key is PackageFindingKeys.Framework or PackageFindingKeys.Service).Select(f => (f.Value, f.Confidence, f.NeedsPerson)).ShouldBe([("express", FindingConfidence.High, false), ("postgresql", FindingConfidence.Medium, true)]);
     }
 
     [Theory]

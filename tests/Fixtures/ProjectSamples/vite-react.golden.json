@@ -6,7 +6,9 @@
     "marker.index-html": "true",
     "marker.index-html.dir": ".",
     "node.package-json": "true",
-    "node.build-script": "true"
+    "node.build-script": "true",
+    "node.package-manager": "npm",
+    "node.lock-file": "package-lock.json"
   },
   "Findings": [
     {

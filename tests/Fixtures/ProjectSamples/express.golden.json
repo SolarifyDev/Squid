@@ -4,7 +4,9 @@
     "archive.root": "",
     "files.count": "3",
     "node.package-json": "true",
-    "node.start-script": "true"
+    "node.start-script": "true",
+    "node.package-manager": "yarn",
+    "node.lock-file": "yarn.lock"
   },
   "Findings": [
     {
@@ -44,6 +46,15 @@
       },
       "Confidence": "Medium",
       "NeedsPerson": true
+    },
+    {
+      "Key": "node.start",
+      "Value": "start",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
     }
   ],
   "Plans": []
