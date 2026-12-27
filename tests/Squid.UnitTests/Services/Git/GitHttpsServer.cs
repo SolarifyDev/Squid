@@ -222,6 +222,20 @@ public sealed class TestRepository
         return Git("rev-parse", "HEAD");
     }
 
+    /// <summary>Adds symbolic links to the last commit's files.</summary>
+    public string CommitLinks(params (string Path, string Target)[] links)
+    {
+        foreach (var (path, target) in links)
+        {
+            var link = Path.Combine(_directory, path);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+            File.CreateSymbolicLink(link, target);
+        }
+
+        return Commit("links");
+    }
+
     public string Git(params string[] arguments) => Run(null, arguments);
 
     public string GitWithInput(string file, params string[] arguments) => Run(file, arguments);

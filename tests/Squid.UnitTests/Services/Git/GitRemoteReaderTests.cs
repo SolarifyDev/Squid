@@ -255,6 +255,44 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
         snapshot.LeftOut.ShouldBe(["config", "below/credentials"], ignoreOrder: true);
     }
 
+    // With the real unzip, as a server unpacks it. The Mac's own refuses such links by itself, the one on Linux makes them.
+    [Theory]
+    [InlineData(null, 34)]
+    [InlineData("web", 33)]
+    public async Task Snapshot_LeavesOutALinkThatLeadsOut_AndNamesIt(string folder, int contentBytes)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var prefix = folder == null ? "" : folder + "/";
+        (string Path, string Target)[] leadingOut = [("up", "../outside.txt"), ("absolute", "/etc/hostname"), ("deep/up", "../../outside.txt"), ("deep/linked/outside", "../../..")];
+        (string Path, string Target)[] kept = [("near", "a.txt"), ("deep/near", "../a.txt"), ("folder", "deep"), ("missing", "gone.txt")];
+
+        server.Create(_name, ("outside.txt", "x"), (prefix + "a.txt", "text"), (prefix + "deep/b.txt", "text"));
+        server.Open(_name).CommitLinks(leadingOut.Concat(kept).Select(l => (prefix + l.Path, l.Target)).ToArray());
+
+        var snapshot = await WriteAsync(folder);
+        var unpacked = Unzip();
+
+        snapshot.LinksLeftOut.ShouldBe(leadingOut.Select(l => prefix + l.Path).Select(p => folder == null ? p : p[prefix.Length..]), ignoreOrder: true);
+        snapshot.LeftOut.ShouldBeEmpty();
+        snapshot.FileCount.ShouldBe(Entries().Count);
+        snapshot.ContentBytes.ShouldBe(contentBytes);
+
+        foreach (var (path, target) in kept) new FileInfo(Path.Combine(unpacked.FullName, folder == null ? prefix + path : path)).LinkTarget.ShouldBe(target);
+    }
+
+    private DirectoryInfo Unzip()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_output, "unpacked"));
+
+        using var unzip = System.Diagnostics.Process.Start("unzip", ["-q", "-o", Zip, "-d", directory.FullName]);
+
+        unzip.WaitForExit(TimeSpan.FromSeconds(30)).ShouldBeTrue("unzip did not end within 30 seconds");
+        unzip.ExitCode.ShouldBe(0);
+
+        return directory;
+    }
+
     // A zip holds times in steps of two seconds, so the second one is written in another step.
     [Theory]
     [InlineData(false, null)]

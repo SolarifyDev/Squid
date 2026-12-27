@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Settings.Git;
 using Squid.Message.Enums;
@@ -7,7 +8,7 @@ namespace Squid.Core.Services.Git;
 
 public interface IGitSnapshotWriter : IScopedDependency
 {
-    /// <summary>Writes the files of a location to <paramref name="zipPath"/>, exactly as committed, without those that look like secrets. Size and file count are checked before the zip is written.</summary>
+    /// <summary>Writes the files of a location to <paramref name="zipPath"/>, exactly as committed, without those that look like secrets and without links that lead out of the location. Size and file count are checked before the zip is written.</summary>
     Task<GitSnapshot> WriteAsync(GitLocation location, string zipPath, CancellationToken ct);
 }
 
@@ -15,9 +16,12 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
 {
     private const long MaxListingBytes = 64 * 1024 * 1024;
     private const string SubmoduleMode = "160000";
+    private const string LinkMode = "120000";
     private const string LfsPointer = "^version https://git-lfs.github.com/spec/v1$";
 
-    private sealed record Listing(int FileCount, long ContentBytes, bool HasSubmodules, IReadOnlyList<string> Secrets);
+    private sealed record Listing(int FileCount, long ContentBytes, bool HasSubmodules, bool HasLinks, IReadOnlyList<string> Secrets);
+
+    private sealed record LeftOutLinks(IReadOnlyList<string> Paths, long ContentBytes);
 
     private sealed record Entry(string Mode, string Size, string Path);
 
@@ -33,11 +37,12 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
         var kept = await WithoutAsync(repository, tree, listing.Secrets, ct).ConfigureAwait(false);
         var usesLfs = await UsesLfsAsync(repository, kept, ct).ConfigureAwait(false);
 
-        var dated = await WithDateAsync(repository, kept, ct).ConfigureAwait(false);
 
-        await ArchiveAsync(repository, dated, Path.GetFullPath(zipPath), ct).ConfigureAwait(false);
+        await ArchiveAsync(repository, kept, Path.GetFullPath(zipPath), ct).ConfigureAwait(false);
 
-        return new GitSnapshot(repository.Revision, listing.FileCount, listing.ContentBytes, listing.HasSubmodules, usesLfs, listing.Secrets);
+        var links = listing.HasLinks ? await LeaveOutLinksAsync(repository, kept, Path.GetFullPath(zipPath), ct).ConfigureAwait(false) : new LeftOutLinks([], 0);
+
+        return new GitSnapshot(repository.Revision, listing.FileCount - links.Paths.Count, listing.ContentBytes - links.ContentBytes, listing.HasSubmodules, usesLfs, listing.Secrets, links.Paths);
     }
 
     private static async Task<string> FindTreeAsync(GitFetchedRepository repository, string folder, CancellationToken ct)
@@ -69,7 +74,7 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
         var above = string.IsNullOrEmpty(folder) ? "" : folder + "/";
         var secrets = files.Where(f => GitSecretFiles.Matches(above + f.Path)).ToList();
 
-        return new Listing(files.Count - secrets.Count, files.Except(secrets).Sum(f => long.Parse(f.Size)), files.Count < entries.Count, secrets.Select(f => f.Path).ToList());
+        return new Listing(files.Count - secrets.Count, files.Except(secrets).Sum(f => long.Parse(f.Size)), files.Count < entries.Count, files.Any(f => f.Mode == LinkMode), secrets.Select(f => f.Path).ToList());
     }
 
     // "<mode> <type> <object> <size>", a tab, then the path.
@@ -102,6 +107,28 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
         return (await repository.RunAsync(["write-tree"], 1024, ct).ConfigureAwait(false)).Trim();
     }
 
+    // Where a link leads is only in its content, which the zip has at hand. So the zip is read, and written once more when there is something to leave out, which is rare.
+    private static async Task<LeftOutLinks> LeaveOutLinksAsync(GitFetchedRepository repository, string tree, string zipPath, CancellationToken ct)
+    {
+        var links = FindLinks(zipPath);
+
+        if (links.Paths.Count == 0) return links;
+
+        File.Delete(zipPath);
+
+        await ArchiveAsync(repository, await WithoutAsync(repository, tree, links.Paths, ct).ConfigureAwait(false), zipPath, ct).ConfigureAwait(false);
+
+        return links;
+    }
+
+    private static LeftOutLinks FindLinks(string zipPath)
+    {
+        using var zip = ZipFile.OpenRead(zipPath);
+        var links = GitLinks.LeadingOut(zip);
+
+        return new LeftOutLinks(links.Select(l => l.FullName).ToList(), links.Sum(l => l.Length));
+    }
+
     private static async Task<bool> UsesLfsAsync(GitFetchedRepository repository, string tree, CancellationToken ct)
     {
         var search = await repository.TryRunAsync(["grep", "--quiet", "-I", "-e", LfsPointer, tree], 1024, ct).ConfigureAwait(false);
@@ -123,8 +150,9 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
     }
 
     // A repository's own .gitattributes can leave files out of an archive, or rewrite them (past the size limit too); info/attributes outranks it.
-    private static async Task ArchiveAsync(GitFetchedRepository repository, string commit, string zipPath, CancellationToken ct)
+    private static async Task ArchiveAsync(GitFetchedRepository repository, string tree, string zipPath, CancellationToken ct)
     {
+        var commit = await WithDateAsync(repository, tree, ct).ConfigureAwait(false);
         var info = Directory.CreateDirectory(Path.Combine(repository.Directory, "info"));
 
         await File.WriteAllTextAsync(Path.Combine(info.FullName, "attributes"), "* -export-ignore -export-subst -text -ident -working-tree-encoding\n", ct).ConfigureAwait(false);
