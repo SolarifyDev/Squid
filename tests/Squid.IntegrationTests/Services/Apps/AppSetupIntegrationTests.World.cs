@@ -59,6 +59,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
     {
         Server.StartAgain();
         Jobs.EnqueuedJobs.Clear();
+        Setting.Lease = new AppSetupSetting().Lease;
     }
 
     void IDisposable.Dispose()
@@ -70,6 +71,8 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
 
     private StoppableServer Server => CurrentScope.Resolve<StoppableServer>();
 
+    private AppSetupSetting Setting => CurrentScope.Resolve<AppSetupSetting>();
+
     private StoppableJobs Jobs => CurrentScope.Resolve<StoppableJobs>();
 
     // The context's own caller is the real one here (the base has the internal user), so rows carry whoever made them, as in the product.
@@ -80,7 +83,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         builder.RegisterType<StoppableJobs>().AsSelf().As<ISquidBackgroundJobClient>().SingleInstance();
         builder.RegisterDecorator<StoppableStore, IAppSetupStore>();
         builder.RegisterDecorator<StoppableDeployments, IDeploymentService>();
-        builder.RegisterInstance(new AppSetupSetting { Lease = TimeSpan.FromSeconds(4), RenewEvery = TimeSpan.FromMilliseconds(200) });
+        builder.RegisterInstance(new AppSetupSetting { RenewEvery = TimeSpan.FromMilliseconds(200) });
         builder.Register(c => new SquidDbContext(c.Resolve<DbContextOptions<SquidDbContext>>(), c.Resolve<ICurrentUser>(), c.Resolve<IAuditDocumentRegistry>(), c.Resolve<IRequestProvenanceAccessor>())).AsSelf().As<DbContext>().AsImplementedInterfaces().InstancePerLifetimeScope();
     }
 
@@ -233,6 +236,24 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         var thrown = await Record.ExceptionAsync(RunQueuedAsync);
 
         Server.StoppedAt.ShouldBe(at, $"the server never came to the point it was to stop at; what ended the work instead: {thrown}");
+    }
+
+    private async Task<DateTimeOffset?> LeaseUntilAsync(int setupId) => (await StateAsync(setupId)).Run.LeaseUntil;
+
+    // By the clock of the database, which is the one that decides who may take the run.
+    private Task<TimeSpan> LeftOfTheLeaseAsync(int setupId) => ReadAsync(r => r.Database.SqlQuery<TimeSpan>($"SELECT lease_until - now() AS \"Value\" FROM app_setup_run WHERE id = {setupId}").SingleAsync());
+
+    private async Task UntilTheLeaseIsRenewedAsync(int setupId, CancellationToken ct)
+    {
+        var before = await LeaseUntilAsync(setupId);
+        var since = System.Diagnostics.Stopwatch.StartNew();
+
+        while (await LeaseUntilAsync(setupId) <= before)
+        {
+            since.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(30), $"app_setup_run.lease_until of run {setupId} never moved on from {before:O}: its holder does not renew every {Setting.RenewEvery}");
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+        }
     }
 
     /// <summary>What another server does a while after the first one stopped: the minute sweep, and then the jobs it queued.</summary>
