@@ -1,0 +1,91 @@
+using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ModelContextProtocol.Client;
+using Shouldly;
+using Squid.Api.Mcp;
+using Squid.Core.Services.DataSeeding;
+using Squid.E2ETests.Infrastructure;
+using Squid.E2ETests.Routing;
+using Xunit;
+using static Squid.E2ETests.Assistant.AssistantTestSupport;
+
+namespace Squid.E2ETests.Mcp;
+
+/// <summary>
+/// High fidelity: one request over REST (v2), the MCP endpoint (official client, real Kestrel) and the in-product assistant's executor, over a real, isolated Postgres database. All three refuse it with
+/// the same code, words and kind.
+/// </summary>
+[Trait("Category", "McpE2E")]
+public class SameRefusalEverywhereE2ETests(KestrelApiHostE2EFixture<SameRefusalEverywhereE2ETests> fixture) : IClassFixture<KestrelApiHostE2EFixture<SameRefusalEverywhereE2ETests>>
+{
+    private const int Nothing = 99_999_999;
+
+    [Theory]
+    [InlineData("Environment_GetEnvironment", "environments", "SELECT id FROM environment WHERE space_id = {1}")]
+    [InlineData("Channel_GetChannel", "channels", "SELECT id FROM channel WHERE project_id = {0}")]
+    [InlineData("LifeCycle_GetLifecycleDetail", "lifecycles", "SELECT lifecycle_id FROM project WHERE id = {0}")]
+    [InlineData("ProjectGroup_GetProjectGroup", "project-groups", "SELECT project_group_id FROM project WHERE id = {0}")]
+    [InlineData("DeploymentProcess_GetDeploymentProcess", "deployment-processes", "SELECT deployment_process_id FROM project WHERE id = {0}")]
+    [InlineData("Release_GetRelease", "releases", "INSERT INTO release (version, project_id, channel_id, space_id, project_variable_set_snapshot_id, project_deployment_process_snapshot_id, created_date, created_by, last_modified_date, last_modified_by) SELECT '1.0.0', {0}, id, {1}, 0, 0, now(), 1, now(), 1 FROM channel WHERE project_id = {0} RETURNING id")]
+    public async Task WhatIsNotThere_AndWhatIsOfAnotherSpace_AnswerTheSameOnEverySurface(string operation, string route, string idOfTheirs)
+    {
+        var otherSpaceId = await SpaceIsolation.CreateSpaceAsync(fixture);
+        var theirs = await DeliverySeed.CreateAsync(fixture, $"theirs-{Guid.NewGuid():N}"[..20], otherSpaceId);
+        var id = int.Parse(await ScalarAsync(fixture, string.Format(idOfTheirs, theirs.ProjectId, otherSpaceId)));
+        var caller = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+
+        var missing = await AnswersAsync(caller, operation, route, Nothing);
+        var foreign = await AnswersAsync(caller, operation, route, id);
+
+        foreach (var answers in new[] { missing, foreign })
+        {
+            answers.Rest.Code.ShouldBe(404);
+            answers.Mcp.ShouldBe(answers.Rest);
+            answers.Assistant.ShouldBe(answers.Rest);
+        }
+    }
+
+    [Fact]
+    public async Task ASpaceTheyAreNotIn_IsRefusedAlike_WhetherItExistsOrNot_OnEverySurface()
+    {
+        var otherSpaceId = await SpaceIsolation.CreateSpaceAsync(fixture);
+        var caller = await RoutingTestUsers.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, [], 1);
+
+        foreach (var spaceId in new[] { otherSpaceId, Nothing })
+        {
+            var rest = await caller.SendAsync(fixture.Client, Credential.ApiKey, HttpMethod.Get, "/api/v2/environments", spaceId: spaceId);
+            await using var client = await ConnectAsync(caller);
+            var mcp = await client.CallToolAsync(McpTools.ListEnvironments, new Dictionary<string, object> { ["spaceId"] = spaceId });
+            var assistant = await ExecutorOf(fixture).ExecuteAsync(Call(UserIdOf(caller), spaceId, McpTools.ListEnvironments), CancellationToken.None);
+
+            int[] codes = [Of(rest.Body).Code, Of(JsonNode.Parse(mcp.StructuredContent!.Value.GetRawText())).Code, Of(StructuredOf(assistant)).Code];
+            codes.ShouldBe([403, 403, 403], $"space {spaceId}: {rest.Raw} / {assistant.Text}");
+        }
+    }
+
+    private async Task<Answers> AnswersAsync(RoutingCaller caller, string operation, string route, int id)
+    {
+        var rest = await caller.SendAsync(fixture.Client, Credential.ApiKey, HttpMethod.Get, $"/api/v2/{route}/{id}");
+        var arguments = new { operationId = operation, routeValues = new Dictionary<string, int> { ["id"] = id } };
+        await using var client = await ConnectAsync(caller);
+        var mcp = await client.CallToolAsync(McpTools.CallRead, JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.Serialize(arguments)));
+        var assistant = await ExecutorOf(fixture).ExecuteAsync(Call(UserIdOf(caller), 1, McpTools.CallRead, arguments), CancellationToken.None);
+
+        return new Answers(Of(rest.Body), Of(JsonNode.Parse(mcp.StructuredContent!.Value.GetRawText())), Of(StructuredOf(assistant)));
+    }
+
+    private async Task<McpClient> ConnectAsync(RoutingCaller caller)
+    {
+        var headers = new Dictionary<string, string> { ["X-API-KEY"] = caller.ApiKey, ["X-Space-Id"] = "1" };
+
+        return await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions { Endpoint = new Uri(fixture.BaseAddress, McpEndpoint.Path), TransportMode = HttpTransportMode.StreamableHttp, AdditionalHeaders = headers }));
+    }
+
+    private static Answer Of(JsonNode answer) => new(answer!["code"]!.GetValue<int>(), answer["msg"]?.GetValue<string>(), answer["errorKind"]?.GetValue<string>());
+
+    private sealed record Answer(int Code, string Message, string ErrorKind);
+
+    private sealed record Answers(Answer Rest, Answer Mcp, Answer Assistant);
+}

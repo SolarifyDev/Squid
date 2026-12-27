@@ -668,10 +668,12 @@ public class AssistantRunsE2ETests : IClassFixture<AssistantRunsHostFixture<Assi
     {
         await EnableAsync("openai-chat");
 
-        _stub.Script = (n, _) => n == 1 ? new StubTurn(["The proj"]) { Abort = true } : StubTurn.Say("The projects are alpha.");
+        // A reset throws away what the other side has not read yet, so the connection drops only when the text is shown.
+        var shown = new TaskCompletionSource();
+        _stub.Script = (n, _) => n == 1 ? new StubTurn(["The proj"], Hold: ct => shown.Task.WaitAsync(TimeSpan.FromSeconds(30), ct)) { Abort = true } : StubTurn.Say("The projects are alpha.");
 
         var conversation = await CreateConversationAsync();
-        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"));
+        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"), onEvent: e => { if (e.Kind == "text.delta") shown.TrySetResult(); });
         var kinds = events.Select(e => e.Kind).ToList();
 
         kinds.ShouldBe(["run.started", "text.delta", "model.retrying", "run.resumed", "text.delta", "turn.completed", "run.finished"]);

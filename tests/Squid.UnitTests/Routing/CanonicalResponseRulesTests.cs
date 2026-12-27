@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
+using Squid.Api.Errors;
+using Squid.Api.Mcp;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Deployments.Environments.Exceptions;
@@ -75,22 +77,19 @@ public class CanonicalResponseRulesTests
     }
 
     [Theory]
-    [InlineData(true, typeof(DeploymentEntityNotFoundException), HttpStatusCode.NotFound)]
-    [InlineData(true, typeof(EnvironmentNotFoundException), HttpStatusCode.NotFound)]
-    [InlineData(true, typeof(InvalidOperationException), HttpStatusCode.InternalServerError)]     // an unmarked exception keeps its mapping
-    [InlineData(false, typeof(DeploymentEntityNotFoundException), HttpStatusCode.InternalServerError)]   // legacy keeps the table's mapping
-    [InlineData(false, typeof(EnvironmentNotFoundException), HttpStatusCode.InternalServerError)]
-    [InlineData(true, typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]
-    [InlineData(true, typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.Conflict)]
-    [InlineData(false, typeof(PackageStoreNameConflictException), HttpStatusCode.InternalServerError)]   // legacy keeps the table's mapping (here the stand-in 500)
-    [InlineData(false, typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.InternalServerError)]
-    public void MarkedException_IsItsCanonicalStatus_OnlyOnACanonicalRoute(bool canonical, Type exceptionType, HttpStatusCode expected)
+    [InlineData(typeof(DeploymentEntityNotFoundException), HttpStatusCode.NotFound)]
+    [InlineData(typeof(EnvironmentNotFoundException), HttpStatusCode.NotFound)]
+    [InlineData(typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]
+    [InlineData(typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.Conflict)]
+    [InlineData(typeof(UnmappedConflict), HttpStatusCode.Conflict)]
+    [InlineData(typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden)]
+    [InlineData(typeof(InvalidOperationException), HttpStatusCode.InternalServerError)]     // an unmarked exception keeps its mapping
+    public void AnException_IsItsCanonicalStatus_TheSameForAnAgent(Type exceptionType, HttpStatusCode expected)
     {
-        var httpContext = new DefaultHttpContext();
+        var exception = ExceptionOf(exceptionType);
 
-        httpContext.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(canonical ? [new CanonicalRouteMetadata("X_Y")] : []), "test"));
-
-        ConflictRule.ForException(httpContext, ExceptionOf(exceptionType), NotFoundRule.ForException(httpContext, ExceptionOf(exceptionType), HttpStatusCode.InternalServerError)).ShouldBe(expected);
+        CanonicalErrorRule.From(exception).Code.ShouldBe(expected);
+        McpToolResults.Error(exception).StructuredContent!.Value.GetProperty("code").GetInt32().ShouldBe((int)expected);
     }
 
     private static Exception ExceptionOf(Type type) => type.Name switch
