@@ -6,7 +6,9 @@
     "node.package-json": "true",
     "node.build-script": "true",
     "node.start-script": "true",
-    "node.engines": ">=20.9"
+    "node.engines": ">=20.9",
+    "node.package-manager": "pnpm",
+    "node.lock-file": "pnpm-lock.yaml"
   },
   "Findings": [
     {
@@ -75,6 +77,15 @@
       },
       "Confidence": "Medium",
       "NeedsPerson": true
+    },
+    {
+      "Key": "node.start",
+      "Value": "start",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
     }
   ],
   "Variables": [

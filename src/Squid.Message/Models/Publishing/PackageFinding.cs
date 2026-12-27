@@ -89,6 +89,21 @@ public static class PackageFindingKeys
     /// <summary>A Dockerfile that is not at the root of the package.</summary>
     public const string Dockerfile = "dockerfile";
 
+    /// <summary>The project has no lock file, so a later build can get newer versions of its packages. The value is the language.</summary>
+    public const string NoLockFile = "build.no-lock-file";
+
+    /// <summary>The project's packages come from a registry that wants a password; the value is its host. A build has no password to give it.</summary>
+    public const string PrivateRegistry = "build.private-registry";
+
+    /// <summary>How a Node project starts: a script of its package.json (<c>start:prod</c>, <c>start</c>) or a file (<c>server.js</c>, <c>index.js</c>, <c>app.js</c>).</summary>
+    public const string NodeStart = "node.start";
+
+    /// <summary>A folder with an app of its own. Somebody has to choose when there are several, the one at the root included.</summary>
+    public const string App = "app";
+
+    /// <summary>A Git submodule whose files are not in the package; the value is its folder.</summary>
+    public const string SubmoduleMissing = "submodule.missing";
+
     /// <summary>The command that starts one of the project's processes, by the process' name in the Procfile.</summary>
     public static string Process(string name) => "process." + name;
 
