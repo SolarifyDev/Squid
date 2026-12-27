@@ -128,15 +128,22 @@ listening_sockets() {
   done
 }
 
+# Whether a container was ever stopped for using too much memory: ID STATE. The state can forget it as soon as Docker starts the container again; Docker's events do not.
+ran_out_of_memory() {
+  if [ "$2" = "true" ]; then return 0; fi
+
+  [ -n "$1" ] && [ -n "$(docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --format '{{.Action}}' 2>/dev/null || true)" ]
+}
+
 # Sets FAILURE_CODE and FAILURE_DETAIL to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
 explain_unhealthy() {
-  local state running restarting restarts exit_code out_of_memory status address port loopback=0 other=""
+  local state running restarting restarts exit_code out_of_memory id status address port loopback=0 other=""
 
-  state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$1" 2>/dev/null || true)"
-  read -r running restarting restarts exit_code out_of_memory <<< "$state" || true
+  state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.Id}}' "$1" 2>/dev/null || true)"
+  read -r running restarting restarts exit_code out_of_memory id <<< "$state" || true
 
   if [ "$running" != "true" ] || [ "$restarting" = "true" ] || [ "${restarts:-0}" != "0" ]; then
-    if [ "$out_of_memory" = "true" ]; then
+    if ran_out_of_memory "$id" "$out_of_memory"; then
       FAILURE_CODE=out_of_memory
     elif [ "$HAS_ANSWERED" = "1" ]; then
       FAILURE_CODE=restart_loop

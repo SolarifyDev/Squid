@@ -326,9 +326,10 @@ public class PublishRecipeDockerE2ETests
     private const string Serve = "httpd -p 8080 -h /www; sleep 2;";
 
     [Theory]
-    [InlineData("exit 4", PublishFailureCodes.RestartLoop)]
-    [InlineData("exec tail /dev/zero", PublishFailureCodes.OutOfMemory)]
-    public async Task AVersionThatAnswersAndThenCrashes_IsRefused_WhileTheFirstOneKeepsServing(string crash, string code)
+    [InlineData("exit 4", false, PublishFailureCodes.RestartLoop)]
+    [InlineData("exec tail /dev/zero", false, PublishFailureCodes.OutOfMemory)]
+    [InlineData("exec tail /dev/zero", true, PublishFailureCodes.OutOfMemory)]
+    public async Task AVersionThatAnswersAndThenCrashes_IsRefused_WhileTheFirstOneKeepsServing(string crash, bool forgetsMemory, string code)
     {
         if (!DockerHost.IsUsable()) return;
 
@@ -337,7 +338,7 @@ public class PublishRecipeDockerE2ETests
         (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
         var started = app.StartedAt();
 
-        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", Shell(Serve + crash)), app.NewShim(s => s.RunArguments = "--memory 24m --memory-swap 24m"), "2.0.0");
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", Shell(Serve + crash)), app.NewShim(s => (s.RunArguments, s.ForgetsMemory) = ("--memory 24m --memory-swap 24m", forgetsMemory)), "2.0.0");
         var ended = await running.WaitForExitAsync();
 
         ended.ExitCode.ShouldNotBe(0, ended.Describe("it answers for two seconds and then crashes, again and again"));
@@ -1145,6 +1146,9 @@ public class PublishRecipeDockerE2ETests
         /// <summary>Which reading of a container's restart count fails, counted from 1.</summary>
         public int? FailRestartCount { get; set; }
 
+        /// <summary>The state of a container never says that it ran out of memory, as after Docker has started it again.</summary>
+        public bool ForgetsMemory { get; set; }
+
         /// <summary>The arguments of every docker command the script ran, one command a line.</summary>
         public string Arguments => File.ReadAllText(Path.Combine(_directory, "state", "arguments"));
 
@@ -1159,12 +1163,13 @@ public class PublishRecipeDockerE2ETests
             ["SHIM_PAUSE_NTH"] = PauseNth.ToString(),
             ["SHIM_STOP_AFTER_RUN"] = StopAfterRun?.ToString() ?? string.Empty,
             ["SHIM_RUN_ARGUMENTS"] = RunArguments ?? string.Empty,
-            ["SHIM_FAIL_RESTART_COUNT"] = FailRestartCount?.ToString() ?? string.Empty
+            ["SHIM_FAIL_RESTART_COUNT"] = FailRestartCount?.ToString() ?? string.Empty,
+            ["SHIM_FORGETS_MEMORY"] = ForgetsMemory ? "1" : string.Empty
         };
 
         private static string RealDocker() => Run("/bin/bash", ["-c", "command -v docker"], null, TimeSpan.FromSeconds(10)).Output.Trim();
 
-        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
+        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\nif [ \"$sub\" = inspect ] && [ -n \"$SHIM_FORGETS_MEMORY\" ]; then\n  set -- \"${@//\\{\\{.State.OOMKilled\\}\\}/false}\"\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
     }
 
     /// <summary>A script started in the background: it can be waited for, or signalled while it sits at the shim's pause.</summary>
