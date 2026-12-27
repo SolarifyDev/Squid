@@ -28,12 +28,13 @@ public class AppVariableServiceTests
     private readonly List<PermissionCheckRequest> _asked = [];
     private readonly List<StoredAppVariable> _stored = [];
     private bool _mayEdit = true;
+    private bool _maySee = true;
 
     public AppVariableServiceTests()
     {
         _user.Setup(u => u.Id).Returns(UserId);
         _data.Setup(d => d.GetAsync(70, It.IsAny<CancellationToken>())).ReturnsAsync(() => _stored);
-        _authorization.Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).Callback<PermissionCheckRequest, CancellationToken>((r, _) => _asked.Add(r)).ReturnsAsync(() => _mayEdit ? PermissionCheckResult.Authorized() : PermissionCheckResult.Denied("no"));
+        _authorization.Setup(a => a.CheckPermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>())).Callback<PermissionCheckRequest, CancellationToken>((r, _) => _asked.Add(r)).ReturnsAsync((PermissionCheckRequest r, CancellationToken _) => (r.Permission == Permission.VariableView ? _maySee : _mayEdit) ? PermissionCheckResult.Authorized() : PermissionCheckResult.Denied("no"));
     }
 
     private Task<AppVariablePlan> PlanAsync(params AppVariableModel[] given) => PlanAsync(App, given);
@@ -82,7 +83,7 @@ public class AppVariableServiceTests
         Stored("A", "hunter2", true, EnvironmentId);
 
         (await OnlyAsync(new AppVariableModel { Name = "A", Value = value, IsSensitive = secret })).ShouldBe(new PlannedAppVariable("A", AppVariableChange.Keep, true, null));
-        _asked.ShouldBeEmpty("nothing changes");
+        _asked.Select(a => a.Permission).ShouldBe([Permission.VariableView], "nothing changes, so only seeing them is asked");
     }
 
     [Fact]
@@ -179,7 +180,10 @@ public class AppVariableServiceTests
         { new AppVariableModel { Name = "A", Value = "x", Generate = true }, "only one of these" },
         { new AppVariableModel { Name = "A", Remove = true, Generate = true }, "only one of these" },
         { new AppVariableModel { Name = "A", Value = "hunter2\0" }, "null character" },
-        { new AppVariableModel { Name = "A", Value = new string('é', AppVariableService.MaxValueBytes / 2 + 1) }, "longer than" }
+        { new AppVariableModel { Name = "A", Value = new string('é', AppVariableService.MaxValueBytes / 2 + 1) }, "longer than" },
+        { new AppVariableModel { Name = "PATH", Value = "hunter2\nb" }, "Rename it, or put its value on one line" },
+        { new AppVariableModel { Name = "docker_config", Value = "hunter2\nb" }, "Rename it, or put its value on one line" },
+        { new AppVariableModel { Name = "KEY-OF.TWO", Value = "hunter2\nb" }, "letters, digits and underscores" }
     };
 
     [Theory]
@@ -192,6 +196,12 @@ public class AppVariableServiceTests
         refused.Message.ShouldContain(reason);
         refused.Message.ShouldNotContain("hunter2");
     }
+
+    [Theory]
+    [InlineData("PATH", "/app/bin")]
+    [InlineData("ConnectionStrings:Default", "Host=db")]
+    [InlineData("PRIVATE_KEY", "two\nlines")]
+    public async Task ANameThatOnlyTheDockerCommandMinds_IsAccepted_WhereItNeverSeesIt(string name, string value) => (await OnlyAsync(new AppVariableModel { Name = name, Value = value })).Change.ShouldBe(AppVariableChange.Set);
 
     [Fact]
     public async Task TheLongestNameAndValue_AreAccepted()
@@ -227,7 +237,9 @@ public class AppVariableServiceTests
         refused.Message.ShouldContain("Publish without them");
         refused.Message.ShouldNotContain("hunter2");
 
-        var asked = _asked.Single();
+        var asked = _asked.Last();
+
+        _asked.Select(a => a.Permission).ShouldBe(existing ? [Permission.VariableView, Permission.VariableEdit] : [Permission.VariableEdit], "a new app has none to see");
 
         (asked.UserId, asked.Permission, asked.SpaceId).ShouldBe((UserId, Permission.VariableEdit, SpaceId));
         asked.Targets.ShouldBe([existing ? new ResourceScopeTarget(7, 8, EnvironmentId) : new ResourceScopeTarget(null, 9, EnvironmentId)]);
@@ -242,6 +254,33 @@ public class AppVariableServiceTests
         (await PlanAsync()).HasAnyInEnvironment.ShouldBeTrue();
         (await PlanAsync(new AppVariableModel { Name = "A" })).ChangesAnything.ShouldBeFalse();
         await Should.ThrowAsync<PermissionDeniedException>(() => PlanAsync(new AppVariableModel { Name = "A", Remove = true }));
+    }
+
+    [Theory]
+    [InlineData(false, false)]    // would say "keep", or "has no value yet"
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task NamingAVariable_NeedsThePermissionToSeeThem_BeforeAnyIsRead(bool remove, bool generate)
+    {
+        _maySee = false;
+        Stored("A", "x", true, EnvironmentId);
+
+        var answers = new List<string>();
+
+        foreach (var name in new[] { "A", "NOT_THERE" })
+        {
+            var refused = await Should.ThrowAsync<PermissionDeniedException>(() => PlanAsync(new AppVariableModel { Name = name, Remove = remove, Generate = generate }));
+
+            refused.Permission.ShouldBe(Permission.VariableView);
+            answers.Add(refused.Message);
+        }
+
+        answers.Distinct().ShouldHaveSingleItem("the same answer whether it is there or not");
+
+        _data.Verify(d => d.GetAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _asked.ShouldAllBe(a => a.UserId == UserId && a.SpaceId == SpaceId && a.Targets.Single() == new ResourceScopeTarget(7, 8, EnvironmentId));
+
+        (await PlanAsync()).HasAnyInEnvironment.ShouldBeTrue("a request that names none stays as it was");
     }
 
     [Fact]

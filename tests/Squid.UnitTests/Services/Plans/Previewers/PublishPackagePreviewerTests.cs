@@ -75,7 +75,7 @@ public class PublishPackagePreviewerTests
         both.AlsoOnVariablesPage = true;
         publish.Variables = [both];
 
-        PublishPackagePreviewer.DetailsOf(publish).ShouldContain("Set the app's variable A for Production. The project's Variables page also has one by this name for more than this environment, which stays as it is");
+        PublishPackagePreviewer.DetailsOf(publish).ShouldContain("Set the app's variable A for Production. The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead");
     }
 
     [Fact]

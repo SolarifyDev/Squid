@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Deployments.Variables;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
@@ -38,12 +39,19 @@ public partial class PublishPackageIntegrationTests
     private Task<List<Variable>> StoredVariablesAsync() => QueryAsync(r => r.QueryNoTracking<Variable>(v => v.Name.StartsWith(AppVariableNames.Prefix)).OrderBy(v => v.Name).ThenBy(v => v.Id).ToListAsync());
 
     // What a deployment of the release gives the app in the environment.
-    private async Task<List<string>> ReleasedAsync(int releaseId, int environmentId)
+    private async Task<List<string>> ReleasedAsync(int releaseId, int environmentId) => Named((await SnapshotOfAsync(releaseId)).Where(v => v.Scopes.All(s => s.ScopeValue == environmentId.ToString())));
+
+    // As the deployment itself chooses between several by one name.
+    private async Task<List<string>> ReleasedToAsync(int releaseId, VariableScopeContext target) => Named(VariableScopeEvaluator.Evaluate(await SnapshotOfAsync(releaseId), target));
+
+    private static List<string> Named(IEnumerable<VariableDto> variables) => variables.Where(v => v.Name.StartsWith(AppVariableNames.Prefix)).Select(v => $"{v.Name[AppVariableNames.Prefix.Length..]}={v.Value}").Order().ToList();
+
+    private async Task<List<VariableDto>> SnapshotOfAsync(int releaseId)
     {
         var release = await QueryAsync(r => r.QueryNoTracking<ReleaseEntity>(x => x.Id == releaseId).SingleAsync());
         var snapshot = await Run<IDeploymentSnapshotService, Squid.Message.Models.Deployments.Snapshots.VariableSetSnapshotDto>(s => s.LoadVariableSetSnapshotAsync(release.ProjectVariableSetSnapshotId, CancellationToken.None));
 
-        return snapshot.Data.Variables.Where(v => v.Name.StartsWith(AppVariableNames.Prefix) && v.Scopes.All(s => s.ScopeValue == environmentId.ToString())).Select(v => $"{v.Name[AppVariableNames.Prefix.Length..]}={v.Value}").Order().ToList();
+        return snapshot.Data.Variables;
     }
 
     [Fact]
@@ -271,6 +279,56 @@ public partial class PublishPackageIntegrationTests
         var release = await QueryAsync(r => r.QueryNoTracking<ReleaseEntity>(x => x.Version == "1.0.1").SingleAsync());
 
         (await ReleasedAsync(release.Id, world.Space.EnvironmentId)).ShouldBe([mayEdit ? "A=2" : "A=1"]);
+    }
+
+    [Fact]
+    public async Task WhoMayNotSeeVariables_LearnsNothingByNamingThem_AndPublishesWithoutNamingAny()
+    {
+        var world = await SetUpScopedAsync();
+        await PushAsync(world.Space.SpaceId, DockerfileApp("one"), "1.0.0");
+        await PushAsync(world.Space.SpaceId, DockerfileApp("two"), "1.0.1");
+        await PublishWithAsync(world.Space, "1.0.0", Give("A", "1"));
+
+        var userId = await GrantPublisherAsync(world, "unrestricted");
+        await TakePermissionAwayAsync("publisher-unrestricted", Permission.VariableView);
+
+        var answers = new List<string>();
+
+        foreach (var name in new[] { "A", "NOT_THERE" })
+        {
+            var refused = await Record.ExceptionAsync(() => SendAsAsync(userId, WithVariables(world.Space, "1.0.1", new AppVariableModel { Name = name })));
+
+            refused.ShouldBeOfType<PermissionDeniedException>().Permission.ShouldBe(Permission.VariableView);
+            answers.Add(refused.Message);
+        }
+
+        answers.Distinct().ShouldHaveSingleItem("the same answer whether it is there or not");
+
+        await SendAsAsync(userId, WithVariables(world.Space, "1.0.1"));
+    }
+
+    [Theory]
+    [InlineData(true, "by hand")]     // for this environment and the role: more specific
+    [InlineData(false, "given")]      // for everywhere: less specific
+    public async Task OneMadeByHandForARole_ReachesTheApp_InsteadOfTheOneGiven(bool forARole, string expected)
+    {
+        var space = await SetUpAsync();
+        await PushAsync(space.SpaceId, DockerfileApp("one"), "1.0.0");
+        await PushAsync(space.SpaceId, DockerfileApp("two"), "1.0.1");
+        var variableSetId = (await ProjectAsync((await PublishWithAsync(space, "1.0.0")).ProjectId)).VariableSetId;
+
+        await Run<IVariableDataProvider, IVariableScopeDataProvider>(async (variables, scopes) =>
+        {
+            var byHand = new Variable { Name = AppVariableNames.Name("A"), Value = "by hand", Type = VariableType.String };
+
+            await variables.AddVariablesAsync(variableSetId, [byHand], CancellationToken.None);
+
+            if (forARole) await scopes.AddVariableScopesAsync([new VariableScope { VariableId = byHand.Id, ScopeType = VariableScopeType.Environment, ScopeValue = space.EnvironmentId.ToString() }, new VariableScope { VariableId = byHand.Id, ScopeType = VariableScopeType.Role, ScopeValue = Role }], CancellationToken.None);
+        });
+
+        var release = await PublishWithAsync(space, "1.0.1", Give("A", "given", secret: false));
+
+        (await ReleasedToAsync(release.ReleaseId, new VariableScopeContext { EnvironmentId = space.EnvironmentId, Roles = [Role] })).ShouldBe([$"A={expected}"]);
     }
 
     private Task SendAsAsync(int userId, PublishPackageCommand command) => Run<IMediator>(mediator => mediator.SendAsync<PublishPackageCommand, PublishPackageResponse>(command), b => b.RegisterInstance<ICurrentUser>(new Publisher(userId)).SingleInstance());

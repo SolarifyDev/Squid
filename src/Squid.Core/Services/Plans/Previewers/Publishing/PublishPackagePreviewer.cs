@@ -102,7 +102,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
 
         foreach (var (name, value) in publish.Inputs) yield return $"Set {V(name)} = {V(value)} for {V(publish.Deployment.EnvironmentName)}";
 
-        foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name for more than this environment, which stays as it is" : string.Empty)}";
+        foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead" : string.Empty)}";
 
         foreach (var line in ReleaseLines(publish.Release)) yield return line;
 

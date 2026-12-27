@@ -35,7 +35,7 @@ public class PublishPreviewVariableDto
 
     public bool IsSensitive { get; set; }
 
-    /// <summary>The project's Variables page has one by this name that somebody made for more than this environment. Publishing leaves it as it is.</summary>
+    /// <summary>The project's Variables page has one by this name that somebody made with another scope and that applies here too. Publishing leaves it as it is, and the more specific of the two reaches the app.</summary>
     public bool AlsoOnVariablesPage { get; set; }
 }
 

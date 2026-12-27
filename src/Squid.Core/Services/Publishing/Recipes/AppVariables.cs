@@ -20,6 +20,7 @@ public static class AppVariables
     {
         values["DockerRun"] = context.PassesVariables ? "docker_run_app" : "docker run";
         values["VariablesFile"] = ScriptVariablesFile.FileName;
+        values["ReservedNames"] = DockerVariableRules.ReservedCasePattern;
     }
 
     /// <summary>Has the plan's last step, the one that runs the script, ask the deployment for the variables file.</summary>
