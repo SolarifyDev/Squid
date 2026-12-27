@@ -27,6 +27,7 @@ START_ERROR=""
 HAS_ANSWERED=0
 FAILURE_CODE=unknown
 FAILURE_DETAIL=""
+FAILURE_ONLY=0
 
 require_docker() {
   command -v docker >/dev/null 2>&1 || fail_because no_docker "" "Docker is required on this target but 'docker' was not found on the PATH. Install Docker on the target, then deploy again."
@@ -142,9 +143,9 @@ ran_out_of_memory() {
   [ -n "$event" ]
 }
 
-# Sets FAILURE_CODE and FAILURE_DETAIL to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
+# Sets FAILURE_CODE, FAILURE_DETAIL and FAILURE_ONLY to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
 explain_unhealthy() {
-  local state running restarting restarts exit_code out_of_memory id status address port loopback=0 other=""
+  local state running restarting restarts exit_code out_of_memory id status address port loopback=0 other="" several=0
 
   state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.Id}}' "$1" 2>/dev/null || true)"
   read -r running restarting restarts exit_code out_of_memory id <<< "$state" || true
@@ -181,6 +182,7 @@ explain_unhealthy() {
       *7F|00000000000000000000000001000000) if [ "$port" = "$CONTAINER_PORT" ]; then loopback=1; fi ;;
       *)
         if [ "$port" = "$CONTAINER_PORT" ]; then return 0; fi
+        if [ -n "$other" ] && [ "$port" != "$other" ]; then several=1; fi
         if [ -z "$other" ] || [ "$port" -lt "$other" ]; then other="$port"; fi
         ;;
     esac
@@ -191,7 +193,15 @@ explain_unhealthy() {
   elif [ -n "$other" ]; then
     FAILURE_CODE=port_mismatch
     FAILURE_DETAIL="$other"
+    if [ "$several" = "0" ]; then FAILURE_ONLY=1; fi
   fi
+}
+
+# With only="1" the port that is named is the only one the app can be reached on. Of several, which one the app's author means to open is not known.
+fail_unhealthy() {
+  if [ "$FAILURE_ONLY" = "1" ]; then fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1" only 1; fi
+
+  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1"
 }
 
 # start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained.
@@ -342,10 +352,10 @@ verify_candidate() {
   remove_container "$CANDIDATE_NAME"
 
   if [ "$HAS_ANSWERED" = "1" ]; then
-    fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version answered 'GET ${HEALTH_PATH}' and then did not keep running. The version that was running (if any) was left untouched."
+    fail_unhealthy "The new version answered 'GET ${HEALTH_PATH}' and then did not keep running. The version that was running (if any) was left untouched."
   fi
 
-  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version did not start, or did not answer 'GET ${HEALTH_PATH}' with a success status within ${HEALTH_TIMEOUT_SECONDS} seconds. The version that was running (if any) was left untouched."
+  fail_unhealthy "The new version did not start, or did not answer 'GET ${HEALTH_PATH}' with a success status within ${HEALTH_TIMEOUT_SECONDS} seconds. The version that was running (if any) was left untouched."
 }
 
 record_previous_image_tag() {
@@ -401,7 +411,7 @@ swap_in() {
 
   show_logs "$CONTAINER_NAME"
   remove_container "$CONTAINER_NAME"
-  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
+  fail_unhealthy "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
 }
 
 require_docker

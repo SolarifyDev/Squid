@@ -105,6 +105,22 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
         if (detail != null) Outcome(run).FailureDetail.ShouldBe(detail, run.Describe("the fact behind the reason"));
     }
 
+    [Theory]
+    [InlineData("exec httpd -f -p 3000 -h /www", true)]
+    [InlineData("httpd -p 9229 -h /www; exec httpd -f -p 3000 -h /www", false)]
+    public async Task AnAppOnAnotherPort_SaysWhetherItIsTheOnlyOne(string command, bool isOnly)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("x", Shell(command)), healthTimeoutSeconds: 4);
+        var reported = new ServiceMessageParser().ParseMessages(run.Output.Split('\n')).Last(m => m.Verb == PublishOutcomeMessages.FailureVerb);
+
+        Outcome(run).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.PortMismatch), o => o.FailureDetail.ShouldBe("3000"));
+        reported.GetAttribute("only").ShouldBe(isOnly ? "1" : null, run.Describe("a second port could be one the author never meant to open"));
+    }
+
     [Fact]
     public async Task AVersionThatCrashesTwice_IsRefused_WithoutWaitingWhetherItSettles()
     {

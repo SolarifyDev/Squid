@@ -356,6 +356,40 @@ public class ScriptVariableSafetyTests : IDisposable
         lines.ShouldContain("ended with 4");
     }
 
+    // Hex addresses as Linux lists them: 0100007F is 127.0.0.1, 0B00007F is Docker's own name server. The plan's port is 8080.
+    [Theory]
+    [InlineData("00000000 3000", "port_mismatch", "3000", "1")]
+    [InlineData("00000000 3000\n00000000000000000000000000000000 3000", "port_mismatch", "3000", "1")]
+    [InlineData("0100007F 9229\n0B00007F 41234\n00000000000000000000000001000000 9229\n00000000 3000", "port_mismatch", "3000", "1")]
+    [InlineData("00000000 3000\n00000000 9229", "port_mismatch", "3000", null)]
+    [InlineData("00000000 9229\n00000000 3000", "port_mismatch", "3000", null)]
+    [InlineData("00000000 3000\n00000000 9229\n00000000000000000000000000000000 3000", "port_mismatch", "3000", null)]
+    [InlineData("0100007F 8080\n00000000 3000", "localhost_only", "", null)]
+    [InlineData("0100007F 3000", "no_answer", "", null)]
+    public async Task APortThatIsTheOnlyOne_IsReportedAsThat(string sockets, string code, string detail, string only)
+    {
+        if (!HasBash) return;
+
+        var script = ScriptOf(await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None));
+        var functions = string.Concat(new[] { "fail", "report", "fail_because", "explain_unhealthy", "fail_unhealthy" }.Select(f => Function(script, f)));
+
+        var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
+
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add($"set -euo pipefail; {functions}docker() {{ echo 'true false 0 0 false id'; }}; http_status() {{ :; }}; listening_sockets() {{ echo '{sockets}'; }}; HEALTH_PATH=/; CONTAINER_PORT=8080; FAILURE_DETAIL=; FAILURE_ONLY=0\nexplain_unhealthy name 80; fail_unhealthy 'the sentence'");
+
+        using var process = Process.Start(info)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var line = (await process.StandardOutput.ReadToEndAsync()).Trim();
+
+        await process.WaitForExitAsync();
+
+        static string Encoded(string text) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
+
+        (await errors).Trim().ShouldBe("ERROR: the sentence");
+        line.ShouldBe($"##squid[publishFailure code=\"{Encoded(code)}\" detail=\"{Encoded(detail)}\"{(only == null ? "" : $" only=\"{Encoded(only)}\"")}]");
+    }
+
     // One function of the script: from its name to the first line that closes it.
     private static string Function(string script, string name)
     {
