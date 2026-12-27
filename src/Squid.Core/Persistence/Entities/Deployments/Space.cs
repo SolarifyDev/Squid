@@ -24,6 +24,9 @@ public class Space : IEntity<int>, IAuditable
 
     public RunbookRunRetentionPolicy DefaultRunbookRunRetentionPolicy { get; set; }
 
+    /// <summary>How long the finished runs that published its apps are kept. Null: as the server does by default.</summary>
+    public RunbookRunRetentionPolicy AppRunRetentionPolicy { get; set; }
+
     // IAuditable
     public DateTimeOffset CreatedDate { get; set; }
     public int CreatedBy { get; set; }

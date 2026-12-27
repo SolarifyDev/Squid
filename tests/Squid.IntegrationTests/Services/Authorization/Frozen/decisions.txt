@@ -493,6 +493,9 @@ GetAppRequest | the other space                                                 
 GetAppRequest | a deleted project                                                : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
 GetAppRequest | a deleted project of the other space                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
 GetAppRequest | ids that do not exist                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppRunRetentionRequest | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppRunRetentionRequest | in Other                                             : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppRunRetentionRequest | in no space                                          : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetAppServersRequest | in Main                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppServersRequest | in Other                                                  : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
 GetAppServersRequest | in no space                                               : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1317,6 +1320,9 @@ SendAssistantMessageCommand | in Main                                           
 SendOpenClawChatCommand | in Main                                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 SendOpenClawChatCommand | in Other                                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y ----YYY- -Y--Y-
 SendOpenClawChatCommand | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+SetAppRunRetentionCommand | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+SetAppRunRetentionCommand | in Other                                             : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+SetAppRunRetentionCommand | in no space                                          : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 SetBuiltInRepositoryRetentionCommand | in Main                                   : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 SetBuiltInRepositoryRetentionCommand | in Other                                  : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 SetBuiltInRepositoryRetentionCommand | in no space                               : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- -Y--Y-

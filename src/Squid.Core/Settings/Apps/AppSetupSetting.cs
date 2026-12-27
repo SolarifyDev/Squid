@@ -21,7 +21,7 @@ public class AppSetupSetting : IConfigurationSetting
     /// <summary>How many runs that are not over a space may have.</summary>
     public int MaxOpenPerSpace { get; set; } = 100;
 
-    /// <summary>How long a run is kept after it ended.</summary>
+    /// <summary>How long a run is kept after it ended, in a space that did not choose.</summary>
     public TimeSpan KeepFinished { get; set; } = TimeSpan.FromDays(30);
 
     /// <summary>How many old runs one statement deletes.</summary>

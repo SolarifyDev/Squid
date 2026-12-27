@@ -60,6 +60,12 @@ public interface IAppSetupStore : ISingletonDependency
     /// <summary>The runs a server could take now, oldest first.</summary>
     Task<List<int>> FindDueAsync(int limit, CancellationToken ct);
 
-    /// <summary>Deletes one batch of the runs that ended before <paramref name="keep"/> ago, with their attempts; answers how many. Zero also while another server does it.</summary>
-    Task<int> DeleteFinishedAsync(TimeSpan keep, int batch, CancellationToken ct);
+    /// <summary>The spaces that have runs which are over; one that was deleted is among them.</summary>
+    Task<List<int>> FindSpacesWithFinishedAsync(CancellationToken ct);
+
+    /// <summary>Deletes one batch of a space's runs that ended before <paramref name="keep"/> ago, with their attempts; answers how many. Zero also while another server does it.</summary>
+    Task<int> DeleteFinishedAsync(int spaceId, TimeSpan keep, int batch, CancellationToken ct);
+
+    /// <summary>As the other, but of all runs that are over, except the last <paramref name="keep"/> of each app.</summary>
+    Task<int> DeleteAllButLastAsync(int spaceId, int keep, int batch, CancellationToken ct);
 }

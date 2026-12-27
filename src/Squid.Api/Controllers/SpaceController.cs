@@ -84,4 +84,24 @@ public class SpaceController : ControllerBase
 
         return Ok(response);
     }
+
+    /// <summary>How long the space keeps the finished runs that published its apps; <c>Default</c>, 30 days, until somebody chooses.</summary>
+    [CanonicalRoute("GET", "{spaceId:int}/app-run-retention-policy")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppRunRetentionResponse))]
+    public async Task<IActionResult> GetAppRunRetentionAsync([FromRoute] int spaceId, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<GetAppRunRetentionRequest, GetAppRunRetentionResponse>(new GetAppRunRetentionRequest { SpaceId = spaceId }, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Chooses how long the space keeps them. A shorter time deletes what is over it at the next clean-up, once a day.</summary>
+    [CanonicalRoute("PUT", "{spaceId:int}/app-run-retention-policy")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SetAppRunRetentionResponse))]
+    public async Task<IActionResult> SetAppRunRetentionAsync([FromBody] SetAppRunRetentionCommand command, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.SendAsync<SetAppRunRetentionCommand, SetAppRunRetentionResponse>(command, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }

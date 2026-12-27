@@ -71,7 +71,15 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string TryLockCleanUpSql = "SELECT pg_try_advisory_xact_lock(hashtext('app_setup_run_clean_up'))";
 
-    private const string DeleteFinishedSql = "DELETE FROM app_setup_run WHERE id IN (SELECT id FROM app_setup_run WHERE finished_date < now() - make_interval(secs => $1) ORDER BY finished_date LIMIT $2)";
+    private const string SpacesWithFinishedSql = "SELECT DISTINCT space_id FROM app_setup_run WHERE finished_date IS NOT NULL ORDER BY space_id";
+
+    private const string DeleteFinishedSql = "DELETE FROM app_setup_run WHERE id IN (SELECT id FROM app_setup_run WHERE space_id = $1 AND finished_date < now() - make_interval(secs => $2) ORDER BY finished_date LIMIT $3)";
+
+    /// <summary>An app is its package: a run that never got to make the project counts too.</summary>
+    private const string DeleteAllButLastSql = """
+        DELETE FROM app_setup_run WHERE id IN (
+            SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY lower(package_id) ORDER BY id DESC) AS place FROM app_setup_run WHERE space_id = $1 AND finished_date IS NOT NULL) finished WHERE place > $2 LIMIT $3)
+        """;
 
     public async Task<int?> AddAsync(AppSetupRun run, AppSetupLimits limits, CancellationToken ct)
     {
@@ -172,7 +180,13 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     public Task<List<int>> FindDueAsync(int limit, CancellationToken ct) => db.QueryAsync(DueSql, [limit], r => r.GetInt32(0), ct);
 
-    public async Task<int> DeleteFinishedAsync(TimeSpan keep, int batch, CancellationToken ct)
+    public Task<List<int>> FindSpacesWithFinishedAsync(CancellationToken ct) => db.QueryAsync(SpacesWithFinishedSql, [], r => r.GetInt32(0), ct);
+
+    public Task<int> DeleteFinishedAsync(int spaceId, TimeSpan keep, int batch, CancellationToken ct) => DeleteAsync(DeleteFinishedSql, [spaceId, keep.TotalSeconds, batch], ct);
+
+    public Task<int> DeleteAllButLastAsync(int spaceId, int keep, int batch, CancellationToken ct) => DeleteAsync(DeleteAllButLastSql, [spaceId, keep, batch], ct);
+
+    private async Task<int> DeleteAsync(string sql, object[] values, CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -181,7 +195,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
         if (!isAlone) return 0;
 
-        var deleted = await AssistantDb.ExecuteAsync(connection, transaction, DeleteFinishedSql, keep.TotalSeconds, batch).ConfigureAwait(false);
+        var deleted = await AssistantDb.ExecuteAsync(connection, transaction, sql, values).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
