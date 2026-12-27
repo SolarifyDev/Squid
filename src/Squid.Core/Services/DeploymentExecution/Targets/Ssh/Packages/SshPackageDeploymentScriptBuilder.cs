@@ -125,9 +125,23 @@ public static class SshPackageDeploymentScriptBuilder
             "  printf \"##squid[setVariable name='%s' value='%s']\\n\" \"Squid.Action.Package.PackageId\" \"$PACKAGE_ID\"\n" +
             "  printf \"##squid[setVariable name='%s' value='%s']\\n\" \"Squid.Action.Package.PackageVersion\" \"$PACKAGE_VERSION\"\n" +
             "}\n\n" +
-            "write_installed_marker() {\n" +
+            "# A package can bring a link or a folder of this name. It is removed first, and noclobber never writes through a link.\n" +
+            "write_installed_marker() (\n" +
+            "  rm -rf -- \"$FINAL_DIR/$MARKER_NAME\"\n" +
+            "  set -o noclobber\n" +
             "  printf '{\"packageId\":\"%s\",\"version\":\"%s\",\"installedAtUtc\":\"%s\"}\\n' \\\n" +
             "    \"$PACKAGE_ID\" \"$PACKAGE_VERSION\" \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$FINAL_DIR/$MARKER_NAME\"\n" +
+            ")\n\n" +
+            "# True when the path, or a folder on the way to it, is a link in the staging folder: what is copied there would land elsewhere.\n" +
+            "passes_a_link() {\n" +
+            "  step=\"$1\"\n" +
+            "  while [ ! -L \"$STAGING_DIR/$step\" ]; do\n" +
+            "    case \"$step\" in\n" +
+            "      */*) step=\"${step%/*}\" ;;\n" +
+            "      *) return 1 ;;\n" +
+            "    esac\n" +
+            "  done\n" +
+            "  return 0\n" +
             "}\n\n" +
             "is_preserved() {\n" +
             "  rel=\"$1\"\n" +
@@ -238,7 +252,7 @@ public static class SshPackageDeploymentScriptBuilder
             "  find \"$FINAL_DIR\" -type f 2>/dev/null | while IFS= read -r old; do\n" +
             "    [ -z \"$old\" ] && continue\n" +
             "    rel=\"${old#\"$FINAL_DIR\"/}\"\n" +
-            "    if [ ! -e \"$STAGING_DIR/$rel\" ]; then\n" +
+            "    if [ ! -e \"$STAGING_DIR/$rel\" ] && ! passes_a_link \"$rel\"; then\n" +
             "      mkdir -p \"$(dirname \"$STAGING_DIR/$rel\")\"\n" +
             "      cp -a -- \"$old\" \"$STAGING_DIR/$rel\" 2>/dev/null || true\n" +
             "    fi\n" +
