@@ -89,6 +89,9 @@ stays_healthy() {
     sleep 1
     now="$(restart_count "$name")"
 
+    # Nothing: Docker was too busy to say. That is no restart, so it is asked again; whether the app runs is checked at the end in any case.
+    if [ -z "$now" ]; then continue; fi
+    if [ -z "$restarts" ]; then restarts="$now"; fi
     if [ "$now" = "$restarts" ]; then continue; fi
     if [ "$restarted" = "1" ] || ! wait_healthy "$name"; then return 1; fi
 

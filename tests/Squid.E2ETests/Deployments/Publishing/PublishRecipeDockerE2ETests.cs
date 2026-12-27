@@ -282,6 +282,22 @@ public class PublishRecipeDockerE2ETests
         (await app.GetAsync("/")).ShouldBe("here");
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ARestartCountThatCannotBeReadOnce_IsNoRestart_AndTheOneAllowedIsStillLeft(int reading)
+    {
+        if (!DockerUsable.Value) return;
+
+        using var app = new PublishedApp();
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("here", Shell("if [ ! -f /once ]; then touch /once; httpd -p 8080 -h /www; sleep 4; exit 0; fi; exec httpd -f -p 8080 -h /www")), app.NewShim(s => s.FailRestartCount = reading));
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldBe(0, ended.Describe("a busy Docker that did not answer one question says nothing about the app"));
+        (await app.GetAsync("/")).ShouldBe("here");
+    }
+
     private static string Shell(string command) => System.Text.Json.JsonSerializer.Serialize(new[] { "sh", "-c", command });
 
     [Fact]
@@ -946,6 +962,9 @@ public class PublishRecipeDockerE2ETests
         /// <summary>More arguments for every <c>docker run</c>. SHIM_RUN tells the container which run it is, counted from 1.</summary>
         public string RunArguments { get; set; }
 
+        /// <summary>Which reading of a container's restart count fails, counted from 1.</summary>
+        public int? FailRestartCount { get; set; }
+
         public string PausedMarker => Path.Combine(_directory, "state", "paused");
 
         public IReadOnlyDictionary<string, string> Environment => new Dictionary<string, string>
@@ -956,12 +975,13 @@ public class PublishRecipeDockerE2ETests
             ["SHIM_PAUSE_AFTER"] = PauseAfter ?? string.Empty,
             ["SHIM_PAUSE_NTH"] = PauseNth.ToString(),
             ["SHIM_STOP_AFTER_RUN"] = StopAfterRun?.ToString() ?? string.Empty,
-            ["SHIM_RUN_ARGUMENTS"] = RunArguments ?? string.Empty
+            ["SHIM_RUN_ARGUMENTS"] = RunArguments ?? string.Empty,
+            ["SHIM_FAIL_RESTART_COUNT"] = FailRestartCount?.ToString() ?? string.Empty
         };
 
         private static string RealDocker() => Run("/bin/bash", ["-c", "command -v docker"], null, TimeSpan.FromSeconds(10)).Output.Trim();
 
-        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
+        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
     }
 
     /// <summary>A script started in the background: it can be waited for, or signalled while it sits at the shim's pause.</summary>
