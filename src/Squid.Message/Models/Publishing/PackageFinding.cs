@@ -92,13 +92,13 @@ public static class PackageFindingKeys
     /// <summary>The project has no lock file, so a later build can get newer versions of its packages. The value is the language.</summary>
     public const string NoLockFile = "build.no-lock-file";
 
-    /// <summary>The project's packages come from a registry that wants a password; the value is its host. A build has no password to give it.</summary>
+    /// <summary>The project's packages come from a registry that wants a password; the value is its host. A build has no password to give it. With <c>NeedsPerson</c> false it is a public registry, which works without the password for public packages.</summary>
     public const string PrivateRegistry = "build.private-registry";
 
     /// <summary>How a Node project starts: a script of its package.json (<c>start:prod</c>, <c>start</c>) or a file (<c>server.js</c>, <c>index.js</c>, <c>app.js</c>).</summary>
     public const string NodeStart = "node.start";
 
-    /// <summary>A folder with an app of its own. Somebody has to choose when there are several, the one at the root included.</summary>
+    /// <summary>A folder with an app of its own. Somebody has to choose when there are several, the one at the root included. One that is only told from a file such as <c>index.js</c> has medium confidence, is more often a library, and does not count.</summary>
     public const string App = "app";
 
     /// <summary>A Git submodule whose files are not in the package; the value is its folder.</summary>

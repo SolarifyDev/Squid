@@ -35,6 +35,8 @@ public static class PackageFactKeys
     public const string NodePackageManager = "node.package-manager";
     /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
     public const string NodeLockFile = "node.lock-file";
+    /// <summary>The start script runs a program of the development packages, or another script that may, so an image without them would not start.</summary>
+    public const string NodeStartNeedsDevelopmentPackages = "node.start.needs-development-packages";
 
     // squid.yaml
     public const string SquidRecipe = "squid.recipe";

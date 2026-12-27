@@ -1,0 +1,27 @@
+namespace Squid.Message.Models.Publishing;
+
+/// <summary>One thing Squid decided about how a project is built, and what in the project made it decide so.</summary>
+public sealed class BuildChoice
+{
+    /// <summary>What was decided: see <see cref="BuildChoiceNames"/>. Others may be added.</summary>
+    public string Name { get; set; }
+
+    public string Value { get; set; }
+
+    /// <summary>What the project asks for, as it writes it, when Squid does something else; null otherwise.</summary>
+    public string Asked { get; set; }
+
+    /// <summary>Null when nothing in the project says it and Squid chose its default.</summary>
+    public PackageFindingSource Source { get; set; }
+}
+
+public static class BuildChoiceNames
+{
+    /// <summary>The major version of Node.</summary>
+    public const string Node = "node";
+
+    public const string PackageManager = "package-manager";
+
+    /// <summary>The script or file the app is started with. A site has none.</summary>
+    public const string Start = "start";
+}
