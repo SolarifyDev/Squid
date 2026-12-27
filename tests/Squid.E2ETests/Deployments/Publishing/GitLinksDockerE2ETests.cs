@@ -51,8 +51,11 @@ public sealed class GitLinksDockerE2ETests : PublishRecipeDockerTest, IAsyncLife
         LinksIn(unpacked).ShouldBe(["deep/near", "near"]);
 
         Succeed("docker", "build", "--quiet", "--tag", _image, unpacked);
-        Succeed("docker", "run", "--rm", _image, "sh", "-c", "cd /app && find . -type l | sort && cat near deep/near").ReplaceLineEndings("\n").Trim().ShouldBe("./deep/near\n./near\nhellohello");
+        Lines(InTheImage("find /app -type l | sort")).ShouldBe(["/app/deep/near", "/app/near"]);
+        Lines(InTheImage("cat /app/near; echo; cat /app/deep/near")).ShouldBe(["hello", "hello"]);
     }
+
+    private string InTheImage(string command) => Succeed("docker", "run", "--rm", _image, "sh", "-c", command);
 
     private string Unzip(string zip, string name)
     {
@@ -63,7 +66,10 @@ public sealed class GitLinksDockerE2ETests : PublishRecipeDockerTest, IAsyncLife
         return directory;
     }
 
-    private static string[] LinksIn(string directory) => Succeed("find", directory, "-type", "l", "-printf", "%P\\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).ToArray();
+    private static string[] LinksIn(string directory) => Lines(Succeed("find", directory, "-type", "l", "-printf", "%P\\n")).Order(StringComparer.Ordinal).ToArray();
+
+    // Run writes an empty line when either of the two outputs ends, and the one for errors can end between two lines of the other.
+    private static string[] Lines(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
     private static string Succeed(string file, params string[] arguments)
     {
