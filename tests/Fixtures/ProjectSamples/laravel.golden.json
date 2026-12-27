@@ -73,6 +73,16 @@
       },
       "Confidence": "High",
       "NeedsPerson": false
+    },
+    {
+      "Key": "files.written",
+      "Value": "storage/app",
+      "Source": {
+        "File": "composer.json",
+        "Line": 2
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
     }
   ],
   "Variables": [
