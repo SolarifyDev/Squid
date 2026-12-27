@@ -308,15 +308,33 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
         (await Should.ThrowAsync<GitSourceException>(() => WriteAsync(null))).Kind.ShouldBe(GitSourceErrorKind.Failed);
     }
 
+    // The byte FF is no text, so it is read as the sign for "unreadable", which is a name of its own: whoever asks for one of the two by its text gets the other.
+    [Theory]
+    [InlineData("120000", "120000", "")]
+    [InlineData("100644", "120000", "")]
+    [InlineData("100644", "100644", ".pem")]
+    [InlineData("120000", "100644", ".pem")]
+    public async Task Snapshot_OfATreeWithTwoNamesThatReadTheSame_IsRefused(string modeOfTheReadable, string modeOfTheOther, string ending)
+    {
+        var repository = server.Create(_name, ("a.txt", "text"));
+        var content = LinkTo(repository, "/etc/hostname");
+
+        CommitTree(repository, $"{modeOfTheReadable} blob {content}\tbad\u00EF\u00BF\u00BDname{ending}\n{modeOfTheOther} blob {content}\tbad\u00FFname{ending}\n");
+
+        (await Should.ThrowAsync<GitSourceException>(() => WriteAsync(null))).Kind.ShouldBe(GitSourceErrorKind.Failed);
+        File.Exists(Zip).ShouldBeFalse();
+    }
+
     private string LinkTo(TestRepository repository, string target) => repository.GitWithInput(Written(target), "hash-object", "-w", "--stdin");
 
     private void CommitTree(TestRepository repository, string tree) => repository.Git("update-ref", "refs/heads/main", repository.Git("commit-tree", repository.GitWithInput(Written(tree), "mktree"), "-m", "made by hand"));
 
+    // Every character is one byte, so that a name can be written that is no text.
     private string Written(string text)
     {
         var file = Path.Combine(_output, "input");
 
-        File.WriteAllText(file, text);
+        File.WriteAllText(file, text, System.Text.Encoding.Latin1);
 
         return file;
     }

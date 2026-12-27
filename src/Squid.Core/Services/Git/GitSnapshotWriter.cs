@@ -41,6 +41,8 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
 
         var links = listing.HasLinks ? await LeaveOutLinksAsync(repository, kept, Path.GetFullPath(zipPath), ct).ConfigureAwait(false) : new LeftOutLinks([], 0);
 
+        EnsureLeftOut(Path.GetFullPath(zipPath), location.Folder);
+
         return new GitSnapshot(repository.Revision, listing.FileCount - links.Paths.Count, listing.ContentBytes - links.ContentBytes, listing.HasSubmodules, usesLfs, listing.Secrets, links.Paths);
     }
 
@@ -70,8 +72,7 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
         var output = await repository.RunAsync(["ls-tree", "-r", "-l", "-z", tree], MaxListingBytes, ct).ConfigureAwait(false);
         var entries = output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(ReadEntry).ToList();
         var files = entries.Where(e => e.Mode != SubmoduleMode).ToList();
-        var above = string.IsNullOrEmpty(folder) ? "" : folder + "/";
-        var secrets = files.Where(f => GitSecretFiles.Matches(above + f.Path)).ToList();
+        var secrets = files.Where(f => IsSecret(folder, f.Path)).ToList();
 
         return new Listing(files.Count - secrets.Count, files.Except(secrets).Sum(f => long.Parse(f.Size)), files.Count < entries.Count, files.Any(f => f.Mode == LinkMode), secrets.Select(f => f.Path).ToList());
     }
@@ -119,6 +120,26 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
 
         return links;
     }
+
+    // Names are bytes to Git and text here: two of them can read the same, and then the wrong one is taken out. So what was written is looked at, and not only what was asked for.
+    private static void EnsureLeftOut(string zipPath, string folder)
+    {
+        if (FindLinks(zipPath).Paths.Count == 0 && !HoldsSecrets(zipPath, folder)) return;
+
+        File.Delete(zipPath);
+
+        throw new GitSourceException(GitSourceErrorKind.Failed);
+    }
+
+    private static bool HoldsSecrets(string zipPath, string folder)
+    {
+        using var zip = ZipFile.OpenRead(zipPath);
+
+        return zip.Entries.Any(e => !e.FullName.EndsWith('/') && IsSecret(folder, e.FullName));
+    }
+
+    // By the path in the repository: a folder's own name can say that all of it is secret.
+    private static bool IsSecret(string folder, string path) => GitSecretFiles.Matches(string.IsNullOrEmpty(folder) ? path : folder + "/" + path);
 
     private static LeftOutLinks FindLinks(string zipPath)
     {

@@ -249,7 +249,7 @@ public sealed class TestRepository
 
         using var process = Process.Start(start)!;
 
-        if (input != null) process.StandardInput.Write(File.ReadAllText(input));
+        if (input != null) process.StandardInput.BaseStream.Write(File.ReadAllBytes(input));
 
         process.StandardInput.Close();
 
