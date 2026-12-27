@@ -50,7 +50,8 @@ public sealed class GitSourceLocator(IGitRemoteReader reader) : IGitSourceLocato
 
             return true;
         }
-        catch (GitSourceException ex) when (ex.Kind == GitSourceErrorKind.ReferenceNotFound)
+        // Not every folder could be part of a branch's name (".github"), and a name that cannot exist does not exist.
+        catch (GitSourceException ex) when (ex.Kind is GitSourceErrorKind.ReferenceNotFound or GitSourceErrorKind.InvalidReference)
         {
             return false;
         }

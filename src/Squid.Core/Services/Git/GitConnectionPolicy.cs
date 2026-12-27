@@ -16,7 +16,7 @@ internal static class GitConnectionPolicy
     internal static async Task<GitProcessOptions> PrepareAsync(Uri url, bool publicOnly, GitSourceSetting setting, Func<string, CancellationToken, Task<IPAddress[]>> resolve, CancellationToken ct)
     {
         var options = new GitProcessOptions(setting.CommandTimeout) { MaxDirectoryBytes = setting.MaxSizeBytes };
-        var host = url.IdnHost.TrimEnd('.');
+        var host = url.IdnHost;
 
         if (setting.Trusts(host)) return options with { UseProxy = true };
 

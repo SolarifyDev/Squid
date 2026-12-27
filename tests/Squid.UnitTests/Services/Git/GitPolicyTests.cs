@@ -28,6 +28,17 @@ public class GitPolicyTests
     [InlineData(null, false)]
     public void OnlyPlainHttpsAddressesAreAccepted(string url, bool expected) => GitNames.TryParseUrl(url, out _).ShouldBe(expected);
 
+    [Theory]
+    [InlineData("https://github.com./a/b", "https://github.com/a/b")]
+    [InlineData("https://git.example.com.:8443/a/b", "https://git.example.com:8443/a/b")]
+    [InlineData("https://127.0.0.1./a/b", "https://127.0.0.1/a/b")]
+    public void AHostWithAClosingDot_IsHandedOverWithoutIt(string text, string expected)
+    {
+        GitNames.TryParseUrl(text, out var url).ShouldBeTrue();
+
+        url.AbsoluteUri.ShouldBe(expected);
+    }
+
     [Fact]
     public void AnInternationalHost_IsHandedOverInAscii()
     {
@@ -142,6 +153,7 @@ public class GitPolicyTests
     [InlineData(" https://github.com/acme/shop.git/ ", "https://github.com/acme/shop.git", null)]
     [InlineData("https://GitHub.com/acme/shop?tab=readme-ov-file#install", "https://github.com/acme/shop", null)]
     [InlineData("https://github.com/acme/shop/tree/main", "https://github.com/acme/shop", "main")]
+    [InlineData("https://github.com./acme/shop/tree/main", "https://github.com/acme/shop", "main")]
     [InlineData("https://github.com/acme/shop/tree/feature/one/apps/web/", "https://github.com/acme/shop", "feature/one/apps/web")]
     [InlineData("https://github.com/acme/shop/tree/main/packages/@acme/my%20app", "https://github.com/acme/shop", "main/packages/@acme/my app")]
     [InlineData("https://gitee.com/acme/shop/tree/feature%2Fone/web", "https://gitee.com/acme/shop", "feature/one/web")]

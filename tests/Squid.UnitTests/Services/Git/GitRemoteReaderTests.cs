@@ -242,6 +242,44 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
         snapshot.ContentBytes.ShouldBe(kept.Length * 4);
     }
 
+    [Theory]
+    [InlineData(".aws")]
+    [InlineData("deep/.ssh/more")]
+    public async Task Snapshot_OfAFolderThatHoldsSecrets_LeavesThemOut(string folder)
+    {
+        server.Create(_name, ("a.txt", "1"), (folder + "/config", "2"), (folder + "/below/credentials", "3"));
+
+        var snapshot = await WriteAsync(folder);
+
+        Entries().ShouldBeEmpty();
+        snapshot.LeftOut.ShouldBe(["config", "below/credentials"], ignoreOrder: true);
+    }
+
+    // A zip holds times in steps of two seconds, so the second one is written in another step.
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, "web")]
+    [InlineData(true, "web")]
+    public async Task Snapshot_OfOneCommit_IsTheSameToTheByte_AndCarriesTheTimeOfTheCommit(bool hasSecret, string folder)
+    {
+        var repository = server.Create(_name, ("a.txt", "1"), ("web/a.txt", "2"), (hasSecret ? "web/.env" : "web/b.txt", "3"));
+        var committed = DateTimeOffset.FromUnixTimeSeconds(long.Parse(repository.Git("log", "-1", "--format=%ct"))).UtcDateTime;
+
+        await WriteAsync(folder);
+
+        var first = await File.ReadAllBytesAsync(Zip);
+
+        await Task.Delay(TimeSpan.FromSeconds(2.1));
+        await WriteAsync(folder);
+
+        (await File.ReadAllBytesAsync(Zip)).ShouldBe(first);
+
+        using var zip = ZipFile.OpenRead(Zip);
+
+        zip.Entries.ShouldAllBe(e => (committed - e.LastWriteTime.DateTime).Duration() < TimeSpan.FromSeconds(2));
+    }
+
     [Fact]
     public async Task Snapshot_LeavingSecretsOut_KeepsScriptsRunnableAndIgnoresGitattributesAllTheSame()
     {
@@ -265,6 +303,8 @@ public sealed class GitRemoteReaderTests(GitHttpsServer server) : IDisposable
     [InlineData("v1.0", "apps/web", null)]
     [InlineData("HEAD-COMMIT", "apps/web", null)]
     [InlineData("missing/branch", "apps", GitSourceErrorKind.ReferenceNotFound)]
+    [InlineData("missing", ".github", GitSourceErrorKind.ReferenceNotFound)]
+    [InlineData("missing", "my%20folder", GitSourceErrorKind.ReferenceNotFound)]
     public async Task APageAddress_IsSplitIntoReferenceAndFolder_ByWhatTheRepositoryHas(string reference, string folder, GitSourceErrorKind? expected)
     {
         var repository = server.Create(_name, ("apps/web/a.txt", "1"));

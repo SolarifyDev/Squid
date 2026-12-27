@@ -26,14 +26,16 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
         using var repository = await reader.FetchAsync(location.Source, depth: 1, ct).ConfigureAwait(false);
 
         var tree = await FindTreeAsync(repository, location.Folder, ct).ConfigureAwait(false);
-        var listing = await ListAsync(repository, tree, ct).ConfigureAwait(false);
+        var listing = await ListAsync(repository, tree, location.Folder, ct).ConfigureAwait(false);
 
         EnsureWithinLimits(listing);
 
         var kept = await WithoutAsync(repository, tree, listing.Secrets, ct).ConfigureAwait(false);
         var usesLfs = await UsesLfsAsync(repository, kept, ct).ConfigureAwait(false);
 
-        await ArchiveAsync(repository, kept, Path.GetFullPath(zipPath), ct).ConfigureAwait(false);
+        var dated = await WithDateAsync(repository, kept, ct).ConfigureAwait(false);
+
+        await ArchiveAsync(repository, dated, Path.GetFullPath(zipPath), ct).ConfigureAwait(false);
 
         return new GitSnapshot(repository.Revision, listing.FileCount, listing.ContentBytes, listing.HasSubmodules, usesLfs, listing.Secrets);
     }
@@ -59,12 +61,13 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
     }
 
     // A few kilobytes of nested folders can unpack to millions of files, so the listing itself is capped as well.
-    private static async Task<Listing> ListAsync(GitFetchedRepository repository, string tree, CancellationToken ct)
+    private static async Task<Listing> ListAsync(GitFetchedRepository repository, string tree, string folder, CancellationToken ct)
     {
         var output = await repository.RunAsync(["ls-tree", "-r", "-l", "-z", tree], MaxListingBytes, ct).ConfigureAwait(false);
         var entries = output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(ReadEntry).ToList();
         var files = entries.Where(e => e.Mode != SubmoduleMode).ToList();
-        var secrets = files.Where(f => GitSecretFiles.Matches(f.Path)).ToList();
+        var above = string.IsNullOrEmpty(folder) ? "" : folder + "/";
+        var secrets = files.Where(f => GitSecretFiles.Matches(above + f.Path)).ToList();
 
         return new Listing(files.Count - secrets.Count, files.Except(secrets).Sum(f => long.Parse(f.Size)), files.Count < entries.Count, secrets.Select(f => f.Path).ToList());
     }
@@ -106,8 +109,21 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
         return search.ExitCode == 0;
     }
 
+    // An archive of a bare tree carries the time of day, so one commit would give another zip every time. A commit made for the tree gives it the time of the one it came from.
+    private static async Task<string> WithDateAsync(GitFetchedRepository repository, string tree, CancellationToken ct)
+    {
+        if (tree == repository.Revision.Commit) return tree;
+
+        var date = (await repository.RunAsync(["show", "--no-patch", "--format=%ct", repository.Revision.Commit], 1024, ct).ConfigureAwait(false)).Trim();
+        var file = Path.Combine(repository.Directory, "squid-commit");
+
+        await File.WriteAllTextAsync(file, $"tree {tree}\nauthor Squid <squid> {date} +0000\ncommitter Squid <squid> {date} +0000\n\nsnapshot\n", ct).ConfigureAwait(false);
+
+        return (await repository.RunAsync(["hash-object", "-t", "commit", "-w", file], 1024, ct).ConfigureAwait(false)).Trim();
+    }
+
     // A repository's own .gitattributes can leave files out of an archive, or rewrite them (past the size limit too); info/attributes outranks it.
-    private static async Task ArchiveAsync(GitFetchedRepository repository, string tree, string zipPath, CancellationToken ct)
+    private static async Task ArchiveAsync(GitFetchedRepository repository, string commit, string zipPath, CancellationToken ct)
     {
         var info = Directory.CreateDirectory(Path.Combine(repository.Directory, "info"));
 
@@ -115,7 +131,7 @@ public sealed class GitSnapshotWriter(IGitRemoteReader reader, GitSourceSetting 
 
         try
         {
-            await repository.RunAsync(["archive", "--format=zip", $"--output={zipPath}", tree], 1024, ct).ConfigureAwait(false);
+            await repository.RunAsync(["archive", "--format=zip", $"--output={zipPath}", commit], 1024, ct).ConfigureAwait(false);
         }
         catch
         {

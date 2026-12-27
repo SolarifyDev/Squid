@@ -19,14 +19,14 @@ public static class GitNames
         return TryUseAsciiHost(parsed, out url);
     }
 
-    // The address check, the pinned connection and Git must all mean the same host, so an international name is written in its ASCII form once, here.
+    // The address check, the pinned connection and Git must all mean the same host, so an international name is written in its ASCII form, and a closing dot dropped, once, here.
     private static bool TryUseAsciiHost(Uri parsed, out Uri url)
     {
         url = null;
 
         try
         {
-            url = new UriBuilder(parsed) { Host = parsed.IdnHost }.Uri;
+            url = new UriBuilder(parsed) { Host = AsciiHost(parsed) }.Uri;
 
             return true;
         }
@@ -35,6 +35,8 @@ public static class GitNames
             return false;
         }
     }
+
+    internal static string AsciiHost(Uri url) => url.IdnHost.TrimEnd('.');
 
     /// <summary>A short branch or tag name, by the rules of git-check-ref-format.</summary>
     public static bool IsShortReference(string name)

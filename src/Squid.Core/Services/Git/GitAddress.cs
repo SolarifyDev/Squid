@@ -25,7 +25,7 @@ public sealed record GitAddress(string Url, string Path)
 
         var segments = url.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
-        if (!TrySplit(url.IdnHost, segments, out var repository, out var page)) return false;
+        if (!TrySplit(GitNames.AsciiHost(url), segments, out var repository, out var page)) return false;
         if (!GitNames.TryParseUrl(url.GetLeftPart(UriPartial.Authority) + "/" + string.Join('/', repository), out var clone)) return false;
 
         address = new GitAddress(clone.AbsoluteUri, page.Length == 0 ? null : string.Join('/', page.Select(Uri.UnescapeDataString)));
