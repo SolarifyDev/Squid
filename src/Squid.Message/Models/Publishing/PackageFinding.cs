@@ -89,6 +89,9 @@ public static class PackageFindingKeys
     /// <summary>A Dockerfile that is not at the root of the package.</summary>
     public const string Dockerfile = "dockerfile";
 
+    /// <summary>The app writes files while it runs, and they go with its container. The value is the folder, when it is known: an absolute path in the container, or one relative to the project. A <see cref="Service"/> of <c>sqlite</c> says the same without a folder.</summary>
+    public const string WritesFiles = "files.written";
+
     /// <summary>The command that starts one of the project's processes, by the process' name in the Procfile.</summary>
     public static string Process(string name) => "process." + name;
 
