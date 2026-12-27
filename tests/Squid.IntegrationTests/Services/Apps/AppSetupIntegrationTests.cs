@@ -75,8 +75,7 @@ public partial class AppSetupIntegrationTests
             var jobs = DeploymentJobs;
             var run = await StartAsync(world, change: c => (c.ProjectId, c.Version) = (app?.ProjectId, "1.0.1"));
 
-            Server.StopAt = at;
-            await Should.ThrowAsync<Exception>(RunQueuedAsync);
+            await RunQueuedUntilTheServerStopsAsync(at);
             await AnotherServerGoesOnAsync();
 
             var waiting = await StateAsync(run.Id);
@@ -104,8 +103,7 @@ public partial class AppSetupIntegrationTests
         var run = await PublishedRunAsync(world);
 
         await EndTaskAsync(run.Attempt.TaskId.Value, "Success");
-        Server.StopAt = at;
-        await Should.ThrowAsync<ServerStoppedException>(RunQueuedAsync);
+        await RunQueuedUntilTheServerStopsAsync(at);
         await AnotherServerGoesOnAsync();
 
         (await StateAsync(run.Run.Id)).Run.Status.ShouldBe(AppSetupStatus.Succeeded);
