@@ -159,7 +159,7 @@ ran_out_of_memory() {
 
 # Sets FAILURE_CODE, FAILURE_DETAIL and FAILURE_ONLY to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
 explain_unhealthy() {
-  local state running restarting restarts exit_code out_of_memory id status address port loopback=0 other="" several=0
+  local state running restarting restarts exit_code out_of_memory id status address port loopback=0 other="" several=0 inside=""
 
   state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.Id}}' "$1" 2>/dev/null || true)"
   read -r running restarting restarts exit_code out_of_memory id <<< "$state" || true
@@ -193,7 +193,12 @@ explain_unhealthy() {
     if [ -z "$port" ]; then continue; fi
 
     case "$address" in
-      *7F|00000000000000000000000001000000) if [ "$port" = "$CONTAINER_PORT" ]; then loopback=1; fi ;;
+      # Docker's own name server, 127.0.0.11, is no part of the app.
+      0B00007F) ;;
+      *7F|00000000000000000000000001000000)
+        inside="$inside $port"
+        if [ "$port" = "$CONTAINER_PORT" ]; then loopback=1; fi
+        ;;
       *)
         if [ "$port" = "$CONTAINER_PORT" ]; then return 0; fi
         if [ -n "$other" ] && [ "$port" != "$other" ]; then several=1; fi
@@ -207,11 +212,12 @@ explain_unhealthy() {
   elif [ -n "$other" ]; then
     FAILURE_CODE=port_mismatch
     FAILURE_DETAIL="$other"
+    for port in $inside; do if [ "$port" != "$other" ]; then several=1; fi; done
     if [ "$several" = "0" ]; then FAILURE_ONLY=1; fi
   fi
 }
 
-# With only="1" the port that is named is the only one the app can be reached on. Of several, which one the app's author means to open is not known.
+# With only="1" the port that is named is the only one anything in the container listens on. Of several, one on localhost included, which one is the app is not known.
 fail_unhealthy() {
   if [ "$FAILURE_ONLY" = "1" ]; then fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1" only 1; fi
 
