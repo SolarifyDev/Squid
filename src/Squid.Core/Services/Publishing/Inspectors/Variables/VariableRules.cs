@@ -31,7 +31,7 @@ internal static class VariableRules
     ];
 
     /// <summary>A word of a name that says its value is a secret. The long ones count inside a word too, and the next ones at its end, for names written together (<c>SMTPPASSWORD</c>, <c>DBPASS</c>).</summary>
-    public static readonly Regex SecretWord = Whole(".*(PASSWORD|PASSWD|PASSPHRASE|PASSCODE|SECRET|CREDENTIAL|APIKEY|WEBHOOK|CONNECTIONSTRING).*|.*(KEYS?|TOKENS?|PASS|PWD|DSN)|CREDS|PW|PINS?|OTP|HOOKS?|SALT|HASH|SEED|MNEMONIC|SIGNATURE|SAS|PAT");
+    public static readonly Regex SecretWord = Whole(".*(PASSWORD|PASSWD|PASSPHRASE|PASSCODE|SECRET|CREDENTIAL|APIKEY|WEBHOOK|CONNECTIONSTRING).*|.*(KEYS?|TOKENS?|PASS|PWD|DSN)|CREDS|PW|PINS?|OTP|HOOKS?|SALT|HASH|SEED|MNEMONIC|SIGNATURE|SAS|PAT|LICEN[SC]E|SERIAL");
 
     /// <summary>These say it only as the last word: <c>HTTP_AUTH</c> does, <c>AUTH_DOMAIN</c> and <c>JWT_ISSUER</c> do not.</summary>
     public static readonly Regex SecretLastWord = Whole("(.*_)?(AUTH|JWT|BEARER|CONNECTION_STRING|SERVICE_ACCOUNT(_JSON)?)");

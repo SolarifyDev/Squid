@@ -74,6 +74,21 @@ public static class PackageFindingKeys
     /// <summary>What changes the structure of the project's database. Never run without a person's yes.</summary>
     public const string Migrations = "migrations";
 
+    /// <summary>A service of the Compose file that is built from the package. More than one means the project has several apps.</summary>
+    public const string ComposeBuild = "compose.build";
+
+    /// <summary>A database or other known service the Compose file runs beside the app.</summary>
+    public const string ComposeService = "compose.service";
+
+    /// <summary>The Compose file could not be read to its end.</summary>
+    public const string ComposeBroken = "compose.broken";
+
+    /// <summary>A Dockerfile that is not at the root of the package.</summary>
+    public const string Dockerfile = "dockerfile";
+
+    /// <summary>The command that starts one of the project's processes, by the process' name in the Procfile.</summary>
+    public static string Process(string name) => "process." + name;
+
     /// <summary>The version of a language the project wants, as its file writes it: a version or a range.</summary>
     public static string LanguageVersion(string language) => "language." + language + ".version";
 }

@@ -9,7 +9,7 @@ using Squid.UnitTests.Services.Packages.BuiltIn;
 namespace Squid.UnitTests.Services.Publishing;
 
 /// <summary>The variables an example environment file names, over real archives: who can give each a value, what is kept of the example's value, and that a real one is never read.</summary>
-public class EnvExampleInspectorTests
+public class VariablesInspectorTests
 {
     private const string RealSecret = "do-not-keep-4711";
 
@@ -50,6 +50,10 @@ public class EnvExampleInspectorTests
     [InlineData("GCLOUD_CREDENTIALS_CONTENTS=abc", PackageVariableKind.Person, true, true)]
     [InlineData("SIGNING_PRIVATE_KEY_PEM=abc", PackageVariableKind.Person, true, true)]
     [InlineData("OPENAI_API_KEY=", PackageVariableKind.Person, true, true)]
+    [InlineData("LICENSE=ABCDE-FGHIJ-KLMNO", PackageVariableKind.Person, true, true)]
+    [InlineData("SHOP_LICENCE=ABCDE-FGHIJ-KLMNO", PackageVariableKind.Person, true, true)]
+    [InlineData("SERIAL=ABCDE-FGHIJ-KLMNO", PackageVariableKind.Person, true, true)]
+    [InlineData("ACCEPT_LICENSE=true", PackageVariableKind.Default, false, false)]
     [InlineData("SUPPORT_EMAIL=", PackageVariableKind.Person, false, true)]
     public async Task Variable_IsSortedByWhoCanGiveIt(string line, PackageVariableKind kind, bool secret, bool needsPerson)
     {
@@ -230,10 +234,10 @@ public class EnvExampleInspectorTests
     [Fact]
     public async Task ARealEnvironmentFile_IsReportedByItsPath_AndNeverRead()
     {
-        var reads = new EnvExampleInspector().FilesToRead;
+        var reads = new VariablesInspector().FilesToRead;
         var facts = await Inspect.ZipAsync((".env", "API_KEY=" + RealSecret), (".env.production", "OTHER=" + RealSecret), ("app.js", "1"));
 
-        EnvExampleInspector.RealFiles.Intersect(reads).ShouldBeEmpty();
+        VariablesInspector.RealFiles.Intersect(reads).ShouldBeEmpty();
         facts.Findings.Select(f => (f.Key, f.Value, f.NeedsPerson)).ShouldBe([(PackageFindingKeys.EnvironmentFile, ".env", true), (PackageFindingKeys.EnvironmentFile, ".env.production", true)]);
         facts.Variables.ShouldBeNull();
         PackageFactsJson.Serialize(facts).ShouldNotContain("API_KEY");
@@ -247,7 +251,7 @@ public class EnvExampleInspectorTests
     {
         var facts = await ExampleAsync(string.Join('\n', Enumerable.Range(0, 5000).Select(i => $"NAME_{i}=v")));
 
-        facts.Variables.Count.ShouldBe(EnvExampleInspector.MaxVariables);
+        facts.Variables.Count.ShouldBe(VariablesInspector.MaxVariables);
         facts.Findings.Single().Key.ShouldBe(PackageFindingKeys.VariablesTruncated);
     }
 

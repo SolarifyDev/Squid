@@ -2,9 +2,15 @@ using System.Text.RegularExpressions;
 
 namespace Squid.Core.Services.Publishing.Inspectors.Variables;
 
-/// <summary>One assignment of an example file. <see cref="Value"/> is null when it runs over several lines.</summary>
-internal sealed record EnvExampleEntry(string Name, string Value, int Line)
+/// <summary>A variable as a file of the project names it. <see cref="Value"/> is null when there is none, or when it runs over several lines.</summary>
+internal sealed record ExampleVariable(string Name, string Value, int? Line)
 {
+    /// <summary>The file asks for a random value to be made.</summary>
+    public bool Generated { get; init; }
+
+    /// <summary>The file says the app can do without it.</summary>
+    public bool Optional { get; init; }
+
     /// <summary>How many lines after its own were read as part of this value although they may not be: a stray quote takes in everything up to the next one.</summary>
     public int DoubtfulLines { get; init; }
 }
@@ -19,7 +25,7 @@ internal static class EnvExampleParser
 
     private static readonly Regex Assignment = new(@"^\s*(?:export\s+)?(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<value>.*)\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
-    public static IEnumerable<EnvExampleEntry> Parse(string text)
+    public static IEnumerable<ExampleVariable> Parse(string text)
     {
         var lines = text.Split('\n');
 
@@ -33,7 +39,7 @@ internal static class EnvExampleParser
             var value = match.Groups["value"].Value;
             var end = EndOfValue(lines, i, value);
 
-            yield return new EnvExampleEntry(match.Groups["name"].Value, end > i ? null : Unquote(value), line) { DoubtfulLines = IsClosedKeyBlock(lines, end, value) ? 0 : end - i };
+            yield return new ExampleVariable(match.Groups["name"].Value, end > i ? null : Unquote(value), line) { DoubtfulLines = IsClosedKeyBlock(lines, end, value) ? 0 : end - i };
 
             i = end;
         }

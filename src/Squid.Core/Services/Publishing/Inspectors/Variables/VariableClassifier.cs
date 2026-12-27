@@ -9,15 +9,15 @@ internal static class VariableClassifier
     // Enough of a value to tell what it is, as a longer one is never kept. Searching a value of a million characters would take the patterns longer than they are given.
     private const int MaxMatchedLength = PackageInspectionContext.MaxValueLength + 1;
 
-    public static PackageVariable Classify(EnvExampleEntry entry, string file)
+    public static PackageVariable Classify(ExampleVariable entry, string file)
     {
         var value = entry.Value?[..Math.Min(entry.Value.Length, MaxMatchedLength)];
         var prefix = VariableRules.BuildTimePrefixes.FirstOrDefault(p => entry.Name.StartsWith(p, StringComparison.Ordinal) && entry.Name.Length > p.Length);
         var words = VariableName.WordsOf(entry.Name[(prefix?.Length ?? 0)..]);
         var rule = VariableRules.Names.FirstOrDefault(r => r.Name.IsMatch(string.Join('_', words)));
         var usable = IsUsable(value);
-        var secret = rule?.Secret == true || IsSecretName(words, value) || IsSecretValue(value, usable);
-        var kind = KindOf(rule, secret, usable);
+        var secret = entry.Generated || rule?.Secret == true || IsSecretName(words, value) || IsSecretValue(value, usable);
+        var kind = entry.Generated ? PackageVariableKind.RandomSecret : KindOf(rule, secret, usable);
         var localhost = value != null && VariableRules.Localhost.IsMatch(value);
 
         return new PackageVariable
@@ -30,7 +30,7 @@ internal static class VariableClassifier
             Value = usable && !secret && kind is not PackageVariableKind.Platform ? value : null,
             Source = new PackageFindingSource { File = file, Line = entry.Line },
             Confidence = ConfidenceOf(rule, kind, value),
-            NeedsPerson = kind is PackageVariableKind.Person or PackageVariableKind.Service || (kind == PackageVariableKind.Default && localhost)
+            NeedsPerson = !entry.Optional && (kind is PackageVariableKind.Person or PackageVariableKind.Service || (kind == PackageVariableKind.Default && localhost))
         };
     }
 

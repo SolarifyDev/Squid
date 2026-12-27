@@ -59,7 +59,7 @@ public class PackageInspectionHardeningTests
     [Fact]
     public async Task SquidYaml_TooManyEvents_IsAnErrorFact()
     {
-        var yaml = string.Concat(Enumerable.Range(0, SquidYamlInspector.MaxEvents).Select(i => $"k{i}: v\n"));
+        var yaml = string.Concat(Enumerable.Range(0, YamlScalars.MaxEvents).Select(i => $"k{i}: v\n"));
 
         (await Timed(yaml)).Facts.Get(PackageFactKeys.SquidError).ShouldContain("events");
     }
