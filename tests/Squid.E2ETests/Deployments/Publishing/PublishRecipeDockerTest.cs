@@ -444,6 +444,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>What happens before Docker answers with its events, as a line of bash.</summary>
         public string BeforeEvents { get; set; }
 
+        /// <summary>Which builder <c>docker build</c> uses: false is the older one, which prints what a build prints as it is.</summary>
+        public bool BuildKit { get; set; } = true;
+
         /// <summary>The arguments of every docker command the script ran, one command a line.</summary>
         public string Arguments => File.ReadAllText(Path.Combine(_directory, "state", "arguments"));
 
@@ -452,6 +455,7 @@ public abstract class PublishRecipeDockerTest
         public IReadOnlyDictionary<string, string> Environment => new Dictionary<string, string>
         {
             ["PATH"] = Path.Combine(_directory, "bin") + ":" + System.Environment.GetEnvironmentVariable("PATH"),
+            ["DOCKER_BUILDKIT"] = BuildKit ? "1" : "0",
             ["SHIM_REAL_DOCKER"] = RealDocker(),
             ["SHIM_STATE"] = Path.Combine(_directory, "state"),
             ["SHIM_PAUSE_AFTER"] = PauseAfter ?? string.Empty,

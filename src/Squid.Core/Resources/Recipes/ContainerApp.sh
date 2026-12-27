@@ -53,7 +53,7 @@ remove_container() { docker rm -f "$1" >/dev/null 2>&1 || true; }
 
 show_logs() {
   log "Last log lines of $1:"
-  docker logs --tail 40 "$1" 2>&1 || true
+  shown docker logs --tail 40 "$1" || true
 }
 
 # The host port a container is published on, whatever it was started with.
@@ -202,7 +202,7 @@ start_new() {
   START_ERROR="$(cat "$errors")"
   rm -f "$errors"
 
-  if [ -n "$START_ERROR" ]; then log "$START_ERROR"; fi
+  if [ -n "$START_ERROR" ]; then shown printf '%s\n' "$START_ERROR"; fi
 
   return "$status"
 }
