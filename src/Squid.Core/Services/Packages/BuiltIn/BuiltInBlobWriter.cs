@@ -50,7 +50,7 @@ internal sealed class BuiltInBlobWriter(IPackageStoreDataProvider stores, IPacka
         {
             await store.PutAsync(key, file, ct).ConfigureAwait(false);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (UploadedFileNotKeptException.IsOfTheDisk(ex))
         {
             throw new UploadedFileNotKeptException(ex);
         }

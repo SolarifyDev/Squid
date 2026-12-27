@@ -275,6 +275,21 @@ public class SquidErrorResponsesTests
         SquidErrorResponses.From(new InvalidOperationException("outer", new Exception("inner"))).Msg.ShouldBe("outer → inner");
     }
 
+    // 401 means that the caller has to sign in, and the page signs them out for it. That Squid may not use a folder is a fault of the server, and where the folder is stays in the log.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void From_AFolderSquidMayNotUse_IsAFaultOfTheServer_AndNamesNoFolder(bool isWrite)
+    {
+        var denied = new UnauthorizedAccessException("Access to the path '/secret-folder' is denied.");
+        Exception exception = isWrite ? new UploadedFileNotKeptException(denied) : new PackageBlobUnreadableException("a/b.zip", denied);
+
+        foreach (var response in new[] { SquidErrorResponses.From(exception), CanonicalErrorRule.From(exception) }) response.Code.ShouldBe(HttpStatusCode.InternalServerError);
+
+        SquidErrorResponses.From(exception).Msg.ShouldBe(exception.Message);
+        exception.Message.ShouldNotContain("secret-folder");
+    }
+
     [Fact]
     public void From_ValidationFailure_ListsEachFieldError()
     {

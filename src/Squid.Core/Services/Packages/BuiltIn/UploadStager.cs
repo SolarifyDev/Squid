@@ -68,7 +68,7 @@ internal static class UploadStager
         {
             return new FileStream(path, mode, FileAccess.Write, FileShare.None, bufferSize: 0, FileOptions.Asynchronous | FileOptions.SequentialScan);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (UploadedFileNotKeptException.IsOfTheDisk(ex))
         {
             throw new UploadedFileNotKeptException(ex);
         }
@@ -81,7 +81,7 @@ internal static class UploadStager
         {
             await file.WriteAsync(bytes, ct).ConfigureAwait(false);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (UploadedFileNotKeptException.IsOfTheDisk(ex))
         {
             throw new UploadedFileNotKeptException(ex);
         }

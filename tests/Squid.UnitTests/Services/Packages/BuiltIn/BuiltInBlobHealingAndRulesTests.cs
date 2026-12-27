@@ -48,14 +48,16 @@ public class BuiltInBlobHealingAndRulesTests
     }
 
     // The package store's own disk, not the one the upload is staged on.
-    [Fact]
-    public async Task Push_WhenTheStoreCannotTakeTheFile_SaysSoInSquidsWords_AndRecordsNoVersion()
+    [Theory]
+    [InlineData(true, "no space is left on the disk")]
+    [InlineData(false, "it has no right to write to the folder the file goes to")]
+    public async Task Push_WhenTheStoreCannotTakeTheFile_SaysSoInSquidsWords_AndRecordsNoVersion(bool isFull, string reason)
     {
-        _h.Blobs.OnPut = () => throw new IOException("There is not enough space on the disk : '/secret-folder'", 28);
+        _h.Blobs.OnPut = () => throw (isFull ? new IOException("There is not enough space on the disk : '/secret-folder'", 28) : new UnauthorizedAccessException("Access to the path '/secret-folder' is denied."));
 
         var thrown = await Should.ThrowAsync<UploadedFileNotKeptException>(() => _h.Service().PushAsync(PushHarness.Push(Bytes, version: "1.0.0"), CancellationToken.None));
 
-        thrown.Message.ShouldBe("The file arrived, but Squid could not keep it: no space is left on the disk.");
+        thrown.Message.ShouldBe($"The file arrived, but Squid could not keep it: {reason}.");
         _h.Packages.Rows.ShouldBeEmpty();
     }
 
