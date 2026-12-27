@@ -42,6 +42,7 @@ public class EnvExampleInspectorTests
     [InlineData("Google__ClientSecret=", PackageVariableKind.Person, true, true)]
     [InlineData("smtppassword=", PackageVariableKind.Person, true, true)]
     [InlineData("DBPASS=", PackageVariableKind.Person, true, true)]
+    [InlineData("HTTP_AUTH=", PackageVariableKind.Person, true, true)]
     [InlineData("GREETING=\"Hello there\"", PackageVariableKind.Person, true, true)]
     [InlineData("STRIPE_SECRET_KEY=sk_test_xxx", PackageVariableKind.Person, true, true)]
     [InlineData("CLERK_JWT_SECRET=", PackageVariableKind.Person, true, true)]

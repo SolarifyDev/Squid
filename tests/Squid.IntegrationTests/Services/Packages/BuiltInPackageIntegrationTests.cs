@@ -737,7 +737,7 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
 
         var dto = await Run<IBuiltInPackageQueryService, Squid.Message.Models.BuiltInPackages.BuiltInPackageVersionDto>(q => q.GetVersionAsync(new GetBuiltInPackageVersionRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web", Version = "1.0.0" }, CancellationToken.None));
 
-        dto.Facts.Variables.Select(v => (v.Name, v.Kind, v.Secret, v.Source.Line)).ShouldBe([("PORT", PackageVariableKind.Platform, false, 1), ("STRIPE_SECRET_KEY", PackageVariableKind.Person, true, 2), ("TITLE", PackageVariableKind.Person, false, 3)]);
+        dto.Facts.Variables.Select(v => (v.Name, v.Kind, v.Secret, v.Source.Line)).ShouldBe([("PORT", PackageVariableKind.Platform, false, 1), ("STRIPE_SECRET_KEY", PackageVariableKind.Person, true, 2), ("TITLE", PackageVariableKind.Person, true, 3)]);
         dto.Facts.Findings.Single().Value.ShouldBe(".env");
         (await ScalarAsync("SELECT COUNT(*) AS \"Value\" FROM builtin_package WHERE facts::text LIKE '%4711%'")).ShouldBe(0);
     }
