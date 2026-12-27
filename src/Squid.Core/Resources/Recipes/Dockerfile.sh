@@ -6,6 +6,7 @@ CONTAINER_PORT={{ContainerPort}}
 HEALTH_PATH={{HealthPath}}
 HEALTH_TIMEOUT_SECONDS={{HealthTimeoutSeconds}}
 BUILD_SUB_PATH={{BuildSubPath}}
+WATCH_SECONDS=5
 
 read_squid_var INSTALL_DIR "the folder the package was extracted into" {{InstallDirB64}}
 read_squid_var PROJECT_ID "the project id" {{ProjectIdB64}}

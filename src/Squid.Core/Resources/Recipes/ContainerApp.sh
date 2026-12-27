@@ -3,9 +3,9 @@
 # The recipe part above sets the settings and defines prepare_image (sets IMAGE, and IMAGE_REPO/IMAGE_TAG when it builds one)
 # and start_container NAME PUBLISH.
 #
-# The new version is first started next to the old one on a temporary port and health-checked there; the old one is not
-# touched until that passes. Only then is the old one stopped (its port is needed) and renamed to <name>-previous, which is
-# kept until the new one has been confirmed healthy on the real port. While the swap is in progress a trap puts the previous
+# The new version is first started next to the old one on a temporary port, health-checked there and watched for a moment; the
+# old one is not touched until that passes. Only then is the old one stopped (its port is needed) and renamed to <name>-previous, which is
+# kept until the new one has been confirmed healthy on the real port and watched there too. While the swap is in progress a trap puts the previous
 # one back if the script is stopped or fails, and the next run puts it back (or finishes the swap) if the script was killed
 # outright, so a version that cannot run never replaces one that can.
 
@@ -24,6 +24,7 @@ PREVIOUS_NAME="${CONTAINER_NAME}-previous"
 PREVIOUS_IMAGE_TAG=""
 SWAP_ACTIVE=0
 START_ERROR=""
+HAS_ANSWERED=0
 FAILURE_CODE=unknown
 FAILURE_DETAIL=""
 
@@ -55,12 +56,18 @@ show_logs() {
   docker logs --tail 40 "$1" 2>&1 || true
 }
 
-# wait_healthy NAME PORT [SECONDS]
+# The host port a container is published on, whatever it was started with.
+published_port() { docker port "$1" "${CONTAINER_PORT}/tcp" 2>/dev/null | head -n 1 | sed 's/.*://' || true; }
+
+# wait_healthy NAME [SECONDS]
 wait_healthy() {
-  local name="$1" port="$2" deadline=$((SECONDS + ${3:-$HEALTH_TIMEOUT_SECONDS}))
+  local name="$1" port deadline=$((SECONDS + ${2:-$HEALTH_TIMEOUT_SECONDS}))
 
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if http_ok "http://127.0.0.1:${port}${HEALTH_PATH}"; then return 0; fi
+    # Read every time: a temporary port is another one after each restart of the container.
+    port="$(published_port "$name")"
+
+    if [ -n "$port" ] && http_ok "http://127.0.0.1:${port}${HEALTH_PATH}"; then return 0; fi
     if ! container_running "$name"; then return 1; fi
     sleep 1
   done
@@ -68,8 +75,30 @@ wait_healthy() {
   return 1
 }
 
-# The host port a container is published on, whatever it was started with.
-published_port() { docker port "$1" "${CONTAINER_PORT}/tcp" 2>/dev/null | head -n 1 | sed 's/.*://' || true; }
+restart_count() { docker inspect --format '{{.RestartCount}}' "$1" 2>/dev/null || true; }
+
+# An app can answer and crash a moment later, when it first needs its database for example, and Docker starts it again and again. So a container that has answered must
+# then run for WATCH_SECONDS without a restart, and still answer. One restart is allowed and starts the time anew: some apps restart themselves once after setting up.
+stays_healthy() {
+  local name="$1" quiet_until=$((SECONDS + WATCH_SECONDS)) restarts now restarted=0
+
+  HAS_ANSWERED=1
+  restarts="$(restart_count "$name")"
+
+  while [ "$SECONDS" -lt "$quiet_until" ]; do
+    sleep 1
+    now="$(restart_count "$name")"
+
+    if [ "$now" = "$restarts" ]; then continue; fi
+    if [ "$restarted" = "1" ] || ! wait_healthy "$name"; then return 1; fi
+
+    restarted=1
+    restarts="$now"
+    quiet_until=$((SECONDS + WATCH_SECONDS))
+  done
+
+  wait_healthy "$name" 10
+}
 
 # The status the app answers the health path with, or 000 when nothing answers.
 http_status() {
@@ -98,14 +127,23 @@ listening_sockets() {
 
 # Sets FAILURE_CODE and FAILURE_DETAIL to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
 explain_unhealthy() {
-  local state running restarting restarts exit_code status address port loopback=0 other=""
+  local state running restarting restarts exit_code out_of_memory status address port loopback=0 other=""
 
-  state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}}' "$1" 2>/dev/null || true)"
-  read -r running restarting restarts exit_code <<< "$state" || true
+  state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$1" 2>/dev/null || true)"
+  read -r running restarting restarts exit_code out_of_memory <<< "$state" || true
 
   if [ "$running" != "true" ] || [ "$restarting" = "true" ] || [ "${restarts:-0}" != "0" ]; then
-    FAILURE_CODE=exited_at_start
-    FAILURE_DETAIL="$exit_code"
+    if [ "$out_of_memory" = "true" ]; then
+      FAILURE_CODE=out_of_memory
+    elif [ "$HAS_ANSWERED" = "1" ]; then
+      FAILURE_CODE=restart_loop
+      # Docker forgets the exit code as soon as the container runs again.
+      if [ "$running" != "true" ] || [ "$restarting" = "true" ]; then FAILURE_DETAIL="$exit_code"; fi
+    else
+      FAILURE_CODE=exited_at_start
+      FAILURE_DETAIL="$exit_code"
+    fi
+
     return 0
   fi
 
@@ -208,10 +246,7 @@ start_on_host_port() {
 }
 
 live_is_healthy() {
-  local port
-  port="$(published_port "$CONTAINER_NAME")"
-
-  [ -n "$port" ] && container_running "$CONTAINER_NAME" && wait_healthy "$CONTAINER_NAME" "$port" 20
+  container_running "$CONTAINER_NAME" && wait_healthy "$CONTAINER_NAME" 20
 }
 
 # Puts the previous container back under the live name and starts it. Safe to call when nothing is in progress.
@@ -268,26 +303,31 @@ recover_interrupted_swap() {
 }
 
 verify_candidate() {
-  local port="" started=0
+  local started=0
 
+  HAS_ANSWERED=0
   remove_container "$CANDIDATE_NAME"
   log "Starting the new version on a temporary port to check it before it replaces anything."
 
   if start_new "$CANDIDATE_NAME" "127.0.0.1::${CONTAINER_PORT}"; then
     started=1
-    port="$(published_port "$CANDIDATE_NAME")"
   fi
 
-  if [ -n "$port" ] && wait_healthy "$CANDIDATE_NAME" "$port"; then
+  if [ "$started" = "1" ] && wait_healthy "$CANDIDATE_NAME" && stays_healthy "$CANDIDATE_NAME"; then
     remove_container "$CANDIDATE_NAME"
     return 0
   fi
 
   # A container that exited at once has no port any more, but is there to say so.
-  if [ "$started" = "1" ]; then explain_unhealthy "$CANDIDATE_NAME" "$port"; fi
+  if [ "$started" = "1" ]; then explain_unhealthy "$CANDIDATE_NAME" "$(published_port "$CANDIDATE_NAME")"; fi
 
   show_logs "$CANDIDATE_NAME"
   remove_container "$CANDIDATE_NAME"
+
+  if [ "$HAS_ANSWERED" = "1" ]; then
+    fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version answered 'GET ${HEALTH_PATH}' and then did not keep running. The version that was running (if any) was left untouched."
+  fi
+
   fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version did not start, or did not answer 'GET ${HEALTH_PATH}' with a success status within ${HEALTH_TIMEOUT_SECONDS} seconds. The version that was running (if any) was left untouched."
 }
 
@@ -322,9 +362,11 @@ swap_in() {
 
   local started=0
 
+  HAS_ANSWERED=0
+
   if start_on_host_port; then started=1; fi
 
-  if [ "$started" = "1" ] && wait_healthy "$CONTAINER_NAME" "$HOST_PORT"; then
+  if [ "$started" = "1" ] && wait_healthy "$CONTAINER_NAME" && stays_healthy "$CONTAINER_NAME"; then
     SWAP_ACTIVE=0
     remove_container "$PREVIOUS_NAME"
     cleanup_images
