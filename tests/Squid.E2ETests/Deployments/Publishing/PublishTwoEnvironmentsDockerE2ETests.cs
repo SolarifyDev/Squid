@@ -56,7 +56,7 @@ public class PublishTwoEnvironmentsDockerE2ETests : IClassFixture<DeploymentPipe
             Docker("rm", "-f", name);
 
         foreach (var name in _containers)
-            foreach (var image in Docker("images", name, "-q").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var image in Docker("images", name, "--format", "{{.Repository}}:{{.Tag}}").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 Docker("rmi", "-f", image);
 
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
@@ -82,7 +82,7 @@ public class PublishTwoEnvironmentsDockerE2ETests : IClassFixture<DeploymentPipe
     [Fact]
     public async Task TheSameApp_PublishedToTwoEnvironments_RunsOnTwoPorts_BothStayUp_AndRedeployingOneLeavesTheOther()
     {
-        if (!DockerAvailable()) return;
+        if (!DockerHost.IsUsable()) return;
 
         var (spaceId, staging, production) = await SeedAsync();
         var stagingPort = FreePort();
@@ -232,8 +232,6 @@ public class PublishTwoEnvironmentsDockerE2ETests : IClassFixture<DeploymentPipe
 
         return (spaceId, staging, production);
     }
-
-    private static bool DockerAvailable() => !OperatingSystem.IsWindows() && File.Exists("/bin/bash") && Docker("info").ExitCode == 0;
 
     private sealed record ScriptRun(int ExitCode, string Output);
 
