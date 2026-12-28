@@ -5,6 +5,7 @@ public interface IProjectTriggerPollingSource : IScopedDependency
 {
     string TriggerType { get; }
     string SourceKey { get; }
+    TimeSpan AdditionalReadBudget => TimeSpan.Zero;
     Task<TriggerObservation> PollAsync(ProjectTriggerDefinition definition, string cursor, DateTimeOffset now, CancellationToken ct);
 }
 
@@ -65,9 +66,19 @@ public sealed class ProjectTriggerDueScanner : IProjectTriggerDueScanner
     {
         var ordered = due.OrderBy(item => item.Trigger.At).ThenBy(item => item.Trigger.Id)
             .ThenBy(item => item.Source.SourceKey, StringComparer.Ordinal).Take(limit);
+
+        // Keep the batch limit and ordering within a source. A slow remote must not hold up other sources.
+        var counts = await Task.WhenAll(ordered.GroupBy(item => item.Source)
+            .Select(group => PollSourceAsync(observer, group.Key, group.Select(item => item.Trigger), ct))).ConfigureAwait(false);
+        return counts.Sum();
+    }
+
+    private static async Task<int> PollSourceAsync(ProjectTriggerObserver observer, IProjectTriggerPollingSource source,
+        IEnumerable<ProjectTriggerDueSource> triggers, CancellationToken ct)
+    {
         var checkedCount = 0;
 
-        foreach (var (source, trigger) in ordered)
+        foreach (var trigger in triggers)
         {
             ct.ThrowIfCancellationRequested();
 

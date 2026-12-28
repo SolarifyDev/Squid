@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Git;
 using Squid.Message.Constants;
+using Squid.Message.Enums;
 using Squid.Message.Requests.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -20,7 +21,6 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
 {
     private const string RepositoryUrlProperty = "Squid.Action.Git.RepositoryUrl";
     private const string RepositoryReferenceProperty = "Squid.Action.Git.Reference";
-    private const string DefaultBranch = "main";
 
     private static readonly string[] RepositoryUrlSuffixes = [".Git.RepositoryUrl"];
     private static readonly string[] RepositoryUrlShortNames = ["Git.RepositoryUrl", "GitRepositoryUrl", "RepositoryUrl"];
@@ -37,10 +37,13 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
     public async Task<IReadOnlyList<GitTriggerSourceItem>> ListAsync(
         int projectId, int spaceId, string keyword, CancellationToken ct)
     {
-        var processId = await _repository.QueryNoTracking<DeploymentProcess>()
-            .Where(p => p.ProjectId == projectId && p.SpaceId == spaceId)
-            .Select(p => (int?)p.Id)
-            .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        var processId = await (from project in _repository.QueryNoTracking<Project>()
+                               join process in _repository.QueryNoTracking<DeploymentProcess>()
+                                   on project.DeploymentProcessId equals process.Id
+                               where project.Id == projectId && project.SpaceId == spaceId
+                                   && process.ProjectId == project.Id && process.SpaceId == project.SpaceId
+                                   && process.ProcessKind == DeploymentProcessKind.ProjectDeployment && process.OwnerId == null
+                               select (int?)process.Id).SingleOrDefaultAsync(ct).ConfigureAwait(false);
 
         if (processId == null) return [];
 
@@ -92,16 +95,16 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
 
                 if (string.IsNullOrWhiteSpace(url)) continue;
                 url = GitRepositoryTriggerConfiguration.NormalizeUrl(url);
-                // Project viewers may read source metadata. Embedded credentials and query tokens are not metadata.
-                if (Uri.TryCreate(url, UriKind.Absolute, out var address)
-                    && (address.Scheme == Uri.UriSchemeHttps || address.Scheme == Uri.UriSchemeHttp)
-                    && (!string.IsNullOrEmpty(address.UserInfo) || !string.IsNullOrEmpty(address.Query))) continue;
+                // Never expose or search raw values from unsupported sources, even as unavailable metadata.
+                var supported = GitNames.TryParseUrl(url, out _);
+                if (!supported && Uri.TryCreate(url, UriKind.Absolute, out var address)
+                    && (address.Scheme == Uri.UriSchemeHttps || address.Scheme == Uri.UriSchemeHttp)) continue;
 
                 var branch = (ReadProperty(values, RepositoryReferenceProperty, ReferenceSuffixes, ReferenceShortNames)
-                    ?? ReadProperty(stepValues, RepositoryReferenceProperty, ReferenceSuffixes, ReferenceShortNames)
-                    ?? DefaultBranch).Trim();
-
-                var key = url + "\n" + branch;
+                    ?? ReadProperty(stepValues, RepositoryReferenceProperty, ReferenceSuffixes, ReferenceShortNames))?.Trim();
+                if (!supported) url = null;
+                if (!supported || !GitNames.IsShortReference(branch)) branch = null;
+                var key = supported ? url + "\n" + branch : $"unavailable:{action.Id}";
 
                 if (!sources.TryGetValue(key, out var source))
                     sources.Add(key, source = new SourceBuilder(url, branch));
@@ -163,10 +166,8 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
 
         public GitTriggerSourceItem Build()
         {
-            var urlAvailable = GitNames.TryParseUrl(Url, out _);
-            var branchAvailable = GitNames.IsShortReference(Branch);
-            var reason = !urlAvailable ? "Only absolute HTTPS repository URLs are supported."
-                : !branchAvailable ? "The branch must be a short branch name."
+            var reason = Url == null ? "Only absolute HTTPS repository URLs are supported."
+                : Branch == null ? "Specify a short branch name to watch."
                 : null;
 
             return new GitTriggerSourceItem

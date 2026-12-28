@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
@@ -17,6 +18,7 @@ namespace Squid.UnitTests.Services.ProjectTriggers;
 [Collection(GitHttpsServerCollection.Name)]
 public class GitRepositoryClientTests(GitHttpsServer server)
 {
+    private readonly GitSourceSetting _setting = new() { CredentialOrigins = { [7] = ["https://example.com"] } };
     private readonly Mock<IGitRemoteReader> _reader = new(MockBehavior.Strict);
     private readonly Mock<IGitCredentialResolver> _credentials = new(MockBehavior.Strict);
 
@@ -30,16 +32,44 @@ public class GitRepositoryClientTests(GitHttpsServer server)
     [InlineData("https://example.com/repository", "main:other", GitSourceErrorKind.InvalidReference)]
     public async Task ValidationRejectsUnsafeInputs(string url, string branch, GitSourceErrorKind kind)
     {
-        var client = new GitRepositoryClient(_reader.Object, _credentials.Object);
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object, _setting);
         var exception = await Assert.ThrowsAsync<GitSourceException>(() => client.ValidateAsync(new(url, branch, null, 1), default));
         Assert.Equal(kind, exception.Kind);
         Assert.Null(exception.InnerException);
     }
 
+    [Theory]
+    [InlineData("https://other.example.com/repo.git", 7)]
+    [InlineData("https://example.com:8443/repo.git", 7)]
+    [InlineData("https://example.com/repo.git", 8)]
+    public async Task CredentialOriginMustBeApprovedForThisAccountBeforeValidationOrPolling(string url, int account)
+    {
+        _setting.TrustedHosts.Add(new Uri(url).Host);
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object, _setting);
+        var request = new GitRepositoryReadRequest(url, "main", account, 1);
+        (await Assert.ThrowsAsync<GitSourceException>(() => client.ValidateAsync(request, default))).Kind.ShouldBe(GitSourceErrorKind.CredentialOriginDenied);
+        (await Assert.ThrowsAsync<GitSourceException>(() => client.ReadAsync(request, null, default))).Kind.ShouldBe(GitSourceErrorKind.CredentialOriginDenied);
+        _credentials.VerifyNoOtherCalls();
+        _reader.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ConfiguredOriginIsMatchedAgainstTheCanonicalHttpsHostAndPort()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+        {
+            ["GitSource:CredentialOrigins:7:0"] = "https://EXAMPLE.COM:443"
+        }).Build();
+        _credentials.Setup(c => c.ResolveAsync(7, 1, default)).ReturnsAsync(new GitCredential("user", "secret"));
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object, new GitSourceSetting(config));
+        await client.ValidateAsync(new("https://example.com/repo.git", "main", 7, 1), default);
+        _credentials.VerifyAll();
+    }
+
     [Fact]
     public async Task AnonymousValidationDoesNotAccessAccountsOrNetwork()
     {
-        var client = new GitRepositoryClient(_reader.Object, _credentials.Object);
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object, _setting);
         await client.ValidateAsync(new("https://does-not-exist.invalid/repository", "main", null, 1), default);
     }
 
@@ -57,7 +87,7 @@ public class GitRepositoryClientTests(GitHttpsServer server)
             Credentials = "{\"username\":\"user\",\"password\":\"secret\"}"
         });
         var resolver = new GitCredentialResolver(accounts.Object, Mock.Of<IAuthorizationService>(), new InternalUser());
-        var client = new GitRepositoryClient(_reader.Object, resolver);
+        var client = new GitRepositoryClient(_reader.Object, resolver, _setting);
         var exception = await Assert.ThrowsAsync<GitSourceException>(() => client.ValidateAsync(new("https://example.com/repository", "main", 7, 1), default));
         Assert.Equal(GitSourceErrorKind.AccountUnusable, exception.Kind);
     }
@@ -71,7 +101,7 @@ public class GitRepositoryClientTests(GitHttpsServer server)
         var authorization = new Mock<IAuthorizationService>();
         authorization.Setup(a => a.EnsurePermissionAsync(It.Is<PermissionCheckRequest>(r => r.UserId == 12 && r.SpaceId == 1 && r.Permission == Permission.AccountView), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new PermissionDeniedException(Permission.AccountView, "denied"));
-        var client = new GitRepositoryClient(_reader.Object, new GitCredentialResolver(accounts.Object, authorization.Object, user.Object));
+        var client = new GitRepositoryClient(_reader.Object, new GitCredentialResolver(accounts.Object, authorization.Object, user.Object), _setting);
         var exception = await Assert.ThrowsAsync<PermissionDeniedException>(() => client.ValidateAsync(new("https://example.com/repository", "main", 7, 1), default));
         Assert.Equal(Permission.AccountView, exception.Permission);
         await Assert.ThrowsAsync<PermissionDeniedException>(() => client.ReadAsync(new("https://example.com/repository", "main", 7, 1), null, default));
@@ -166,11 +196,12 @@ public class GitRepositoryClientTests(GitHttpsServer server)
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        var client = new GitRepositoryClient(_reader.Object, _credentials.Object);
+        var client = new GitRepositoryClient(_reader.Object, _credentials.Object, _setting);
         var exception = await Assert.ThrowsAsync<OperationCanceledException>(() => client.ReadAsync(new("https://example.com/repository", "main", null, 1), null, cancellation.Token));
         Assert.Equal(cancellation.Token, exception.CancellationToken);
     }
 
     private GitRepositoryClient CreateHttpsClient(IGitCredentialResolver resolver = null) => new(
-        new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }), resolver ?? _credentials.Object);
+        new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }), resolver ?? _credentials.Object,
+        new GitSourceSetting { CredentialOrigins = { [7] = [server.Url] } });
 }

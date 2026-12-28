@@ -19,7 +19,7 @@ public class GitRepositoryTriggerConfigurationTests
         using var cancellation = new CancellationTokenSource();
         client.Setup(x => x.ValidateAsync(new GitRepositoryReadRequest("https://example.com/app.git", "main", 19, 7), cancellation.Token)).Returns(Task.CompletedTask);
         client.Setup(x => x.ValidateAsync(new GitRepositoryReadRequest("https://example.com/other.git", "feature/release", null, 7), cancellation.Token)).Returns(Task.CompletedTask);
-        var handler = new GitRepositoryTriggerHandler(client.Object, Mock.Of<ITriggerReleasePackageResolver>());
+        var handler = new GitRepositoryTriggerHandler(client.Object, Mock.Of<ITriggerReleasePackageResolver>(), new());
 
         var scope = await handler.ValidateAsync(Definition(configuration.ToJsonString()), cancellation.Token);
 
@@ -149,7 +149,7 @@ public class GitRepositoryTriggerConfigurationTests
     private static async Task Reject(string json)
     {
         var client = new Mock<IGitRepositoryClient>(MockBehavior.Strict);
-        var handler = new GitRepositoryTriggerHandler(client.Object, Mock.Of<ITriggerReleasePackageResolver>());
+        var handler = new GitRepositoryTriggerHandler(client.Object, Mock.Of<ITriggerReleasePackageResolver>(), new());
         await Should.ThrowAsync<ArgumentException>(() => handler.ValidateForWriteAsync(Definition(json), default));
         client.VerifyNoOtherCalls();
     }

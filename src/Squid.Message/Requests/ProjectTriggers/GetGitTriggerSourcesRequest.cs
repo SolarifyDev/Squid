@@ -54,8 +54,10 @@ public sealed class GitTriggerSourceItem
 
     public string RepositoryUrl { get; set; }
 
+    /// <summary>Explicit short reference from the process, or null when a branch must be selected.</summary>
     public string DefaultBranch { get; set; }
 
+    /// <summary>The source has a usable URL and branch format. Discovery does not contact the remote.</summary>
     public bool IsAvailable { get; set; }
 
     public string UnavailableReason { get; set; }

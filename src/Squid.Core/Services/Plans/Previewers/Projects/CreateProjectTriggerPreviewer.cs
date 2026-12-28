@@ -53,10 +53,13 @@ public sealed class CreateProjectTriggerPreviewer(IProjectTriggerManagementServi
     {
         foreach (var repository in GitRepositoryTriggerConfiguration.Read(configurationJson).Repositories)
         {
-            var url = PersonText.LongValue(GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url));
+            var url = PersonText.Clean(GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url), int.MaxValue);
             var branch = PersonText.LongValue(repository.Branch);
             var account = repository.AccountId is int id ? $"account #{id}" : "anonymous access";
-            preview.Details.Add($"Watch branch \"{branch}\" of \"{url}\" using {account}.");
+            var detail = $"Watch branch \"{branch}\" of \"{url}\" using {account}.";
+            if (detail.Length > PersonText.MaxDetailLength)
+                throw new ValidationException("The escaped Git URL is too long to show in the confirmation.");
+            preview.Details.Add(detail);
 
             foreach (var path in repository.IncludePaths) preview.Details.Add($"Include Git path \"{PersonText.LongValue(path)}\".");
             foreach (var path in repository.ExcludePaths) preview.Details.Add($"Exclude Git path \"{PersonText.LongValue(path)}\".");

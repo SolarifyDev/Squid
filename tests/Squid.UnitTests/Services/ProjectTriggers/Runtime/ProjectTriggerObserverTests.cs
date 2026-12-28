@@ -6,7 +6,6 @@ using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
-using Squid.Core.Settings.Git;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -21,7 +20,7 @@ public class ProjectTriggerObserverTests
     private TriggerEvaluation _committed;
 
     [Theory]
-    [InlineData(ProjectTriggerTypes.GitRepository, 90)]
+    [InlineData(ProjectTriggerTypes.GitRepository, 110)]
     [InlineData(ProjectTriggerTypes.Scheduled, 20)]
     public async Task TimeoutPreservesCursorAndSchedulesRetryAfterTheFailedCheck(string type, int seconds)
     {
@@ -79,6 +78,50 @@ public class ProjectTriggerObserverTests
         _committed.Occurrences.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task SlowGitReadDoesNotDelayAScheduledCheckInTheSameBatch()
+    {
+        var git = new TaskCompletionSource<TriggerObservation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var data = new Mock<IProjectTriggerRunDataProvider>();
+        var registry = new Mock<IProjectTriggerRegistry>();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(data.Object);
+        builder.RegisterInstance(registry.Object);
+        builder.RegisterInstance(Mock.Of<IProjectTriggerAccess>());
+        builder.RegisterType<ProjectTriggerObserver>();
+        builder.RegisterInstance<TimeProvider>(_clock);
+        var now = _clock.GetUtcNow();
+        foreach (var (type, id) in new[] { (ProjectTriggerTypes.GitRepository, 1), (ProjectTriggerTypes.Scheduled, 2) })
+        {
+            var trigger = new ProjectTrigger { Id = id, TriggerType = type };
+            var source = new Mock<IProjectTriggerPollingSource>();
+            source.SetupGet(s => s.TriggerType).Returns(type);
+            source.SetupGet(s => s.SourceKey).Returns(Key);
+            source.Setup(s => s.PollAsync(It.IsAny<ProjectTriggerDefinition>(), null, now, It.IsAny<CancellationToken>()))
+                .Returns(() => id == 1 ? git.Task : Task.FromResult(new TriggerObservation(Key, "{}", now)));
+            data.Setup(d => d.FindDueSourcesAsync(type, Key, now, 2, default)).ReturnsAsync(new List<ProjectTriggerDueSource> { new(id, now) });
+            var snapshot = new ProjectTriggerSourceSnapshot(trigger, null);
+            data.Setup(d => d.ReadSnapshotAsync(id, Key, default)).ReturnsAsync(snapshot);
+            data.Setup(d => d.CommitObservationAsync(snapshot, Key, It.IsAny<TriggerObservation>(), It.IsAny<TriggerEvaluation>(), _clock, default))
+                .Callback(() => { if (id == 2) scheduled.TrySetResult(); })
+                .ReturnsAsync(new ProjectTriggerObservationCommit(false, 0));
+            registry.Setup(r => r.Resolve(type, trigger.ActionType)).Returns(_handler.Object);
+            builder.RegisterInstance(source.Object);
+        }
+        _handler.Setup(h => h.EvaluateAsync(It.IsAny<ProjectTriggerDefinition>(), It.IsAny<TriggerObservation>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TriggerEvaluation("ok", [], "Checked."));
+        await using var scope = builder.Build();
+        var scan = new ProjectTriggerDueScanner(scope, _clock).ScanDueAsync(2);
+        try
+        {
+            await scheduled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            scan.IsCompleted.ShouldBeFalse();
+        }
+        finally { git.TrySetResult(new TriggerObservation(Key, "{}", now)); }
+        (await scan).ShouldBe(2);
+    }
+
     private async Task PollAsync(string type, CancellationToken ct = default)
     {
         var trigger = new ProjectTrigger { Id = 1, TriggerType = type, ActionType = ProjectTriggerActions.CreateRelease };
@@ -100,7 +143,8 @@ public class ProjectTriggerObserverTests
         builder.RegisterInstance(registry.Object);
         builder.RegisterInstance(_source.Object);
         builder.RegisterInstance(Mock.Of<IProjectTriggerAccess>());
-        builder.RegisterInstance(new GitSourceSetting { CommandTimeoutSeconds = 90 });
+        if (type == ProjectTriggerTypes.GitRepository)
+            _source.SetupGet(s => s.AdditionalReadBudget).Returns(TimeSpan.FromSeconds(90));
         await using var scope = builder.Build();
 
         await new ProjectTriggerObserver(scope, _clock).PollAsync(1, type, Key, ct);

@@ -1,5 +1,6 @@
 using Squid.Core.Services.Git;
 using Squid.Core.Services.Git.Exceptions;
+using Squid.Core.Settings.Git;
 using Squid.Message.Enums;
 
 namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -13,7 +14,7 @@ public interface IGitRepositoryClient : IScopedDependency
     Task<GitRepositorySnapshot> ReadAsync(GitRepositoryReadRequest request, string previousCommit, CancellationToken ct);
 }
 
-public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialResolver credentials) : IGitRepositoryClient
+public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialResolver credentials, GitSourceSetting setting) : IGitRepositoryClient
 {
     private const int HistoryDepth = 128;
     private const int MaxChangedPathsBytes = 1024 * 1024;
@@ -34,7 +35,8 @@ public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialR
             throw new GitSourceException(GitSourceErrorKind.InvalidReference);
 
         var credential = await ResolveCredentialsAsync(request, ct).ConfigureAwait(false);
-        var source = new GitSource(GitRepositoryTriggerConfiguration.NormalizeUrl(request.Url), request.Branch, credential) { RequireBranch = true };
+        var source = new GitSource(GitRepositoryTriggerConfiguration.NormalizeUrl(request.Url), request.Branch, credential)
+            { RequireBranch = true, PublicOnly = true };
         var revision = await reader.ResolveAsync(source, ct).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(previousCommit) || string.Equals(revision.Commit, previousCommit, StringComparison.OrdinalIgnoreCase))
@@ -52,15 +54,17 @@ public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialR
         return new GitRepositorySnapshot(head, paths.Split('\0', StringSplitOptions.RemoveEmptyEntries));
     }
 
-    private static void ValidateRequest(GitRepositoryReadRequest request)
+    private void ValidateRequest(GitRepositoryReadRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.SpaceId <= 0 || request.AccountId is <= 0)
             throw new ArgumentException("A valid space and, if supplied, a valid Git account are required.", nameof(request));
-        if (!GitNames.TryParseUrl(request.Url, out _))
+        if (!GitNames.TryParseUrl(request.Url, out var url))
             throw new GitSourceException(GitSourceErrorKind.InvalidUrl);
         if (!GitNames.IsShortReference(request.Branch))
             throw new GitSourceException(GitSourceErrorKind.InvalidReference);
+        if (request.AccountId is int accountId && !setting.AllowsCredentials(accountId, url))
+            throw new GitSourceException(GitSourceErrorKind.CredentialOriginDenied);
     }
 
     private async Task<GitCredential> ResolveCredentialsAsync(GitRepositoryReadRequest request, CancellationToken ct)

@@ -12,15 +12,18 @@ using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
+using Squid.Core.Settings.Git;
 using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
+using Squid.UnitTests.Services.Git;
 
 namespace Squid.IntegrationTests.Services.ProjectTriggers.Runtime;
 
-public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRepositoryTriggerIntegrationTests>("git-trigger-runtime", "squid_test_git_trigger_runtime")
+[Collection(GitHttpsServerCollection.Name)]
+public class GitRepositoryTriggerIntegrationTests(GitHttpsServer server) : IntegrationTestBase<GitRepositoryTriggerIntegrationTests>("git-trigger-runtime", "squid_test_git_trigger_runtime")
 {
     private const int Owner = 71;
     private const string Url = "https://example.invalid/team/web.git";
@@ -31,6 +34,101 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
     private readonly Mock<IGitRepositoryClient> _client = new(MockBehavior.Strict);
     private readonly Mock<IProjectTriggerAccess> _access = new();
     private readonly TestClock _clock = new();
+    private bool _useHttpsServer;
+
+    [Fact]
+    public async Task RealGit_IndependentRepositoriesPreserveTheFailedHeadAndRecoverWithoutDuplicateReleases()
+    {
+        _useHttpsServer = true;
+        var name = $"web-{Guid.NewGuid():N}";
+        var url = $"{server.Url}/{name}.git";
+        var repository = server.Create(name, ("src/web.cs", "first"));
+        var initial = repository.Git("rev-parse", "HEAD");
+        repository.Git("branch", "other");
+        var seed = await SeedAsync(repositories:
+        [
+            new() { Url = url, Branch = "other" },
+            new() { Url = url, Branch = "main", IncludePaths = ["src/**"], ExcludePaths = ["src/generated/**"] }
+        ]);
+        (await PollAsync()).ShouldBe(1);
+        (await ExecuteAsync()).ShouldBe(0);
+
+        repository.Git("branch", "-D", "other");
+        repository.Commit("generated", ("src/generated/api.cs", "generated"));
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+        (await ExecuteAsync()).ShouldBe(0);
+
+        var head = repository.Commit("change", ("src/web.cs", "second"));
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+        (await ExecuteAsync()).ShouldBe(1);
+        await Run<SquidDbContext>(async db =>
+        {
+            var state = await db.Set<ProjectTriggerState>().AsNoTracking().SingleAsync();
+            state.LastOutcome.ShouldContain("Repository #1");
+            JsonSerializer.Deserialize<Dictionary<string, string>>(state.Cursor).Values.ShouldBe(new[] { initial, head }, ignoreOrder: true);
+            var release = await db.Set<Release>().SingleAsync();
+            release.ProjectId.ShouldBe(seed.ProjectId);
+            release.ChannelId.ShouldBe(seed.ChannelId);
+            var skipped = await db.Set<ProjectTriggerRun>().SingleAsync(r => r.Status == ProjectTriggerRunStatuses.Skipped);
+            skipped.Reason.ShouldContain("path filters");
+        });
+
+        repository.Git("branch", "other", head);
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+        (await ExecuteAsync()).ShouldBe(1);
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+        (await ExecuteAsync()).ShouldBe(0);
+        await Run<SquidDbContext>(async db =>
+        {
+            (await db.Set<Release>().CountAsync()).ShouldBe(2);
+            var runs = await db.Set<ProjectTriggerRun>().Where(r => r.Status == ProjectTriggerRunStatuses.ReleaseCreated).ToListAsync();
+            runs.Select(r => JsonDocument.Parse(r.EvidenceJson).RootElement.GetProperty("branch").GetString())
+                .ShouldBe(new[] { "main", "other" }, ignoreOrder: true);
+        });
+    }
+
+    [Fact]
+    public async Task LastReleaseUsesReleaseCreationOrderAndRequiresReleaseView()
+    {
+        var seed = await SeedAsync();
+        SetupRead(null, BaselineCommit, []);
+        await PollAsync();
+        var previous = BaselineCommit;
+        foreach (var commit in new[] { ChangedCommit, new string('c', 40) })
+        {
+            SetupRead(previous, commit, ["src/web.cs"]);
+            _clock.Advance();
+            (await PollAsync()).ShouldBe(1);
+            (await ExecuteAsync()).ShouldBe(1);
+            previous = commit;
+        }
+
+        await using var scope = OpenScope();
+        var db = scope.Resolve<SquidDbContext>();
+        var project = await db.Set<Project>().SingleAsync();
+        var releases = await db.Set<Release>().OrderBy(r => r.Id).ToListAsync();
+        var latest = releases.Last();
+        // Model an earlier observation completing after a later observation.
+        await db.Set<ProjectTriggerRun>().Where(r => r.ReleaseId == latest.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.ObservedAt, _clock.GetUtcNow().AddDays(-1)));
+        _access.Setup(a => a.EnsureProjectAsync(It.IsAny<int>(), project.Id, null, Permission.ProjectView, default)).ReturnsAsync(project);
+        var management = scope.Resolve<IProjectTriggerManagementService>();
+        Task<ProjectTriggerDto> Detail() => management.DetailAsync(new() { ProjectId = project.Id, TriggerId = seed.TriggerId }, default);
+        var restricted = await Detail();
+        restricted.Configuration.ShouldNotBeNull();
+        restricted.LastReleaseId.ShouldBeNull();
+        restricted.LastReleaseVersion.ShouldBeNull();
+        restricted.LastReleaseCreatedAt.ShouldBeNull();
+
+        _access.Setup(a => a.CanViewReleasesAsync(It.IsAny<int>(), project, default)).ReturnsAsync(true);
+        (await Detail()).LastReleaseId.ShouldBe(latest.Id);
+        await db.Set<Release>().Where(r => r.Id == latest.Id).ExecuteDeleteAsync();
+        (await Detail()).LastReleaseId.ShouldBe(releases.First().Id);
+    }
 
     [Fact]
     public async Task MatchingCommit_PersistsRunCreatesRealChannelReleaseAndExposesGitHistoryWithoutDuplicates()
@@ -88,7 +186,9 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
             entry.ReleaseId.ShouldBe(release.Id);
             entry.Status.ShouldBe(ProjectTriggerRunStatuses.ReleaseCreated);
 
-            var detail = await scope.Resolve<IProjectTriggerDataProvider>().DetailAsync(project, seed.TriggerId, default);
+            var data = scope.Resolve<IProjectTriggerDataProvider>();
+            var detail = await data.DetailAsync(project, seed.TriggerId, default);
+            await data.ApplyLastReleaseAsync(detail.Model, default);
             detail.Model.ChannelId.ShouldBe(seed.ChannelId);
             detail.Model.ChannelName.ShouldBe("Git releases");
             var list = await scope.Resolve<IProjectTriggerDataProvider>().ListAsync(project, 0, 10, default);
@@ -221,7 +321,10 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
 
     private ILifetimeScope OpenScope() => CurrentScope.BeginLifetimeScope(builder =>
     {
-        builder.RegisterInstance(_client.Object).As<IGitRepositoryClient>();
+        if (_useHttpsServer)
+            builder.RegisterInstance(new GitSourceSetting { TrustedHosts = ["localhost"] });
+        else
+            builder.RegisterInstance(_client.Object).As<IGitRepositoryClient>();
         builder.RegisterInstance(_access.Object).As<IProjectTriggerAccess>();
         builder.RegisterInstance<TimeProvider>(_clock);
     });
@@ -274,7 +377,7 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
         JsonSerializer.Deserialize<Dictionary<string, string>>(state.Cursor).ShouldBe(new Dictionary<string, string> { [RepositoryKey] = commit });
     }
 
-    private async Task<Seed> SeedAsync(int? accountId = null)
+    private async Task<Seed> SeedAsync(int? accountId = null, GitRepositoryTriggerRepository[] repositories = null)
     {
         _client.Setup(c => c.ValidateAsync(new GitRepositoryReadRequest(Url, Branch, accountId, 1), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         await using var scope = OpenScope();
@@ -304,7 +407,7 @@ public class GitRepositoryTriggerIntegrationTests() : IntegrationTestBase<GitRep
             ConfigurationJson = JsonSerializer.Serialize(new GitRepositoryTriggerConfiguration
             {
                 ChannelId = channel.Id,
-                Repositories = [new() { Url = Url, Branch = Branch, AccountId = accountId, IncludePaths = ["src/**"], ExcludePaths = ["src/generated/**"] }]
+                Repositories = repositories ?? [new() { Url = Url, Branch = Branch, AccountId = accountId, IncludePaths = ["src/**"], ExcludePaths = ["src/generated/**"] }]
             }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
         };
         db.Add(trigger);

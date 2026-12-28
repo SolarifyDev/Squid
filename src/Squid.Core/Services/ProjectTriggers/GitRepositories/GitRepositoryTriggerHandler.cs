@@ -2,17 +2,25 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Git;
+using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Runtime;
+using Squid.Core.Settings.Git;
+using Squid.Message.Enums;
 using Squid.Message.Json;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
 
-public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITriggerReleasePackageResolver packages)
+public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITriggerReleasePackageResolver packages,
+    GitSourceSetting setting, TimeProvider time = null)
     : IProjectTriggerHandler, IProjectTriggerPollingSource, IProjectTriggerWriteValidator
 {
+    private const int MaxConcurrentReads = 4;
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    public TimeSpan AdditionalReadBudget => setting.CommandTimeout;
     public string TriggerType => ProjectTriggerTypes.GitRepository;
     public string SourceKey => "git-repositories";
     public IReadOnlyList<string> ActionTypes { get; } = [ProjectTriggerActions.CreateRelease];
@@ -31,19 +39,37 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
     {
         var configuration = GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson);
         var previous = ReadCursor(cursor);
-        using var gate = new SemaphoreSlim(4);
+        // Reserve time for queued repositories even if every initial read hangs.
+        var batches = (configuration.Repositories.Length + MaxConcurrentReads - 1) / MaxConcurrentReads;
+        var readBudget = AdditionalReadBudget / batches;
+        using var gate = new SemaphoreSlim(MaxConcurrentReads);
         var observations = await Task.WhenAll(configuration.Repositories.Select(async repository =>
         {
+            var identity = Identity(repository);
+            var commit = PreviousCommit(previous, identity, repository);
             await gate.WaitAsync(ct).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(readBudget, _time);
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
             try
             {
-                var identity = Identity(repository);
-                var commit = PreviousCommit(previous, identity, repository);
-                var snapshot = await client.ReadAsync(Request(repository, definition), commit, ct).ConfigureAwait(false);
+                var snapshot = await client.ReadAsync(Request(repository, definition), commit, read.Token).ConfigureAwait(false);
                 return new RepositoryObservation(identity, repository.Branch, snapshot.Commit, snapshot.ChangedPaths, snapshot.BaselineReset);
+            }
+            catch (GitSourceException ex)
+            {
+                return new RepositoryObservation(identity, repository.Branch, Failure: ex.Kind);
+            }
+            catch (PermissionDeniedException ex) when (ex.Permission == Permission.AccountView)
+            {
+                return new RepositoryObservation(identity, repository.Branch, AccessDenied: true);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                return new RepositoryObservation(identity, repository.Branch, Failure: GitSourceErrorKind.TimedOut);
             }
             finally { gate.Release(); }
         })).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         return new TriggerObservation(SourceKey, JsonSerializer.Serialize(observations), now);
     }
 
@@ -57,15 +83,26 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             throw new ArgumentException("Git observation does not match the configured repositories.");
         var next = new Dictionary<string, string>(StringComparer.Ordinal);
         var occurrences = new List<TriggerOccurrence>();
-        foreach (var repository in configuration.Repositories)
+        var failures = new List<string>();
+        for (var index = 0; index < configuration.Repositories.Length; index++)
         {
+            var repository = configuration.Repositories[index];
             var identity = Identity(repository);
             var legacyIdentity = LegacyIdentity(repository);
             var found = observations.Single(o => o.Identity == identity || o.Identity == legacyIdentity);
-            if (found.Branch != repository.Branch || !GitNames.IsCommit(found.Commit) || found.ChangedPaths == null)
+            var old = PreviousCommit(previous, identity, repository);
+            if (found.Branch != repository.Branch) throw new ArgumentException("Invalid Git branch observation.");
+            if (found.AccessDenied || found.Failure.HasValue)
+            {
+                if (old != null) next.Add(identity, old);
+                var reason = found.AccessDenied ? "Source check authorization was denied."
+                    : GitSourceException.MessageOf(found.Failure.Value);
+                failures.Add(configuration.Repositories.Length == 1 ? reason : $"Repository #{index + 1}: {reason}");
+                continue;
+            }
+            if (!GitNames.IsCommit(found.Commit) || found.ChangedPaths == null)
                 throw new ArgumentException("Invalid Git commit observation.");
             next.Add(identity, found.Commit);
-            var old = PreviousCommit(previous, identity, repository);
             if (old == null || string.Equals(old, found.Commit, StringComparison.OrdinalIgnoreCase)) continue;
             var evidence = JsonSerializer.Serialize(new
             {
@@ -93,9 +130,14 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             await packages.PrepareAsync(definition, plan, ct).ConfigureAwait(false);
             occurrences.Add(new TriggerOccurrence(key, evidence, plan));
         }
+
+        if (failures.Count != 0)
+            return new TriggerEvaluation(failures.Count == observations.Count ? cursor : JsonSerializer.Serialize(next),
+                occurrences, string.Join(" ", failures), _time.GetUtcNow().AddMinutes(1));
+
         return new TriggerEvaluation(JsonSerializer.Serialize(next), occurrences,
             previous.Count == 0 ? "Git repository baseline recorded." : occurrences.Count == 0 ? "No new Git commits." : "New Git commits evaluated.",
-            observation.ObservedAt.AddMinutes(3));
+            _time.GetUtcNow().AddMinutes(3));
     }
 
     public async Task<TriggerPreExecutionResult> PrepareExecutionAsync(
@@ -152,5 +194,6 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
 
     private static Dictionary<string, string> ReadCursor(string cursor) => string.IsNullOrEmpty(cursor)
         ? new(StringComparer.Ordinal) : JsonSerializer.Deserialize<Dictionary<string, string>>(cursor) ?? throw new ArgumentException("Invalid Git cursor.");
-    private sealed record RepositoryObservation(string Identity, string Branch, string Commit, string[] ChangedPaths, bool BaselineReset = false);
+    private sealed record RepositoryObservation(string Identity, string Branch, string Commit = null, string[] ChangedPaths = null,
+        bool BaselineReset = false, GitSourceErrorKind? Failure = null, bool AccessDenied = false);
 }

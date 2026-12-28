@@ -1,6 +1,8 @@
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
@@ -16,7 +18,7 @@ public class GitRepositoryTriggerHandlerTests
     private static readonly DateTimeOffset Now = new(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
     private readonly Mock<IGitRepositoryClient> _client = new(MockBehavior.Strict);
     private readonly Mock<ITriggerReleasePackageResolver> _packages = new(MockBehavior.Strict);
-    private GitRepositoryTriggerHandler Handler => new(_client.Object, _packages.Object);
+    private GitRepositoryTriggerHandler Handler => new(_client.Object, _packages.Object, new(), new FakeTimeProvider(Now));
 
     [Fact]
     public async Task FirstPollRecordsBaselineWithoutPreparingRelease()
@@ -79,7 +81,7 @@ public class GitRepositoryTriggerHandlerTests
         evidence.RootElement.GetProperty("previousCommit").GetString().ShouldBe(First);
         evidence.RootElement.GetProperty("branch").GetString().ShouldBe("main");
         _packages.VerifyAll();
-        _client.Verify(x => x.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.SpaceId == 7 && r.AccountId == 19 && r.Branch == "main"), First, cancellation.Token), Times.Once);
+        _client.Verify(x => x.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.SpaceId == 7 && r.AccountId == 19 && r.Branch == "main"), First, It.Is<CancellationToken>(ct => ct.CanBeCanceled)), Times.Once);
     }
 
     [Fact]
@@ -117,7 +119,7 @@ public class GitRepositoryTriggerHandlerTests
         var repository = Repository();
         var definition = Definition(repository);
         var cursor = await Baseline(definition);
-        _client.Setup(x => x.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), First, default))
+        _client.Setup(x => x.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), First, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new GitRepositorySnapshot(Second, [], BaselineReset: true));
 
         var reset = await Observe(definition, cursor);
@@ -145,6 +147,70 @@ public class GitRepositoryTriggerHandlerTests
         occurrence.SkipReason.ShouldNotBeNullOrWhiteSpace();
         JsonSerializer.Deserialize<Dictionary<string, string>>(result.NextCursor).Values.ShouldContain(Second);
         _packages.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task CancelDuringReadCancelsTheRemoteAndDiscardsPartialResults()
+    {
+        using var stop = new CancellationTokenSource();
+        var definition = Definition(Repository(), Repository("https://example.com/slow.git"));
+        Read("https://example.com/app.git", null, First);
+        _client.Setup(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Url.EndsWith("/slow.git")), null, It.IsAny<CancellationToken>()))
+            .Returns<GitRepositoryReadRequest, string, CancellationToken>((_, _, ct) =>
+            {
+                stop.Cancel();
+                ct.IsCancellationRequested.ShouldBeTrue();
+                return Task.FromCanceled<GitRepositorySnapshot>(ct);
+            });
+
+        await Should.ThrowAsync<OperationCanceledException>(() => Observe(definition, null, stop.Token));
+        _packages.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task TimedOutReadLeavesHealthyBaselineAndSchedulesRetryFromCompletion()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var handler = new GitRepositoryTriggerHandler(_client.Object, _packages.Object, new() { CommandTimeoutSeconds = 90 }, clock);
+        var definition = Definition(Repository(), Repository("https://example.com/slow.git"));
+        Read("https://example.com/app.git", null, First);
+        _client.Setup(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Url.EndsWith("/slow.git")), null, It.IsAny<CancellationToken>()))
+            .Returns<GitRepositoryReadRequest, string, CancellationToken>((_, _, ct) =>
+            {
+                clock.Advance(TimeSpan.FromSeconds(90));
+                return Task.FromCanceled<GitRepositorySnapshot>(ct);
+            });
+        var observation = await handler.PollAsync(definition, null, Now, default);
+        var result = await handler.EvaluateAsync(definition, observation, null, default);
+
+        result.Occurrences.ShouldBeEmpty();
+        result.Summary.ShouldContain("took too long");
+        result.NextDueAt.ShouldBe(clock.GetUtcNow().AddMinutes(1));
+        JsonSerializer.Deserialize<Dictionary<string, string>>(result.NextCursor).Values.ShouldBe(new[] { First });
+    }
+
+    [Fact]
+    public async Task FourStalledReadsLeaveTimeForTheFifthRepository()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var handler = new GitRepositoryTriggerHandler(_client.Object, _packages.Object, new() { CommandTimeoutSeconds = 90 }, clock);
+        var slow = Enumerable.Range(1, 4).Select(i => Repository($"https://example.com/slow-{i}.git")).ToArray();
+        var definition = Definition([.. slow, Repository()]);
+        _client.Setup(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Url.Contains("/slow-")), null, It.IsAny<CancellationToken>()))
+            .Returns<GitRepositoryReadRequest, string, CancellationToken>(async (_, _, ct) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                throw new InvalidOperationException();
+            });
+        Read("https://example.com/app.git", null, First);
+        var polling = handler.PollAsync(definition, null, Now, default);
+        _client.Verify(c => c.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), null, It.IsAny<CancellationToken>()), Times.Exactly(4));
+        clock.Advance(TimeSpan.FromSeconds(45));
+        var observation = await polling.WaitAsync(TimeSpan.FromSeconds(5));
+        var result = await handler.EvaluateAsync(definition, observation, null, default);
+
+        result.Summary.ShouldContain("took too long");
+        JsonSerializer.Deserialize<Dictionary<string, string>>(result.NextCursor).Values.ShouldBe(new[] { First });
     }
 
     [Fact]

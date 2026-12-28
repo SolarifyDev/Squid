@@ -70,6 +70,25 @@ public class OperationPreviewerTests
         _ => "2 deployment target(s) are unavailable"
     };
 
+    [Fact]
+    public async Task GitTriggerPreviewShowsTheCompleteRepositoryEvenAtTheUrlLimit()
+    {
+        var url = "https://example.com/".PadRight(2044, 'a') + ".git";
+        var config = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, channelId = 2, repositories = new[] { new { url, branch = "release" } }
+        });
+        var definition = new ProjectTriggerDefinition(7, 3, ProjectTriggerTypes.GitRepository, ProjectTriggerActions.CreateRelease, config);
+        var command = new CreateProjectTriggerCommand { ProjectId = 7, Name = "Git" };
+        var triggers = new Mock<IProjectTriggerManagementService>();
+        triggers.Setup(t => t.ValidateCreateAsync(command, default)).ReturnsAsync((definition, new TriggerResourceScope(ChannelId: 2)));
+        var preview = new PlanOperationPreviewDto();
+
+        await new CreateProjectTriggerPreviewer(triggers.Object, Mock.Of<IRepository>()).PreviewAsync(command, preview, default);
+
+        preview.Details.Select(PersonText.Detail).ShouldContain(line => line.Contains(url));
+    }
+
     // ── Environments touched ────────────────────────────────────────────────
 
     [Theory]

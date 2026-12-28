@@ -5,8 +5,6 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Management;
-using Squid.Core.Settings.Git;
-using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Runtime;
 
@@ -87,19 +85,16 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
         var now = _time.GetUtcNow();
 
         await using var actor = ProjectTriggerExecutionUser.BeginScope(scope, snapshot.Trigger.ExecutionUserId);
-        var budget = pollingType switch
-        {
-            null => Timeout.InfiniteTimeSpan,
-            ProjectTriggerTypes.GitRepository => actor.Resolve<GitSourceSetting>().CommandTimeout,
-            _ => TimeSpan.FromSeconds(20)
-        };
+        var source = pollingType == null ? null : actor.Resolve<IEnumerable<IProjectTriggerPollingSource>>()
+            .Single(s => s.TriggerType == pollingType && s.SourceKey == key);
+        var budget = source == null ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(20) + source.AdditionalReadBudget;
         using var timeout = new CancellationTokenSource(budget, _time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
         try
         {
             return await EvaluateSourceAsync(
-                actor, snapshot, definition, key, input, pollingType, now, linked.Token).ConfigureAwait(false);
+                actor, snapshot, definition, key, input, source, now, linked.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -131,7 +126,7 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
         ProjectTriggerDefinition definition,
         string key,
         TriggerObservation input,
-        string pollingType,
+        IProjectTriggerPollingSource source,
         DateTimeOffset now,
         CancellationToken ct)
     {
@@ -143,9 +138,8 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
 
         var observation = input;
 
-        if (pollingType != null)
-            observation = await PollSourceAsync(
-                actor, definition, pollingType, key, snapshot.State?.Cursor, now, ct).ConfigureAwait(false);
+        if (source != null)
+            observation = await source.PollAsync(definition, snapshot.State?.Cursor, now, ct).ConfigureAwait(false);
 
         if (observation?.SourceKey != key)
             throw new InvalidOperationException("The polling source returned an observation for a different source key.");
@@ -159,21 +153,6 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
         ValidateEvaluation(evaluation, observation);
 
         return (observation, evaluation);
-    }
-
-    private static async Task<TriggerObservation> PollSourceAsync(
-        ILifetimeScope actor,
-        ProjectTriggerDefinition definition,
-        string pollingType,
-        string key,
-        string cursor,
-        DateTimeOffset now,
-        CancellationToken ct)
-    {
-        var source = actor.Resolve<IEnumerable<IProjectTriggerPollingSource>>()
-            .Single(s => s.TriggerType == pollingType && s.SourceKey == key);
-
-        return await source.PollAsync(definition, cursor, now, ct).ConfigureAwait(false);
     }
 
     private bool IsDue(ProjectTriggerSourceSnapshot snapshot, string pollingType)

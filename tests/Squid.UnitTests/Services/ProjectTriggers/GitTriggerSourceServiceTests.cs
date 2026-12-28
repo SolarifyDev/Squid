@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
+using Squid.Message.Enums;
 
 namespace Squid.UnitTests.Services.ProjectTriggers;
 
@@ -18,7 +19,10 @@ public class GitTriggerSourceServiceTests
     public GitTriggerSourceServiceTests()
     {
         _sut = new GitTriggerSourceService(_repository.Object);
-        Seed(new DeploymentProcess { Id = ProcessId, ProjectId = ProjectId, SpaceId = 1 });
+        Seed(new Project { Id = ProjectId, SpaceId = 1, DeploymentProcessId = ProcessId });
+        Seed(new DeploymentProcess { Id = ProcessId - 2, ProjectId = ProjectId, SpaceId = 1, ProcessKind = DeploymentProcessKind.Runbook, OwnerId = 42 },
+            new DeploymentProcess { Id = ProcessId - 1, ProjectId = ProjectId, SpaceId = 1 },
+            new DeploymentProcess { Id = ProcessId, ProjectId = ProjectId, SpaceId = 1 });
         Seed<DeploymentStep>();
         Seed<DeploymentAction>();
         Seed<DeploymentActionProperty>();
@@ -53,8 +57,18 @@ public class GitTriggerSourceServiceTests
         var source = (await _sut.ListAsync(ProjectId, 1, null, CancellationToken.None)).ShouldHaveSingleItem();
 
         source.RepositoryUrl.ShouldBe("https://example.com/team/from-step.git");
-        source.DefaultBranch.ShouldBe("main");
-        source.IsAvailable.ShouldBeTrue();
+        source.DefaultBranch.ShouldBeNull();
+        source.IsAvailable.ShouldBeFalse();
+        source.UnavailableReason.ShouldContain("branch");
+    }
+
+    [Fact]
+    public async Task EvenAnIncorrectProjectPointerCannotExposeARunbook()
+    {
+        var (step, _) = AddAction(includeRepository: true);
+        step.ProcessId = ProcessId - 2;
+        _rows[typeof(Project)].Cast<Project>().Single().DeploymentProcessId = step.ProcessId;
+        (await _sut.ListAsync(ProjectId, 1, null, default)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -91,6 +105,7 @@ public class GitTriggerSourceServiceTests
     }
 
     [Theory]
+    [InlineData("https://example.com/team/repo.git#secret")]
     [InlineData("https://example.com/team/repo.git?token=secret")]
     [InlineData("https://user:secret@example.com/team/repo.git")]
     public async Task ARepositoryUrlWithEmbeddedCredentials_IsNotReturnedToProjectViewers(string url)
@@ -112,6 +127,8 @@ public class GitTriggerSourceServiceTests
     }
 
     [Theory]
+    [InlineData("ssh://user:secret@example.com/team/repo.git")]
+    [InlineData("malformed secret")]
     [InlineData("ssh://git@example.com/team/repo.git")]
     [InlineData("#{Project.GitUrl}")]
     public async Task AnUnsupportedRepositoryUrl_IsListedButUnavailable(string url)
@@ -122,6 +139,8 @@ public class GitTriggerSourceServiceTests
 
         source.IsAvailable.ShouldBeFalse();
         source.UnavailableReason.ShouldNotBeNullOrWhiteSpace();
+        source.RepositoryUrl.ShouldBeNull();
+        (await _sut.ListAsync(ProjectId, 1, "secret", default)).ShouldBeEmpty();
     }
 
     [Fact]

@@ -74,6 +74,10 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
         var (model, config) = await _projectTriggerDataProvider.DetailAsync(project, request.TriggerId, ct)
             .ConfigureAwait(false);
 
+        if (model.ActionType == ProjectTriggerActions.CreateRelease
+            && await _access.CanViewReleasesAsync(UserId, project, ct).ConfigureAwait(false))
+            await _projectTriggerDataProvider.ApplyLastReleaseAsync(model, ct).ConfigureAwait(false);
+
         model.IsAvailable = IsAvailable(model.TriggerType, model.ActionType);
 
         if (!model.IsAvailable) return model;

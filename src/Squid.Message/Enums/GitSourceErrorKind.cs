@@ -42,5 +42,7 @@ public enum GitSourceErrorKind
     /// <summary>Only public hosts may be read here, and this one has no public address. Said of an unknown name too, so that nobody learns which names exist inside the network.</summary>
     HostNotPublic = 15,
 
-    FolderNotFound = 16
+    FolderNotFound = 16,
+
+    CredentialOriginDenied = 17
 }
