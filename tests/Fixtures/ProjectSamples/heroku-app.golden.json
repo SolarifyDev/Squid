@@ -87,5 +87,29 @@
       "NeedsPerson": false
     }
   ],
+  "Parts": [
+    {
+      "Name": "web",
+      "Command": "gunicorn shop.wsgi --log-file -",
+      "Public": true,
+      "Source": {
+        "File": "Procfile",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "worker",
+      "Command": "python worker.py",
+      "Public": false,
+      "Source": {
+        "File": "Procfile",
+        "Line": 2
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
   "Plans": []
 }

@@ -42,6 +42,8 @@ public static class PackageFactKeys
     public const string SquidRunCommand = "squid.run.command";
     public const string SquidHealthPath = "squid.health.path";
     public const string SquidError = "squid.error";
+    /// <summary>What is wrong with <c>parts</c> in squid.yaml. No parts are suggested then: what the author meant is not guessed.</summary>
+    public const string SquidPartsError = "squid.parts.error";
 
     // An inspector that threw: this prefix followed by the inspector's type name, valued with the error message.
     public const string InspectorFailedPrefix = "inspector.failed.";
