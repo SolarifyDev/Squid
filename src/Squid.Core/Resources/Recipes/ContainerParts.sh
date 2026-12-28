@@ -22,9 +22,6 @@ CURRENT_PART="$PUBLIC_PART"
 RUN_ID="$(printf '%s' "$DEPLOYMENT_ID" | tr -cd 'A-Za-z0-9-')-$(date +%s)-$$"
 RESTARTS_BEFORE=()
 
-# The deployment's log, kept for a script that is stopped: it goes back right where it is, and that can be while the output of a command is kept from the log.
-exec 8>&1 9>&2
-
 if [ "${#PART_NAMES[@]}" -gt 1 ]; then NETWORKED=1; fi
 
 # fail_part CODE DETAIL PART MESSAGE: fail_because, naming the part.
@@ -244,7 +241,6 @@ rollback_swap() {
   if [ "$SWAP_ACTIVE" != "1" ]; then return 0; fi
 
   SWAP_ACTIVE=0
-  exec >&8 2>&9
   log "The new version did not take over; everything goes back to how it was."
   remove_container "$CANDIDATE_NAME"
 

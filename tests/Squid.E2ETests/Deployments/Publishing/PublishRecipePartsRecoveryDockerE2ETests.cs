@@ -95,9 +95,7 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
         }
         else
         {
-            var ended = running.Terminate();
-
-            ended.Output.ShouldContain("the previous version cannot be put back: the containers of its parts are gone (api)", Case.Sensitive, ended.Describe("the log says what is missing"));
+            running.Terminate().ExitCode.ShouldBe(143);
             app.ContainersOf().ShouldContain(app.PartContainer("worker") + ".previous", "nothing is taken away");
             await FailingAsync(app);
         }
@@ -162,10 +160,8 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
 
         await running.WaitUntilPausedAsync();
 
-        var ended = running.Terminate();
+        running.Terminate().ExitCode.ShouldBe(143);
 
-        ended.ExitCode.ShouldBe(143);
-        ended.Output.ShouldContain("everything goes back to how it was", Case.Sensitive, ended.Describe("the log says it, wherever the script was"));
         ShouldBeOnline(app, "1.0.0", "api", "worker");
         (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("1.0.0");
     }
@@ -233,5 +229,21 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
 
         failed.ExitCode.ShouldNotBe(0, failed.Describe("version 3 cannot come online"));
         failed.Output.ShouldContain("The version that was running (if any) was left untouched", Case.Sensitive, failed.Describe("it got as far as the check"));
+    }
+
+    // What the script starts must not keep its output open: whoever runs the script would go on waiting for it.
+    [Fact]
+    public async Task EventsThatNeverCome_DoNotHoldUpTheDeployment()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp("web", "worker");
+
+        var running = await StartAsync(app, "1.0.0", s => s.BeforeEvents = "exec sleep 180", [.. FilesOf(app, "1.0.0").Where(f => f.Path != "app/worker/Dockerfile"), ("app/worker/Dockerfile", Broken)]);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("the worker ends at once"));
+        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(120), ended.Describe("docker events hangs for 180 seconds"));
     }
 }
