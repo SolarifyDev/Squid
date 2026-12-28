@@ -43,6 +43,9 @@ public static class KubernetesRbacInspector
     /// <summary>Metadata key for "can the agent create pods?" — pinned literal.</summary>
     public const string MetaCanCreatePods = "kubernetes.canCreatePods";
 
+    /// <summary>Metadata key for "can the agent patch pods?" — pinned literal.</summary>
+    public const string MetaCanPatchPods = "kubernetes.canPatchPods";
+
     /// <summary>Metadata key for "can the agent create configmaps?" — pinned literal.</summary>
     public const string MetaCanCreateConfigMaps = "kubernetes.canCreateConfigMaps";
 
@@ -50,17 +53,18 @@ public static class KubernetesRbacInspector
     public const string MetaCanCreateSecrets = "kubernetes.canCreateSecrets";
 
     /// <summary>
-    /// kubectl-resource-name → metadata-key mapping. Adding a new
+    /// (verb, kubectl-resource-name) → metadata-key mapping. Adding a new
     /// deploy-critical permission means: add a constant + add the entry
     /// here + add the entry on the server-side strategy's
     /// <c>DeployCriticalPermissions</c> array — three places to update,
     /// caught by tests pinning the literals on both sides.
     /// </summary>
-    private static readonly (string Resource, string MetaKey)[] ProbeTargets =
+    internal static readonly (string Verb, string Resource, string MetaKey)[] ProbeTargets =
     {
-        ("pods", MetaCanCreatePods),
-        ("configmaps", MetaCanCreateConfigMaps),
-        ("secrets", MetaCanCreateSecrets),
+        ("create", "pods", MetaCanCreatePods),
+        ("patch", "pods", MetaCanPatchPods),
+        ("create", "configmaps", MetaCanCreateConfigMaps),
+        ("create", "secrets", MetaCanCreateSecrets),
     };
 
     private const int ProbeTimeoutMs = 5_000;
@@ -70,16 +74,19 @@ public static class KubernetesRbacInspector
     /// Empty when not running in a K8s pod. Each value is "yes" or "no".
     /// </summary>
     public static Dictionary<string, string> Inspect()
+        => Inspect(ProbeAuthCanI);
+
+    internal static Dictionary<string, string> Inspect(Func<string, string, int> probe)
     {
         var result = new Dictionary<string, string>();
 
         if (!IsRunningInKubernetesPod()) return result;
 
-        foreach (var (resource, metaKey) in ProbeTargets)
+        foreach (var (verb, resource, metaKey) in ProbeTargets)
         {
             try
             {
-                var exitCode = ProbeAuthCanI("create", resource);
+                var exitCode = probe(verb, resource);
                 result[metaKey] = ParseAuthCanIExitCode(exitCode);
             }
             catch (Exception ex)
@@ -87,7 +94,7 @@ public static class KubernetesRbacInspector
                 // Swallow per-probe failures (kubectl missing, timeout, etc.) —
                 // map to "no" so the server-side health check fails closed
                 // rather than silently passing.
-                Log.Warning(ex, "[K8S-RBAC] Probe failed for create {Resource} — recording 'no'", resource);
+                Log.Warning(ex, "[K8S-RBAC] Probe failed for {Verb} {Resource} — recording 'no'", verb, resource);
                 result[metaKey] = "no";
             }
         }

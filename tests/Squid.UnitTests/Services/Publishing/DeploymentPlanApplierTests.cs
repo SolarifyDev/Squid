@@ -46,7 +46,7 @@ public partial class DeploymentPlanApplierTests
 
     public DeploymentPlanApplierTests()
     {
-        _projects.Setup(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()))
+        _projects.Setup(p => p.CreatePublishedProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()))
             .Callback<CreateProjectCommand, CancellationToken>((c, _) => _createdProjects.Add(c))
             .ReturnsAsync(new ProjectCreatedEvent { Data = new ProjectDto { Id = ProjectId } });
 
@@ -224,7 +224,7 @@ public partial class DeploymentPlanApplierTests
 
         var applied = await Applier().ApplyAsync(Application(plan), CancellationToken.None);
 
-        _projects.Verify(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _projects.Verify(p => p.CreatePublishedProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
         _stepData.Verify(d => d.DeleteDeploymentStepsAsync(It.IsAny<List<DeploymentStep>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         _steps.Verify(s => s.CreateDeploymentStepAsync(It.IsAny<CreateDeploymentStepCommand>(), It.IsAny<CancellationToken>()), Times.Never);
         _projectData.Verify(d => d.UpdateProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -292,7 +292,7 @@ public partial class DeploymentPlanApplierTests
         var ex = await Should.ThrowAsync<PublishProjectNameConflictException>(() => Applier().ApplyAsync(Application(Plan()), CancellationToken.None));
 
         ex.Name.ShouldBe("Acme.Web");
-        _projects.Verify(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _projects.Verify(p => p.CreatePublishedProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -333,7 +333,7 @@ public partial class DeploymentPlanApplierTests
         await Should.ThrowAsync<PermissionDeniedException>(() => Applier().ApplyAsync(Application(Plan()), CancellationToken.None));
 
         _scopeGuard.Verify(g => g.EnsureAsync(It.Is<IReadOnlyCollection<ResourceScopeTarget>>(t => t.Single() == new ResourceScopeTarget(null, 11, EnvironmentId)), It.IsAny<CancellationToken>()), Times.Once);
-        _projects.Verify(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _projects.Verify(p => p.CreatePublishedProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]

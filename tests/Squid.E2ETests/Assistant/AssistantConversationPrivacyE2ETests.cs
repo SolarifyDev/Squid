@@ -113,7 +113,7 @@ public class AssistantConversationPrivacyE2ETests : IClassFixture<ApiHostE2EFixt
     private Task<RoutingAnswer> GetAsync(string path, RoutingCaller caller = null, Credential credential = Credential.Jwt) => (caller ?? _person).SendAsync(_fixture.Client, credential, HttpMethod.Get, $"{Base}/{path}");
 
     // Reads an event stream to its end, or until the timeout; the server ends it after run.finished.
-    private async Task<(HttpStatusCode Status, int Events)> StreamAsync(string conversationId, string runId, RoutingCaller caller = null, int seconds = 60)
+    private async Task<(HttpStatusCode Status, int Events)> StreamAsync(string conversationId, string runId, RoutingCaller caller = null, int seconds = 60, Action onEvent = null)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{Base}/{conversationId}/runs/{runId}/events");
@@ -127,7 +127,13 @@ public class AssistantConversationPrivacyE2ETests : IClassFixture<ApiHostE2EFixt
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
         var events = 0;
 
-        while (await reader.ReadLineAsync(cts.Token) is { } line) if (line.StartsWith("data: ")) events++;
+        while (await reader.ReadLineAsync(cts.Token) is { } line)
+        {
+            if (!line.StartsWith("data: ")) continue;
+
+            events++;
+            onEvent?.Invoke();
+        }
 
         return (response.StatusCode, events);
     }
@@ -325,9 +331,11 @@ public class AssistantConversationPrivacyE2ETests : IClassFixture<ApiHostE2EFixt
         var owner = await RoutingTestUsers.CreateCallerAsync(_fixture, BuiltInRoles.ProjectViewer, [], spaceId);
         var conversation = await CreateConversationAsync(owner, spaceId);
         var run = await SendAsync(conversation, "a long question", owner);
-        var open = StreamAsync(conversation, run, owner, seconds: 90);
+        var delivers = new TaskCompletionSource();
+        var open = StreamAsync(conversation, run, owner, seconds: 120, onEvent: () => delivers.TrySetResult());
 
-        await Task.Delay(2000);
+        // An event was delivered, so the stream is open: one that never opened would end at once and prove nothing.
+        await delivers.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await LoseTheSpaceAsync(owner);
 
         var watch = System.Diagnostics.Stopwatch.StartNew();

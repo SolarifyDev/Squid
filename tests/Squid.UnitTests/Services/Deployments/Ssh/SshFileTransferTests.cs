@@ -1,11 +1,55 @@
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using Renci.SshNet;
+using Renci.SshNet.Common;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Ssh;
 
 namespace Squid.UnitTests.Services.Deployments.Ssh;
 
 public class SshFileTransferTests
 {
+    // === a private file ===
+
+    [Fact]
+    public void APrivateFile_IsRestrictedWhileItIsStillEmpty()
+    {
+        var steps = new List<string>();
+        var server = Server(steps);
+
+        SshFileTransfer.UploadPrivateBytes(server.Object, "secret"u8.ToArray(), "/work/values.txt");
+
+        steps.ShouldBe(["upload 0", "chmod 600", "upload 6"]);
+    }
+
+    [Theory]
+    [InlineData(typeof(SftpPermissionDeniedException))]
+    [InlineData(typeof(SshException))]
+    [InlineData(typeof(NotSupportedException))]
+    public void APrivateFile_ThatCannotBeRestricted_IsNotSent_AndSaysWhatToDo(Type refusal)
+    {
+        var steps = new List<string>();
+        var server = Server(steps);
+        server.Setup(s => s.ChangePermissions(It.IsAny<string>(), It.IsAny<short>())).Throws((Exception)Activator.CreateInstance(refusal, "refused"));
+
+        var failure = Should.Throw<DeploymentScriptException>(() => SshFileTransfer.UploadPrivateBytes(server.Object, "secret"u8.ToArray(), "/work/values.txt"));
+
+        steps.ShouldBe(["upload 0"], "nothing of the content may reach a file others can read");
+        failure.Message.ShouldContain("/work/values.txt");
+        failure.Message.ShouldContain("Allow the account to change permissions");
+    }
+
+    private static Mock<ISftpClient> Server(List<string> steps)
+    {
+        var server = new Mock<ISftpClient>();
+        server.Setup(s => s.GetAttributes(It.IsAny<string>())).Throws(new SftpPathNotFoundException("none"));
+        server.Setup(s => s.UploadFile(It.IsAny<Stream>(), It.IsAny<string>(), true, It.IsAny<Action<ulong>>())).Callback<Stream, string, bool, Action<ulong>>((content, _, _, _) => steps.Add($"upload {content.Length}"));
+        server.Setup(s => s.ChangePermissions(It.IsAny<string>(), It.IsAny<short>())).Callback<string, short>((_, mode) => steps.Add($"chmod {mode}"));
+
+        return server;
+    }
+
     private static string Sha256Hex(byte[] data)
         => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 

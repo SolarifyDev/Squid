@@ -16,7 +16,7 @@ public interface IDeploymentCheckpointService : IScopedDependency
     /// (<see cref="IInFlightScriptStore"/>) land tickets dispatched in the very
     /// first batch, before the first batch-boundary save creates the row.
     /// </summary>
-    Task EnsureExistsAsync(int serverTaskId, int deploymentId, CancellationToken ct = default);
+    Task EnsureExistsAsync(int serverTaskId, int? deploymentId, CancellationToken ct = default);
 
     Task DeleteAsync(int serverTaskId, CancellationToken ct = default);
 }
@@ -56,10 +56,10 @@ public class DeploymentCheckpointService(IRepository repository, IUnitOfWork uni
         return await repository.QueryNoTracking<DeploymentExecutionCheckpoint>(c => c.ServerTaskId == serverTaskId).FirstOrDefaultAsync(ct).ConfigureAwait(false);
     }
 
-    public Task EnsureExistsAsync(int serverTaskId, int deploymentId, CancellationToken ct = default)
+    public Task EnsureExistsAsync(int serverTaskId, int? deploymentId, CancellationToken ct = default)
         => _dbGate.RunAsync(() => EnsureExistsGatedAsync(serverTaskId, deploymentId, ct), ct);
 
-    private async Task EnsureExistsGatedAsync(int serverTaskId, int deploymentId, CancellationToken ct)
+    private async Task EnsureExistsGatedAsync(int serverTaskId, int? deploymentId, CancellationToken ct)
     {
         var exists = await repository.QueryNoTracking<DeploymentExecutionCheckpoint>(c => c.ServerTaskId == serverTaskId)
             .AnyAsync(ct).ConfigureAwait(false);

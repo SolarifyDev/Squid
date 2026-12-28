@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Enums;
 using EnvironmentEntity = Squid.Core.Persistence.Entities.Deployments.Environment;
@@ -27,7 +28,7 @@ public sealed class ResourceStateStamps(IRepository repository) : IResourceState
         [ResourceKind.DeploymentStep] = (s, ids, ct) => s.ModifiedAsync<DeploymentStep>(ids, ct),
         [ResourceKind.Channel] = (s, ids, ct) => s.ModifiedAsync<Channel>(ids, ct),
         [ResourceKind.ServerTask] = (s, ids, ct) => s.ServerTasksAsync(ids, ct),
-        [ResourceKind.VariableSet] = (s, ids, ct) => s.SelectAsync<VariableSet>(ids, e => new StampRow(e.Id, "v" + e.Version), ct),
+        [ResourceKind.VariableSet] = (s, ids, ct) => s.VariableSetsAsync(ids, ct),
         [ResourceKind.Machine] = (s, ids, ct) => s.ModifiedAsync<Machine>(ids, ct),
         [ResourceKind.Interruption] = (s, ids, ct) => s.ModifiedAsync<DeploymentInterruption>(ids, ct),
         [ResourceKind.Lifecycle] = (s, ids, ct) => s.ModifiedAsync<Lifecycle>(ids, ct),
@@ -39,7 +40,10 @@ public sealed class ResourceStateStamps(IRepository repository) : IResourceState
         [ResourceKind.Team] = (s, ids, ct) => s.ModifiedAsync<Team>(ids, ct),
         [ResourceKind.ScopedUserRole] = (s, ids, ct) => s.ModifiedAsync<ScopedUserRole>(ids, ct),
         [ResourceKind.LibraryVariableSet] = (s, ids, ct) => s.SelectAsync<LibraryVariableSet>(ids, e => new StampRow(e.Id, "v" + e.Version), ct),
-        [ResourceKind.DeploymentAction] = (s, ids, ct) => s.ModifiedAsync<DeploymentAction>(ids, ct)
+        [ResourceKind.DeploymentAction] = (s, ids, ct) => s.ModifiedAsync<DeploymentAction>(ids, ct),
+        [ResourceKind.RunbookRun] = (s, ids, ct) => s.ModifiedAsync<RunbookRun>(ids, ct),
+        [ResourceKind.Runbook] = (s, ids, ct) => s.ModifiedAsync<Runbook>(ids, ct),
+        [ResourceKind.AppSetup] = (s, ids, ct) => s.SelectAsync<AppSetupRun>(ids, e => new StampRow(e.Id, "v" + e.Claim + e.Status), ct)
     };
 
     public IReadOnlyCollection<ResourceKind> Kinds => (IReadOnlyCollection<ResourceKind>)Queries.Keys;
@@ -64,6 +68,11 @@ public sealed class ResourceStateStamps(IRepository repository) : IResourceState
     }
 
     private Task<List<StampRow>> SelectAsync<T>(int[] ids, Expression<Func<T, StampRow>> select, CancellationToken ct) where T : class, IEntity<int> => repository.QueryNoTracking<T>(e => ids.Contains(e.Id)).Select(select).ToListAsync(ct);
+
+    private Task<List<StampRow>> VariableSetsAsync(int[] ids, CancellationToken ct) =>
+        repository.QueryNoTracking<VariableSet>(e => ids.Contains(e.Id) && e.OwnerType != VariableSetOwnerType.Runbook)
+            .Select(e => new StampRow(e.Id, "v" + e.Version))
+            .ToListAsync(ct);
 
     private async Task<List<StampRow>> ServerTasksAsync(int[] ids, CancellationToken ct)
     {

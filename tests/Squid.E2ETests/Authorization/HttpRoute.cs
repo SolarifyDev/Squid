@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Squid.Api.Routing;
 using Squid.IntegrationTests.Services.Authorization.Frozen;
 using Squid.Message.Attributes;
+using Squid.Message.Commands.Deployments.Process.Step;
+using Squid.Message.Commands.Deployments.Runbook;
 using Squid.Message.Contracts;
 
 namespace Squid.E2ETests.Authorization;
@@ -35,6 +37,10 @@ public sealed partial record HttpRoute(string Method, string Template, Type Mess
     public HttpRequestMessage RequestFor(FrozenMessage message)
     {
         var sent = message.Create();
+        // Supply valid HTTP inputs without changing the shared frozen authorization cases.
+        if (sent is CreateRunbookCommand create) create.Runbook.Name = "Maintenance";
+        if (sent is UpdateDeploymentStepOrderCommand { StepOrders: [var step] }) step.StepOrder = 1;
+
         var path = PathOf(sent);
 
         if (path == null || HoldsWhatNoBodyCarries(sent)) return null;
@@ -66,8 +72,10 @@ public sealed partial record HttpRoute(string Method, string Template, Type Mess
         return null;
     }
 
-    // An id left out of the JSON on purpose can only come from the path.
-    private bool HoldsWhatNoBodyCarries(object message) => message.GetType().GetProperties().Any(property => property.GetCustomAttribute<ResourceScopeAttribute>() != null && property.GetCustomAttribute<JsonIgnoreAttribute>() != null && property.GetValue(message) != null && !Template.Contains('{'));
+    // A writable ignored id needs a path. Read-only scope ids are derived from the body, e.g. Runbook.ProjectId.
+    private bool HoldsWhatNoBodyCarries(object message) => !Template.Contains('{') && message.GetType().GetProperties().Any(property =>
+        property.CanWrite && property.GetCustomAttribute<ResourceScopeAttribute>() != null &&
+        property.GetCustomAttribute<JsonIgnoreAttribute>() != null && property.GetValue(message) != null);
 
     // ── Path ────────────────────────────────────────────────────────────────────────────
 

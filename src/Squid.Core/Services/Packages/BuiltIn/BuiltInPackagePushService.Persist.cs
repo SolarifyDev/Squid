@@ -25,10 +25,13 @@ internal sealed partial class BuiltInPackagePushService
 
     private async Task RecordVersionAsync(CancellationToken ct)
     {
-        var recording = new PackageRecording(_ctx.Feed, _ctx.PackageId, _ctx.Version, _ctx.Staged, _ctx.Format, _ctx.Inspection.ContentFingerprint, _ctx.Blob, _ctx.Command.Source, _ctx.Replacing, _ctx.Facts, _ctx.Command.DeleteAfterDeploy);
+        var recording = new PackageRecording(_ctx.Feed, _ctx.PackageId, _ctx.Version, _ctx.Staged, _ctx.Format, _ctx.Inspection.ContentFingerprint, _ctx.Blob, Source(), _ctx.Replacing, _ctx.Facts, _ctx.Command.DeleteAfterDeploy, PackageOrigins.OfUpload(_ctx.Command.GitSha, _ctx.Staged.Sha256));
 
         _ctx.Recorded = await recorder.RecordAsync(recording, ct).ConfigureAwait(false);
     }
+
+    // Content written back into an old version makes nothing new, so it is not marked as something its uploader may take back.
+    private string Source() => _ctx.ThroughApp && _ctx.Replacing == null ? BuiltInPackageRecorder.AppSource : _ctx.Command.Source.ToString().ToLowerInvariant();
 
     private PushBuiltInPackageResponseData BuildResponse(BuiltInPackage row, bool deduplicated)
     {

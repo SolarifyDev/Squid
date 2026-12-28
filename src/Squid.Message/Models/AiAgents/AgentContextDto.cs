@@ -14,7 +14,7 @@ public class AgentContextDto
     /// The version of the agent contract (context, operation search and description, the MCP tools) this server speaks. Raised when the contract
     /// grows by something a skill relies on, so a skill checks it is at least the version that added what it uses (<see cref="ContractChanges"/>).
     /// </summary>
-    public const int CurrentContractVersion = 6;
+    public const int CurrentContractVersion = 7;
 
     /// <summary>
     /// What each contract version added, by version: the MCP tools (by name) and the features agents rely on. A version is never edited once a
@@ -66,6 +66,10 @@ public class AgentContextDto
             "previousStartedAt on an upgrade that was sent: afterStartedAt of squid_wait_upgrade"
         ],
         [6] =
+        [
+            "squid_prepare_app_upload"
+        ],
+        [7] =
         [
             "squid_list_triggers",
             "squid_plan_create_trigger"

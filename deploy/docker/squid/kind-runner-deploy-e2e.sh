@@ -256,7 +256,7 @@ deploy_and_wait "first deployment"
 assert_log_has() { grep -qF -- "$1" <<< "$TASK_LOG" || fail "the task log has no '$1': the scripts did not run as squid-runner, or a step did not do its work. Task log: $TASK_LOG"; }
 
 assert_deployed() {
-    local label="$1" value="" waited=0
+    local label="$1" value="" helm_release="" waited=0
 
     grep -qx 'RUNNER=squid-runner' <<< "$TASK_LOG" || fail "$label: server-local scripts did not run as squid-runner; the task log says '$(grep -m1 '^RUNNER=' <<< "$TASK_LOG" || echo 'no RUNNER= line at all')' (check the server's 'Script isolation' log line: kubectl -n $NS logs squid)"
     assert_log_has "HOME=/home/squid-runner"
@@ -267,7 +267,9 @@ assert_deployed() {
     value="$(kubectl -n "$TARGET_NS" get configmap runner-e2e -o jsonpath='{.data.greeting}' 2>/dev/null || true)"
     [[ "$value" == "$OUTPUT_VALUE" ]] || fail "$label: ConfigMap runner-e2e in $TARGET_NS holds greeting='$value', expected '$OUTPUT_VALUE' from the Probe step's output variable (check: kubectl -n $TARGET_NS get configmap runner-e2e -o yaml)"
 
-    kubectl -n "$TARGET_NS" get secret -l owner=helm,name=demo -o name | grep -q . || fail "$label: no helm release secret for 'demo' in $TARGET_NS (check: kubectl -n $TARGET_NS get secret -l owner=helm)"
+    # Read it whole first: `kubectl | grep -q` under pipefail fails once kubectl gets SIGPIPE.
+    helm_release="$(kubectl -n "$TARGET_NS" get secret -l owner=helm,name=demo -o name 2>/dev/null || true)"
+    [[ -n "$helm_release" ]] || fail "$label: no helm release secret for 'demo' in $TARGET_NS (check: kubectl -n $TARGET_NS get secret -l owner=helm)"
 
     log "$label: RUNNER=squid-runner, namespace, ConfigMap greeting=$value, helm release demo all verified"
 }

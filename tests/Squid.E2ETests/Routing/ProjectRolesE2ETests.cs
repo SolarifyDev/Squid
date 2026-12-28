@@ -27,6 +27,7 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
     private DeliveryCaller _projectOwner;
     private DeliveryCaller _viewer;
     private DeliveryCaller _person;
+    private string _personName;
     private int _personId;
 
     private string Roles => $"/api/v2/projects/{_world.ProjectId}/access/roles";
@@ -37,9 +38,9 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
         _projectOwner = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.ProjectOwner, 1, _world.ProjectId);
         _viewer = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.ProjectViewer, 1);
 
-        var name = $"person-{Guid.NewGuid():N}"[..20];
-        _person = new DeliveryCaller((await IdentityTestUsers.CreatePersonAsync(fixture, name)).Jwt, null);
-        _personId = await IdentityTestUsers.UserIdAsync(fixture, name);
+        _personName = $"person-{Guid.NewGuid():N}"[..20];
+        _person = new DeliveryCaller((await IdentityTestUsers.CreatePersonAsync(fixture, _personName)).Jwt, null);
+        _personId = await IdentityTestUsers.UserIdAsync(fixture, _personName);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -181,6 +182,24 @@ public class ProjectRolesE2ETests(ApiHostE2EFixture<ProjectRolesE2ETests> fixtur
         (await _api.GetAsync(_projectOwner, $"{access}/people?take=501")).Status.ShouldBe(HttpStatusCode.BadRequest);
         (await _api.GetAsync(_viewer, $"{access}/people")).Status.ShouldBe(HttpStatusCode.Forbidden);
         (await _api.GetAsync(_viewer, $"{access}/changes?access=open")).Status.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task AProjectOwner_FindsSomebodyOutsideTheSpace_ByTheWholeUserNameOnly(Credential credential)
+    {
+        var candidates = $"/api/v2/projects/{_world.ProjectId}/access/candidates";
+
+        var found = await SendAsync(_projectOwner, credential, HttpMethod.Get, $"{candidates}?keyword={_personName.ToUpperInvariant()}");
+        var missed = await SendAsync(_projectOwner, credential, HttpMethod.Get, $"{candidates}?keyword={_personName[..^1]}");
+
+        found.Status.ShouldBe(HttpStatusCode.OK, found.Raw);
+        var person = found.Data!["items"]!.AsArray().Single()!;
+        (person["userId"]!.GetValue<int>(), person["inSpace"]!.GetValue<bool>()).ShouldBe((_personId, false));
+        (missed.Status, missed.Data!["totalCount"]!.GetValue<int>()).ShouldBe((HttpStatusCode.OK, 0), missed.Raw);
+        (await SendAsync(_viewer, credential, HttpMethod.Get, $"{candidates}?keyword={_personName}")).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await SendAsync(_projectOwner, credential, HttpMethod.Get, $"{candidates}?take=501")).Status.ShouldBe(HttpStatusCode.BadRequest);
     }
 
     [Fact]

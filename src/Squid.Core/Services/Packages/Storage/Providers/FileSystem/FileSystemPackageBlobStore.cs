@@ -67,6 +67,10 @@ public sealed class FileSystemPackageBlobStore(string root, Func<DateTime> utcNo
         {
             throw new PackageBlobNotFoundException(key);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new PackageBlobUnreadableException(key, ex);
+        }
     }
 
     public Task<bool> ExistsAsync(string key, CancellationToken ct) => Task.FromResult(File.Exists(ResolveForAccess(key)));

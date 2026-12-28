@@ -40,7 +40,7 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
         await spaceReferences.EnsureInSpaceAsync(command.SpaceId, ResourceKind.Environment, command.EnvironmentIds, [], cancellationToken).ConfigureAwait(false);
 
         var entity = string.IsNullOrEmpty(command.CertificateData)
-            ? GenerateSelfSignedEntity(command)
+            ? MakeSelfSignedEntity(command)
             : ImportCertificateEntity(command);
 
         entity.SpaceId = command.SpaceId;
@@ -58,14 +58,26 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
 
     private static Persistence.Entities.Deployments.Certificate ImportCertificateEntity(CreateCertificateCommand command)
     {
-        var certBytes = Convert.FromBase64String(command.CertificateData);
-        var entity = ParseCertificate(certBytes, command.Password);
+        var entity = ReadCertificate(command.CertificateData, command.Password);
 
         entity.Name = command.Name;
         entity.CertificateData = command.CertificateData;
         entity.Password = command.Password;
 
         return entity;
+    }
+
+    // The values come from the request as they were typed, and only the library looks at them: a name, a host name, a number of days.
+    private static Persistence.Entities.Deployments.Certificate MakeSelfSignedEntity(CreateCertificateCommand command)
+    {
+        try
+        {
+            return GenerateSelfSignedEntity(command);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            throw CertificateUnusableException.NotMakeable(ex);
+        }
     }
 
     private static Persistence.Entities.Deployments.Certificate GenerateSelfSignedEntity(CreateCertificateCommand command)
@@ -146,8 +158,7 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
     {
         var original = await certificateDataProvider.GetCertificateByIdAsync(command.Id, cancellationToken).ConfigureAwait(false) ?? throw new CertificateNotFoundException(command.Id);
 
-        var certBytes = Convert.FromBase64String(command.CertificateData);
-        var newEntity = ParseCertificate(certBytes, command.Password);
+        var newEntity = ReadCertificate(command.CertificateData, command.Password);
 
         newEntity.Name = original.Name;
         newEntity.Notes = original.Notes;
@@ -225,6 +236,22 @@ public class CertificateService(IMapper mapper, ICertificateDataProvider certifi
             throw new CertificateNotFoundException(request.Id);
 
         return new GetCertificateResponse { Data = mapper.Map<CertificateDto>(certificate) };
+    }
+
+    private static Persistence.Entities.Deployments.Certificate ReadCertificate(string base64, string password)
+    {
+        try
+        {
+            return ParseCertificate(Convert.FromBase64String(base64 ?? string.Empty), password);
+        }
+        catch (FormatException ex)
+        {
+            throw CertificateUnusableException.NotBase64(ex);
+        }
+        catch (CryptographicException ex)
+        {
+            throw CertificateUnusableException.NotReadable(ex);
+        }
     }
 
     private static Persistence.Entities.Deployments.Certificate ParseCertificate(byte[] data, string password)

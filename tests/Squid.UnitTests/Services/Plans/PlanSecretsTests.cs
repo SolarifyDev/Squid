@@ -1,3 +1,5 @@
+using Squid.Message.Commands.Publishing;
+using Squid.Core.Services.Security;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -173,6 +175,28 @@ public class PlanSecretsTests
     public void LiteralSecretFields_FindsSecretsWrittenOut_InTypedSecretFields(string body, string expected)
     {
         PlanSecrets.LiteralSecretFields(Operation(body), typeof(UpdateVariableSetCommand)).ShouldBe(expected == null ? [] : [expected]);
+    }
+
+    // A flag that is left out has the value the type gives it: an app's variable is a secret unless the request says it is not.
+    [Theory]
+    [InlineData("""{"variables":[{"name":"A","value":"hunter2"}]}""", true)]
+    [InlineData("""{"variables":[{"name":"A","value":"hunter2","isSensitive":true}]}""", true)]
+    [InlineData("""{"variables":[{"name":"A","value":"hunter2","isSensitive":false}]}""", false)]
+    public void AnAppsVariable_IsASecret_UnlessTheRequestSaysItIsNot(string body, bool secret)
+    {
+        PlanSecrets.LiteralSecretFields(Operation(body), typeof(PublishPackageCommand)).ShouldBe(secret ? ["/body/variables/0/value"] : []);
+        SecretJson.Masked(JsonNode.Parse(body), typeof(PublishPackageCommand)).ToJsonString().Contains("hunter2").ShouldBe(!secret);
+    }
+
+    [Theory]
+    [InlineData("""{"variables":[{"name":"A","value":{"$secret":"new"}}]}""")]
+    [InlineData("""{"variables":[{"name":"A","value":{"$secret":"generate"}}]}""")]
+    public void AnAppsVariable_TakesAMarker(string body)
+    {
+        var operation = Operation(body);
+
+        PlanSecrets.IsSecretField(operation, PlanSecrets.Find(operation).Single(), typeof(PublishPackageCommand)).ShouldBeTrue();
+        PlanSecrets.LiteralSecretFields(operation, typeof(PublishPackageCommand)).ShouldBeEmpty();
     }
 
     // Inside an untyped secret field every text is secret: nothing there says which one is not.

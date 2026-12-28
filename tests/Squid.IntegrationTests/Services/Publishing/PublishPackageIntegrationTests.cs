@@ -35,7 +35,7 @@ public partial class PublishPackageIntegrationTests : IntegrationTestBase<Publis
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-it-publish-{Guid.NewGuid():N}");
 
-    public PublishPackageIntegrationTests() : base("PublishPackage", "squid_it_publish_package")
+    public PublishPackageIntegrationTests() : base("PublishPackage", "squid_it_publish_package", RegisterTicketKey)
     {
     }
 

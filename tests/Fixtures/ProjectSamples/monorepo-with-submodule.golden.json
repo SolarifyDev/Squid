@@ -1,0 +1,69 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "8",
+    "node.package-json": "true",
+    "node.package-manager": "pnpm",
+    "node.lock-file": "pnpm-lock.yaml"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "pnpm",
+      "Source": {
+        "File": "pnpm-lock.yaml"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "build.private-registry",
+      "Value": "npm.pkg.github.com",
+      "Source": {
+        "File": ".npmrc",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "app",
+      "Value": "apps/api",
+      "Source": {
+        "File": "apps/api/package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "app",
+      "Value": "apps/web",
+      "Source": {
+        "File": "apps/web/package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "submodule.missing",
+      "Value": "packages/shared",
+      "Source": {
+        "File": ".gitmodules",
+        "Line": 2
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

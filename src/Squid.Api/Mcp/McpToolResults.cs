@@ -17,7 +17,7 @@ namespace Squid.Api.Mcp;
 /// <summary>
 /// A tool's answer. Success: the response's data as <c>{ "data": … }</c> structured content, repeated as JSON text; a result longer than
 /// <c>MaxResultChars</c> is cut there in the text and marked <c>truncated</c>. Failure: an <c>isError</c> result whose structured content is the
-/// REST error envelope (<see cref="SquidErrorResponses.From"/>) plus <c>nextStep</c>, so REST and MCP cannot tell an agent different things.
+/// REST error envelope (<see cref="CanonicalErrorRule.From"/>) plus <c>nextStep</c>, so REST and MCP cannot tell an agent different things.
 /// A success without data (nothing has the id) answers as a 404, as the canonical route does. Enums are names (<see cref="McpJson"/>), except
 /// the envelope's <c>code</c>, which is the HTTP status number exactly as REST writes it. A plan preview also says how to apply it, or, while it
 /// waits for secrets, how to preview it again once a person entered them; a plan waiting for confirmation shows its summary in the text.
@@ -79,13 +79,7 @@ public static class McpToolResults
 
     private static bool IsTruncated(CallToolResult result) => result.StructuredContent!.Value.TryGetProperty(TruncatedProperty, out var truncated) && truncated.GetBoolean();
 
-    public static CallToolResult Error(Exception exception, string nextStep = null)
-    {
-        var response = SquidErrorResponses.From(exception);
-        response.Code = SpaceRefusalRule.ForCanonical(exception, response.Code);
-
-        return Failure(response, exception, nextStep);
-    }
+    public static CallToolResult Error(Exception exception, string nextStep = null) => Failure(CanonicalErrorRule.From(exception), exception, nextStep);
 
     /// <summary>The result of applying a plan: its data as <see cref="Success"/>, plus <c>nextStep</c> (what to follow, or how to resume one that did not apply in full).</summary>
     public static CallToolResult Applied(SquidResponse response, int maxResultChars)

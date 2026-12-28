@@ -179,6 +179,90 @@ public partial class PublishPackageIntegrationTests
         (await CountAsync<Project>()).ShouldBe(projects, "both or neither, so that trying again meets a free name");
     }
 
+    // ── Variables of a new app: whoever becomes its owner may give them ──
+
+    // The two answers of one rule: whoever may give the variables owns the app afterwards, where it was published to.
+    [Theory]
+    [InlineData("unrestricted", false, true)]
+    [InlineData("group:apps", false, true)]
+    [InlineData("env:prod", false, true)]
+    [InlineData("unrestricted", true, false)]
+    public async Task ANewApp_TakesVariables_FromWhoeverWillOwnIt(string scope, bool isService, bool allowed)
+    {
+        var world = await SetUpAppsAsync();
+        await PushAsync(world.Space.SpaceId, DockerfileApp(), "2.0.0");
+        var publisher = await AddPublisherAsync(world, scope, isService);
+        var projects = await CountAsync<Project>();
+
+        if (!allowed)
+        {
+            (await Should.ThrowAsync<PermissionDeniedException>(() => PublishWithSecretAsync(world, publisher))).Permission.ShouldBe(Permission.VariableEdit);
+            (await CountAsync<Project>()).ShouldBe(projects);
+            return;
+        }
+
+        var app = await PublishWithSecretAsync(world, publisher);
+
+        (await StoredVariablesAsync()).Single().Value.ShouldNotContain("hunter2");
+        (await MayAsync(publisher, Permission.VariableEdit, app.ProjectId, world.Space.EnvironmentId)).ShouldBeTrue();
+
+        // As its owner they may change them with the next version too.
+        await PushAsync(world.Space.SpaceId, DockerfileApp("next"), "2.0.1");
+        await PublishWithSecretAsync(world, publisher, "2.0.1", app.ProjectId);
+    }
+
+    [Theory]
+    [InlineData("env:prod", true)]
+    [InlineData("env:other", false)]
+    [InlineData("group:other", false)]
+    [InlineData("project:other", false)]
+    public async Task WhoWillOwnANewProject_IsWhoIsMadeItsOwner(string scope, bool owns)
+    {
+        var world = await SetUpAppsAsync();
+        var publisher = await AddPublisherAsync(world, scope);
+        var app = await PublishNewAppAsync(world, await AddPublisherAsync(world, "unrestricted"));
+        void As(ContainerBuilder builder) => builder.RegisterInstance<ICurrentUser>(new Publisher(publisher)).SingleInstance();
+
+        await Run<IPublisherOwnership>(async ownership => (await ownership.WillOwnAsync(world.Space.SpaceId, world.AppsGroupId, world.Space.EnvironmentId, CancellationToken.None)).ShouldBe(owns), As);
+        await Run<IPublisherOwnership>(ownership => ownership.GiveAsync(app.ProjectId, CancellationToken.None), As);
+
+        (await MayAsync(publisher, Permission.VariableEdit, app.ProjectId, world.Space.EnvironmentId)).ShouldBe(owns);
+    }
+
+    [Fact]
+    public async Task AnAppTheyDoNotOwn_TakesNoVariablesFromThem()
+    {
+        var world = await SetUpAppsAsync();
+        await PushAsync(world.Space.SpaceId, DockerfileApp(), "2.0.0");
+        await PushAsync(world.Space.SpaceId, DockerfileApp("next"), "2.0.1");
+        var app = await PublishWithSecretAsync(world, await AddPublisherAsync(world, "unrestricted"));
+        var before = (await StoredVariablesAsync()).Single().Value;
+
+        await Should.ThrowAsync<PermissionDeniedException>(async () => await PublishWithSecretAsync(world, await AddPublisherAsync(world, "unrestricted"), "2.0.1", app.ProjectId));
+
+        (await StoredVariablesAsync()).Single().Value.ShouldBe(before);
+    }
+
+    // It makes nobody an owner, so a new project is no exception for it; its preview answers as it does.
+    [Fact]
+    public async Task APackagePublishedAsAnOrdinaryProject_StillNeedsTheRightToChangeVariables()
+    {
+        var world = await SetUpAppsAsync();
+        await PushAsync(world.Space.SpaceId, DockerfileApp(), "2.0.0");
+        var publisher = await AddPublisherAsync(world, "unrestricted");
+        var command = WithVariables(world.Space, "2.0.0", Give("DATABASE_URL", Secret));
+
+        (await Should.ThrowAsync<PermissionDeniedException>(() => SendAsAsync<PublishPackageCommand, PublishPackageResponse>(publisher, command))).Permission.ShouldBe(Permission.VariableEdit);
+        await Run<IPublishService>(async publishing => (await Should.ThrowAsync<PermissionDeniedException>(() => publishing.PreviewAsync(command, CancellationToken.None))).Permission.ShouldBe(Permission.VariableEdit), builder => builder.RegisterInstance<ICurrentUser>(new Publisher(publisher)).SingleInstance());
+    }
+
+    private async Task<PublishAppResponseData> PublishWithSecretAsync(ScopeWorld world, int publisher, string version = "2.0.0", int? projectId = null)
+    {
+        var command = new PublishAppCommand { SpaceId = world.Space.SpaceId, ProjectId = projectId, Name = "Shop", MachineId = await ServerIdAsync(world.Space), PackageId = PackageId, Version = version, Variables = [Give("DATABASE_URL", Secret)] };
+
+        return (await SendAsAsync<PublishAppCommand, PublishAppResponse>(publisher, command)).Data;
+    }
+
     private async Task<ScopeWorld> SetUpAppsAsync()
     {
         var world = await SetUpScopedAsync();

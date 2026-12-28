@@ -256,6 +256,8 @@ public class DeploymentTaskLogOrderingTests
 
         public Task UpdateActivityNodeStatusAsync(long nodeId, DeploymentActivityLogNodeStatus status, DateTimeOffset? endedAt = null, CancellationToken ct = default) => Task.CompletedTask;
 
+        public Task TryCloseRunningNodesAsync(int taskId) => Task.CompletedTask;
+
         public Task<List<ActivityLog>> GetTreeByTaskIdAsync(int serverTaskId, CancellationToken ct = default) => Task.FromResult(new List<ActivityLog>());
     }
 }

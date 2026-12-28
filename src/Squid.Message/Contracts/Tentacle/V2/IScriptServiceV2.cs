@@ -17,6 +17,9 @@ public interface IScriptServiceV2
     /// </summary>
     ScriptStatusResponseV2 StartScript(StartScriptCommandV2 command);
 
+    ScriptStatusResponseV2 StartScriptWithFence(StartScriptCommandV2 command, string epoch)
+        => throw new NotSupportedException();
+
     /// <summary>
     /// Returns the current status plus the logs after <see cref="ScriptStatusRequestV2.LastLogSequence"/>.
     /// Pass the returned <see cref="ScriptStatusResponseV2.NextLogSequence"/> back as the next cursor.
@@ -28,7 +31,8 @@ public interface IScriptServiceV2
 
     /// <summary>
     /// Requests cancellation and returns the status. Idempotent: cancelling a finished script returns
-    /// its final status; an unknown ticket yields <see cref="ScriptStateV2.UnknownTicket"/>.
+    /// its final status. An unknown ticket yields <see cref="ScriptStateV2.UnknownTicket"/> unless the caller
+    /// requests <see cref="CancelScriptCommandV2.FenceUnknownTicket"/> to prevent a delayed launch.
     /// </summary>
     ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command);
 

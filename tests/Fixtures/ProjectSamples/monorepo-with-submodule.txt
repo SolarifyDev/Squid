@@ -1,0 +1,23 @@
+-- package.json --
+{
+  "name": "shop",
+  "packageManager": "pnpm@9.1.0",
+  "devDependencies": { "turbo": "2" }
+}
+-- pnpm-lock.yaml --
+lockfileVersion: '9.0'
+-- .npmrc --
+@acme:registry=https://npm.pkg.github.com/
+//npm.pkg.github.com/:_authToken=never-kept
+-- .gitmodules --
+[submodule "shared"]
+	path = packages/shared
+	url = https://git.example/shared.git
+-- apps/web/package.json --
+{ "scripts": { "build": "vite build" }, "dependencies": { "vite": "5" } }
+-- apps/web/index.html --
+<div id="root"></div>
+-- apps/api/package.json --
+{ "scripts": { "start": "nest start", "start:prod": "node dist/main" } }
+-- packages/ui/package.json --
+{ "scripts": { "build": "tsup" } }

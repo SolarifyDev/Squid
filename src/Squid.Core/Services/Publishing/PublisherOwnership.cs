@@ -4,7 +4,6 @@ using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Identity;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
-using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 
 namespace Squid.Core.Services.Publishing;
 
@@ -16,27 +15,46 @@ public interface IPublisherOwnership : IScopedDependency
     /// creates the project. Squid itself owns nothing.
     /// </summary>
     Task GiveAsync(int projectId, CancellationToken ct);
+
+    /// <summary>Whether <see cref="GiveAsync"/> will make the caller owner in this environment of a project that is about to be created in the group.</summary>
+    Task<bool> WillOwnAsync(int spaceId, int? projectGroupId, int environmentId, CancellationToken ct);
 }
 
 public sealed class PublisherOwnership(ICurrentUser currentUser, IAuthorizationService authorization, IProjectDataProvider projects, IProjectRoleService projectRoles) : IPublisherOwnership
 {
     public async Task GiveAsync(int projectId, CancellationToken ct)
     {
-        if (currentUser.IsInternal || currentUser.Id is not { } userId) return;
-
         var project = await projects.GetProjectByIdAsync(projectId, ct).ConfigureAwait(false);
-        var deploys = await DeployGrantsAsync(project, userId, ct).ConfigureAwait(false);
 
-        if (deploys.Count == 0) return;
+        if (await FindOwnerAsync(project.SpaceId, new ResourceScopeTarget(project.Id, project.ProjectGroupId), ct).ConfigureAwait(false) is not { } owner) return;
 
-        await projectRoles.MakeOwnerAsync(project, userId, EnvironmentsOf(deploys), ct).ConfigureAwait(false);
+        await projectRoles.MakeOwnerAsync(project, owner.UserId, owner.EnvironmentIds, ct).ConfigureAwait(false);
     }
 
-    private async Task<List<RoleScopeGrant>> DeployGrantsAsync(ProjectEntity project, int userId, CancellationToken ct)
+    public async Task<bool> WillOwnAsync(int spaceId, int? projectGroupId, int environmentId, CancellationToken ct)
     {
-        var grants = await authorization.GetScopeGrantsAsync(new ResourceScopeRequest { UserId = userId, SpaceId = project.SpaceId, Permission = Permission.DeploymentCreate }, ct).ConfigureAwait(false);
+        // A target without a group would be covered by a role limited to other ones.
+        if (!ResourceScopeRules.IsBound(projectGroupId)) return false;
 
-        return grants.Where(grant => ResourceScopeRules.Allows(grant, new ResourceScopeTarget(project.Id, project.ProjectGroupId), ProjectAccessLevels.AllFollowSpace)).ToList();
+        var owner = await FindOwnerAsync(spaceId, new ResourceScopeTarget(ProjectGroupId: projectGroupId), ct).ConfigureAwait(false);
+
+        return owner != null && (owner.EnvironmentIds == null || owner.EnvironmentIds.Contains(environmentId));
+    }
+
+    /// <summary>Who owns a new project, and where; no environments means every one.</summary>
+    private sealed record Owner(int UserId, List<int> EnvironmentIds);
+
+    // The one place that says who owns what they publish. Null: nobody does.
+    private async Task<Owner> FindOwnerAsync(int spaceId, ResourceScopeTarget target, CancellationToken ct)
+    {
+        if (currentUser.IsInternal || currentUser.Id is not { } userId) return null;
+
+        if (!await projectRoles.CanOwnAsync(userId, ct).ConfigureAwait(false)) return null;
+
+        var grants = await authorization.GetScopeGrantsAsync(new ResourceScopeRequest { UserId = userId, SpaceId = spaceId, Permission = Permission.DeploymentCreate }, ct).ConfigureAwait(false);
+        var deploys = grants.Where(grant => ResourceScopeRules.Allows(grant, target, ProjectAccessLevels.AllFollowSpace)).ToList();
+
+        return deploys.Count == 0 ? null : new Owner(userId, EnvironmentsOf(deploys));
     }
 
     // Null: every environment.

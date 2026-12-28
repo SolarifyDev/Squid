@@ -3894,6 +3894,11 @@
           }
         ],
         "help": "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash."
+      },
+      {
+        "key": "Squid.Action.Script.VariablesFilePrefix",
+        "type": "String",
+        "help": "Send the variables with this name prefix as the file squid-variables.txt beside the script: per line a name, a space and the value in Base64."
       }
     ],
     "example": {

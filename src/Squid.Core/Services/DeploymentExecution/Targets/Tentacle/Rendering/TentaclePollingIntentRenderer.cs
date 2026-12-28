@@ -4,6 +4,7 @@ using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Rendering;
 using Squid.Core.Services.DeploymentExecution.Rendering.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Core.Services.DeploymentExecution.Validation;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
@@ -42,6 +43,7 @@ public sealed class TentaclePollingIntentRenderer : IIntentRenderer
             ExecutionMode = ExecutionMode.DirectScript,
             ContextPreparationPolicy = ContextPreparationPolicy.Apply,
             PayloadKind = PayloadKind.None,
+            DeploymentFiles = new DeploymentFileCollection(intent.Assets),
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
             EndpointContext = context.Target.EndpointContext,

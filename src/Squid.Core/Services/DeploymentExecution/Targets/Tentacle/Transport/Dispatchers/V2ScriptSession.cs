@@ -33,7 +33,7 @@ internal sealed class V2ScriptSession : IScriptAgentSession
     {
         var command = V2ScriptDispatcher.BuildCommand(spec);
 
-        return () => _context.Retry.ExecuteAsync(() => _raw.StartAsync(command), "StartScript", _context.Retry.StatusBudget, _context.Ct);
+        return () => _context.Retry.ExecuteAsync(() => _raw.StartAsync(command, spec.StopFenceEpoch), "StartScript", _context.Retry.StatusBudget, _context.Ct);
     }
 
     /// <summary>
@@ -53,5 +53,14 @@ internal sealed class V2ScriptSession : IScriptAgentSession
 
     // The cancel the observer sends mid-run (timeout, stop) takes the same V2 to V1 fall-back as the canceller: a rolled-back agent keeps its script running.
     private IScriptAgentClient ObservedClient(ScriptExecutionRequest request, ServiceEndPoint endpoint)
-        => _context.Downgrade == null ? _retrying : new V1FallbackCancelClient(_retrying, ticket => ProtocolDowngrade.CancelAsync(this, _context, new CancelTarget(request.Machine.Id, endpoint, ticket), CancellationToken.None));
+    {
+        if (_context.Downgrade == null) return _retrying;
+
+        var isStrictRequest = request.RequireStrictStopProof || request.RetainTicketOnTimeout;
+        var verifyLegacy = isStrictRequest && request.StopProofRequired == false;
+        return new V1FallbackCancelClient(_retrying,
+            ticket => ProtocolDowngrade.CancelObservedAsync(this, _context, new CancelTarget(request.Machine.Id, endpoint, ticket),
+                CancellationToken.None, allowLegacyStopConfirmation: verifyLegacy, waitForStop: isStrictRequest),
+            verifyLegacy ? request.OnLegacyStopConfirmed : null);
+    }
 }

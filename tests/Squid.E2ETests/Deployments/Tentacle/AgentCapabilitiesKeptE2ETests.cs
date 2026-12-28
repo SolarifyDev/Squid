@@ -66,7 +66,7 @@ public class AgentCapabilitiesKeptE2ETests : IClassFixture<LiveTaskE2EFixture<Ag
 
     // The agent describes its own system: when the server could not read that, no Linux agent could be upgraded from the page.
     [Fact]
-    public async Task ACheckedAgent_HasExactlyOneWayToBeUpgraded()
+    public async Task ACheckedAgent_HasExactlyOneUpgradeStrategyOnSupportedSystems()
     {
         var agent = 0;
         MachineRuntimeCapabilities known = null;
@@ -77,7 +77,8 @@ public class AgentCapabilitiesKeptE2ETests : IClassFixture<LiveTaskE2EFixture<Ag
 
         await _fixture.Run<IEnumerable<IMachineUpgradeStrategy>>(strategies =>
         {
-            strategies.Count(strategy => strategy.CanHandle(nameof(CommunicationStyle.TentaclePolling), known)).ShouldBe(1, $"the agent reported os '{known.Os}'");
+            known.IsMacOS.ShouldBe(OperatingSystem.IsMacOS());
+            strategies.Count(strategy => strategy.CanHandle(nameof(CommunicationStyle.TentaclePolling), known)).ShouldBe(OperatingSystem.IsMacOS() ? 0 : 1, $"the agent reported os '{known.Os}'");
 
             return Task.CompletedTask;
         });

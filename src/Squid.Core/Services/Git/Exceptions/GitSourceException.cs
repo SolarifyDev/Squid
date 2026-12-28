@@ -3,11 +3,11 @@ using Squid.Message.Enums;
 namespace Squid.Core.Services.Git.Exceptions;
 
 /// <summary>A repository could not be read. The message is safe to show: it never holds Git's own output, which the remote partly writes.</summary>
-public sealed class GitSourceException(GitSourceErrorKind kind) : InvalidOperationException(MessageOf(kind))
+public sealed class GitSourceException(GitSourceErrorKind kind, string host = null) : InvalidOperationException(MessageOf(kind, host))
 {
     public GitSourceErrorKind Kind { get; } = kind;
 
-    private static string MessageOf(GitSourceErrorKind kind) => kind switch
+    private static string MessageOf(GitSourceErrorKind kind, string host) => kind switch
     {
         GitSourceErrorKind.InvalidUrl => "The repository address must be an https:// address without a user name, password, query or fragment.",
         GitSourceErrorKind.InvalidReference => "The branch, tag or commit name is not valid.",
@@ -23,6 +23,8 @@ public sealed class GitSourceException(GitSourceErrorKind kind) : InvalidOperati
         GitSourceErrorKind.AccountUnusable => "The account cannot be used for Git. Use a Token or a Username/Password account of this space that is not limited to environments.",
         GitSourceErrorKind.GitUnavailable => "Git is missing on the Squid server or older than 2.37.",
         GitSourceErrorKind.Redirected => "The repository host redirects this address. Use the repository's clone address.",
+        GitSourceErrorKind.HostNotPublic => $"Squid found no public address for {host ?? "the repository host"}. If it is inside your network, an administrator can list it in GitSource:TrustedHosts.",
+        GitSourceErrorKind.FolderNotFound => "The folder was not found in the repository.",
         _ => "The Git repository could not be read."
     };
 }

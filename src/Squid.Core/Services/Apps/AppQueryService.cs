@@ -1,7 +1,12 @@
 using System.Globalization;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Publishing;
+using Squid.Message.Enums;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests;
 using Squid.Message.Response;
@@ -20,7 +25,7 @@ public interface IAppQueryService : IScopedDependency
     Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct);
 }
 
-public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement) : IAppQueryService
+public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement, IAppPackageGuard packages, IAuthorizationService authorization, ICurrentUser currentUser) : IAppQueryService
 {
     public const int MaxVersions = 30;
 
@@ -48,7 +53,29 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         app.ContainerPort = int.TryParse(AppProjection.InputOf(facts, PlanInputNames.ContainerPort), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : null;
         app.Versions = await LoadVersionsAsync(facts, ct).ConfigureAwait(false);
 
+        await DescribeUploadAsync(app, project, ct).ConfigureAwait(false);
+
         return app;
+    }
+
+    private async Task DescribeUploadAsync(AppDetailDto app, ProjectEntity project, CancellationToken ct)
+    {
+        if (!await MayChangeAsync(project, ct).ConfigureAwait(false)) return;
+
+        app.UploadRefusal = await packages.FindRefusalAsync(project, ct).ConfigureAwait(false);
+        app.CanUpload = app.UploadRefusal == null;
+    }
+
+    // As the upload itself is authorized.
+    private async Task<bool> MayChangeAsync(ProjectEntity project, CancellationToken ct)
+    {
+        if (currentUser.IsInternal) return true;
+
+        if (currentUser.Id is not { } userId) return false;
+
+        var request = new PermissionCheckRequest { UserId = userId, Permission = Permission.ProcessEdit, SpaceId = project.SpaceId, Targets = [new ResourceScopeTarget(project.Id, project.ProjectGroupId)] };
+
+        return (await authorization.CheckPermissionAsync(request, ct).ConfigureAwait(false)).IsAuthorized;
     }
 
     public async Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct)
@@ -81,6 +108,7 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         if (facts.Latest == null) return [];
 
         var publishes = await data.GetPublishesAsync(facts.Project.Id, facts.Latest.EnvironmentId, MaxVersions, ct).ConfigureAwait(false);
+        var packages = await LoadPackagesAsync(facts.Project, publishes, ct).ConfigureAwait(false);
         var offered = new HashSet<int>();
         var canGoBack = AppProjection.SeesEveryServer(facts);
 
@@ -94,7 +122,20 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
             At = p.At,
             IsOnline = p.DeploymentId == facts.Online?.DeploymentId,
             CanGoBackTo = canGoBack && p.State == TaskState.Success && p.ReleaseId != facts.Online?.ReleaseId && offered.Add(p.ReleaseId),
-            Problem = AppProjection.ProblemOf(p)
+            Problem = AppProjection.ProblemOf(p),
+            PackageSha256 = packages.GetValueOrDefault(p.ReleaseId)?.Sha256,
+            Origin = AppProjection.OriginOf(packages.GetValueOrDefault(p.ReleaseId))
         }).ToList();
+    }
+
+    // Somebody can add steps with other packages to an app's project. A release whose selections could then mean more than one version of the app's package says nothing.
+    private async Task<Dictionary<int, AppReleasePackage>> LoadPackagesAsync(ProjectEntity app, List<AppPublish> publishes, CancellationToken ct)
+    {
+        if (PublishedProjectMarker.TryParse(app.Json)?.PackageId is not { Length: > 0 } packageId) return [];
+
+        var releaseIds = publishes.Select(p => p.ReleaseId).Distinct().ToList();
+        var used = await data.GetReleasePackagesAsync(releaseIds, app.SpaceId, packageId, ct).ConfigureAwait(false);
+
+        return used.GroupBy(u => u.ReleaseId).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
     }
 }

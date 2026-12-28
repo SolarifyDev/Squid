@@ -365,13 +365,19 @@ public class ScriptRecoveryServiceTests : IDisposable
     public void Recovery_CompletedPod_CleansUpPodWorkspaceAndMutexExactlyOnce()
     {
         SeedStateFile("clean-ticket", "squid-script-clean", "NoIsolation");
-        SetupCompletedPod("squid-script-clean", "Failed", ScriptContainer(3, "Error"));
+        _ops.Setup(o => o.ReadPodStatus("squid-script-clean", "test-ns")).Returns(new V1Pod
+        {
+            Metadata = new V1ObjectMeta { Name = "squid-script-clean", Uid = "clean-uid", ResourceVersion = "1",
+                Labels = new Dictionary<string, string> { ["squid.io/ticket-id"] = "clean-ticket" } },
+            Spec = new V1PodSpec { RestartPolicy = "Never" },
+            Status = new V1PodStatus { Phase = "Failed", ContainerStatuses = [ScriptContainer(3, "Error")] }
+        });
         SetupPodLogs("boom\n");
 
         _recovery.RecoverScripts(_tempWorkspace, _service, _podManager, _mutex);
         _service.CompleteScript(new CompleteScriptCommand(new ScriptTicket("clean-ticket"), 0));
 
-        _ops.Verify(o => o.DeletePod("squid-script-clean", It.IsAny<string>(), It.IsAny<int?>()), Times.Once);
+        _ops.Verify(o => o.DeletePod("squid-script-clean", "test-ns", It.IsAny<int?>(), "clean-uid"), Times.Once);
         Directory.Exists(Path.Combine(_tempWorkspace, "clean-ticket")).ShouldBeFalse();
         _service.MutexLocks.ContainsKey("clean-ticket").ShouldBeFalse();
         _service.ActiveScripts.ContainsKey("clean-ticket").ShouldBeFalse();

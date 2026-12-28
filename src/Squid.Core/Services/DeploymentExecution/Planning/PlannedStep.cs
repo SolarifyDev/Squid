@@ -27,7 +27,7 @@ public sealed record PlannedStep
     /// <summary>The roles required by this step as declared on the step properties.</summary>
     public IReadOnlyList<string> RequiredRoles { get; init; } = Array.Empty<string>();
 
-    /// <summary>Targets that matched this step's required roles (empty for step-level / server-only / skipped steps).</summary>
+    /// <summary>Targets matched by the step and at least one runnable target-level action.</summary>
     public IReadOnlyList<PlannedTarget> MatchedTargets { get; init; } = Array.Empty<PlannedTarget>();
 
     /// <summary>Runnable actions on this step (env/channel/skip-list filtered).</summary>

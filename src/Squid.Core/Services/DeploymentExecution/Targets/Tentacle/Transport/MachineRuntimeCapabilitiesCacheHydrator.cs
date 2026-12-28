@@ -92,7 +92,7 @@ public sealed class MachineRuntimeCapabilitiesCacheHydrator : IStartable
     /// </summary>
     internal static IReadOnlyDictionary<string, string> BuildMetadataDictionary(MachineRuntimeCapabilities capabilities)
     {
-        return new Dictionary<string, string>(StringComparer.Ordinal)
+        var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["os"] = capabilities.Os ?? string.Empty,
             ["osVersion"] = capabilities.OsVersion ?? string.Empty,
@@ -101,5 +101,13 @@ public sealed class MachineRuntimeCapabilitiesCacheHydrator : IStartable
             ["architecture"] = capabilities.Architecture ?? string.Empty,
             ["installedRoles"] = capabilities.InstalledRoles ?? string.Empty
         };
+
+        if (!string.IsNullOrEmpty(capabilities.ScriptPodMode))
+            metadata["scriptPodMode"] = capabilities.ScriptPodMode;
+
+        if (capabilities.CanPatchKubernetesPods.HasValue)
+            metadata["kubernetes.canPatchPods"] = capabilities.CanPatchKubernetesPods.Value ? "yes" : "no";
+
+        return metadata;
     }
 }

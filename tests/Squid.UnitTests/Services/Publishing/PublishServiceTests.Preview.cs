@@ -45,7 +45,7 @@ public partial class PublishServiceTests
         _actions.Setup(a => a.GetDeploymentActionsByStepIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _storedActions);
         _actionProperties.Setup(a => a.GetDeploymentActionPropertiesByActionIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _storedProperties);
 
-        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object);
+        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object, _snapshots.Object);
     }
 
     private PlanApplicationPreview _previewed;

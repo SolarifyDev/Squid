@@ -6,6 +6,7 @@ using Squid.Api.Routing;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Message.Contracts;
 using Squid.Message.Models.Plans;
 
 namespace Squid.Api.Plans;
@@ -28,7 +29,7 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         var routeValues = RouteValues(operation, target);
         var routeProperties = MergeRouteValues(message, routeValues, references);
 
-        return new BoundOperation(message, target.HttpMethod, catalog.ResponseOf(target.MessageType), routeProperties, references, BindRead(target, routeValues));
+        return new BoundOperation(message, target.HttpMethod, catalog.ResponseOf(target.MessageType), routeProperties, references, BindRead(target, message, references, routeValues));
     }
 
     private CanonicalOperation Find(string operationId)
@@ -125,7 +126,7 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         _ => value.GetRawText()
     };
 
-    private BoundOperation BindRead(CanonicalOperation target, IReadOnlyDictionary<string, JsonElement> routeValues)
+    private BoundOperation BindRead(CanonicalOperation target, object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, IReadOnlyDictionary<string, JsonElement> routeValues)
     {
         if (target.HttpMethod == HttpMethods.Post || operations.ReadOf(target) is not { } read) return null;
 
@@ -133,6 +134,42 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         var references = new List<PlanReferenceSite>();
         var routeProperties = MergeRouteValues(message, routeValues, references);
 
+        CopyReadContext(writeMessage, writeReferences, message, references, routeProperties);
+
         return new BoundOperation(message, read.HttpMethod, catalog.ResponseOf(read.MessageType), routeProperties, references);
+    }
+
+    private static void CopyReadContext(object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, object readMessage, List<PlanReferenceSite> readReferences, IReadOnlyList<string> readRouteProperties)
+    {
+        if (writeMessage is IRunbookProcessScoped && readMessage is IRunbookProcessScoped)
+            CopyContextProperty(writeMessage, writeReferences, readMessage, readReferences, readRouteProperties, nameof(IRunbookProcessScoped.RunbookId));
+
+        CopyContextProperty(writeMessage, writeReferences, readMessage, readReferences, readRouteProperties, "ProjectId");
+    }
+
+    private static void CopyContextProperty(object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, object readMessage, List<PlanReferenceSite> readReferences, IReadOnlyList<string> readRouteProperties, string propertyName)
+    {
+        if (readRouteProperties.Contains(propertyName, StringComparer.OrdinalIgnoreCase)) return;
+
+        var source = writeMessage.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+        var destination = readMessage.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+
+        if (source == null || destination == null || !destination.CanWrite) return;
+
+        var reference = writeReferences.FirstOrDefault(r => PlanReferences.IsAbout([r], propertyName));
+
+        if (reference != null) readReferences.Add(reference);
+
+        var value = source.GetValue(writeMessage);
+
+        if (value == null) return;
+
+        var targetType = Nullable.GetUnderlyingType(destination.PropertyType) ?? destination.PropertyType;
+
+        if (value.GetType() != targetType) return;
+
+        if (value is int id && id <= 0) return;
+
+        destination.SetValue(readMessage, value);
     }
 }

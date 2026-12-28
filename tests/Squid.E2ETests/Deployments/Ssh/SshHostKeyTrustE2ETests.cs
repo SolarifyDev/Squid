@@ -65,6 +65,31 @@ public class SshHostKeyTrustE2ETests
         refused.LogLines.ShouldNotContain("must-not-run");
     }
 
+    [Fact]
+    public async Task APrivateFile_IsReadableByTheDeployingAccountAlone_AndIsGoneAfterTheScript()
+    {
+        if (!_fixture.DockerAvailable)
+        {
+            Console.WriteLine($"[SKIP] SSH private file e2e: {_fixture.SkipReason}");
+            return;
+        }
+
+        var machineId = await RegisterTargetWithoutFingerprintAsync().ConfigureAwait(false);
+        var files = new DeploymentFileCollection([DeploymentFile.Asset("private.txt", "TOKEN czNjcmV0\n"u8.ToArray()) with { IsPrivate = true }, DeploymentFile.Asset("plain.txt", "x"u8.ToArray())]);
+
+        var run = await ExecuteAsync(machineId, "ls -l private.txt plain.txt; cat private.txt; echo \"folder=$PWD\"", files).ConfigureAwait(false);
+
+        run.Success.ShouldBeTrue(string.Join("\n", run.LogLines.Concat(run.StderrLines)));
+        ModeOf(run, "private.txt").ShouldBe("-rw-------");
+        ModeOf(run, "plain.txt").ShouldBe("-rw-r--r--", "a file that is not private keeps the server's default permissions, as before");
+        run.LogLines.ShouldContain("TOKEN czNjcmV0", "the content arrives whole although the file was restricted before it was sent");
+
+        var folder = run.LogLines.Single(l => l.StartsWith("folder=", StringComparison.Ordinal))["folder=".Length..];
+        var after = await ExecuteAsync(machineId, $"test ! -e '{folder}/private.txt' && echo gone", DeploymentFileCollection.Empty).ConfigureAwait(false);
+
+        after.LogLines.ShouldContain("gone", "the working folder is removed with the file in it");
+    }
+
     private static string ModeOf(ScriptExecutionResult result, string name)
     {
         var line = result.LogLines.Single(l => l.TrimEnd().EndsWith(name, StringComparison.Ordinal) && (l.StartsWith('d') || l.StartsWith('-')));

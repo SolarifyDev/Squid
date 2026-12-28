@@ -5,6 +5,7 @@ using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Models.Plans;
@@ -87,8 +88,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         _ => PlanIssues.Single(exception)
     };
 
-    // The roles are a field of the request; every other input is a key of its inputs.
-    private static string FieldOf(string input) => input == TargetRolesField ? TargetRolesField : $"inputs.{input}";
+    // The roles and the variables are fields of the request; every other input is a key of its inputs.
+    private static string FieldOf(string input) => input is TargetRolesField or AppVariableService.Field ? input : $"inputs.{input}";
 
     /// <summary>What the publish will do, one line each, as a person reads it before confirming; every value is cleaned and cut.</summary>
     public static IEnumerable<string> DetailsOf(PublishPreviewDto publish)
@@ -101,10 +102,20 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
 
         foreach (var (name, value) in publish.Inputs) yield return $"Set {V(name)} = {V(value)} for {V(publish.Deployment.EnvironmentName)}";
 
+        foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead" : string.Empty)}";
+
         foreach (var line in ReleaseLines(publish.Release)) yield return line;
 
         yield return $"Deploy to {V(publish.Deployment.EnvironmentName)} (#{publish.Deployment.EnvironmentId}) on {Join(publish.Deployment.Targets)} (roles {Join(publish.Deployment.TargetRoles)})";
     }
+
+    private static string VariableAction(AppVariableChange change) => change switch
+    {
+        AppVariableChange.Set => "Set the app's variable",
+        AppVariableChange.Generate => "Make a random value for the app's variable",
+        AppVariableChange.Remove => "Remove the app's variable",
+        _ => "Keep the app's variable"
+    };
 
     private static string ProcessLine(PublishPreviewDto publish) => publish.Process switch
     {
@@ -138,7 +149,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
 
         yield return $"Use release {V(release.Version)} (#{release.Id}): it deploys the process it was saved with: {Join(release.Steps)}";
 
-        if (release.RefreshesVariables) yield return $"Refresh release {V(release.Version)}'s variable snapshot (an input's value changes)";
+        if (release.RefreshesVariables) yield return $"Refresh release {V(release.Version)}'s variable snapshot";
     }
 
     private static string Join(IEnumerable<string> values) => string.Join(", ", values.Select(V));

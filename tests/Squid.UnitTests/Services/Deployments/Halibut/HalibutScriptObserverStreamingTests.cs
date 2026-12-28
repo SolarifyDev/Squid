@@ -187,6 +187,24 @@ public class HalibutScriptObserverStreamingTests
     }
 
     [Fact]
+    public async Task PersistentSinkFailure_KeepsOnlyTheBoundedTailWithOneGapMarker()
+    {
+        var observer = new HalibutScriptObserver(new ObserverSettings { MaxLogEntries = 3 });
+        _scriptClient.Setup(s => s.GetStatusAsync(It.IsAny<ScriptStatusRequest>())).ReturnsAsync(CompleteWith(_ticket, Lines(5)));
+        _scriptClient.Setup(s => s.CompleteScriptAsync(It.IsAny<CompleteScriptCommand>()))
+            .ReturnsAsync(CompleteWith(_ticket, [new ProcessOutput(ProcessOutputSource.StdErr, "last")]));
+
+        var result = await observer.ObserveAndCompleteAsync(_machine, _scriptClient.Object, _ticket, _timeout, CancellationToken.None,
+            outputSink: (_, _) => throw new TimeoutException());
+
+        result.OutputStreamed.ShouldBeFalse();
+        result.UnacknowledgedOutput.Count.ShouldBe(4);
+        result.UnacknowledgedOutput[0].Text.ShouldContain("truncated");
+        result.UnacknowledgedOutput.Skip(1).Select(line => line.Text).ShouldBe(["line-4", "line-5", "last"]);
+        result.UnacknowledgedOutput.Last().IsStdErr.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Truncation_InsertsGapMarkerAtHead_AndDropsOldest()
     {
         var observer = new HalibutScriptObserver(new ObserverSettings { MaxLogEntries = 3 });
@@ -248,5 +266,46 @@ public class HalibutScriptObserverStreamingTests
 
         result.LogLines.ShouldNotContain(l => l.Contains("truncated"));
         result.LogLines.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task Streaming_SinkFailsThenObservationCancels_FlushesUnacknowledgedLinesBeforeRethrowing()
+    {
+        using var cts = new CancellationTokenSource();
+        var pollCount = 0;
+
+        _scriptClient.Setup(s => s.GetStatusAsync(It.IsAny<ScriptStatusRequest>()))
+            .ReturnsAsync(() =>
+            {
+                pollCount++;
+                if (pollCount == 1)
+                    return new ScriptStatusResponse(_ticket, ProcessState.Running, 0,
+                        new List<ProcessOutput> { new(ProcessOutputSource.StdOut, "buffered-line") }, 1);
+
+                cts.Cancel();
+                return new ScriptStatusResponse(_ticket, ProcessState.Running, 0,
+                    new List<ProcessOutput> { new(ProcessOutputSource.StdErr, "buffered-err") }, 2);
+            });
+        _scriptClient.Setup(s => s.CancelScriptAsync(It.IsAny<CancelScriptCommand>()))
+            .ReturnsAsync(new ScriptStatusResponse(_ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), 2));
+
+        var sinkCalls = 0;
+        var flushed = new List<ScriptOutputLine>();
+        ScriptOutputSink flakyThenHealthySink = (batch, sinkCt) =>
+        {
+            sinkCalls++;
+            if (sinkCalls == 1) throw new InvalidOperationException("transient db failure");
+
+            sinkCt.IsCancellationRequested.ShouldBeFalse("best-effort flush must not use the already-cancelled run token");
+            flushed.AddRange(batch);
+            return Task.CompletedTask;
+        };
+
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            _observer.ObserveAndCompleteAsync(_machine, _scriptClient.Object, _ticket, _timeout, cts.Token, outputSink: flakyThenHealthySink));
+
+        flushed.Select(l => l.Text).ShouldBe(["buffered-line", "buffered-err"]);
+        flushed[0].IsStdErr.ShouldBeFalse();
+        flushed[1].IsStdErr.ShouldBeTrue();
     }
 }

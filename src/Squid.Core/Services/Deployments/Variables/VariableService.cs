@@ -1,3 +1,4 @@
+using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Security;
@@ -67,6 +68,7 @@ public class VariableService : IVariableService
 
     public async Task<VariableSetDto> CreateVariableSetAsync(CreateVariableSetCommand command, CancellationToken cancellationToken)
     {
+        EnsureSupportedOwner(command.OwnerType);
         var variableSet = _mapper.Map<VariableSet>(command);
 
         await _scopeSpaceReferences.EnsureInSpaceAsync(variableSet.SpaceId, command.Variables, 0, cancellationToken).ConfigureAwait(false);
@@ -87,6 +89,7 @@ public class VariableService : IVariableService
     private async Task<VariableSetDto> ReplaceVariableSetAsync(UpdateVariableSetCommand command, CancellationToken cancellationToken)
     {
         var variableSet = await GetAndValidateVariableSet(command.Id, cancellationToken).ConfigureAwait(false);
+        EnsureSupportedOwner(command.OwnerType);
 
         EnsureVersionUnchanged(variableSet, command.Version);
 
@@ -140,7 +143,7 @@ public class VariableService : IVariableService
     {
         var variableSet = await _variableDataProvider.GetVariableSetByIdAsync(id, cancellationToken).ConfigureAwait(false);
 
-        if (variableSet == null) return null;
+        if (variableSet == null || variableSet.OwnerType == VariableSetOwnerType.Runbook) return null;
 
         var variableSetDto = _mapper.Map<VariableSetDto>(variableSet);
         var variables = await _variableDataProvider.GetStoredVariablesByVariableSetIdAsync(id, cancellationToken).ConfigureAwait(false);
@@ -335,10 +338,16 @@ public class VariableService : IVariableService
     {
         var variableSet = await _variableDataProvider.GetVariableSetByIdAsync(id, cancellationToken).ConfigureAwait(false);
 
-        if (variableSet == null)
+        if (variableSet == null || variableSet.OwnerType == VariableSetOwnerType.Runbook)
             throw new VariableSetNotFoundException(id);
 
         return variableSet;
+    }
+
+    private static void EnsureSupportedOwner(VariableSetOwnerType ownerType)
+    {
+        if (ownerType == VariableSetOwnerType.Runbook)
+            throw new ValidationException("Runbook variable sets are managed by the Runbook aggregate.");
     }
 
     private async Task EnsureLibraryVariableSetsAsync(List<VariableSet> variableSets, CancellationToken ct)

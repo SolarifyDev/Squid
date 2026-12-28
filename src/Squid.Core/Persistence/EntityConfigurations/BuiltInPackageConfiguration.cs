@@ -11,5 +11,6 @@ public class BuiltInPackageConfiguration : IEntityTypeConfiguration<BuiltInPacka
         builder.HasKey(p => p.Id);
         builder.Property(p => p.Id).ValueGeneratedOnAdd();
         builder.Property(p => p.Facts).HasColumnType("jsonb");
+        builder.Property(p => p.Origin).HasColumnType("jsonb");
     }
 }
