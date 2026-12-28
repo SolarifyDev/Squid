@@ -49,6 +49,9 @@ public static class McpNextSteps
     /// <summary>For the in-product assistant, whose plan waits for a person's approval: its own <c>confirmedPlanId</c> counts for nothing, so all it can do is wait.</summary>
     public const string AwaitPersonsApproval = "Nothing changed. The person was asked to approve this plan in Squid and has not yet: tell them it waits for their approval, and do not apply it again or try to confirm it yourself.";
 
+    /// <summary>For a plan with a decision only a person can take: what the agent or its client says a person confirmed does not count.</summary>
+    public const string ApproveInSquid = "Nothing changed. Show this summary to the user and tell them that only they can decide it, in Squid itself: the plan waits there for their approval. Once they say they approved it, call squid_apply_plan again with the same arguments. A confirmedPlanId does not count here.";
+
     /// <summary>
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
     /// confirmation it got then (when Squid asked the person, the model cannot send that answer again). Its result stands.
@@ -237,7 +240,7 @@ public static class McpNextSteps
     public const string UseASecretSlot = "Never put a secret in a tool argument: where a password, key or token goes, put {\"$secret\":\"new\",\"label\":\"<what it is>\"} and Squid asks the user for it on its own page (or {\"$secret\":\"generate\"} to have Squid make one up). Call again without the value.";
 
     // The resend path: the agent shows the summary to the person, and applies only on their yes.
-    private static string ConfirmFirst(PlanConfirmationRequiredException exception) => $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
+    private static string ConfirmFirst(PlanConfirmationRequiredException exception) => exception?.Confirmation.OnlyInSquid == true ? ApproveInSquid : $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
 
     private static string ForErrorKind(SquidResponse envelope, Exception exception) => ForKind(envelope.ErrorKind, exception);
 

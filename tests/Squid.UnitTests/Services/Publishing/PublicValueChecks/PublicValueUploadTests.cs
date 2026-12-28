@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Squid.Core.Services.Packages.BuiltIn;
@@ -43,9 +44,31 @@ public class PublicValueUploadTests
     {
         var many = string.Concat(Enumerable.Range(0, FoundPublicValues.MaxPerFile + 1).Select(i => $"VITE_N{i}=1\n"));
 
-        await PushAsync((".env", "VITE_A=1\n" + new string('#', PackageArchiveTextReader.MaxTextBytes)), (".env.local", many), (".env.production", $"VITE_{new string('N', FoundPublicValues.MaxNameLength)}=1"), ("./.env.production.local", "VITE_A=1"), (".env.production.local", "VITE_A=2"), ("package.json", "{}"));
+        await PushAsync((".env", "VITE_A=1\n" + new string('#', PackageArchiveTextReader.MaxTextBytes)), (".env.local", many), (".env.production", $"VITE_{new string('N', FoundPublicValues.MaxNameLength)}=1"), (".env.production.local", "VITE_A=2"), ("sub/.env", "VITE_A=1"), ("package.json", "{}"));
 
-        Record().NotRead.ShouldBe([".env", ".env.local", ".env.production", ".env.production.local"]);
+        Record().NotRead.ShouldBe([".env", ".env.local", ".env.production"]);
+    }
+
+    // One of the two is what a build on the target finds there, and which one depends on its file system.
+    [Theory]
+    [InlineData("./.env")]
+    [InlineData(".//.env")]
+    public void AFileThatIsThereTwice_CountsAsNotRead(string again)
+    {
+        var scanner = new PackageArchiveScanner(new HashSet<string>(), new HashSet<string>(), PublicValues.Files);
+
+        foreach (var path in new[] { ".env", again, "package.json" })
+            if (scanner.Observe(path)) scanner.Captured(path, $"VITE_A={path}");
+
+        FoundPublicValues.Of(scanner.Finish()).NotRead.ShouldBe([".env"]);
+    }
+
+    [Fact]
+    public async Task ANameInAnotherCase_IsLookedThroughAsWell()
+    {
+        await PushAsync((".ENV", $"VITE_STRIPE={Secret}"), ("package.json", "{}"));
+
+        Record().Values.Single().ShouldSatisfyAllConditions(v => v.File.ShouldBe(".ENV"), v => v.LooksPrivate.ShouldBeTrue());
     }
 
     [Fact]

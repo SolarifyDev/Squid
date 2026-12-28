@@ -22,7 +22,6 @@ public partial class PlanService
         public List<(ResourceKind Kind, int Id)> Named { get; } = [];
         public string StateFingerprint { get; set; }
         public List<StampedResource> Stamped { get; set; } = [];
-        public bool TakesPersonsDecision { get; set; }
         public List<PlanSecretNeededDto> SecretsNeeded { get; } = [];
         public DateTimeOffset? SecretsExpireAt { get; set; }
 

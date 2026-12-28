@@ -67,7 +67,6 @@ public partial class PlanService
     // What needs a person's confirmation is PlanConfirmationDecision's: High risk for anyone, and every change the in-product assistant applies.
     private bool RequiresConfirmation(ChangeRisk risk) => PlanConfirmationDecision.IsRequired(origin.Current, risk);
 
-    // A decision only a person may take needs one whatever the risk.
     private static IReadOnlyList<string> PersonsDecisionsOf(BoundOperation bound) => (bound?.Message as ITakesPersonsDecision)?.PersonsDecisions ?? [];
 
     private IssuedToken IssueToken(ChangeRisk risk)
@@ -89,7 +88,7 @@ public partial class PlanService
         RequestHash = requestHash.Of(_ctx.SpaceId, _ctx.Operations),
         StateFingerprint = _ctx.StateFingerprint,
         Risk = risk,
-        RequiresConfirmation = RequiresConfirmation(risk) || _ctx.TakesPersonsDecision,
+        RequiresConfirmation = RequiresConfirmation(risk),
         Operations = _ctx.Operations.Count,
         IssuedAt = _ctx.Now.ToUnixTimeSeconds(),
         ExpiresAt = expiresAt.ToUnixTimeSeconds()

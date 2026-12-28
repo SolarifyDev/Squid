@@ -68,6 +68,26 @@ public class RecipeRecommendationServiceTests
         _packages.Setup(p => p.GetAsync(FeedId, "Acme.Web", "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = "Acme.Web", Version = "1.2.3", Facts = facts.Length == 0 ? null : PackageFactsJson.Serialize(values) });
     }
 
+    // Where a person sees them first: before anything is published, with what they already confirmed.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatABuildMakesPublic_IsSaidWithItsRecipe_OrWhyItIsNotKnown(bool isKnown)
+    {
+        var package = new PublicValueChecks.PublicValueTestSupport().Package("Acme.Web", (".env", "VITE_KEY=sk_live_abc123def456"));
+
+        package.Facts = PackageFactsJson.Serialize(Recipes.RecipeFacts.Node(site: true));
+        if (!isKnown) package.PublicValues = null;
+
+        _packages.Setup(p => p.GetAsync(FeedId, "Acme.Web", "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(package);
+
+        var build = (await Service(new Squid.Core.Services.Publishing.Recipes.Build.BuildRecipe()).GetAsync(Request(), CancellationToken.None)).Selection.Candidates.Single();
+
+        build.Build.PublicValues.Select(v => (v.Name, v.LooksPrivate, v.Confirmed)).ShouldBe(isKnown ? [("VITE_KEY", true, false)] : []);
+        if (isKnown) build.Problem.ShouldBeNull();
+        else build.Problem.ShouldContain("Upload the same files again");
+    }
+
     [Fact]
     public async Task EachRecipe_CarriesTheInputsItsPlanDeclares_BestFirst()
     {

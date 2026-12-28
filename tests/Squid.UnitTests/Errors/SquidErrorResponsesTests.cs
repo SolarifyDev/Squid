@@ -135,6 +135,7 @@ public class SquidErrorResponsesTests
         { typeof(RecipeInputInvalidException), HttpStatusCode.BadRequest },
         { typeof(PublishFactsMissingException), HttpStatusCode.Conflict },
         { typeof(PublishPackageReplacedException), HttpStatusCode.Conflict },
+        { typeof(PublicValuesNotConfirmedException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeUnknownException), HttpStatusCode.BadRequest },
         { typeof(PublishNoRecipeFitsException), HttpStatusCode.BadRequest },
         { typeof(PublishDefaultsMissingException), HttpStatusCode.BadRequest },
@@ -218,6 +219,16 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantLocalEnginesDisabledException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
     };
+
+    [Fact]
+    public void ValuesNobodyConfirmed_AreNamedOneByOne()
+    {
+        var answer = SquidErrorResponses.From(new PublicValuesNotConfirmedException([new Squid.Message.Models.Publishing.BuildPublicValue { Name = "VITE_A", File = ".env" }, new Squid.Message.Models.Publishing.BuildPublicValue { Name = "VITE_B", File = ".env.local" }], PublicValuesNotConfirmedException.ByName));
+
+        answer.ErrorKind.ShouldBe("public_values_not_confirmed");
+        answer.FieldErrors.Select(e => e.Field).ShouldBe(["confirmedPublicNames.VITE_A", "confirmedPublicNames.VITE_B"]);
+        answer.FieldErrors[1].Message.ShouldContain(".env.local");
+    }
 
     [Theory]
     [MemberData(nameof(MappedStatuses))]

@@ -47,7 +47,7 @@ public class PackageFindingSource
 /// <summary>The keys of <see cref="PackageFinding.Key"/>. Stored with every pushed package, so a value here is never renamed.</summary>
 public static class PackageFindingKeys
 {
-    /// <summary>The package carries a real environment file. Only its path is known: it is never opened.</summary>
+    /// <summary>The package carries a real environment file. Only its path is a fact: what it holds is never one. The upload looks through those a build reads for values that would become public, and keeps no value.</summary>
     public const string EnvironmentFile = "env.file";
 
     /// <summary>The project names more variables than are kept; the value is how many are.</summary>

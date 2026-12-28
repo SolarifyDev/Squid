@@ -65,8 +65,8 @@ public static class SquidErrorResponses
         if (exception is ValidationException validationEx) response.FieldErrors = FieldErrorsOf(validationEx);
         else if (exception is RunbookValidationException runbookValidationEx && !string.IsNullOrWhiteSpace(runbookValidationEx.Field))
             response.FieldErrors = [new SquidFieldError(runbookValidationEx.Field, response.Msg)];
-        else if (exception is PublicValuesNotConfirmedException unconfirmed)
-            response.FieldErrors = unconfirmed.Values.Select(v => new SquidFieldError($"{PublicValuesNotConfirmedException.Field}.{v.Name}", $"{v.Name} in {v.File} looks private")).ToList();
+        else if (exception is PublicValuesNotConfirmedException { Values: { } unconfirmed })
+            response.FieldErrors = unconfirmed.Select(v => new SquidFieldError($"{PublicValuesNotConfirmedException.Field}.{v.Name}", $"{v.Name} in {v.File} looks private")).ToList();
 
         return response;
     }

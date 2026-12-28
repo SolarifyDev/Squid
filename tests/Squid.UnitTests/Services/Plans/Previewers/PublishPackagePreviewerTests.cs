@@ -154,6 +154,8 @@ public class PublishPackagePreviewerTests
         [new RecipeInputInvalidException("targetRoles", "a role cannot contain a comma"), "InputInvalid", "targetRoles"],
         [new PublishTargetRolesConflictException(["web"], ["api"]), "TargetRolesConflict", "targetRoles"],
         [new PublishRecipeTargetMismatchException("dockerfile", [Squid.Message.Enums.Deployments.ActionTargetKind.Ssh], [Squid.Message.Enums.Deployments.ActionTargetKind.KubernetesAgent], 6, "kubernetes-containers"), "RecipeTargetMismatch", "RecipeKind"],
+        [new PublicValuesNotConfirmedException([new BuildPublicValue { Name = "VITE_KEY", File = ".env", LooksPrivate = true }], PublicValuesNotConfirmedException.ByName), "public_values_not_confirmed", "confirmedPublicNames"],
+        [new PublishPackageReplacedException("Acme.Web", "1.2.3"), "Conflict", "packageSha256"],
         [new BuiltInFeedNotFoundException(3), "BuiltInFeedNotFound", null],
         [new PublishProjectNameConflictException("Acme.Web"), "Conflict", null],
         [new PermissionDeniedException(Permission.ProcessEdit, "out of scope"), "PermissionDenied", null],

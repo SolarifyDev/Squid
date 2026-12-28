@@ -49,8 +49,6 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
 
             await PreviewOperationAsync(op, earlierRefs, ct).ConfigureAwait(false);
 
-            _ctx.TakesPersonsDecision |= PersonsDecisionsOf(op.Bound).Count > 0;
-
             if (op.Stamp != null) _ctx.OperationStamps[_ctx.Previews.Count - 1] = op.Stamp;
 
             if (!string.IsNullOrEmpty(operation.Ref)) earlierRefs[operation.Ref] = ResultDataTypeOf(op.Bound?.ResponseType);
@@ -71,6 +69,6 @@ public partial class PlanService(IOperationBinder binder, IMediator mediator, ID
         var risk = PlanRisk();
         var token = IssueToken(risk);
 
-        return new PlanDto { Token = token?.Text, ExpiresAt = token?.ExpiresAt, Risk = risk, RequiresConfirmation = RequiresConfirmation(risk) || _ctx.TakesPersonsDecision, StateFingerprint = _ctx.StateFingerprint, Operations = _ctx.Previews, SecretsNeeded = _ctx.SecretsNeeded, AssistantRefusals = AssistantRefusals() };
+        return new PlanDto { Token = token?.Text, ExpiresAt = token?.ExpiresAt, Risk = risk, RequiresConfirmation = RequiresConfirmation(risk), StateFingerprint = _ctx.StateFingerprint, Operations = _ctx.Previews, SecretsNeeded = _ctx.SecretsNeeded, AssistantRefusals = AssistantRefusals() };
     }
 }

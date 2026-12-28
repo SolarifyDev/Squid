@@ -362,6 +362,84 @@ public partial class PublishServiceTests
         _applier.VerifyNoOtherCalls();
     }
 
+    // ── Values a build makes public ─────────────────────────────────────────
+
+    private void StoredNodeProject(string environmentFile = "VITE_KEY=sk_live_abc123def456", params (string, string)[] more)
+    {
+        _packages.Setup(p => p.GetAsync(FeedId, "Acme.Web", "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            var package = _publicValues.Package("Acme.Web", (".env", environmentFile));
+
+            (package.SpaceId, package.Version, package.Facts) = (SpaceId, "1.2.3", PackageFactsJson.Serialize(RecipeFacts.Node(site: true, more)));
+
+            return package;
+        });
+    }
+
+    private static PublishPackageCommand Confirming(params string[] names)
+    {
+        var command = Command();
+        (command.PackageSha256, command.ConfirmedPublicNames) = ("ab12", [.. names]);
+
+        return command;
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task ABuildThatWouldMakeAPrivateValuePublic_IsPublishedOnlyOnAPersonsWord(bool personIsThere, bool isNamed, bool isPublished)
+    {
+        StoredNodeProject();
+        _publicValues.PersonIsThere = personIsThere;
+
+        var publish = () => Service().PublishAsync(isNamed ? Confirming("VITE_KEY") : Command(), CancellationToken.None);
+
+        if (isPublished) await publish();
+        else await Should.ThrowAsync<PublicValuesNotConfirmedException>(publish);
+
+        (_applications.Count, _releaseCommands.Count, _publicValues.Stored.Rows.Count).ShouldBe(isPublished ? (1, 1, 1) : (0, 0, 0));
+    }
+
+    // Every other recipe takes the files as they are; what they hold is published as the person made it.
+    [Fact]
+    public async Task ARecipeThatBuildsNothing_AsksNothing()
+    {
+        StoredNodeProject(more: [RecipeFacts.Dockerfile(), (PackageFactKeys.DockerfileExposePort, "8080")]);
+
+        (await Service().PublishAsync(Command("dockerfile"), CancellationToken.None)).RecipeKind.ShouldBe("dockerfile");
+    }
+
+    [Fact]
+    public async Task NamesReadFromAnotherFile_DoNotCount()
+    {
+        StoredNodeProject();
+        _publicValues.PersonIsThere = true;
+
+        var command = Confirming("VITE_KEY");
+        command.PackageSha256 = "cd34";
+
+        await Should.ThrowAsync<PublishPackageReplacedException>(() => Service().PublishAsync(command, CancellationToken.None));
+        _publicValues.Stored.Rows.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task APreview_ShowsWhatBecomesPublic_AndConfirmsNothing()
+    {
+        StoredNodeProject("VITE_KEY=sk_live_abc123def456\nVITE_TITLE=Shop");
+        PreviewsAsANewProject();
+        _publicValues.PersonIsThere = true;
+
+        await Should.ThrowAsync<PublicValuesNotConfirmedException>(() => Service().PreviewAsync(Command(), CancellationToken.None));
+
+        var preview = await Service().PreviewAsync(Confirming("VITE_KEY"), CancellationToken.None);
+
+        preview.Build.PublicValues.Select(v => (v.Name, v.File, v.LooksPrivate, v.Confirmed)).ShouldBe([("VITE_KEY", ".env", true, false), ("VITE_TITLE", ".env", false, false)]);
+        System.Text.Json.JsonSerializer.Serialize(preview).ShouldNotContain("sk_live");
+        _publicValues.Stored.Rows.ShouldBeEmpty();
+        _publicValues.Events.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task Publish_PackageNeverInspected_SaysSo()
     {
