@@ -120,7 +120,7 @@ public class McpRunDetailsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpR
         (byAgent.Status, byAgent.Body!["errorKind"]!.GetValue<string>()).ShouldBe((HttpStatusCode.Forbidden, "HumanOnlyOperation"), byAgent.Raw);
         byPerson.Status.ShouldBe(HttpStatusCode.OK, byPerson.Raw);
 
-        await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
+        await _fixture.Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None, resume: true));
 
         var finished = await WaitUntilAsync(client, taskId, w => Data(w)["isCompleted"]!.GetValue<bool>());
         var read = await CallAsync(client, McpTools.GetTask, new JsonObject { ["taskId"] = taskId });
