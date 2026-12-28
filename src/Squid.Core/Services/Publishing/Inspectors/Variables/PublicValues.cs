@@ -8,6 +8,9 @@ namespace Squid.Core.Services.Publishing.Inspectors.Variables;
 internal sealed record PublicValue(string Name, string File, int Line, string Value)
 {
     public bool LooksPrivate { get; init; }
+
+    /// <summary>Without the value, wherever it is written.</summary>
+    public override string ToString() => $"{Name} ({File}:{Line})";
 }
 
 /// <summary>

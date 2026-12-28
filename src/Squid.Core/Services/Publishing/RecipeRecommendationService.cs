@@ -2,13 +2,14 @@ using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Models.Deployments.Environment;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Publishing;
 
 namespace Squid.Core.Services.Publishing;
 
-public sealed class RecipeRecommendationService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IEnvironmentTargetKindReader targetKinds) : IRecipeRecommendationService
+public sealed class RecipeRecommendationService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IDeployRecipeRegistry registry, IEnvironmentTargetKindReader targetKinds, IPublicValueGuard publicValues) : IRecipeRecommendationService
 {
     /// <summary>What a recipe that failed for another reason than the package says: what failed stays in the server log, it may name internals.</summary>
     public const string CouldNotRender = "The recipe could not render a plan for this package; the server log has the details.";
@@ -29,6 +30,8 @@ public sealed class RecipeRecommendationService(IBuiltInFeedLocator feeds, IBuil
         var environment = await ReadEnvironmentAsync(request.EnvironmentId, package.SpaceId, ct).ConfigureAwait(false);
 
         foreach (var candidate in selection.Candidates) await DescribeAsync(candidate, package.PackageId, facts, environment, ct).ConfigureAwait(false);
+
+        await AddPublicValuesAsync(selection, package, ct).ConfigureAwait(false);
 
         selection.Candidates = RankByEnvironment(selection).ToList();
 
@@ -67,6 +70,17 @@ public sealed class RecipeRecommendationService(IBuiltInFeedLocator feeds, IBuil
             Log.Warning(ex, "Recipe {Recipe} could not render a plan for package {PackageId}", candidate.Kind, packageId);
 
             candidate.Problem = CouldNotRender;
+        }
+    }
+
+    private async Task AddPublicValuesAsync(RecipeSelection selection, Persistence.Entities.Deployments.BuiltInPackage package, CancellationToken ct)
+    {
+        foreach (var candidate in selection.Candidates.Where(c => c.Build != null))
+        {
+            var review = await publicValues.ReviewAsync(package, ct).ConfigureAwait(false);
+
+            candidate.Build.PublicValues = review.Shown;
+            candidate.Problem = publicValues.ProblemOf(review);
         }
     }
 

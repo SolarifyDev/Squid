@@ -25,7 +25,7 @@ internal sealed partial class BuiltInPackagePushService
 
     private async Task RecordVersionAsync(CancellationToken ct)
     {
-        var recording = new PackageRecording(_ctx.Feed, _ctx.PackageId, _ctx.Version, _ctx.Staged, _ctx.Format, _ctx.Inspection.ContentFingerprint, _ctx.Blob, Source(), _ctx.Replacing, _ctx.Facts, _ctx.Command.DeleteAfterDeploy, PackageOrigins.OfUpload(_ctx.Command.GitSha, _ctx.Staged.Sha256));
+        var recording = new PackageRecording(_ctx.Feed, _ctx.PackageId, _ctx.Version, _ctx.Staged, _ctx.Format, _ctx.Inspection.ContentFingerprint, _ctx.Blob, Source(), _ctx.Replacing, _ctx.Facts, _ctx.Command.DeleteAfterDeploy, PackageOrigins.OfUpload(_ctx.Command.GitSha, _ctx.Staged.Sha256), _ctx.PublicValues);
 
         _ctx.Recorded = await recorder.RecordAsync(recording, ct).ConfigureAwait(false);
     }

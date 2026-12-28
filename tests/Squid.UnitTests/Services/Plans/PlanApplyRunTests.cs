@@ -558,7 +558,7 @@ public class PlanApplyRunTests
 
     private static BoundOperation Bound(IReadOnlyList<PlanReferenceSite> references = null) => new(new CreateEnvironmentCommand { Name = "x", SpaceId = 1 }, "POST", typeof(CreateEnvironmentResponse), [], references ?? []);
 
-    private PlanService Service(IOperationBinder binder = null, ICallerOriginAccessor origin = null, IProtectedEnvironmentReasons protectedEnvironments = null, IDryRunScope dryRun = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null, Squid.Core.Services.Errors.IFaultReader faults = null)
+    private PlanService Service(IOperationBinder binder = null, ICallerOriginAccessor origin = null, IProtectedEnvironmentReasons protectedEnvironments = null, IDryRunScope dryRun = null, Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy assistantWrites = null, Squid.Core.Services.AiAgents.IAssistantRunAccessor assistantRun = null, Squid.Core.Services.Errors.IFaultReader faults = null, Squid.Core.Services.Plans.Approvals.IPersonBehindCall person = null)
     {
         var user = new Mock<ICurrentUser>();
         var provenance = new Mock<IRequestProvenanceAccessor>();
@@ -566,7 +566,7 @@ public class PlanApplyRunTests
         user.Setup(u => u.Id).Returns(UserId);
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
 
-        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object, _gate.Object, _approvals.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), assistantRun ?? Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), assistantWrites ?? Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>(), faults ?? Mock.Of<Squid.Core.Services.Errors.IFaultReader>());
+        return new PlanService(binder ?? new FixedBinder(_ => Bound()), _mediator.Object, dryRun ?? new DryRunScope(), new HttpAgentCallContext(), Mock.Of<IResourceScopeResolverRegistry>(), Mock.Of<IAuthorizationService>(), user.Object, provenance.Object, origin ?? Mock.Of<ICallerOriginAccessor>(), _stamps.Object, _requestHash, _tokens, new PlanSetting(), [], protectedEnvironments ?? Mock.Of<IProtectedEnvironmentReasons>(), _applied.Object, Mock.Of<IRepository>(), _unitOfWork.Object, _events.Object, _secrets.Object, _gate.Object, _approvals.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), person ?? Mock.Of<Squid.Core.Services.Plans.Approvals.IPersonBehindCall>(), assistantRun ?? Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), assistantWrites ?? Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>(), faults ?? Mock.Of<Squid.Core.Services.Errors.IFaultReader>());
     }
 
     private static JwtSymmetricKeySetting JwtKey() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "plan-apply-run-tests" }).Build());

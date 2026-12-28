@@ -402,7 +402,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
 
     public sealed class StoppableStore(IAppSetupStore inner, StoppableServer server) : IAppSetupStore
     {
-        public Task<int?> AddAsync(AppSetupRun run, string protectedVariables, AppSetupLimits limits, CancellationToken ct) => inner.AddAsync(run, protectedVariables, limits, ct);
+        public Task<int?> AddAsync(AppSetupRun run, AppSetupExtras extras, AppSetupLimits limits, CancellationToken ct) => inner.AddAsync(run, extras, limits, ct);
 
         public Task<(bool IsHeld, string Value)> ReadVariablesAsync(int runId, int claim, CancellationToken ct) => inner.ReadVariablesAsync(runId, claim, ct);
 

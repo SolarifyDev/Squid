@@ -1,10 +1,16 @@
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Enums.Apps;
 
 namespace Squid.Core.Services.Apps.Setups;
 
 /// <summary>How many runs may be open at once.</summary>
 public sealed record AppSetupLimits(int PerPerson, int PerSpace);
+
+/// <summary>What is stored with a new run and is not part of it.</summary>
+/// <param name="ProtectedVariables">What <see cref="IAppSetupVariables.Protect"/> made; null for a run that gives none.</param>
+/// <param name="ConfirmedPublicValues">What the person who starts it confirmed with it. There only when the run is.</param>
+public sealed record AppSetupExtras(string ProtectedVariables, IReadOnlyList<PublicValueConfirmation> ConfirmedPublicValues);
 
 /// <summary>What a publish made.</summary>
 public sealed record AppSetupDeployment(int ProjectId, int DeploymentId, int TaskId);
@@ -25,8 +31,7 @@ public interface IAppSetupStore : ISingletonDependency
     /// Adds a queued run, with the newest project and deployment there are now, and the version's file unless the run names one, and answers its id; null when a run of the same package is open. Throws <see cref="Exceptions.AppSetupLimitReachedException"/>. Counted under a
     /// lock per space, so runs started together cannot pass the limits.
     /// </summary>
-    /// <param name="protectedVariables">What <see cref="IAppSetupVariables.Protect"/> made; null for a run that gives none.</param>
-    Task<int?> AddAsync(AppSetupRun run, string protectedVariables, AppSetupLimits limits, CancellationToken ct);
+    Task<int?> AddAsync(AppSetupRun run, AppSetupExtras extras, AppSetupLimits limits, CancellationToken ct);
 
     /// <summary>What was added with the run, for its holder alone: it is no property of <see cref="AppSetupRun"/>, so that nothing else loads it. Emptied when the run waits for its deployment or is over.</summary>
     /// <returns>Null when there is nothing; false for a claim that no longer holds the run.</returns>

@@ -7,6 +7,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.UnitTests.Services.Publishing.PublicValueChecks;
 using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
@@ -37,6 +38,7 @@ public partial class PublishServiceTests
     private readonly Mock<IPublishedProjectDataProvider> _data = new();
     private readonly Mock<IPublisherOwnership> _ownership = new();
     private readonly Mock<IAppVariableService> _appVariables = new();
+    private readonly PublicValueTestSupport _publicValues = new();
     private readonly List<PlanApplication> _applications = new();
     private readonly List<CreateReleaseCommand> _releaseCommands = new();
     private readonly List<ReleaseDraftOptions> _releaseOptions = new();
@@ -58,12 +60,12 @@ public partial class PublishServiceTests
     {
         var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe(), new BuildRecipe()]);
 
-        return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, Readers());
+        return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, _publicValues.Guard, Readers());
     }
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")
     {
-        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Sha256 = "ab12", Facts = facts == null ? null : PackageFactsJson.Serialize(facts) };
+        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Sha256 = "ab12", Facts = facts == null ? null : PackageFactsJson.Serialize(facts), PublicValues = _publicValues.Package(packageId).PublicValues };
 
         _packages.Setup(p => p.GetAsync(FeedId, packageId, version, It.IsAny<CancellationToken>())).ReturnsAsync(package);
     }

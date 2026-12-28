@@ -106,6 +106,9 @@ public static class PlanIssueCodes
 
     public const string InputInvalid = "InputInvalid";
 
+    /// <summary>Values that look private would become public; a person has to confirm each by name.</summary>
+    public const string PublicValuesNotConfirmed = Publishing.Exceptions.PublicValuesNotConfirmedException.ErrorKind;
+
     public const string TargetRolesConflict = "TargetRolesConflict";
 
     /// <summary>The chosen publish recipe runs on no kind of target the publish would deploy to.</summary>

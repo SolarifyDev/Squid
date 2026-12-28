@@ -39,6 +39,7 @@ public sealed partial class PublishService
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
+        await ShowPublicValuesAsync(ct).ConfigureAwait(false);
         _ctx.Previewed = await applier.PreviewAsync(BuildApplication(), ct).ConfigureAwait(false);
         await FindReleaseAsync(ct).ConfigureAwait(false);
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
@@ -50,6 +51,18 @@ public sealed partial class PublishService
         await DescribeStepsAsync(ct).ConfigureAwait(false);
 
         return BuildPreview();
+    }
+
+    // The names given count here whoever calls: a preview confirms nothing.
+    private async Task ShowPublicValuesAsync(CancellationToken ct)
+    {
+        if (_ctx.Plan.Build == null) return;
+
+        var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
+
+        publicValues.EnsureNamed(review, _ctx.Command.ConfirmedPublicNames);
+
+        _ctx.Plan.Build.PublicValues = review.Shown;
     }
 
     private async Task FindReleaseAsync(CancellationToken ct)

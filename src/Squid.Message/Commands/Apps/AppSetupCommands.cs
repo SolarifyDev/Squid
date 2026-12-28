@@ -20,7 +20,7 @@ namespace Squid.Message.Commands.Apps;
 [HumanOnly]
 [MessageSummary("Start publishing a package as an app, to be followed as a run.")]
 [ChangeRisk(ChangeRisk.High)]
-public class StartAppSetupCommand : ICommand, ISpaceScoped
+public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
 {
     public int? SpaceId { get; set; }
 
@@ -53,6 +53,14 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped
 
     /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file. Left out, it is the file there is when the run is started.</summary>
     public string PackageSha256 { get; set; }
+
+    /// <summary>
+    /// Optional: the names of values that look private and that the person says may be public (see <see cref="BuildPublicValue"/>). It counts only from a person who is signed in, or in a plan a person approved, and only together
+    /// with <see cref="PackageSha256"/>, the file they looked at. It is remembered for the package as long as the value stays the same.
+    /// </summary>
+    public List<string> ConfirmedPublicNames { get; set; } = new();
+
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf);
 }
 
 public class StartAppSetupResponse : SquidResponse<AppSetupDto>

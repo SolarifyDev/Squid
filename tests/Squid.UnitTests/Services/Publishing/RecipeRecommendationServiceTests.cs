@@ -44,7 +44,7 @@ public class RecipeRecommendationServiceTests
 
     private RecipeRecommendationService Service() => Service(new StaticSiteRecipe(), new DockerfileRecipe(), new KubernetesContainersRecipe());
 
-    private RecipeRecommendationService Service(params IDeployRecipe[] recipes) => new(_feeds.Object, _packages.Object, new DeployRecipeRegistry(recipes), new EnvironmentTargetKindReader(_environments.Object, _machines.Object, _authorization.Object, _currentUser.Object));
+    private RecipeRecommendationService Service(params IDeployRecipe[] recipes) => new(_feeds.Object, _packages.Object, new DeployRecipeRegistry(recipes), new EnvironmentTargetKindReader(_environments.Object, _machines.Object, _authorization.Object, _currentUser.Object), new PublicValueChecks.PublicValueTestSupport().Guard);
 
     private static GetRecipeRecommendationsRequest Request(string version = "1.2.3", int? environmentId = null) => new() { SpaceId = SpaceId, PackageId = "Acme.Web", Version = version, EnvironmentId = environmentId };
 

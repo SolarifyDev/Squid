@@ -343,6 +343,7 @@ public static class McpNextSteps
         [PlanIssueCodes.NoRecipeFits] = "Pass recipeKind from the kinds squid_recommend_recipes lists, upload again if the version was never inspected, or build the steps yourself (squid_list_step_types).",
         [PlanIssueCodes.InputInvalid] = "Fix the named input as the recipe's inputs describe it (squid_recommend_recipes), or ask the user, then preview again.",
         [PlanIssueCodes.RecipeTargetMismatch] = "The recipe does not run on the targets this publish deploys to (the message names one that does, if any): preview again with that recipeKind, or ask the user which targets to use; do not change targets unasked.",
+        [PlanIssueCodes.PublicValuesNotConfirmed] = "The build would make the named values readable for everybody. Never decide that yourself: show the user the names and files and suggest removing what is private. Only if they say a value may be public, preview again with confirmedPublicNames and the version's packageSha256, and apply without confirming: the user approves the plan in Squid.",
         [PlanIssueCodes.TargetRolesConflict] = "The app's process already targets other roles: use one of those, or ask the user; do not change the process unasked.",
 
         // Releases

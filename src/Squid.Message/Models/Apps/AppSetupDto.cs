@@ -49,6 +49,9 @@ public static class AppSetupResultCodes
     /// <summary>Publishing refused it; the detail is what the same publish answers when it is sent directly.</summary>
     public const string Refused = "refused";
 
+    /// <summary>Values that look private would become public and no person has confirmed them; the detail names them.</summary>
+    public const string PublicValuesNotConfirmed = "public_values_not_confirmed";
+
     /// <summary>Squid itself failed in a way that trying again does not help; what happened is in its log.</summary>
     public const string UnexpectedError = "unexpected_error";
 

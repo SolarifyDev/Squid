@@ -35,6 +35,9 @@ public interface IBuiltInPackageDataProvider : IScopedDependency
     /// </summary>
     Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct);
 
+    /// <summary>Stores the facts and the public values of the version anew. Changes nothing when the version holds another file by now.</summary>
+    Task LearnAsync(BuiltInPackage package, CancellationToken ct);
+
     /// <summary>Makes an ephemeral version a kept one. False, changing nothing, when its file was removed first.</summary>
     Task<bool> KeepAsync(int id, CancellationToken ct);
 }

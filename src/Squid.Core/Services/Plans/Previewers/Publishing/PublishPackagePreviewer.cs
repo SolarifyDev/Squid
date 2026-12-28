@@ -71,7 +71,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     }
 
     /// <summary>The refusals publishing makes before it writes: anything else is a failure of the preview itself.</summary>
-    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
+    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or PublishPackageReplacedException or PublicValuesNotConfirmedException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
 
     public static PlanIssueDto BlockerOf(Exception exception) => exception switch
     {
@@ -80,6 +80,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         PublishRecipeUnknownException => Issue(PlanIssueCodes.RecipeUnknown, exception),
         PublishNoRecipeFitsException or PublishFactsMissingException => Issue(PlanIssueCodes.NoRecipeFits, exception),
         RecipeInputInvalidException invalid => Issue(PlanIssueCodes.InputInvalid, exception, FieldOf(invalid.Input)),
+        PublicValuesNotConfirmedException => Issue(PlanIssueCodes.PublicValuesNotConfirmed, exception, PublicValuesNotConfirmedException.Field),
+        PublishPackageReplacedException => Issue(PlanIssueCodes.Conflict, exception, "packageSha256"),
         PublishTargetRolesConflictException => Issue(PlanIssueCodes.TargetRolesConflict, exception, TargetRolesField),
         PublishRecipeTargetMismatchException => Issue(PlanIssueCodes.RecipeTargetMismatch, exception, nameof(PublishPackageCommand.RecipeKind)),
         DeploymentEntityNotFoundException { EntityType: "Environment" } => Issue(PlanIssueCodes.EnvironmentNotFound, exception, nameof(PublishPackageCommand.EnvironmentId)),

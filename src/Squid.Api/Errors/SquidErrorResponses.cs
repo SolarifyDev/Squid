@@ -65,6 +65,8 @@ public static class SquidErrorResponses
         if (exception is ValidationException validationEx) response.FieldErrors = FieldErrorsOf(validationEx);
         else if (exception is RunbookValidationException runbookValidationEx && !string.IsNullOrWhiteSpace(runbookValidationEx.Field))
             response.FieldErrors = [new SquidFieldError(runbookValidationEx.Field, response.Msg)];
+        else if (exception is PublicValuesNotConfirmedException unconfirmed)
+            response.FieldErrors = unconfirmed.Values.Select(v => new SquidFieldError($"{PublicValuesNotConfirmedException.Field}.{v.Name}", $"{v.Name} in {v.File} looks private")).ToList();
 
         return response;
     }
@@ -162,6 +164,7 @@ public static class SquidErrorResponses
         RecipeInputInvalidException => HttpStatusCode.BadRequest,
         PublishFactsMissingException => HttpStatusCode.Conflict,
         PublishPackageReplacedException => HttpStatusCode.Conflict,
+        PublicValuesNotConfirmedException => HttpStatusCode.Conflict,
         PublishRecipeUnknownException => HttpStatusCode.BadRequest,
         PublishNoRecipeFitsException => HttpStatusCode.BadRequest,
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,
@@ -255,7 +258,9 @@ public static class SquidErrorResponses
         _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
     };
 
-    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception) ?? PublishErrorKind(exception);
+
+    private static string PublishErrorKind(Exception exception) => exception is PublicValuesNotConfirmedException ? PublicValuesNotConfirmedException.ErrorKind : null;
 
     private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 

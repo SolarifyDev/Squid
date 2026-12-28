@@ -908,6 +908,7 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         public Task<List<Squid.Message.Models.BuiltInPackages.BuiltInPackageDto>> ListPackagesAsync(int f, string filter, int take, CancellationToken ct) => inner.ListPackagesAsync(f, filter, take, ct);
         public Task InsertAsync(BuiltInPackage package, CancellationToken ct) => inner.InsertAsync(package, ct);
         public Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct) => inner.RestoreContentAsync(id, content, ct);
+        public Task LearnAsync(BuiltInPackage package, CancellationToken ct) => inner.LearnAsync(package, ct);
         public Task<bool> KeepAsync(int id, CancellationToken ct) => inner.KeepAsync(id, ct);
 
         public async Task ReplaceContentAsync(int id, BuiltInPackage content, CancellationToken ct)

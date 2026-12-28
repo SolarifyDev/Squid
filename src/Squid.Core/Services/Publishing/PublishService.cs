@@ -9,6 +9,7 @@ using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
@@ -39,7 +40,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -69,6 +70,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
+        await ConfirmPublicValuesAsync(ct).ConfigureAwait(false);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await StoreVariablesAsync(ct).ConfigureAwait(false);
@@ -96,7 +98,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (package.BlobDeletedDate != null)
             throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
 
-        if (_ctx.Placement?.PackageSha256 is { } chosen && !string.Equals(chosen, package.Sha256, StringComparison.OrdinalIgnoreCase))
+        if ((_ctx.Placement?.PackageSha256 ?? _ctx.Command.PackageSha256) is { } chosen && !string.Equals(chosen, package.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new PublishPackageReplacedException(package.PackageId, package.Version);
 
         _ctx.Facts = PackageFactsJson.Deserialize(package.Facts) ?? throw new PublishFactsMissingException(package.PackageId, package.Version);
@@ -122,17 +124,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (selection.UnknownRecipe != null)
             throw new PublishRecipeUnknownException(selection.UnknownRecipe, selection.ValidKinds);
 
-        var best = registry.Find(selection.Candidates.FirstOrDefault()?.Kind);
-
-        _ctx.Recipe = (selection.RequestedKind == null ? KeptRecipe(best) : null) ?? best ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
-    }
-
-    // The recipe the app runs with, when a change to the one that fits best, or away from its own, has to be asked for.
-    private IDeployRecipe KeptRecipe(IDeployRecipe best)
-    {
-        var used = registry.Find(PublishedProjectMarker.TryParse(_ctx.Project?.Json)?.Recipe);
-
-        return used?.Declaration.ChangesOnlyWhenNamed == true || best?.Declaration.ChangesOnlyWhenNamed == true ? used : null;
+        _ctx.Recipe = RecipeOfApp.Choose(registry, selection, _ctx.Project) ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
     }
 
     // A recipe whose steps run on none of the target kinds the publish deploys to could only fail when it runs: refused before anything is written, naming a
@@ -181,6 +173,16 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     private void ValidateInputs()
     {
         _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Command.Inputs);
+    }
+
+    // The version is held since before it was loaded, so what is looked at here is the file that is published.
+    private async Task ConfirmPublicValuesAsync(CancellationToken ct)
+    {
+        if (_ctx.Plan.Build == null) return;
+
+        var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
+
+        await publicValues.StoreAsync(publicValues.Confirm(review, _ctx.Command.ConfirmedPublicNames), ct).ConfigureAwait(false);
     }
 
     private async Task ApplyPlanAsync(CancellationToken ct)

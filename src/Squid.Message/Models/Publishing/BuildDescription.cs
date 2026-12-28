@@ -10,6 +10,26 @@ public sealed class BuildDescription
     public string Dockerfile { get; set; }
 
     public List<BuildChoice> Choices { get; set; } = new();
+
+    /// <summary>The values of the project's environment files that the build puts into files everybody can read.</summary>
+    public List<BuildPublicValue> PublicValues { get; set; } = new();
+}
+
+/// <summary>A value a build makes public, by its name and file. What it is, is never said.</summary>
+public sealed class BuildPublicValue
+{
+    public string Name { get; set; }
+
+    /// <summary>Relative to the package.</summary>
+    public string File { get; set; }
+
+    /// <summary>The version is published only after a person confirmed it by name.</summary>
+    public bool LooksPrivate { get; set; }
+
+    /// <summary>A person has confirmed the value it has now. False for one that does not look private.</summary>
+    public bool Confirmed { get; set; }
+
+    public static string DecisionOf(string name) => $"Confirm that {name} may be public although it looks private: everybody who opens the app can read its value";
 }
 
 public static class BuildDescriptionKinds

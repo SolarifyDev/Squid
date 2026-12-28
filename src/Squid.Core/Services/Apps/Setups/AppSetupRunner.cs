@@ -73,6 +73,8 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
             return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, reason);
         }
 
+        if (ex is PublicValuesNotConfirmedException) return AppSetupOutcome.Failed(AppSetupResultCodes.PublicValuesNotConfirmed, ex.Message);
+
         if (refusals.Read(ex) is { } answer)
         {
             Log.Information(ex, "App setup: publishing run {RunId} was refused", runId);

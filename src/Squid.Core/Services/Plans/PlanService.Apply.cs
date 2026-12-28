@@ -106,6 +106,8 @@ public partial class PlanService
     private void BindAsPreviewed()
     {
         foreach (var operation in _ctx.Operations) _ctx.Previewed.Add(BindAsPreviewed(operation));
+
+        _ctx.TakesPersonsDecision = _ctx.Previewed.Exists(p => PersonsDecisionsOf(p).Count > 0);
     }
 
     private BoundOperation BindAsPreviewed(PlanOperationDto operation)
@@ -176,7 +178,7 @@ public partial class PlanService
     }
 
     // A plan whose risk rose to High since the preview needs a person's confirmation like one previewed High: it is never applied at the lower risk.
-    private bool ConfirmationRequired => _ctx.Token.RequiresConfirmation || RequiresConfirmation(_ctx.Risk);
+    private bool ConfirmationRequired => _ctx.Token.RequiresConfirmation || RequiresConfirmation(_ctx.Risk) || _ctx.TakesPersonsDecision;
 
     // Confirmed by the caller's own fields (unchanged), or by a person's approval of this plan; never by the fields when the in-product assistant
     // calls, since it could set them itself. The refusal is recorded as a pending approval before it is thrown, so the person has something to decide.
@@ -186,7 +188,7 @@ public partial class PlanService
 
         var approval = await approvals.FindAsync(_ctx.Token.Id, _ctx.Token.UserId, ct).ConfigureAwait(false);
 
-        _ctx.ConfirmedBy = PlanConfirmationDecision.Decide(origin.Current, IsConfirmed(command), approval, _ctx.Resuming);
+        _ctx.ConfirmedBy = PlanConfirmationDecision.Decide(origin.Current, IsConfirmed(command) && MayConfirmByItself, approval, _ctx.Resuming);
 
         if (_ctx.ConfirmedBy != PlanConfirmedBy.Nobody) return;
 
@@ -195,6 +197,8 @@ public partial class PlanService
 
         await RefuseUnconfirmedAsync(ct).ConfigureAwait(false);
     }
+
+    private bool MayConfirmByItself => !_ctx.TakesPersonsDecision || origin.IsInteractiveSession;
 
     private async Task RefuseUnconfirmedAsync(CancellationToken ct)
     {
@@ -279,6 +283,8 @@ public partial class PlanService
 
     private async Task RunOperationsAsync(CancellationToken ct)
     {
+        using var approved = _ctx.ConfirmedBy is PlanConfirmedBy.ApprovalToConsume or PlanConfirmedBy.ApprovalAlreadyTaken ? person.RunApprovedPlan() : null;
+
         for (var index = 0; index < _ctx.Operations.Count; index++)
         {
             var failedBefore = _ctx.OperationResults.Any(r => r.Status == PlanOperationStatus.Failed);
