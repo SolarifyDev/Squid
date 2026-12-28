@@ -77,7 +77,7 @@ public class AppProblemDto
     /// <summary>The version it is about; null when it is about the server.</summary>
     public string Version { get; set; }
 
-    /// <summary>What can be done now; left out for an older publish.</summary>
+    /// <summary>What helps now, for whoever may publish the app; left out for an older publish.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishHelpDto Help { get; set; }
 }

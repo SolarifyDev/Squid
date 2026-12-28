@@ -45,7 +45,7 @@ public class AppSetupDto
     /// <summary>The fact behind the code, in words or as the value the recipe reported.</summary>
     public string ResultDetail { get; set; }
 
-    /// <summary>What can be done now; left out for a run that did not fail, and once the app was published again after it.</summary>
+    /// <summary>What helps now, for whoever may publish the app; left out for a run that did not fail, and once the app was published again after it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishHelpDto Help { get; set; }
 
