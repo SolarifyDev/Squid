@@ -80,6 +80,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         BuiltInFeedNotFoundException => Issue(PlanIssueCodes.BuiltInFeedNotFound, exception),
         PublishRecipeUnknownException => Issue(PlanIssueCodes.RecipeUnknown, exception),
         PublishNoRecipeFitsException or PublishFactsMissingException => Issue(PlanIssueCodes.NoRecipeFits, exception),
+        ReleaseWithoutSettingsException without => Issue(PlanIssueCodes.ReleaseWithoutSettings, exception, without.Input),
         RecipeInputInvalidException invalid => Issue(PlanIssueCodes.InputInvalid, exception, FieldOf(invalid.Input)),
         PublicValuesNotConfirmedException => Issue(PlanIssueCodes.PublicValuesNotConfirmed, exception, PublicValuesNotConfirmedException.Field),
         PublishPackageReplacedException => Issue(PlanIssueCodes.Conflict, exception, "packageSha256"),

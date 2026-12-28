@@ -14,11 +14,9 @@ public sealed partial class PublishService
 {
     private async Task EnsurePackageScriptsAreAgreedAsync(CancellationToken ct)
     {
-        if (!LeavesPackageScriptsOut() || _ctx.Facts.Get(PackageFactKeys.PackageScripts) == PackageFactKeys.NoPackageScripts) return;
+        if (DeploysItsRelease || !LeavesPackageScriptsOut() || _ctx.Facts.Get(PackageFactKeys.PackageScripts) == PackageFactKeys.NoPackageScripts) return;
 
         var project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
-
-        if (project != null && await HasReleaseOfThisVersionAsync(project, ct).ConfigureAwait(false)) return;
 
         // A step made before it could say so runs the scripts, and so does one a person set to run them.
         var stepValues = project == null ? [] : await publishedProjects.OwnedActionPropertyValuesAsync(project.DeploymentProcessId, SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.Action.PackageRunScripts, ct).ConfigureAwait(false);
@@ -49,14 +47,6 @@ public sealed partial class PublishService
     }
 
     private bool LeavesPackageScriptsOut() => _ctx.Plan.Steps.SelectMany(s => s.Actions).Any(a => a.Properties.ContainsKey(SpecialVariables.Action.PackageRunScripts));
-
-    // Its release deploys the process it was made with, whatever is said now.
-    private async Task<bool> HasReleaseOfThisVersionAsync(Project project, CancellationToken ct)
-    {
-        var channel = await readers.Channels.GetDefaultChannelByProjectIdAsync(project.Id, ct).ConfigureAwait(false);
-
-        return channel != null && await releaseData.GetReleaseByVersionAsync(project.Id, channel.Id, _ctx.Package.Version, ct).ConfigureAwait(false) != null;
-    }
 
     private async Task<List<string>> PackageScriptFilesAsync(CancellationToken ct)
     {

@@ -22,6 +22,7 @@ public class HumanOnlyMessagesGuardTests
         "CancelAppSetupCommand",
         "CancelAssistantRunCommand",
         "ChangePasswordCommand",
+        "CopyAppVersionCommand",
         "CreateAssistantConversationCommand",
         "CreateAssistantRunnerPairingCommand",
         "CreateUserCommand",

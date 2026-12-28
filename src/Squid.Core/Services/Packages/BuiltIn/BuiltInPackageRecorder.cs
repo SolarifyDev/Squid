@@ -36,6 +36,9 @@ internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider package
     /// <summary>The recorded source of a version that was uploaded through its app. Not one of the sources a push may name.</summary>
     public const string AppSource = "app";
 
+    /// <summary>The recorded source of a version that a run made of another one, with the same file. Nobody sent anything new, so nothing that waits for new versions may start for it.</summary>
+    public const string CopySource = "copy";
+
     /// <summary>
     /// True when a push writes back the file of a version that was removed after its deployments: the same files (the content fingerprint), so every release that
     /// selects the version gets exactly what it recorded. A row without a fingerprint never matches.

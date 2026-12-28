@@ -28,6 +28,9 @@ public class AppSetupRun : IEntity<int>
     public string Steps { get; set; }
     public string StepsSha256 { get; set; }
 
+    // The version it was started with, once Version is a copy of it. A run makes one copy at most.
+    public string CopiedFrom { get; set; }
+
     // The newest project and deployment when the person started it: what is newer was made by this run or by somebody else meanwhile.
     public int SeenProjectId { get; set; }
     public int SeenDeploymentId { get; set; }

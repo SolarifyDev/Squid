@@ -19,6 +19,10 @@ public class AppSetupDto
     /// <summary>Null while a run from a repository has not fetched it yet.</summary>
     public string Version { get; set; }
 
+    /// <summary>The version whose files are published again as <see cref="Version"/>, because what was published as that one stays as it is and has not all that was asked for now; left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string CopiedFrom { get; set; }
+
     /// <summary>The repository it publishes from; null for a package that was uploaded.</summary>
     public AppSetupSourceDto Source { get; set; }
 
@@ -87,6 +91,9 @@ public static class AppSetupResultCodes
 
     /// <summary>A person changed the app's steps, and this version would replace them; the detail names the steps, separated by ", ". <c>GET apps/{projectId}/steps</c> says more, and starting it again with <c>steps</c> decides it.</summary>
     public const string StepsChangedByHand = "steps_changed_by_hand";
+
+    /// <summary>The version was published before without what is asked for now, and that stays as it is; the detail is one of <see cref="Publishing.ReleaseSettings"/>. A run publishes the same files as a new version instead, so it ends with this only when that one has a release already too.</summary>
+    public const string ReleaseWithoutSettings = "release_without_settings";
 
     /// <summary>What it was to publish could not be fetched, or there is nothing in it; the detail says why, in words for the person.</summary>
     public const string SourceUnusable = "source_unusable";

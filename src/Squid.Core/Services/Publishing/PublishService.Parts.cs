@@ -28,12 +28,4 @@ public sealed partial class PublishService
 
         return $"the recipe '{_ctx.Recipe.Kind}' cannot run an app with several parts. To go on, {string.Join(", or ", ways)}";
     }
-
-    // A release deploys the process it was made with, so the new parts would be left out without a word.
-    private void EnsureReleaseHasTheParts(Persistence.Entities.Deployments.Release release)
-    {
-        if (release == null || PartsOfApp.AreSame(_ctx.PartsBefore, _ctx.Parts)) return;
-
-        throw AppPartRules.Refused($"version {release.Version} was published with the parts the app had then, and stays as it is. Upload the app again as a new version to change them");
-    }
 }

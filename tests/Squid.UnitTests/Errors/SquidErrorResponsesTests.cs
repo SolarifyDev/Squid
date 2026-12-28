@@ -144,6 +144,7 @@ public class SquidErrorResponsesTests
         { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
         { typeof(PackageScriptsNotRunException), HttpStatusCode.Conflict },
         { typeof(StepsChangedByHandException), HttpStatusCode.Conflict },
+        { typeof(ReleaseWithoutSettingsException), HttpStatusCode.BadRequest },
         { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
         { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
         { typeof(AppServerChangeException), HttpStatusCode.Conflict },
@@ -413,6 +414,18 @@ public class SquidErrorResponsesTests
 
         response.ErrorKind.ShouldBe("steps_changed_by_hand");
         response.FieldErrors.Select(f => (f.Field, f.Message)).ShouldBe([("steps", "Deploy package, Build and run"), ("stepsSha256", "ab12")]);
+    }
+
+    // Whoever read the refusal before it had a kind finds the same status, field and words.
+    [Fact]
+    public void From_ReleaseWithoutSettings_SaysWhatIsMissing_AndStaysTheRefusalItWas()
+    {
+        var response = SquidErrorResponses.From(new ReleaseWithoutSettingsException("variables", "variables", "it would start without them"));
+        var before = SquidErrorResponses.From(new RecipeInputInvalidException("variables", "it would start without them"));
+
+        (response.Code, response.Msg).ShouldBe((before.Code, before.Msg));
+        response.ErrorKind.ShouldBe("release_without_settings");
+        response.FieldErrors.ShouldHaveSingleItem().ShouldSatisfyAllConditions(f => f.Field.ShouldBe("variables"), f => f.Message.ShouldBe("variables"));
     }
 
     private static Exception Instance(Type type) => type == typeof(ValidationException) ? new ValidationException("invalid") : type == typeof(PackageScriptsNotRunException) ? new PackageScriptsNotRunException(["PreDeploy.sh"]) : (Exception)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => type.IsAssignableFrom(t) && !t.IsAbstract) : type);

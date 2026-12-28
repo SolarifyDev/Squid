@@ -42,6 +42,7 @@ public partial class PublishServiceTests
         _moreRecipes.Add(recipe);
         StoredPackage(DockerfileOnly());
         PreviewsAsANewProject();
+        _channels.Setup(c => c.GetDefaultChannelByProjectIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new Channel { Id = 70 });
 
         if (exists) _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, Json = new PublishedProjectMarker("Acme.Web", recipe.Kind, "h") { Parts = parts }.ToJson() });
 
@@ -111,7 +112,7 @@ public partial class PublishServiceTests
         var refused = await Record.ExceptionAsync(() => Service().PublishAsync(WithParts(Parts(given)), CancellationToken.None));
 
         if (goes) refused.ShouldBeNull();
-        else refused.ShouldBeOfType<RecipeInputInvalidException>().Reason.ShouldContain("Upload the app again as a new version");
+        else refused.ShouldBeOfType<ReleaseWithoutSettingsException>().ShouldSatisfyAllConditions(r => r.Missing.ShouldBe(ReleaseSettings.Parts), r => r.Input.ShouldBe("parts"), r => r.Reason.ShouldContain("Upload the app again as a new version"));
     }
 
     [Fact]
