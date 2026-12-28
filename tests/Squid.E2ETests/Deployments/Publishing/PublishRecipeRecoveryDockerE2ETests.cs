@@ -125,8 +125,28 @@ public class PublishRecipeRecoveryDockerE2ETests : PublishRecipeDockerTest
         var ended = running.Terminate();
 
         ended.ExitCode.ShouldBe(143);
+        ended.Output.ShouldContain("restoring the previous version", Case.Sensitive, ended.Describe("the log says it, although the script was starting a container and keeps what that prints from the log"));
         (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
         app.ContainersOf().ShouldBe([app.ContainerName], "the new container and -previous are both gone: the old one is back under the live name");
+    }
+
+    [Fact]
+    public async Task StoppedWhenNobodyReadsItsOutputAnyMore_ThePreviousOneIsRestoredAllTheSame()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), app.NewShim(s => (s.PauseAfter, s.PauseNth, s.LosesItsReader) = ("run", 2, true)), "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+        await Task.Delay(2000);
+        running.Terminate().ExitCode.ShouldBe(143);
+
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
     }
 
     [Fact]
