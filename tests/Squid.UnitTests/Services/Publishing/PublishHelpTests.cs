@@ -107,7 +107,7 @@ public class PublishHelpTests
     public void ARefusal_SaysWhatHelps(Exception refused, string reason, string field, string action, string helpField)
     {
         var refusal = PublishRefusal.Of(refused);
-        var help = PublishHelp.ForRefusal(refusal.Reason, refusal.Field);
+        var help = PublishHelp.ForRefusal(refusal.Reason, refusal.Field, isNewApp: false);
 
         (refusal.Reason, refusal.Field).ShouldBe((reason, field));
         help.Actions[0].ShouldBe(action);
@@ -121,8 +121,27 @@ public class PublishHelpTests
     [InlineData("something newer")]
     public void WithoutAReasonItKnows_ItSaysToTryAgain(string reason)
     {
-        PublishHelp.ForRefusal(reason, null).Actions.ShouldBe(["retry"]);
+        PublishHelp.ForRefusal(reason, null, isNewApp: true).Actions.ShouldBe(["retry"]);
         PublishHelp.For(reason).Actions.ShouldBe(["retry"]);
+    }
+
+    // With a second server that works, nobody has to wait until the first one is repaired. The server of an app that exists is fixed.
+    [Theory]
+    [InlineData(true, "change_field retry", "machineId", "publisher")]
+    [InlineData(false, "retry", null, "server")]
+    public void AServerThatCannotRunIt_IsAnsweredWithAnotherOne_OnlyForANewApp(bool isNewApp, string actions, string field, string who)
+    {
+        var help = PublishHelp.ForRefusal(PublishRefusalReasons.ServerNotUsable, null, isNewApp);
+
+        (string.Join(' ', help.Actions), help.Fields?.Single(), help.Who).ShouldBe((actions, field, who));
+        PublishHelp.ForRefusal(PublishRefusalReasons.PackageShared, null, isNewApp).Actions.ShouldBe(["ask_admin"], "every other reason is the same for both");
+    }
+
+    // The address may be right and its host away for a moment.
+    [Fact]
+    public void ASourceThatCannotBeUsed_MayBeTriedAgainAsItIs()
+    {
+        PublishHelp.For(AppSetupResultCodes.SourceUnusable).ShouldSatisfyAllConditions(h => h.Actions.ShouldBe(["change_field", "retry"]), h => h.Fields.ShouldBe(["sourceAddress"]));
     }
 
     // The same answer is given to many callers, and one of them changes its own.

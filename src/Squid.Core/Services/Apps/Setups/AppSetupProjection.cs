@@ -38,7 +38,7 @@ public static class AppSetupProjection
     {
         if (state.Run.Status != AppSetupStatus.Failed || state.IsOutdated) return null;
 
-        return state.Run.ResultCode == AppSetupResultCodes.Refused ? PublishHelp.ForRefusal(state.Run.ResultReason, state.Run.ResultField) : PublishHelp.For(state.Run.ResultCode);
+        return state.Run.ResultCode == AppSetupResultCodes.Refused ? PublishHelp.ForRefusal(state.Run.ResultReason, state.Run.ResultField, isNewApp: state.Run.ProjectId == null) : PublishHelp.For(state.Run.ResultCode);
     }
 
     // Each goes with the publish it was made for, and its reason with the one before. Of a run that is over only those that were published: the others changed nothing.

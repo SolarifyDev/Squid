@@ -42,9 +42,10 @@ public static class PublishHelp
         [AppSetupResultCodes.StepsChangedByHand] = new(Publisher, Answer) { Fields = ["steps"] },
         [AppSetupResultCodes.PublicValuesNotConfirmed] = new(Publisher, Answer, NewVersion) { Fields = ["confirmedPublicNames"] },
         [AppSetupResultCodes.ReleaseWithoutSettings] = new(Publisher, NewVersion),
-        [AppSetupResultCodes.SourceUnusable] = new(Publisher, ChangeField) { Fields = ["sourceAddress"] },
+        [AppSetupResultCodes.SourceUnusable] = new(Publisher, ChangeField, Retry) { Fields = ["sourceAddress"] },
         [AppSetupResultCodes.UnexpectedError] = new(Administrator, Retry, AskAdmin),
         [AppSetupResultCodes.AccessLost] = new(Administrator, AskAdmin),
+        // Not shown for an app that exists: the publish that overtook the run is newer, and only the newest has help. The app's page shows what is there now.
         [AppSetupResultCodes.Superseded] = new(Publisher, Retry),
         [AppSetupResultCodes.Expired] = new(Publisher, Retry),
         [AppSetupResultCodes.Interrupted] = new(Publisher, Retry),
@@ -82,6 +83,12 @@ public static class PublishHelp
         [PublishRefusalReasons.PackageShared] = new(Administrator, AskAdmin)
     };
 
+    // A new app has no server yet, so any other will do. That of an app that exists is fixed.
+    private static readonly Dictionary<string, Row> ReasonsOfNewApps = new(StringComparer.Ordinal)
+    {
+        [PublishRefusalReasons.ServerNotUsable] = new(Publisher, ChangeField, Retry) { Fields = ["machineId"] }
+    };
+
     private static readonly Row WithoutReason = new(Publisher, Retry);
 
     // A setting that only the project's own pages have.
@@ -91,9 +98,9 @@ public static class PublishHelp
 
     /// <summary>For a publish that was refused. <paramref name="reason"/> is null for one that ended before reasons were kept.</summary>
     /// <param name="field">The field of the request that was refused, by its name there; null when it was none.</param>
-    public static PublishHelpDto ForRefusal(string reason, string field)
+    public static PublishHelpDto ForRefusal(string reason, string field, bool isNewApp)
     {
-        var row = Reasons.GetValueOrDefault(reason ?? string.Empty) ?? WithoutReason;
+        var row = isNewApp && ReasonsOfNewApps.TryGetValue(reason ?? string.Empty, out var ofNewApp) ? ofNewApp : Reasons.GetValueOrDefault(reason ?? string.Empty) ?? WithoutReason;
 
         if (reason is PlanIssueCodes.InputInvalid or PlanIssueCodes.ValidationFailed) row = PublishRefusal.IsField(field) ? row with { Fields = [field] } : SetInDeploy;
 
@@ -104,7 +111,7 @@ public static class PublishHelp
 
     internal static bool KnowsReason(string reason) => Reasons.ContainsKey(reason);
 
-    internal static IEnumerable<(string Code, PublishHelpDto Help)> All => Codes.Concat(Reasons).Select(r => (r.Key, Write(r.Value)));
+    internal static IEnumerable<(string Code, PublishHelpDto Help)> All => Codes.Concat(Reasons).Concat(ReasonsOfNewApps).Select(r => (r.Key, Write(r.Value)));
 
     private static PublishHelpDto Write(Row row) => new() { Who = row.Who, Actions = [.. row.Actions], Fields = row.Fields?.ToList(), Repair = row.Repair };
 }

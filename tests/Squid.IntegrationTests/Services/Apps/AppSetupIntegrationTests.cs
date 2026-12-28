@@ -318,6 +318,7 @@ public partial class AppSetupIntegrationTests
 
         var state = await StateAsync(run.Id);
         (state.Run.Status, state.Run.ResultCode).ShouldBe((AppSetupStatus.Failed, code), state.Run.ResultDetail);
+        if (code == AppSetupResultCodes.Superseded) AppSetupProjection.Describe(state).Help.ShouldBeNull("the publish that overtook it is newer, and only the newest has help");
         (await MadeAsync()).ShouldBe(before);
     }
 

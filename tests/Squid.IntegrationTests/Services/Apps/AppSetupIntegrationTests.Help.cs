@@ -17,27 +17,31 @@ public partial class AppSetupIntegrationTests
     [Theory]
     [InlineData("name", "name_taken", "name", "change_field")]
     [InlineData("port", "ValidationFailed", "containerPort", "change_field")]
-    [InlineData("server", "server_not_usable", null, "retry")]
-    public async Task ARefusedRun_KeepsWhy_AndSaysWhatHelps(string what, string reason, string field, string action)
+    [InlineData("server", "server_not_usable", "machineId", "change_field")]
+    [InlineData("server of the app", "server_not_usable", null, "retry")]
+    public async Task ARefusedRun_KeepsWhy_AndSaysWhatHelps(string what, string reason, string helpField, string action)
     {
         var world = await SetUpWithAppAsync();
+        var app = what == "server of the app" ? await PublishAppVersionAsync(world, world.Owner, "1.0.0", null) : null;
         var run = await StartAsync(world, change: c =>
         {
             c.PackageId = AppPackage;
+            if (app != null) (c.ProjectId, c.Version) = (app.ProjectId, "1.0.1");
             if (what == "port") c.ContainerPort = 8080;
         });
 
         if (what == "name") await PublishDirectlyAsync(world, world.Owner, "1.0.0");
         if (what == "port") await SqlAsync($"UPDATE app_setup_run SET container_port = 99999 WHERE id = {run.Id}");
-        if (what == "server") await SqlAsync($"UPDATE machine SET is_disabled = true WHERE id = {world.MachineId}");
+        if (what.StartsWith("server")) await SqlAsync($"UPDATE machine SET is_disabled = true WHERE id = {world.MachineId}");
         await RunQueuedAsync();
 
         var shown = await ShownAsync(run.Id);
         var stored = (await StateAsync(run.Id)).Run;
 
-        (shown.ResultCode, stored.ResultReason, stored.ResultField).ShouldBe((AppSetupResultCodes.Refused, reason, field), shown.ResultDetail);
+        (shown.ResultCode, stored.ResultReason).ShouldBe((AppSetupResultCodes.Refused, reason), shown.ResultDetail);
+        stored.ResultField.ShouldBe(what is "name" or "port" ? helpField : null, "the field that was refused");
         shown.Help.Actions[0].ShouldBe(action);
-        shown.Help.Fields.ShouldBe(field == null ? null : [field]);
+        shown.Help.Fields.ShouldBe(helpField == null ? null : [helpField]);
     }
 
     // What helps with an older try would put an old version over the one that is there.
