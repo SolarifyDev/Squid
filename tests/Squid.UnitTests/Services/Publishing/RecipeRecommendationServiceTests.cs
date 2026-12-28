@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
@@ -115,6 +116,9 @@ public class RecipeRecommendationServiceTests
         kubernetes.TargetKinds.ShouldBe([ActionTargetKind.KubernetesApi, ActionTargetKind.KubernetesAgent]);
         docker.ActionTypes.ShouldBe(["Squid.TentaclePackage", "Squid.Script"]);
         docker.TargetKinds.ShouldBe([ActionTargetKind.Ssh, ActionTargetKind.TentacleListening, ActionTargetKind.TentaclePolling]);
+        docker.PassesVariables.ShouldBe(true);
+        kubernetes.PassesVariables.ShouldBeNull("left out of the answer, which stays as it was for a recipe that takes none");
+        JsonSerializer.Serialize(kubernetes).ShouldNotContain("PassesVariables");
         recommended.Selection.Candidates.ShouldAllBe(c => c.RunsInEnvironment == null && c.EnvironmentMismatch == null);
         (recommended.EnvironmentId, recommended.EnvironmentTargetKinds.Count).ShouldBe((null, 0));
         _machines.VerifyNoOtherCalls();
