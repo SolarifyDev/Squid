@@ -323,8 +323,21 @@ public class SecretRedactorTests
 
     [Theory]
     [InlineData("note=k3v9x2m7q8w1z5t4r6y0", "note=[hidden]")]
-    [InlineData("k3v9x2m7q8w1z5t4r6y0=note", "[hidden]=note")]
-    public void ANameAndItsValue_AreEachLookedAtAlone(string text, string shown) => Redact("a.txt", text).Text.ShouldBe(shown);
+    [InlineData("k3v9x2m7q8w1z5t4r6y0=note", "[hidden]")]
+    [InlineData("HealthCheckPort=8080 AspNetCoreEnvironment=Production", "HealthCheckPort=8080 AspNetCoreEnvironment=Production")]
+    public void ANameThatIsWords_Stays_AndSoDoesAValueThatIsANumberOrAWord(string text, string shown) => Redact("a.txt", text).Text.ShouldBe(shown);
+
+    // Sixteen characters are too few to look random alone, so the name in front of them counts too. Each of these was hidden before a name and its value were looked at one by one.
+    [Theory]
+    [InlineData("note=k3V9x2M7q8W1z5T4", "note=[hidden]")]
+    [InlineData("-DPARAM=k3V9x2M7q8W1z5T4", "-DPARAM=[hidden]")]
+    [InlineData("Data=k3V9x2M7q8W1z5T4;Port=1", "Data=[hidden];Port=1")]
+    [InlineData("list=a=k3V9x2M7q8W1z5T4", "list=[hidden]")]
+    [InlineData("shop_k3V9x2M7q8W1z5T4=1", "[hidden]")]
+    [InlineData("note=k3V9x2M7q8W1z5T4==", "note=[hidden]")]
+    [InlineData("note=k3V9x2M7q8W1z5T4\\\nAbc4", "note=[hidden]\\\n[hidden]")]
+    [InlineData("HealthCheckPort=80801234567890", "HealthCheckPort=[hidden]")]
+    public void AShortRandomValue_IsHidden_BehindAHarmlessName(string text, string shown) => Redact("a.txt", text).Text.ShouldBe(shown);
 
     [Fact]
     public void AnApostropheInProse_DoesNotHideTheRestOfTheFile()

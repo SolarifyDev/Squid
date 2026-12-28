@@ -26,8 +26,14 @@ public sealed partial class SecretRedactor
 
     private static readonly Regex Uuid = Pattern(@"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])");
 
-    // An equals sign only ends one: in HealthCheckPort=8080 the name and the value are each looked at alone.
+    // An equals sign only ends one. A name and its value are looked at together as well (HideRandomPairs).
     private static readonly Regex Candidate = Pattern(@"(?<![A-Za-z0-9+/_\-])(?>[A-Za-z0-9+/_\-]+)(?:={1,2}(?![A-Za-z0-9+/_=\-]))?");
+
+    private static readonly Regex Pair = Pattern(@"(?<![A-Za-z0-9+/_=\-])(?>(?<name>[A-Za-z0-9+/_\-]*)=(?<value>[A-Za-z0-9+/_=\-]*))");
+
+    // HealthCheckPort, ASPNETCORE_HTTP_PORTS, -DskipTests
+    private static readonly Regex WordsOnly = Pattern(@"^(?>(?:[A-Z]*[a-z]{3,}|[A-Z]{2,}|[_\-])*)\z");
+    private static readonly Regex NumberOrWord = Pattern(@"^(?:\d{1,9}|[A-Za-z]?[a-z]*|[A-Z]+)\z");
 
     private static readonly Regex RestOfWrapped = Pattern(@"\G[ \t]*\\?\r?\n[ \t]*(?<value>[A-Za-z0-9+/=_\-]+)[ \t]*\\?(?=\r?\n|\z)");
 
@@ -51,6 +57,22 @@ public sealed partial class SecretRedactor
 
         foreach (var match in Each(Candidate))
             if (LooksRandom(match.Value)) HideWithRest(match.Index, match.Index + match.Length);
+
+        HideRandomPairs();
+    }
+
+    // Behind a name, a value too short to look random alone is hidden when the two together do. HealthCheckPort=8080 does as well, so what is plainly words, or a number, stays.
+    private void HideRandomPairs()
+    {
+        foreach (var match in Each(Pair))
+        {
+            var (name, value) = (match.Groups["name"], match.Groups["value"]);
+            var isNamePlain = WordsOnly.IsMatch(name.Value);
+
+            if (!LooksRandom(match.Value) || isNamePlain && NumberOrWord.IsMatch(value.Value)) continue;
+
+            HideWithRest(isNamePlain ? value.Index : match.Index, match.Index + match.Length);
+        }
     }
 
     // Long ones are written over several lines: as text that is joined ("abc" + "def"), or wrapped, where the last line is too short to give itself away.
