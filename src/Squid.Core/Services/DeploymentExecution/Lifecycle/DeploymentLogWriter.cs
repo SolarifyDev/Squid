@@ -1,6 +1,7 @@
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Core.Services.DeploymentExecution.Lifecycle;
@@ -27,6 +28,7 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
     private const int DefaultBufferCapacity = 50_000;
 
     private readonly DbContextOptions<SquidDbContext> _dbOptions;
+    private readonly ILiveSignal _live;
     private readonly System.Threading.Channels.Channel<ServerTaskLog> _channel;
     private readonly SemaphoreSlim _flushLock = new(1, 1);
     private readonly CancellationTokenSource _cts = new();
@@ -46,8 +48,8 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
     /// Production constructor — reads capacity from
     /// <see cref="BufferCapacityEnvVar"/>, falls back to 50_000.
     /// </summary>
-    public DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions)
-        : this(dbOptions, ParseBufferCapacity(System.Environment.GetEnvironmentVariable(BufferCapacityEnvVar)))
+    public DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions, ILiveSignal live = null)
+        : this(dbOptions, ParseBufferCapacity(System.Environment.GetEnvironmentVariable(BufferCapacityEnvVar)), live)
     {
     }
 
@@ -56,9 +58,10 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
     /// callers should use the single-arg ctor which threads through the env
     /// var.
     /// </summary>
-    internal DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions, int? capacity)
+    internal DeploymentLogWriter(DbContextOptions<SquidDbContext> dbOptions, int? capacity, ILiveSignal live = null)
     {
         _dbOptions = dbOptions;
+        _live = live;
         _channel = capacity.HasValue
             ? System.Threading.Channels.Channel.CreateBounded<ServerTaskLog>(
                 new System.Threading.Channels.BoundedChannelOptions(capacity.Value)
@@ -109,6 +112,8 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
         await db.AddAsync(node, ct).ConfigureAwait(false);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
+        _live?.Changed(LiveTopic.ServerTask(taskId));
+
         return node;
     }
 
@@ -122,6 +127,27 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
                 .SetProperty(n => n.Status, status)
                 .SetProperty(n => n.EndedAt, endedAt)
                 .SetProperty(n => n.LastModifiedDate, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
+    }
+
+    public async Task TryCloseRunningNodesAsync(int taskId)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var now = DateTimeOffset.UtcNow;
+            await using var db = CreateContext();
+
+            await db.Set<ActivityLog>()
+                .Where(n => n.ServerTaskId == taskId && n.Status == DeploymentActivityLogNodeStatus.Running)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(n => n.Status, DeploymentActivityLogNodeStatus.Failed)
+                    .SetProperty(n => n.EndedAt, now)
+                    .SetProperty(n => n.LastModifiedDate, now), timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "[Deploy] Failed to close running activity log nodes for task {TaskId}", taskId);
+        }
     }
 
     public Task AddLogAsync(int taskId, long sequenceNumber, ServerTaskLogCategory category, string message, string source, long? activityNodeId = null, DateTimeOffset? occurredAt = null, CancellationToken ct = default)
@@ -199,7 +225,42 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
 
         try
         {
-            await DrainAndWriteAsync(ct).ConfigureAwait(false);
+            await DrainAndWriteAsync(_cts.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _flushLock.Release();
+        }
+    }
+
+    internal async Task CommitLogsAsync(int taskId, IReadOnlyCollection<ServerTaskLogWriteEntry> entries, CancellationToken ct = default)
+    {
+        if (entries == null || entries.Count == 0) return;
+
+        await _flushLock.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            // Drain any previously buffered entries first so sequence numbers remain strictly ordered.
+            await DrainAndWriteAsync(_cts.Token).ConfigureAwait(false);
+
+            var logs = entries.Select(entry => new ServerTaskLog
+            {
+                ServerTaskId = taskId,
+                ActivityNodeId = entry.ActivityNodeId,
+                Category = entry.Category,
+                MessageText = entry.MessageText,
+                Detail = entry.Detail,
+                Source = entry.Source,
+                OccurredAt = entry.OccurredAt ?? DateTimeOffset.UtcNow,
+                SequenceNumber = entry.SequenceNumber
+            }).ToList();
+
+            await using var db = CreateContext();
+            await db.AddRangeAsync(logs, ct).ConfigureAwait(false);
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+            _live?.Changed(LiveTopic.ServerTask(taskId));
         }
         finally
         {
@@ -297,9 +358,14 @@ public sealed class DeploymentLogWriter : IDeploymentLogWriter, IAsyncDisposable
 
         if (batch.Count == 0) return;
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+
         await using var db = CreateContext();
-        await db.AddRangeAsync(batch, ct).ConfigureAwait(false);
-        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        await db.AddRangeAsync(batch, timeout.Token).ConfigureAwait(false);
+        await db.SaveChangesAsync(timeout.Token).ConfigureAwait(false);
+
+        foreach (var taskId in batch.Select(log => log.ServerTaskId).Distinct()) _live?.Changed(LiveTopic.ServerTask(taskId));
     }
 
     private SquidDbContext CreateContext() => new(_dbOptions);

@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -9,6 +10,11 @@ using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.Process;
 using Squid.Core.Services.Deployments.ProjectGroup;
 using Squid.Core.Services.Deployments.Variables;
+using Squid.Core.Services.Common;
+using Squid.Core.Services.Deployments.Runbooks;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
+using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Spaces;
 using Squid.Core.Utils;
 using Squid.Message.Commands.Deployments.Project;
@@ -23,6 +29,9 @@ namespace Squid.Core.Services.Deployments.Project;
 public interface IProjectService : IScopedDependency
 {
     Task<ProjectCreatedEvent> CreateProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken);
+
+    /// <summary>For publishing only: as <see cref="CreateProjectAsync"/>, and the publish marker in the project's Json is kept.</summary>
+    Task<ProjectCreatedEvent> CreatePublishedProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken);
 
     Task<ProjectUpdatedEvent> UpdateProjectAsync(UpdateProjectCommand command, CancellationToken cancellationToken);
 
@@ -55,6 +64,11 @@ public partial class ProjectService : IProjectService
     private readonly IDeploymentCompletionDataProvider _deploymentCompletionDataProvider;
     private readonly IResourceScopeFilter _scopeFilter;
     private readonly ISpaceReferenceValidator _spaceReferences;
+    private readonly IRoleGivingGuard _roleGiving;
+    private readonly IRoleGivingTransaction _roleGivingTransaction;
+    private readonly IReleaseDeployabilityReader _releaseDeployability;
+    private readonly IRunbookAggregateDataProvider _runbookAggregateDataProvider;
+    private readonly IGenericDataProvider _genericDataProvider;
 
     public ProjectService(
         IMapper mapper,
@@ -70,10 +84,20 @@ public partial class ProjectService : IProjectService
         ILifecycleResolver lifecycleResolver,
         IDeploymentCompletionDataProvider deploymentCompletionDataProvider,
         IResourceScopeFilter scopeFilter,
-        ISpaceReferenceValidator spaceReferences)
+        ISpaceReferenceValidator spaceReferences,
+        IRoleGivingGuard roleGiving,
+        IRoleGivingTransaction roleGivingTransaction,
+        IReleaseDeployabilityReader releaseDeployability,
+        IRunbookAggregateDataProvider runbookAggregateDataProvider = null,
+        IGenericDataProvider genericDataProvider = null)
     {
+        _releaseDeployability = releaseDeployability;
         _scopeFilter = scopeFilter;
         _spaceReferences = spaceReferences;
+        _roleGiving = roleGiving;
+        _roleGivingTransaction = roleGivingTransaction;
+        _runbookAggregateDataProvider = runbookAggregateDataProvider;
+        _genericDataProvider = genericDataProvider;
         _mapper = mapper;
         _repository = repository;
         _projectDataProvider = projectDataProvider;
@@ -88,11 +112,19 @@ public partial class ProjectService : IProjectService
         _deploymentCompletionDataProvider = deploymentCompletionDataProvider;
     }
 
-    public async Task<ProjectCreatedEvent> CreateProjectAsync(
-        CreateProjectCommand command, CancellationToken cancellationToken)
+    public Task<ProjectCreatedEvent> CreateProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken)
     {
         var project = BuildProject(command);
 
+        project.Json = PublishedProjectMarker.Keep(project.Json, storedJson: null);
+
+        return CreateAsync(command, project, cancellationToken);
+    }
+
+    public Task<ProjectCreatedEvent> CreatePublishedProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken) => CreateAsync(command, BuildProject(command), cancellationToken);
+
+    private async Task<ProjectCreatedEvent> CreateAsync(CreateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
+    {
         await EnsureReferencesInSpaceAsync(_spaceReferences, project.SpaceId, command.Project, null, cancellationToken).ConfigureAwait(false);
 
         // Commit 1: Project (need project.Id for child entities)
@@ -128,8 +160,28 @@ public partial class ProjectService : IProjectService
 
         await EnsureReferencesInSpaceAsync(_spaceReferences, project.SpaceId, command.Project, project, cancellationToken).ConfigureAwait(false);
 
+        if (!Moves(command, project)) return await SaveAsync(command, project, cancellationToken).ConfigureAwait(false);
+
+        return await _roleGivingTransaction.RunAsync(() => MoveAsync(command, project, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool Moves(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project) => command.Project is { } model && model.ProjectGroupId != project.ProjectGroupId;
+
+    // Whoever holds a role on the new group reaches the project from now on.
+    private async Task<ProjectUpdatedEvent> MoveAsync(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
+    {
+        await _roleGiving.EnsureMayMoveProjectAsync(project, command.Project.ProjectGroupId, cancellationToken).ConfigureAwait(false);
+
+        return await SaveAsync(command, project, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ProjectUpdatedEvent> SaveAsync(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
+    {
+        var storedJson = project.Json;
+
         _mapper.Map(command.Project, project);
 
+        project.Json = PublishedProjectMarker.Keep(project.Json, storedJson);
         project.IncludedLibraryVariableSetIds ??= "[]";
 
         await _projectDataProvider.UpdateProjectAsync(project, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -142,15 +194,92 @@ public partial class ProjectService : IProjectService
 
     public async Task<ProjectDeletedEvent> DeleteProjectsAsync(DeleteProjectsCommand command, CancellationToken cancellationToken)
     {
-        var projects = await _projectDataProvider.GetProjectsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
+        var requestedIds = command.Ids?.Distinct().ToList() ?? [];
 
-        await _projectDataProvider.DeleteProjectsAsync(projects, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (requestedIds.Count == 0)
+        {
+            return new ProjectDeletedEvent
+            {
+                Data = new DeleteProjectsResponseData { FailIds = [] }
+            };
+        }
+
+        List<Persistence.Entities.Deployments.Project> deletedProjects = [];
+
+        async Task DeleteProjectsCoreAsync(CancellationToken ct)
+        {
+            var isRelational = _repository.Database != null && _repository.Database.IsRelational();
+
+            if (isRelational)
+            {
+                var requestedIdArray = requestedIds.ToArray();
+                await _repository.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM project WHERE id = ANY({requestedIdArray}) ORDER BY id FOR UPDATE",
+                    ct).ConfigureAwait(false);
+            }
+
+            var projects = await _projectDataProvider.GetProjectsAsync(command.Ids, ct).ConfigureAwait(false);
+            deletedProjects = projects;
+
+            if (projects.Count == 0)
+                return;
+
+            if (_runbookAggregateDataProvider != null)
+            {
+                var projectIds = projects.Select(p => p.Id).ToList();
+
+                if (isRelational)
+                {
+                    var projectIdArray = projectIds.ToArray();
+                    await _repository.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM runbook WHERE project_id = ANY({projectIdArray}) ORDER BY id FOR UPDATE",
+                        ct).ConfigureAwait(false);
+                }
+
+                var ownedRunbooks = await _repository.QueryNoTracking<Runbook>(r => projectIds.Contains(r.ProjectId))
+                    .OrderBy(r => r.Id)
+                    .Select(r => new { r.Id, r.ProjectId, r.SpaceId })
+                    .ToListAsync(ct).ConfigureAwait(false);
+
+                if (ownedRunbooks.Count > 0)
+                {
+                    var runbookIds = ownedRunbooks.Select(r => r.Id).ToList();
+                    var hasActiveRun = await (
+                        from run in _repository.QueryNoTracking<RunbookRun>(r => runbookIds.Contains(r.RunbookId))
+                        join task in _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>()
+                            on run.ServerTaskId equals task.Id
+                        where TaskState.NonTerminalStates.Contains(task.State)
+                        select run.Id).AnyAsync(ct).ConfigureAwait(false);
+
+                    if (hasActiveRun)
+                    {
+                        throw new RunbookConflictException(
+                            "runbook.active_run_exists",
+                            "Cannot delete a project while one of its Runbooks has an active run.");
+                    }
+
+                    foreach (var runbook in ownedRunbooks)
+                    {
+                        await _runbookAggregateDataProvider
+                            .DeleteAsync(runbook.Id, runbook.ProjectId, runbook.SpaceId, ct)
+                            .ConfigureAwait(false);
+                    }
+                }
+            }
+
+            await _projectDataProvider.DeleteProjectsAsync(projects, cancellationToken: ct).ConfigureAwait(false);
+        }
+
+        if (_genericDataProvider != null)
+            await _genericDataProvider.ExecuteInTransactionAsync(DeleteProjectsCoreAsync, cancellationToken).ConfigureAwait(false);
+        else
+            await DeleteProjectsCoreAsync(cancellationToken).ConfigureAwait(false);
 
         return new ProjectDeletedEvent
         {
             Data = new DeleteProjectsResponseData
             {
-                FailIds = command.Ids.Except(projects.Select(p => p.Id)).ToList()
+                FailIds = command.Ids.Except(deletedProjects.Select(p => p.Id)).ToList()
             }
         };
     }

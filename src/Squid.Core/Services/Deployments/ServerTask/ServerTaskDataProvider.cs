@@ -2,8 +2,10 @@ using System.Data;
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Core.Services.OctopusImport.SourceMap;
 using Squid.Message.Requests.Deployments.ServerTask;
@@ -50,6 +52,10 @@ public interface IServerTaskDataProvider : IScopedDependency
 
     Task PauseForRedeliveryAsync(int taskId, string leaseOwner, CancellationToken ct);
 
+    Task SetErrorMessageAsync(int taskId, string errorMessage, CancellationToken cancellationToken = default);
+
+    Task<bool> FailPendingRunbookDispatchAsync(int taskId, string errorMessage, CancellationToken cancellationToken = default);
+
     Task<bool> HasActiveTaskWithTagAsync(string tag, int excludeId, CancellationToken cancellationToken = default);
 
     Task<bool> IsImportedAsync(int serverTaskId, CancellationToken cancellationToken = default);
@@ -70,9 +76,11 @@ public partial class ServerTaskDataProvider : IServerTaskDataProvider
     // A suspending parallel step pauses the task while its siblings use the same scoped DbContext, so state transitions go through the gate.
     private readonly IScopedDbGate _dbGate;
     private readonly IResourceScopeFilter _scopeFilter;
+    private readonly ILiveSignal _live;
 
-    public ServerTaskDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter, IScopedDbGate dbGate = null)
+    public ServerTaskDataProvider(IRepository repository, IUnitOfWork unitOfWork, IResourceScopeFilter scopeFilter, IScopedDbGate dbGate = null, ILiveSignal live = null)
     {
+        _live = live;
         _scopeFilter = scopeFilter;
         _repository = repository;
         _unitOfWork = unitOfWork;
@@ -175,6 +183,8 @@ public partial class ServerTaskDataProvider : IServerTaskDataProvider
 
         if (rowsAffected == 0)
             await ThrowTransitionErrorAsync(taskId, expectedCurrentState, newState, leaseOwner, cancellationToken).ConfigureAwait(false);
+
+        _live?.Changed(LiveTopic.ServerTask(taskId));
     }
 
     // A run leaves a running state only while it still holds the lease: another run's row is never this run's to pause, finish or cancel.
@@ -344,12 +354,46 @@ public partial class ServerTaskDataProvider : IServerTaskDataProvider
             ct);
     }
 
+    public async Task SetErrorMessageAsync(int taskId, string errorMessage, CancellationToken cancellationToken = default)
+    {
+        await _repository.ExecuteUpdateAsync<Persistence.Entities.Deployments.ServerTask>(
+            task => task.Id == taskId,
+            setters => setters
+                .SetProperty(task => task.ErrorMessage, errorMessage)
+                .SetProperty(task => task.HasWarningsOrErrors, true)
+                .SetProperty(task => task.LastModifiedDate, DateTimeOffset.UtcNow),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> FailPendingRunbookDispatchAsync(int taskId, string errorMessage, CancellationToken cancellationToken = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var dataVersion = Guid.NewGuid().ToByteArray();
+        var rows = await _repository.ExecuteUpdateAsync<Persistence.Entities.Deployments.ServerTask>(
+            task => task.Id == taskId
+                    && task.ServerTaskType == RunbookTaskTypes.Runbook
+                    && task.State == TaskState.Pending,
+            setters => setters
+                .SetProperty(task => task.State, TaskState.Failed)
+                .SetProperty(task => task.BusinessProcessState, TaskState.Failed)
+                .SetProperty(task => task.ErrorMessage, errorMessage)
+                .SetProperty(task => task.HasWarningsOrErrors, true)
+                .SetProperty(task => task.CompletedTime, now)
+                .SetProperty(task => task.LastModifiedDate, now)
+                .SetProperty(task => task.DataVersion, dataVersion),
+            cancellationToken).ConfigureAwait(false);
+
+        return rows == 1;
+    }
+
     public async Task SetHasPendingInterruptionsAsync(int taskId, bool hasPending, CancellationToken cancellationToken = default)
     {
         await _repository.ExecuteUpdateAsync<Persistence.Entities.Deployments.ServerTask>(
             t => t.Id == taskId,
             s => s.SetProperty(t => t.HasPendingInterruptions, hasPending).SetProperty(t => t.LastModifiedDate, DateTimeOffset.UtcNow),
             cancellationToken).ConfigureAwait(false);
+
+        _live?.Changed(LiveTopic.ServerTask(taskId));
     }
 
     public async Task<(int TotalCount, List<Persistence.Entities.Deployments.ServerTask> Items)> GetServerTasksByProjectAsync(int projectId, string state, int skip, int take, CancellationToken cancellationToken = default)
@@ -377,10 +421,11 @@ public partial class ServerTaskDataProvider : IServerTaskDataProvider
         return new PagedResult<Persistence.Entities.Deployments.ServerTask> { Items = items, TotalCount = totalCount };
     }
 
-    // The project, state and role-scope filters every task list shares; each list adds only its own ordering and paging.
+    // Project task lists share these filters; Runbook tasks are listed through Runbook history.
     private async Task<IQueryable<Persistence.Entities.Deployments.ServerTask>> BuildProjectTaskQueryAsync(int projectId, string state, CancellationToken cancellationToken)
     {
-        var query = _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(t => t.ProjectId == projectId);
+        var query = _repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(
+            t => t.ProjectId == projectId && t.ServerTaskType != RunbookTaskTypes.Runbook);
 
         if (!string.IsNullOrEmpty(state))
             query = query.Where(t => t.State == state);

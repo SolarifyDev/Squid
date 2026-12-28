@@ -62,7 +62,7 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
     ///      CapabilitiesService answers (cached) but whose script backend is stuck
     ///      or MITM-impersonated
     /// </summary>
-    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null)
+    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null, bool askAgent = false)
     {
         var endpoint = ParseEndpoint(machine);
 
@@ -74,7 +74,7 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
             var capsClient = _halibutClientFactory.CreateCapabilitiesClient(endpoint);
             // The Halibut async contract carries no CancellationToken, so WaitAsync is what makes the probe honour ct
             // (the abandoned RPC is bounded by Halibut's own queue timeout).
-            var response = await capsClient.GetCapabilitiesAsync(new CapabilitiesRequest()).WaitAsync(ct).ConfigureAwait(false);
+            var response = await capsClient.GetCapabilitiesAsync(askAgent ? CapabilitiesRequest.AnsweredByTheAgent() : new CapabilitiesRequest()).WaitAsync(ct).ConfigureAwait(false);
 
             if (response == null)
                 return new HealthCheckResult(false, "Tentacle returned null capabilities response");
@@ -87,7 +87,7 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
 
             CaptureUpgradeEventTimeline(machine, response);
 
-            await PersistUpgradeTraceIfTerminalAsync(machine, ct).ConfigureAwait(false);
+            await PersistUpgradeTraceIfChangedAsync(machine, ct).ConfigureAwait(false);
 
             var os = ReadMetadata(response, "os");
             var shell = ReadMetadata(response, "defaultShell");
@@ -252,21 +252,20 @@ public class TentacleHealthCheckStrategy : IHealthCheckStrategy
     }
 
     /// <summary>
-    /// Durable backstop for the in-memory upgrade timeline. Delegates to
-    /// <see cref="IUpgradeTracePersister"/>, which persists the current trace
-    /// snapshot to the DB only when the agent has reported a TERMINAL status and
-    /// that outcome hasn't been persisted yet — so it survives a server pod
-    /// restart. Runs after <see cref="ProcessUpgradeStatusAsync"/> +
+    /// Saves what this probe heard of an upgrade where every server can read it.
+    /// Delegates to <see cref="IUpgradeTracePersister"/>, which writes the current
+    /// trace snapshot to the DB only when it changed — so it also survives a server
+    /// pod restart. Runs after <see cref="ProcessUpgradeStatusAsync"/> +
     /// <see cref="CaptureUpgradeEventTimeline"/> have populated the in-memory
     /// store from THIS probe, so the snapshot is internally consistent.
     /// Optional dependency: a strategy wired without the persister simply skips
     /// durable persistence. Never throws (the persister swallows DB errors).
     /// </summary>
-    private async Task PersistUpgradeTraceIfTerminalAsync(Machine machine, CancellationToken ct)
+    private async Task PersistUpgradeTraceIfChangedAsync(Machine machine, CancellationToken ct)
     {
         if (_upgradeTracePersister == null || machine == null) return;
 
-        await _upgradeTracePersister.PersistIfTerminalAsync(machine.Id, ct).ConfigureAwait(false);
+        await _upgradeTracePersister.PersistIfChangedAsync(machine.Id, ct).ConfigureAwait(false);
     }
 
     private static string ReadMetadata(CapabilitiesResponse response, string key)

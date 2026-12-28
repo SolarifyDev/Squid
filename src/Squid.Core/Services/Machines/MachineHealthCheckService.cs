@@ -121,7 +121,7 @@ public class MachineHealthCheckService : IMachineHealthCheckService
         var connectivityPolicy = await LoadConnectivityPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
         var healthCheckPolicy = await LoadHealthCheckPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
 
-        var probeResult = await RunAndRecordAsync(machine, transport, connectivityPolicy, healthCheckPolicy, cancellationToken).ConfigureAwait(false);
+        var probeResult = await RunAndRecordAsync(new Probe(machine, transport, connectivityPolicy, healthCheckPolicy, AskAgent: true), cancellationToken).ConfigureAwait(false);
 
         // Read cache POST-probe so the FE sees the freshly-written capabilities
         // (TentacleHealthCheckStrategy.CacheCapabilitiesFor writes during the
@@ -269,19 +269,24 @@ public class MachineHealthCheckService : IMachineHealthCheckService
 
         var connectivityPolicy = await LoadConnectivityPolicyAsync(machine, cancellationToken).ConfigureAwait(false);
 
-        await RunAndRecordAsync(machine, transport, connectivityPolicy, healthCheckPolicy, cancellationToken).ConfigureAwait(false);
+        await RunAndRecordAsync(new Probe(machine, transport, connectivityPolicy, healthCheckPolicy, AskAgent: false), cancellationToken).ConfigureAwait(false);
     }
 
     // ========================================================================
     // Core — single entry point, strategy decides how
     // ========================================================================
 
-    private async Task<HealthCheckResult> RunAndRecordAsync(Machine machine, IDeploymentTransport transport, MachineConnectivityPolicyDto connectivityPolicy, MachineHealthCheckPolicyDto healthCheckPolicy, CancellationToken cancellationToken)
-    {
-        Log.Information("Running health check for machine {MachineName} ({Style})", machine.Name, transport.CommunicationStyle);
+    /// <summary>One check of one machine. Somebody who asked for it, or follows an upgrade with it, hears what the agent says now (<paramref name="AskAgent"/>); the sweep makes do with its answer of up to a minute ago.</summary>
+    private sealed record Probe(Machine Machine, IDeploymentTransport Transport, MachineConnectivityPolicyDto ConnectivityPolicy, MachineHealthCheckPolicyDto HealthCheckPolicy, bool AskAgent);
 
-        var timeout = _coordinator.ProbeTimeoutFor(transport.CommunicationStyle, healthCheckPolicy, connectivityPolicy);
-        var result = await _coordinator.RunProbeAsync(probeToken => StartProbeAsync(machine, transport, connectivityPolicy, healthCheckPolicy, probeToken), cancellationToken, timeout).ConfigureAwait(false);
+    private async Task<HealthCheckResult> RunAndRecordAsync(Probe probe, CancellationToken cancellationToken)
+    {
+        var machine = probe.Machine;
+
+        Log.Information("Running health check for machine {MachineName} ({Style})", machine.Name, probe.Transport.CommunicationStyle);
+
+        var timeout = _coordinator.ProbeTimeoutFor(probe.Transport.CommunicationStyle, probe.HealthCheckPolicy, probe.ConnectivityPolicy);
+        var result = await _coordinator.RunProbeAsync(probeToken => StartProbeAsync(probe, probeToken), cancellationToken, timeout).ConfigureAwait(false);
         var status = result.Healthy ? MachineHealthStatus.Healthy : MachineHealthStatus.Unavailable;
 
         await RecordHealthStatusAsync(machine, status, result.Detail, cancellationToken).ConfigureAwait(false);
@@ -293,11 +298,11 @@ public class MachineHealthCheckService : IMachineHealthCheckService
 
     // Noted the moment the probe actually starts (a deferred probe never gets here), with the clock HealthLastChecked is written with: a probe the sweep
     // deadline cuts records nothing, and this note is what moves its machine behind the machines not started since.
-    private Task<HealthCheckResult> StartProbeAsync(Machine machine, IDeploymentTransport transport, MachineConnectivityPolicyDto connectivityPolicy, MachineHealthCheckPolicyDto healthCheckPolicy, CancellationToken probeToken)
+    private Task<HealthCheckResult> StartProbeAsync(Probe probe, CancellationToken probeToken)
     {
-        _coordinator.NoteProbeStarted(machine.Id, DateTimeOffset.UtcNow);
+        _coordinator.NoteProbeStarted(probe.Machine.Id, DateTimeOffset.UtcNow);
 
-        return transport.HealthChecker.CheckHealthAsync(machine, connectivityPolicy, probeToken, healthCheckPolicy);
+        return probe.Transport.HealthChecker.CheckHealthAsync(probe.Machine, probe.ConnectivityPolicy, probeToken, probe.HealthCheckPolicy, probe.AskAgent);
     }
 
     // ========================================================================
@@ -324,12 +329,9 @@ public class MachineHealthCheckService : IMachineHealthCheckService
     {
         var now = DateTimeOffset.UtcNow;
 
-        machine.UnavailableSince = ResolveUnavailableSince(machine.HealthStatus, machine.UnavailableSince, status, now);
-        machine.HealthStatus = status;
-        machine.HealthLastChecked = now;
-        machine.HealthDetail = detail;
+        var unavailableSince = ResolveUnavailableSince(machine.HealthStatus, machine.UnavailableSince, status, now);
 
-        await _machineDataProvider.UpdateMachineAsync(machine, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await _machineDataProvider.RecordHealthAsync(machine.Id, new MachineHealth(status, detail, now, unavailableSince), cancellationToken).ConfigureAwait(false);
     }
 
     // Track the FIRST instant a machine became Unavailable: stamp it on entry,

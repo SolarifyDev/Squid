@@ -12,4 +12,9 @@ public sealed record ResourceUsage
     public required int UsedById { get; init; }
 
     public string UsedByName { get; init; }
+
+    /// <summary>True for something the caller may not see: only that it exists is said, not what, where or how often.</summary>
+    public bool IsHidden { get; init; }
+
+    public static ResourceUsage Hidden(int resourceId) => new() { ResourceId = resourceId, UsedByKind = "hidden", UsedById = 0, IsHidden = true };
 }

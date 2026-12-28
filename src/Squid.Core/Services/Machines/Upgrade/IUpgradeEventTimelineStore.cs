@@ -3,25 +3,17 @@ using System.Collections.Concurrent;
 namespace Squid.Core.Services.Machines.Upgrade;
 
 /// <summary>
-/// Per-machine in-memory store of the most recent upgrade event timeline.
-/// Populated on every successful Capabilities RPC by
-/// <see cref="DeploymentExecution.Tentacle.TentacleHealthCheckStrategy"/>;
-/// read by the API layer (and downstream SignalR streaming in B3) so
-/// operators see real-time progress in the UI task activity log without
-/// having to SSH into the agent.
+/// What this server itself last heard from each machine about its latest upgrade.
+/// Filled on every successful Capabilities RPC by
+/// <see cref="DeploymentExecution.Tentacle.TentacleHealthCheckStrategy"/>, and saved
+/// from here by <see cref="IUpgradeTracePersister"/> when it changed.
 ///
-/// <para><b>Lifetime:</b> singleton process-local cache. Survives the duration
-/// of one server pod; on pod restart the store is empty until each machine's
-/// next Capabilities probe repopulates it. That's acceptable because the
-/// agent file (<c>upgrade-events.jsonl</c>) is the source of truth — the
-/// store is purely a hot cache for low-latency UI delivery.</para>
+/// <para><b>Not for answering anyone</b>: another server may have probed the
+/// machine since. Whoever shows or judges an upgrade reads
+/// <see cref="IUpgradeTracePersistence"/>.</para>
 ///
-/// <para><b>Why not persist to DB:</b> events are short-lived progress
-/// signals (10-20 events per upgrade, all over within ~60s). The cost of
-/// DB writes per Capabilities probe (every few seconds during an active
-/// upgrade) would dominate the cost of the upgrade itself. The agent
-/// keeps the JSONL file around for the operator to read directly if the
-/// server is unavailable.</para>
+/// <para><b>Lifetime:</b> singleton process-local cache, filled again from the
+/// database at startup.</para>
 /// </summary>
 public interface IUpgradeEventTimelineStore
 {

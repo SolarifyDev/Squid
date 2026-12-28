@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Models.Publishing;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
@@ -11,13 +12,13 @@ namespace Squid.Core.Services.Publishing.Outcomes;
 /// state, so whoever sees the state sees the outcome too. It writes in its own scope, like the audit handler, and only the one column. Targets run in parallel in this
 /// one process, so their writes take turns.
 /// </summary>
-public sealed class PublishOutcomeRecorder(ILifetimeScope lifetimeScope, IServiceMessageParser parser) : DeploymentLifecycleHandlerBase
+public sealed class PublishOutcomeRecorder(ILifetimeScope lifetimeScope, IServiceMessageParser parser, ILiveSignal live = null) : DeploymentLifecycleHandlerBase
 {
     private readonly SemaphoreSlim _turn = new(1, 1);
 
     protected override async Task OnScriptOutputReceivedAsync(DeploymentEventContext ctx, CancellationToken ct)
     {
-        var outcome = PublishOutcomeMessages.Read(parser, ctx.ScriptResult?.LogLines);
+        var outcome = PublishOutcomeMessages.Read(parser, ctx.ScriptResult?.LinesToRead);
         var machine = Ctx.AllTargets.FirstOrDefault(m => m.Name == ctx.MachineName);
 
         if (outcome == null || machine == null) return;
@@ -46,5 +47,7 @@ public sealed class PublishOutcomeRecorder(ILifetimeScope lifetimeScope, IServic
         var json = PublishOutcomeJson.With(stored, outcome);
 
         await repository.ExecuteUpdateAsync<ServerTaskEntity>(t => t.Id == taskId, s => s.SetProperty(t => t.JSON, json), ct).ConfigureAwait(false);
+
+        live?.Changed(LiveTopic.ServerTask(taskId));
     }
 }

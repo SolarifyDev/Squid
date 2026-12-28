@@ -27,4 +27,9 @@
     <ProjectReference Include="..\..\src\Squid.Message\Squid.Message.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Starts an HttpListener on a port nothing else took. Shared with the E2E tests of the Linux agent, which test it. -->
+    <Compile Include="..\Squid.LinuxTentacleE2ETests\Infrastructure\LoopbackHttpListener.cs" Link="Support\LoopbackHttpListener.cs" />
+  </ItemGroup>
+
 </Project>

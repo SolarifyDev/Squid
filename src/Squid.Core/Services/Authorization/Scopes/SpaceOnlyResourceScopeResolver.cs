@@ -9,6 +9,8 @@ namespace Squid.Core.Services.Authorization.Scopes;
 /// </summary>
 public abstract class SpaceOnlyResourceScopeResolver : LocatingResourceScopeResolver
 {
+    public sealed override bool IsInsideAProject => false;
+
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var owners = await ReadSpacesAsync(ids.ToList(), ct).ConfigureAwait(false);

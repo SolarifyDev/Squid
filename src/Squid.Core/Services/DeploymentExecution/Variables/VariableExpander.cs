@@ -25,6 +25,7 @@ public static class VariableExpander
             Environments = action.Environments,
             ExcludedEnvironments = action.ExcludedEnvironments,
             Channels = action.Channels,
+            MachineRoles = action.MachineRoles,
             Properties = action.Properties.Select(p => new DeploymentActionPropertyDto
             {
                 Id = p.Id,

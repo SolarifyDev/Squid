@@ -68,6 +68,9 @@ public class CapabilitiesService : ICapabilitiesService
     private readonly Dictionary<string, string> _metadata;
     private readonly Squid.Tentacle.Platform.IUpgradeStatusStorage _upgradeStorage;
 
+    /// <summary>Whether the backend can hold a status call until its script has something new (<see cref="ScriptExecution.IScriptNews"/>).</summary>
+    public bool AdvertiseStatusWait { get; init; }
+
     public CapabilitiesService() : this(metadata: null) { }
 
     public CapabilitiesService(Dictionary<string, string> metadata)
@@ -134,10 +137,19 @@ public class CapabilitiesService : ICapabilitiesService
 
     private List<string> BuildSupportedServices()
     {
-        var services = new List<string> { "IScriptService/v1", "ICapabilitiesService/v1" };
+        var services = new List<string>
+        {
+            "IScriptService/v1",
+            "ICapabilitiesService/v1",
+            ScriptServiceCapabilities.FencedStart,
+            ScriptServiceCapabilities.StopFenceEpochPrefix + ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+        };
 
         if (_advertiseScriptServiceV2)
             services.Add(ScriptServiceCapabilities.V2);
+
+        if (AdvertiseStatusWait)
+            services.Add(ScriptServiceCapabilities.StatusWait);
 
         if (_serverTrust is { CanFollowRotation: true })
             services.Add(ServerCertificateCapabilities.V1);
@@ -188,8 +200,12 @@ public class CapabilitiesService : ICapabilitiesService
         // a permission-revoked agent BEFORE the first deploy fails with a
         // cryptic kubectl Forbidden error. No-op outside K8s pods (detected
         // via KUBERNETES_SERVICE_HOST env var inside the inspector).
-        foreach (var (key, value) in KubernetesRbacInspector.Inspect())
-            merged[key] = value;
+        // Skip duplicate kubectl probes if the flavor already populated RBAC metadata.
+        if (overrides == null || !overrides.ContainsKey(KubernetesRbacInspector.MetaCanCreatePods))
+        {
+            foreach (var (key, value) in KubernetesRbacInspector.Inspect())
+                merged[key] = value;
+        }
 
         if (overrides == null) return merged;
 

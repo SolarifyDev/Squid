@@ -1,0 +1,91 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "3"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "python",
+      "Source": {
+        "File": "requirements.txt"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "django",
+      "Source": {
+        "File": "requirements.txt",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "process.web",
+      "Value": "gunicorn shop.wsgi --log-file -",
+      "Source": {
+        "File": "Procfile",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "process.worker",
+      "Value": "python worker.py",
+      "Source": {
+        "File": "Procfile",
+        "Line": 2
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Variables": [
+    {
+      "Name": "SESSION_KEYS",
+      "Kind": "RandomSecret",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": "app.json",
+        "Line": 4
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "WEB_CONCURRENCY",
+      "Kind": "Default",
+      "Secret": false,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Value": "2",
+      "Source": {
+        "File": "app.json",
+        "Line": 5
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "SENTRY_DSN",
+      "Kind": "Person",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": "app.json",
+        "Line": 6
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": []
+}

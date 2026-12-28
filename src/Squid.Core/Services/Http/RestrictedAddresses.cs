@@ -29,6 +29,21 @@ public static class RestrictedAddresses
         return IsUnspecified(candidate) || IsLinkLocal(candidate) || IsMulticastOrBroadcast(candidate) || MetadataAddresses.Contains(candidate);
     }
 
+    /// <summary>An address on the internet: no private, shared or reserved range. An IPv6 address must be in the range that is given out; one that only carries an IPv4 address is judged by that.</summary>
+    public static bool IsPublic(IPAddress address)
+    {
+        var candidate = Unmapped(address);
+
+        if (IsLoopback(candidate) || IsRestricted(candidate)) return false;
+
+        return !(candidate.AddressFamily == AddressFamily.InterNetworkV6 ? IsReservedV6(candidate.GetAddressBytes()) : IsReservedV4(candidate.GetAddressBytes()));
+    }
+
+    private static bool IsReservedV4(byte[] address) => address is [0 or 10 or 127, ..] or [172, >= 16 and <= 31, ..] or [192, 168, ..] or [100, >= 64 and <= 127, ..] or [198, 18 or 19, ..] or [192, 0, 0 or 2, _] or [198, 51, 100, _] or [203, 0, 113, _];
+
+    // 2001:0::/32 (Teredo) and 2002::/16 (6to4) lead to an IPv4 address; 2001:db8::/32 is for documents.
+    private static bool IsReservedV6(byte[] address) => (address[0] & 0xE0) != 0x20 || address is [0x20, 0x02, ..] or [0x20, 0x01, 0, 0, ..] or [0x20, 0x01, 0x0d, 0xb8, ..];
+
     // An IPv4 address can be written inside an IPv6 one: mapped (::ffff:a.b.c.d), compatible (::a.b.c.d) or through NAT64 (64:ff9b::a.b.c.d).
     private static IPAddress Unmapped(IPAddress address)
     {

@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Security.Claims;
 using System.Threading;
 using Microsoft.AspNetCore.Builder;
@@ -43,16 +42,15 @@ public sealed class BearerApiKeyHostTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        var port = FreePort();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = Directory.CreateDirectory(_contentRoot).FullName });
 
         _configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { [KnownPublishedSecrets.JwtSymmetricKeyPath] = "unit-test-key-that-is-long-enough-1234567890" }).Build();
 
-        builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Trace).AddProvider(_logs);
         builder.Services.AddCustomAuthentication(_configuration);
         builder.Services.AddSingleton(ApiKeys());
-        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(ActiveUserId, It.IsAny<CancellationToken>()) == Task.FromResult(true)));
+        builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(ActiveUserId, It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
 
         _app = builder.Build();
         _app.UseRouting();
@@ -62,7 +60,7 @@ public sealed class BearerApiKeyHostTests : IAsyncLifetime
 
         await _app.StartAsync();
 
-        _client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 
     public async Task DisposeAsync()
@@ -149,19 +147,6 @@ public sealed class BearerApiKeyHostTests : IAsyncLifetime
     private static bool IsFailure(string message) => message.Contains("Failed to validate", StringComparison.Ordinal) || message.Contains("Failure message", StringComparison.Ordinal);
 
     private static string[] Challenges(HttpResponseMessage response) => response.Headers.WwwAuthenticate.Select(h => h.ToString()).ToArray();
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-
-        listener.Start();
-
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-        listener.Stop();
-
-        return port;
-    }
 
     private sealed record LogEntry(string Category, LogLevel Level, string Message);
 

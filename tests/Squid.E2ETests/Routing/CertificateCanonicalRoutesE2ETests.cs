@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Shouldly;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
@@ -62,6 +64,29 @@ public class CertificateCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixtur
         created.Raw.ShouldNotContain(Password);
         read.Raw.ShouldNotContain(Password);
         read.Raw.ShouldNotContain(Pem[..40]);
+    }
+
+    // The older route shows the library's words after Squid's, the canonical one leaves them to the log.
+    [Fact]
+    public async Task AWrongPassword_SaysToCheckIt_OnBothRoutes()
+    {
+        const string said = "The file could not be read as a certificate. Check the file and its password.";
+        var body = new { spaceId = SpaceId, name = UniqueName(), certificateData = Pfx("right"), password = "wrong" };
+
+        var canonical = await _owner.SendAsync("POST", "/api/v2/certificates", body);
+        var legacy = await _owner.SendAsync("POST", "/api/certificates/create", body);
+
+        canonical.Status.ShouldBe(HttpStatusCode.InternalServerError);
+        System.Text.Json.Nodes.JsonNode.Parse(canonical.Raw)!["msg"]!.GetValue<string>().ShouldBe(said);
+        System.Text.Json.Nodes.JsonNode.Parse(legacy.Raw)!["msg"]!.GetValue<string>().ShouldStartWith($"{said} → ");
+    }
+
+    private static string Pfx(string password)
+    {
+        using var key = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=e2e", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+
+        return Convert.ToBase64String(certificate.Export(X509ContentType.Pfx, password));
     }
 
     [Fact]

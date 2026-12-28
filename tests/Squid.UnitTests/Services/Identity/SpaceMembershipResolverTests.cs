@@ -85,9 +85,27 @@ public sealed class SpaceMembershipResolverTests
             .Returns((System.Linq.Expressions.Expression<System.Func<Team, bool>> pred) =>
                 teams.Where(pred).BuildMock());
 
+        _repository.Setup(r => r.Query<ScopedUserRole>(It.IsAny<System.Linq.Expressions.Expression<System.Func<ScopedUserRole, bool>>>()))
+            .Returns((System.Linq.Expressions.Expression<System.Func<ScopedUserRole, bool>> pred) => Array.Empty<ScopedUserRole>().AsQueryable().Where(pred).BuildMock());
+
         var resolver = new SpaceMembershipResolver(_repository.Object);
 
         (await resolver.IsMemberAsync(userId: 99, spaceId: 5)).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(99, 5, true)]     // the person holds a role in the space, without being in any team
+    [InlineData(99, 6, false)]    // another space
+    [InlineData(98, 5, false)]    // another person's role
+    public async Task IsMemberAsync_RoleGivenToThePerson_CountsOnlyForThemAndItsSpace(int userId, int spaceId, bool expected)
+    {
+        var scopedRoles = new[] { new ScopedUserRole { UserId = 99, UserRoleId = 7, SpaceId = 5 } }.AsQueryable();
+
+        _repository.Setup(r => r.Query<TeamMember>(It.IsAny<System.Linq.Expressions.Expression<System.Func<TeamMember, bool>>>())).Returns(Array.Empty<TeamMember>().AsQueryable().BuildMock());
+        _repository.Setup(r => r.Query<Team>(It.IsAny<System.Linq.Expressions.Expression<System.Func<Team, bool>>>())).Returns(Array.Empty<Team>().AsQueryable().BuildMock());
+        _repository.Setup(r => r.Query<ScopedUserRole>(It.IsAny<System.Linq.Expressions.Expression<System.Func<ScopedUserRole, bool>>>())).Returns((System.Linq.Expressions.Expression<System.Func<ScopedUserRole, bool>> pred) => scopedRoles.Where(pred).BuildMock());
+
+        (await new SpaceMembershipResolver(_repository.Object).IsMemberAsync(userId, spaceId)).ShouldBe(expected);
     }
 
     [Fact]

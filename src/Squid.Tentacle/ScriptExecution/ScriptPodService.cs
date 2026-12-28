@@ -4,10 +4,12 @@ using Squid.Tentacle.Configuration;
 using Squid.Tentacle.Kubernetes;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
+using Squid.Message.Contracts.Tentacle.V2;
 using Serilog;
 using Squid.Tentacle.Abstractions;
 using Squid.Tentacle.Health;
 using Squid.Tentacle.ScriptExecution.State;
+using Squid.Tentacle.ScriptExecution.V2;
 
 namespace Squid.Tentacle.ScriptExecution;
 
@@ -25,6 +27,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private readonly TentacleSettings _tentacleSettings;
     private readonly KubernetesSettings _kubernetesSettings;
     private readonly KubernetesPodManager _podManager;
+    private readonly ScriptTombstoneStore _ticketLedger;
     private readonly IKubernetesPodOperations? _podOps;
     private readonly ScriptKeySecrets _keySecrets;
     private readonly ConcurrentDictionary<string, ScriptPodContext> _scripts = new();
@@ -32,17 +35,25 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
     // Tickets whose injected terminal result means "the agent lost track of this script" (V2 reports ResultLost, not a real exit code).
     private readonly ConcurrentDictionary<string, byte> _lostResults = new();
+    // Normal-deployment tickets already settled via best-effort cancel (so repeated CancelScript returns immediately without entering strict pod-stop verification).
+    private readonly ConcurrentDictionary<string, byte> _bestEffortCanceled = new();
 
     // Tickets being launched right now (a V1/V2 Start, or a queued script leaving the pending queue), from the claim until the launch ends.
-    private readonly ConcurrentDictionary<string, byte> _startsInFlight = new();
+    private readonly ConcurrentDictionary<string, bool> _startsInFlight = new();
     // Cancels that met a ticket mid-launch: the launcher honours them once its pod is tracked, so a Cancel is never lost.
     private readonly ConcurrentDictionary<string, byte> _cancelRequests = new();
+    private readonly ConcurrentDictionary<string, byte> _podStopsInProgress = new();
+    private readonly ConcurrentDictionary<string, byte> _podStopsRequested = new();
     private readonly ConcurrentDictionary<string, IDisposable> _mutexLocks = new();
     private readonly ConcurrentDictionary<string, PendingScript> _pendingScripts = new();
     private readonly ScriptIsolationMutex _isolationMutex = new();
     private readonly TimeSpan _mutexTimeout;
     private int _pendingCount;
     private volatile bool _draining;
+
+    internal static readonly TimeSpan DefaultMissingPodGracePeriod = TimeSpan.FromSeconds(30);
+    internal TimeSpan MissingPodGracePeriod { get; set; } = DefaultMissingPodGracePeriod;
+    internal Func<DateTimeOffset> ClockForTests { get; set; } = () => DateTimeOffset.UtcNow;
 
     /// <summary>Test-only: runs after a Cancel saw the ticket launching and before it records its cancel request.</summary>
     internal Action? BeforeCancelRequestRecordedHookForTests { get; set; }
@@ -66,6 +77,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         _tentacleSettings = tentacleSettings;
         _kubernetesSettings = kubernetesSettings;
         _podManager = podManager;
+        _ticketLedger = ScriptTombstoneStore.ForWorkspace(tentacleSettings.WorkspacePath);
         _podOps = podOps;
         _keySecrets = new ScriptKeySecrets(podOps, kubernetesSettings.TentacleNamespace);
         _mutexTimeout = TimeSpan.FromMinutes(kubernetesSettings.IsolationMutexTimeoutMinutes);
@@ -88,16 +100,26 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     /// </summary>
     private T StartOnce<T>(StartScriptCommand command, Func<T?> peekKnown, Func<ScriptStatusResponse, T> map) where T : class
     {
-        TicketIdValidator.EnsureValid(command.ScriptTicket.TaskId);
+        if (!ScriptTombstoneStore.IsValidTicketId(command.ScriptTicket.TaskId))
+            throw new ArgumentException("Invalid script ticket.", nameof(command));
 
         StartAdmission admission;
         ScriptStatusResponse? rejection;
 
         lock (_ticketLocks.For(command.ScriptTicket.TaskId))
         {
+            if (_ticketLedger.IsStartFenced(command.ScriptTicket.TaskId))
+                return map(ConfirmedPodStop(command.ScriptTicket, 0));
+
+            if (_podStopsInProgress.ContainsKey(command.ScriptTicket.TaskId))
+                return map(PendingPodStop(command.ScriptTicket, 0));
+
             var known = peekKnown();
 
             if (known != null) return known;
+
+            if (_ticketLedger.HasLaunchIntent(command.ScriptTicket.TaskId))
+                return map(PendingPodStop(command.ScriptTicket, 0));
 
             StartAdmissionHookForTests?.Invoke();
 
@@ -152,7 +174,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         if (_isolationMutex.TryAcquire(command, out var mutexLock))
         {
-            ClaimForLaunch(ticketId, mutexLock!);
+            ClaimForLaunch(ticketId, mutexLock!, command.RequireProcessTreeStop);
             return StartAdmission.Launch;
         }
 
@@ -203,10 +225,10 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     }
 
     // The ticket is in flight and owns the isolation mutex from here until LaunchClaimed ends the launch.
-    private void ClaimForLaunch(string ticketId, IDisposable mutexLock)
+    private void ClaimForLaunch(string ticketId, IDisposable mutexLock, bool strictStart)
     {
         _mutexLocks[ticketId] = mutexLock;
-        _startsInFlight[ticketId] = 0;
+        _startsInFlight[ticketId] = strictStart;
     }
 
     // A launch that did not leave a running pod (failed, or cancelled as it launched) freed the mutex: a queued script may now start.
@@ -236,6 +258,16 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         }
         catch (Exception ex)
         {
+            if (_ticketLedger.HasLaunchIntent(ticketId) && (IsUncertainPodCreate(ex)
+                || _ticketLedger.HasPodActivationIntent(ticketId) || _scripts.ContainsKey(ticketId)))
+            {
+                // The API may have accepted Create. Keep the workspace and
+                // isolation lock until cancellation can determine what happened.
+                _podStopsRequested[ticketId] = 0;
+                Log.Warning(ex, "Pod launch outcome is unknown for ticket {TicketId}; keeping its workspace and isolation", ticketId);
+                return PendingPodStop(command.ScriptTicket, 0);
+            }
+
             return FailLaunch(ticketId, ex);
         }
         finally
@@ -267,6 +299,13 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             lockHandle.Dispose();
     }
 
+    private static bool IsUncertainPodCreate(Exception ex)
+        => ex is HttpRequestException or TimeoutException or OperationCanceledException or IOException
+            || (ex is k8s.Autorest.HttpOperationException http &&
+                (http.Response == null || (int)http.Response.StatusCode >= 500 ||
+                    http.Response.StatusCode is System.Net.HttpStatusCode.Conflict
+                        or System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.TooManyRequests));
+
     /// <summary>Returns false when a Cancel that met the launch was honoured: the pod is gone, the Canceled result is injected and the isolation mutex released.</summary>
     private bool LaunchScript(string ticketId, StartScriptCommand command)
     {
@@ -289,12 +328,23 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             // Script pod always created in agent namespace — PVC, ServiceAccount, and
             // ImagePullSecrets are namespace-scoped and only exist in the agent namespace.
             // TargetNamespace is for kubectl context wrapping (handled by the intent renderer).
+            var requireStrictStop = command.RequireProcessTreeStop;
+            WriteStateFile(workDir, ticketId, KubernetesPodManager.GetScriptPodName(ticketId), eosMarkerToken, command, launchPending: true);
             var keySecretName = _keySecrets.TryUpsert(ticketId, password);
-            var podName = _podManager.CreatePod(ticketId, additionalLabels: command.Labels, keySecretName: keySecretName);
+            var podName = _podManager.CreatePod(
+                ticketId,
+                targetNamespace: null,
+                additionalLabels: command.Labels,
+                ledger: requireStrictStop ? _ticketLedger : null,
+                keySecretName: keySecretName,
+                onPodAvailable: pod => OwnKeySecretByPod(ticketId, password, pod, keySecretName));
             RemovePendingSecret(ticketId);
             OwnKeySecretByPod(ticketId, password, podName, keySecretName);
 
-            var ctx = new ScriptPodContext(ticketId, podName, workDir, eosMarkerToken);
+            var ctx = new ScriptPodContext(ticketId, podName, workDir, eosMarkerToken)
+            {
+                RequireProcessTreeStop = requireStrictStop
+            };
             ctx.SensitiveValues = SensitiveVariableDecryptor.ExtractSensitiveValues(workDir, password);
             _scripts[ticketId] = ctx;
             TentacleMetrics.ScriptStarted();
@@ -311,8 +361,11 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
             return !cancelled;
         }
-        catch
+        catch (Exception ex) when ((!_ticketLedger.HasLaunchIntent(ticketId)
+            || (!IsUncertainPodCreate(ex) && !_ticketLedger.HasPodActivationIntent(ticketId)))
+            && !_scripts.ContainsKey(ticketId))
         {
+            _ticketLedger.ClearLaunchIntent(ticketId);
             RemovePendingSecret(ticketId);
             _keySecrets.Delete(ticketId);
             DeletePersistedStateIfAny(workDir);
@@ -329,11 +382,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
         Log.Information("Cancel requested while ticket {TicketId} was launching, cancelling its pod", ticketId);
 
-        CancelScriptCore(new CancelScriptCommand(new ScriptTicket(ticketId), 0), deferredToCaller: true);
-
-        ReleaseLaunchMutex(ticketId);
-
-        return true;
+        return CancelPodScript(new ScriptTicket(ticketId), 0, processQueue: false).State == ProcessState.Complete;
     }
 
     /// <summary>Test-only: runs in the launcher after it checked for a cancel request, with the pod tracked, before the launch is reported finished.</summary>
@@ -353,9 +402,9 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     /// A ticket mid-launch has no pod to cancel yet: record the request for the launcher. Returns true when the launcher took it over; false when the
     /// pod is already tracked (the caller cancels it) or the launch already ended (nothing left to cancel).
     /// </summary>
-    private bool TryHandCancelToLauncher(string ticketId)
+    private bool TryHandCancelToLauncher(string ticketId, out bool strictStart)
     {
-        if (!_startsInFlight.ContainsKey(ticketId)) return false;
+        if (!_startsInFlight.TryGetValue(ticketId, out strictStart)) return false;
 
         BeforeCancelRequestRecordedHookForTests?.Invoke();
 
@@ -372,7 +421,8 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         return false;
     }
 
-    private static void WriteStateFile(string workDir, string ticketId, string podName, string eosMarkerToken, StartScriptCommand command)
+    private static void WriteStateFile(string workDir, string ticketId, string podName, string eosMarkerToken,
+        StartScriptCommand command, bool launchPending = false)
     {
         try
         {
@@ -383,10 +433,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
                 EosMarkerToken = eosMarkerToken,
                 Isolation = command.Isolation.ToString(),
                 IsolationMutexName = command.IsolationMutexName,
+                LaunchPending = launchPending,
+                RequireProcessTreeStop = command.RequireProcessTreeStop,
                 CreatedAt = DateTimeOffset.UtcNow
             });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!launchPending)
         {
             Log.Warning(ex, "Failed to write state file for ticket {TicketId}", ticketId);
         }
@@ -408,6 +460,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             command.Files.ToArray())
         {
             TargetNamespace = command.TargetNamespace,
+            RequireProcessTreeStop = command.RequireProcessTreeStop,
             Labels = command.Labels
         };
     }
@@ -427,6 +480,10 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         if (_terminalResults.TryGetValue(ticketId, out var terminal))
             return terminal.Response;
 
+        if (_podStopsRequested.ContainsKey(ticketId) || _podStopsInProgress.ContainsKey(ticketId))
+            return PendingPodStop(request.Ticket, request.LastLogSequence);
+        if (_ticketLedger.IsStartFenced(ticketId)) return ConfirmedPodStop(request.Ticket, request.LastLogSequence);
+
         if (pending != null) return BuildPendingStatus(request, pending);
 
         if (!tracked) return launching ? LaunchingStatus(request.Ticket, request.LastLogSequence) : CompletedResponse(request.Ticket, ScriptExitCodes.UnknownResult);
@@ -436,7 +493,12 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         // Isolation protects the running pod only: once the pod is done the lock is free even if CompleteScript never
         // arrives. Idempotent (TryRemove), so the later Complete/Cancel release is a no-op.
         if (status.State == ProcessState.Complete)
-            ReleaseMutexForTicket(ticketId);
+        {
+            if (!status.StopConfirmed && !CanCompletePod(ctx!))
+                return new ScriptStatusResponse(request.Ticket, ProcessState.Running, 0, status.Logs, status.NextLogSequence);
+
+            if (!TryReleaseMutexForTicket(ticketId)) return PendingPodStop(request.Ticket, request.LastLogSequence);
+        }
 
         return status;
     }
@@ -492,6 +554,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         {
             var published = (response, DateTimeOffset.UtcNow);
 
+            if (_podStopsRequested.ContainsKey(ticketId) || _podStopsInProgress.ContainsKey(ticketId)) return false;
             if (!source.TryGetValue(ticketId, out var current) || !EqualityComparer<TEntry>.Default.Equals(current, entry)) return false;
 
             if (!_terminalResults.TryAdd(ticketId, published)) return false;
@@ -509,9 +572,85 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     /// <summary>Test-only: runs after a terminal result is published and before the ticket leaves its previous set.</summary>
     internal Action? BetweenPublishAndForgetHookForTests { get; set; }
 
-    /// <summary>Publishes the terminal result of a pod the monitor gave up on (stuck in Pending), then stops tracking it. False when the ticket was finished by someone else first.</summary>
-    internal bool TryFailTracked(string ticketId, ScriptPodContext ctx, int exitCode, List<ProcessOutput> logs)
-        => PublishTerminalThenForget(_scripts, ticketId, ctx, BuildTerminalResponse(ticketId, exitCode, logs));
+    internal void TryTimeOutPendingPod(ScriptPodContext ctx, V1Pod observed, TimeSpan age)
+    {
+        if (ctx.PendingTimeout != null) return;
+        var current = _podManager.RecheckPendingPod(observed, ctx.TicketId);
+        if (current == null) return;
+
+        var diagnostic = KubernetesPodManager.GetPodStartupDiagnostics(current);
+        var message = $"Script pod {ctx.PodName} stuck in Pending for {age.TotalMinutes:F0} minutes — "
+            + (diagnostic?.Message ?? "Likely cause: insufficient cluster resources, image pull failure, or unschedulable node.");
+        var exitCode = diagnostic is { IsPermanent: true } ? ScriptExitCodes.PodStartupFailed : ScriptExitCodes.Timeout;
+
+        if (!ctx.RequireProcessTreeStop)
+        {
+            Log.Warning("Pod {PodName} stuck in Pending for {AgeMinutes:F0}m, marking as failed (ticket {TicketId})",
+                ctx.PodName, age.TotalMinutes, ctx.TicketId);
+            _podManager.DeletePod(ctx.PodName, 0);
+            _keySecrets.Delete(ctx.TicketId);
+
+            var errorLog = new ProcessOutput(ProcessOutputSource.StdErr, message);
+            var failed = new ScriptStatusResponse(new ScriptTicket(ctx.TicketId), ProcessState.Complete, exitCode, new List<ProcessOutput> { errorLog }, 0);
+            if (PublishTerminalThenForget(_scripts, ctx.TicketId, ctx, failed))
+                ReleaseMutexForTicket(ctx.TicketId);
+            return;
+        }
+
+        var timeout = new PendingPodTimeout(current.Metadata.Uid, exitCode, message);
+
+        lock (_ticketLocks.For(ctx.TicketId))
+        {
+            if (!_scripts.TryGetValue(ctx.TicketId, out var tracked) || tracked != ctx || ctx.PendingTimeout != null
+                || _startsInFlight.ContainsKey(ctx.TicketId) || _podStopsInProgress.ContainsKey(ctx.TicketId)
+                || _podStopsRequested.ContainsKey(ctx.TicketId)) return;
+
+            _ticketLedger.RecordPendingPodTimeout(ctx.TicketId, timeout);
+            _podStopsRequested[ctx.TicketId] = 0;
+            ctx.PendingTimeout = timeout;
+        }
+
+        Log.Warning("{Message} (ticket {TicketId}); waiting for verified stop", message, ctx.TicketId);
+        CancelPodScript(new ScriptTicket(ctx.TicketId), 0);
+    }
+
+    internal void RetryPendingPodStops()
+    {
+        foreach (var ticketId in _podStopsRequested.Keys)
+            if (!_startsInFlight.ContainsKey(ticketId))
+                CancelPodScript(new ScriptTicket(ticketId), 0);
+    }
+
+    internal PendingPodTimeout? ReadPendingPodTimeout(string ticketId) => _ticketLedger.ReadPendingPodTimeout(ticketId);
+
+    internal bool RetireBlockedScriptPod(V1Pod pod, string ticketId)
+        => _podManager.RetireBlockedScriptPod(pod, ticketId, _ticketLedger);
+
+    internal bool RetryVerifiedPodRetirement(V1Pod pod, string ticketId)
+        => !string.IsNullOrEmpty(pod.Metadata.Uid)
+            && (pod.Metadata.DeletionTimestamp != null || !_ticketLedger.HasLaunchIntent(ticketId))
+            && _ticketLedger.HasPodExit(ticketId, pod.Metadata.Uid)
+            && _podManager.DeleteStoppedPod(pod, _kubernetesSettings.TentacleNamespace, 0);
+
+    internal void PrunePodStopEvidence(HashSet<string> liveTickets)
+    {
+        liveTickets.UnionWith(_scripts.Keys);
+        liveTickets.UnionWith(_startsInFlight.Keys);
+        liveTickets.UnionWith(_podStopsInProgress.Keys);
+        liveTickets.UnionWith(_podStopsRequested.Keys);
+        _ticketLedger.PrunePodStopEvidence(liveTickets);
+    }
+
+    internal void RecoverInterruptedLaunch(string ticketId, IDisposable? mutexHandle)
+    {
+        if (mutexHandle != null) _mutexLocks[ticketId] = mutexHandle;
+        _podStopsRequested[ticketId] = 0;
+    }
+
+    internal bool HasPendingPodStop(string ticketId) => _podStopsRequested.ContainsKey(ticketId);
+
+    internal bool HasInterruptedLaunch(ScriptStateFile state)
+        => state.LaunchPending && _ticketLedger.HasLaunchIntent(state.TicketId);
 
     private static ScriptStatusResponse BuildTerminalResponse(string ticketId, int exitCode, List<ProcessOutput> logs)
         => new(new ScriptTicket(ticketId), ProcessState.Complete, exitCode, logs, 0);
@@ -524,6 +663,31 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         var containerTermination = _podManager.GetScriptContainerTermination(ctx.PodName);
 
         var logs = DrainLogs(ctx);
+
+        // An API object can disappear before kubelet has stopped its process.
+        // Leave the ticket and mutex for verified cancellation/recovery during
+        // the bounded grace window, then settle cleanly if still absent (e.g.
+        // externally force-deleted or created without stop-evidence finalizer).
+        if (ctx.RequireProcessTreeStop && phase == KubernetesPodManager.PhaseNotFound && containerTermination == null)
+        {
+            var now = ClockForTests();
+            ctx.FirstNotFoundAt ??= now;
+
+            if (now - ctx.FirstNotFoundAt.Value >= MissingPodGracePeriod
+                && _podManager.ConfirmNoPodForTicket(ctx.TicketId))
+            {
+                Log.Warning("Script pod {PodName} for ticket {TicketId} has been missing (404 NotFound) for {ElapsedSeconds:F0}s — settling as PodNotFound",
+                    ctx.PodName, ctx.TicketId, (now - ctx.FirstNotFoundAt.Value).TotalSeconds);
+                logs.Add(new ProcessOutput(ProcessOutputSource.StdErr,
+                    $"Script pod {ctx.PodName} was not found in the Kubernetes API (externally deleted or evicted)."));
+                ctx.ReadyForCompletion = true;
+                return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ScriptExitCodes.PodNotFound, logs, ctx.LogSequence);
+            }
+
+            return new ScriptStatusResponse(request.Ticket, ProcessState.Pending, 0, logs, ctx.LogSequence);
+        }
+
+        ctx.FirstNotFoundAt = null;
 
         if (ctx.EosDetected)
             return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ctx.EosExitCode, logs, ctx.LogSequence);
@@ -551,7 +715,32 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             {
                 if (startupDiag.IsPermanent)
                 {
-                    logs.Insert(0, new ProcessOutput(ProcessOutputSource.StdErr, $"Pod startup failed — {startupDiag.Message}"));
+                    var failureMessage = $"Pod startup failed — {startupDiag.Message}";
+                    if (ctx.RequireProcessTreeStop)
+                    {
+                        var podUid = _podManager.TryGetPodUid(ctx.PodName);
+                        if (string.IsNullOrEmpty(podUid))
+                            return new ScriptStatusResponse(request.Ticket, ProcessState.Running, 0, logs, ctx.LogSequence);
+
+                        var timeout = new PendingPodTimeout(podUid, ScriptExitCodes.PodStartupFailed, failureMessage);
+                        lock (_ticketLocks.For(ctx.TicketId))
+                        {
+                            if (_scripts.TryGetValue(ctx.TicketId, out var tracked) && tracked == ctx && ctx.PendingTimeout == null
+                                && !_startsInFlight.ContainsKey(ctx.TicketId) && !_podStopsInProgress.ContainsKey(ctx.TicketId)
+                                && !_podStopsRequested.ContainsKey(ctx.TicketId))
+                            {
+                                _ticketLedger.RecordPendingPodTimeout(ctx.TicketId, timeout);
+                                _podStopsRequested[ctx.TicketId] = 0;
+                                ctx.PendingTimeout = timeout;
+                            }
+                        }
+
+                        var stopped = CancelPodScript(request.Ticket, request.LastLogSequence);
+                        if (stopped.State == ProcessState.Complete) return stopped;
+                        return new ScriptStatusResponse(request.Ticket, ProcessState.Running, 0, logs, ctx.LogSequence);
+                    }
+
+                    logs.Insert(0, new ProcessOutput(ProcessOutputSource.StdErr, failureMessage));
 
                     return new ScriptStatusResponse(request.Ticket, ProcessState.Complete, ScriptExitCodes.PodStartupFailed, logs, ctx.LogSequence);
                 }
@@ -569,7 +758,23 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         return new ScriptStatusResponse(request.Ticket, state, exitCode, logs, ctx.LogSequence);
     }
 
-    public ScriptStatusResponse CompleteScript(CompleteScriptCommand command) => CompleteScriptCore(command, null, out _);
+    // Check outside the ticket lock. A terminal phase, an EOS line or a Complete RPC can
+    // arrive while the node is disconnected and the script is still running.
+    private bool CanCompletePod(ScriptPodContext ctx)
+    {
+        if (!ctx.RequireProcessTreeStop || ctx.ReadyForCompletion) return true;
+        if (!_podManager.TryRecordStoppedPodByName(ctx.TicketId, ctx.PodName, _ticketLedger, out _)) return false;
+        ctx.ReadyForCompletion = true;
+        return true;
+    }
+
+    public ScriptStatusResponse CompleteScript(CompleteScriptCommand command)
+    {
+        if (_scripts.TryGetValue(command.Ticket.TaskId, out var ctx) && !CanCompletePod(ctx))
+            return PendingPodStop(command.Ticket, command.LastLogSequence);
+
+        return CompleteScriptCore(command, null, out _);
+    }
 
     /// <summary>
     /// V2's part in a Complete, which runs under the shared ticket lock. Before taking the lock V2 stopped the log stream, awaited the pod's termination
@@ -594,6 +799,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
             AfterTicketClaimedHookForTests?.Invoke();
 
+            if (terminal is { State: ProcessState.Pending }) return PendingPodStop(command.Ticket, command.LastLogSequence);
             if (terminal != null) return CompleteTerminal(command.Ticket, terminal, deferred?.RecordFinal);
 
             if (ctx != null) return CompleteTrackedPod(command.Ticket, ctx, deferred);
@@ -620,6 +826,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private ScriptStatusResponse CompleteTerminal(ScriptTicket ticket, ScriptStatusResponse terminal, Func<ScriptStatusResponse, bool>? recordFinal)
     {
         _lostResults.TryRemove(ticket.TaskId, out _);
+        _bestEffortCanceled.TryRemove(ticket.TaskId, out _);
 
         if (recordFinal?.Invoke(terminal) ?? true)
             DeletePersistedStateIfAny(WorkspaceFor(ticket.TaskId));
@@ -662,12 +869,26 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     private int ReadPodExitCode(ScriptPodContext ctx)
         => _podManager.GetScriptContainerTermination(ctx.PodName)?.ExitCode ?? _podManager.GetPodExitCode(ctx.PodName);
 
-    // Every removal of a script pod goes through here, so the pod's key Secret never outlives it (the owner reference is the backstop if the agent dies first).
     private void DeleteScriptPod(ScriptPodContext ctx)
     {
-        _podManager.DeletePod(ctx.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
-        _keySecrets.Delete(ctx.TicketId);
+        if (!ctx.RequireProcessTreeStop)
+        {
+            _podManager.DeletePod(ctx.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+            _keySecrets.Delete(ctx.TicketId);
+            return;
+        }
+
+        if (_podManager.TryRecordStoppedPodByName(ctx.TicketId, ctx.PodName, _ticketLedger, out var pod))
+        {
+            _ticketLedger.ClearLaunchIntent(ctx.TicketId);
+            _podManager.DeleteStoppedPod(pod!, _kubernetesSettings.TentacleNamespace, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+            _keySecrets.Delete(ctx.TicketId);
+        }
     }
+
+    internal bool RetireTerminatedPod(V1Pod pod)
+        => pod.Metadata?.Labels?.TryGetValue("squid.io/ticket-id", out var ticketId) == true
+            && _podManager.RetireStoppedScriptPod(ticketId, pod, _kubernetesSettings.TentacleNamespace, _ticketLedger);
 
     private static readonly TimeSpan PodTerminationWait = TimeSpan.FromSeconds(30);
 
@@ -686,6 +907,14 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     {
         lock (_ticketLocks.For(ticketId))
         {
+            if (_podStopsRequested.ContainsKey(ticketId) || _podStopsInProgress.ContainsKey(ticketId)
+                || (_scripts.TryGetValue(ticketId, out var current) && current.RequireProcessTreeStop && !current.ReadyForCompletion))
+            {
+                launching = true;
+                terminal = PendingPodStop(new ScriptTicket(ticketId), 0);
+                return null;
+            }
+
             launching = IsQueuedOrLaunching(ticketId);
             terminal = _terminalResults.TryRemove(ticketId, out var published) ? published.Response : null;
 
@@ -695,115 +924,279 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         }
     }
 
-    public ScriptStatusResponse CancelScript(CancelScriptCommand command) => CancelScriptCore(command, deferredToCaller: false);
+    public ScriptStatusResponse CancelScript(CancelScriptCommand command)
+        => CancelPodScript(command.Ticket, command.LastLogSequence);
 
-    /// <summary>Test-only: runs at the start of <see cref="ClaimForCancel"/>, before the pending queue is touched.</summary>
     internal Action? BeforeCancelCoreHookForTests { get; set; }
 
-    /// <param name="deferredToCaller">The launcher honouring a cancel: it publishes the Canceled result and releases the isolation mutex itself.</param>
-    internal ScriptStatusResponse CancelScriptCore(CancelScriptCommand command, bool deferredToCaller)
+    private ScriptStatusResponse CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue = true)
+        => CancelPodScript(ticket, lastLogSequence, processQueue, out _, fenceUnknownTicket: true)!;
+
+    private ScriptStatusResponse? CancelPodScript(ScriptTicket ticket, long lastLogSequence, bool processQueue, out bool resultLost, bool fenceUnknownTicket, bool v2 = false)
     {
-        var claim = ClaimForCancel(command.Ticket, deferredToCaller, out var ctx);
+        resultLost = false;
+        var ticketId = ticket.TaskId;
+        if (!ScriptTombstoneStore.IsValidTicketId(ticketId))
+            throw new ArgumentException("Invalid script ticket.", nameof(ticket));
 
-        AfterTicketClaimedHookForTests?.Invoke();
+        BeforeCancelCoreHookForTests?.Invoke();
+        ScriptPodContext? pod;
+        PendingScript? pending;
+        bool legacyFence;
+        lock (_ticketLocks.For(ticketId))
+        {
+            if (TryHandCancelToLauncher(ticketId, out var strictStart))
+                return v2 || strictStart ? PendingPodStop(ticket, lastLogSequence) : CompletedResponse(ticket, ScriptExitCodes.Canceled);
 
-        return ActOnCancelClaim(command.Ticket, claim, ctx, releaseMutex: !deferredToCaller);
-    }
+            _scripts.TryGetValue(ticketId, out pod);
+            var knownStop = _ticketLedger.HasKnownTicketStop(ticketId);
+            var fenceEpoch = _ticketLedger.ReadConfirmedStartFence(ticketId);
+            if (pod?.PendingTimeout == null && (knownStop || fenceEpoch != null))
+            {
+                if (_terminalResults.TryGetValue(ticketId, out var existing))
+                {
+                    resultLost = _lostResults.ContainsKey(ticketId);
+                    var prev = existing.Response;
+                    return new ScriptStatusResponse(ticket, prev.State, prev.ExitCode, prev.Logs, prev.NextLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownStop,
+                        StartFenceEpoch = fenceEpoch
+                    };
+                }
 
-    /// <summary>
-    /// The Kubernetes and disk work of a Cancel, outside the ticket lock: the claim already took the ticket out of the queue or tracked set (and, for
-    /// V2 and the launcher, published its Canceled result), so nothing else acts on it meanwhile.
-    /// </summary>
-    private ScriptStatusResponse ActOnCancelClaim(ScriptTicket ticket, CancelClaim claim, ScriptPodContext? ctx, bool releaseMutex)
-    {
+                if (Tombstones.TryRead(ticketId) is { } fencedTombstone)
+                {
+                    resultLost = fencedTombstone.State == ScriptStateV2.ResultLost;
+                    var code = fencedTombstone.State == ScriptStateV2.Completed ? fencedTombstone.ExitCode : ScriptExitCodes.UnknownResult;
+                    return new ScriptStatusResponse(ticket, ProcessState.Complete, code, new List<ProcessOutput>(), lastLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownStop,
+                        StartFenceEpoch = fenceEpoch
+                    };
+                }
+
+                return ConfirmedPodStop(ticket, lastLogSequence, knownStop, fenceEpoch);
+            }
+            legacyFence = _ticketLedger.IsStartFenced(ticketId);
+
+            if (!_podStopsInProgress.TryAdd(ticketId, 0))
+                return PendingPodStop(ticket, lastLogSequence);
+
+            _pendingScripts.TryGetValue(ticketId, out pending);
+            if (pod != null) _podStopsRequested[ticketId] = 0;
+        }
+
         try
         {
-            return claim switch
+            AfterTicketClaimedHookForTests?.Invoke();
+
+            var workspaceDir = WorkspaceFor(ticketId);
+            var stateFile = ScriptStateFile.TryRead(workspaceDir);
+            var stateStore = _stateStoreFactory.Create(workspaceDir);
+            var persistedStateExists = stateStore.Exists();
+            var tombstone = Tombstones.TryRead(ticketId);
+            var isBestEffortCanceled = _bestEffortCanceled.ContainsKey(ticketId);
+            var queued = pending != null;
+            var hasNormalArtifact = pod != null || queued || stateFile != null || persistedStateExists
+                || tombstone != null || isBestEffortCanceled;
+            // Before launch only the queued command carries the stop policy.
+            var requireStrictStop = pending?.Command.RequireProcessTreeStop == true
+                || pod?.RequireProcessTreeStop == true
+                || stateFile?.RequireProcessTreeStop == true
+                || _ticketLedger.HasLaunchIntent(ticketId)
+                || _ticketLedger.HasPodActivationIntent(ticketId)
+                || _ticketLedger.ReadPodActivationName(ticketId) != null
+                || legacyFence;
+
+            if (!requireStrictStop && hasNormalArtifact)
             {
-                CancelClaim.Queued => CancelQueued(ticket),
-                CancelClaim.Tracked => CancelTrackedPod(ticket, ctx!),
-                CancelClaim.HandedToLauncher => CompletedResponse(ticket, ScriptExitCodes.Canceled),
-                _ => CancelUnknown(ticket)
-            };
+                if (pod == null && !queued)
+                {
+                    if (_terminalResults.TryGetValue(ticketId, out var cachedTerminal))
+                    {
+                        resultLost = _lostResults.ContainsKey(ticketId);
+                        return cachedTerminal.Response;
+                    }
+
+                    if (tombstone != null)
+                    {
+                        resultLost = tombstone.State == ScriptStateV2.ResultLost;
+                        return new ScriptStatusResponse(
+                            ticket,
+                            ProcessState.Complete,
+                            tombstone.State == ScriptStateV2.Completed ? tombstone.ExitCode : ScriptExitCodes.UnknownResult,
+                            new List<ProcessOutput>(),
+                            lastLogSequence);
+                    }
+
+                    if (persistedStateExists)
+                    {
+                        try
+                        {
+                            var persisted = stateStore.Load();
+                            if (persisted.IsComplete())
+                            {
+                                resultLost = !persisted.ExitCode.HasValue;
+                                return new ScriptStatusResponse(
+                                    ticket,
+                                    ProcessState.Complete,
+                                    persisted.ExitCode ?? ScriptExitCodes.UnknownResult,
+                                    new List<ProcessOutput>(),
+                                    persisted.NextLogSequence);
+                            }
+                        }
+                        catch (Exception ex) { Log.Debug(ex, "Could not load persisted script state for ticket {TicketId}", ticketId); }
+                    }
+                }
+
+                if (pod != null)
+                    StopLogStream(pod);
+
+                var bestEffortStopped = pod == null
+                    ? new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence)
+                    : new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, DrainLogs(pod), pod.LogSequence);
+
+                lock (_ticketLocks.For(ticketId))
+                {
+                    if (_terminalResults.TryGetValue(ticketId, out var existingTerminal) && !_lostResults.ContainsKey(ticketId))
+                        bestEffortStopped = existingTerminal.Response;
+
+                    _terminalResults[ticketId] = (bestEffortStopped, DateTimeOffset.UtcNow);
+                    _bestEffortCanceled[ticketId] = 0;
+                    BetweenPublishAndForgetHookForTests?.Invoke();
+                    _lostResults.TryRemove(ticketId, out _);
+                    if (queued && _pendingScripts.TryRemove(ticketId, out _)) Interlocked.Decrement(ref _pendingCount);
+                    if (pod != null) _scripts.TryRemove(ticketId, out _);
+                    _podStopsRequested.TryRemove(ticketId, out _);
+                }
+
+                if (pod != null)
+                {
+                    _podManager.DeletePod(pod.PodName, _kubernetesSettings.ScriptPodGracePeriodSeconds);
+                    _keySecrets.Delete(ticketId);
+                }
+                else if (!queued)
+                {
+                    _podManager.DeletePod(stateFile?.PodName ?? KubernetesPodManager.GetScriptPodName(ticketId), _kubernetesSettings.ScriptPodGracePeriodSeconds);
+                    _keySecrets.Delete(ticketId);
+                }
+
+                RemovePendingSecret(ticketId);
+                DeletePersistedStateIfAny(workspaceDir);
+                CleanupWorkspace(pod?.WorkDir ?? workspaceDir);
+
+                if (processQueue) ReleaseMutexAndProcessPending(ticketId);
+                else ReleaseLaunchMutex(ticketId);
+
+                TentacleMetrics.ScriptCanceled();
+                EvictStaleTerminalResults(TimeSpan.FromHours(1));
+                return bestEffortStopped;
+            }
+
+            // An untracked pod may belong to an earlier agent instance. Consult
+            // the API directly, even if today's workspace and status cache are empty.
+            var mayHaveLaunched = legacyFence || _ticketLedger.HasLaunchIntent(ticketId)
+                || _ticketLedger.HasPodActivationIntent(ticketId)
+                || Tombstones.TryRead(ticketId) != null || _lostResults.ContainsKey(ticketId)
+                || persistedStateExists;
+            var timeout = pod?.PendingTimeout;
+            var gracePeriod = timeout == null ? _kubernetesSettings.ScriptPodGracePeriodSeconds
+                : _kubernetesSettings.OrphanPodGracePeriodSeconds;
+            var knownPod = false;
+            var expectedPodUid = string.IsNullOrEmpty(timeout?.PodUid) ? null : timeout.PodUid;
+            if ((!queued || mayHaveLaunched) && !_podManager.TryStopScriptPod(ticketId, pod?.PodName,
+                    mayHaveLaunched, gracePeriod, _ticketLedger, out knownPod, expectedPodUid))
+                return PendingPodStop(ticket, lastLogSequence);
+
+            var knownTicket = queued || knownPod;
+            if (!knownTicket && !fenceUnknownTicket && !requireStrictStop && !hasNormalArtifact && !_terminalResults.ContainsKey(ticketId))
+                return null;
+            if (pod != null) StopLogStream(pod);
+            var stopped = pod == null
+                ? ConfirmedPodStop(ticket, lastLogSequence, knownTicket, knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch)
+                : new ScriptStatusResponse(ticket, ProcessState.Complete, timeout?.ExitCode ?? ScriptExitCodes.Canceled,
+                    DrainLogs(pod), pod.LogSequence) { StopConfirmed = true, KnownTicketStopConfirmed = knownTicket };
+            if (timeout != null)
+            {
+                stopped.Logs.Insert(0, new ProcessOutput(ProcessOutputSource.StdErr, timeout.Message));
+                PersistCompleteState(ticketId, pod!.WorkDir, timeout.ExitCode, stopped.NextLogSequence);
+            }
+            lock (_ticketLocks.For(ticketId))
+            {
+                if (knownTicket) _ticketLedger.FenceStart(ticketId, knownTicket: true);
+                else _ticketLedger.ConfirmStartFence(ticketId);
+                _ticketLedger.ClearLaunchIntent(ticketId);
+                if (timeout != null) _ticketLedger.ClearPendingPodTimeout(ticketId);
+                if (_terminalResults.TryGetValue(ticketId, out var terminal) && !_lostResults.ContainsKey(ticketId))
+                {
+                    var previous = terminal.Response;
+                    stopped = new ScriptStatusResponse(ticket, previous.State, previous.ExitCode,
+                        previous.Logs, previous.NextLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownTicket,
+                        StartFenceEpoch = knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch
+                    };
+                }
+                else if (pod == null && Tombstones.TryRead(ticketId) is { } existingTombstone)
+                {
+                    resultLost = existingTombstone.State == ScriptStateV2.ResultLost;
+                    var tombstoneExitCode = existingTombstone.State == ScriptStateV2.Completed
+                        ? existingTombstone.ExitCode
+                        : ScriptExitCodes.UnknownResult;
+                    stopped = new ScriptStatusResponse(ticket, ProcessState.Complete, tombstoneExitCode,
+                        new List<ProcessOutput>(), lastLogSequence)
+                    {
+                        StopConfirmed = true,
+                        KnownTicketStopConfirmed = knownTicket,
+                        StartFenceEpoch = knownTicket ? null : ScriptTombstoneStore.StopFenceEpoch
+                    };
+                }
+
+                _terminalResults[ticketId] = (stopped, DateTimeOffset.UtcNow);
+                BetweenPublishAndForgetHookForTests?.Invoke();
+                if (resultLost) _lostResults[ticketId] = 0;
+                else _lostResults.TryRemove(ticketId, out _);
+                if (queued && _pendingScripts.TryRemove(ticketId, out _)) Interlocked.Decrement(ref _pendingCount);
+                if (pod != null) _scripts.TryRemove(ticketId, out _);
+                _podStopsRequested.TryRemove(ticketId, out _);
+            }
+
+            RemovePendingSecret(ticketId);
+            _keySecrets.Delete(ticketId);
+            if (pod != null) CleanupWorkspace(pod.WorkDir);
+            else if (mayHaveLaunched) CleanupWorkspace(Path.Combine(_tentacleSettings.WorkspacePath, ticketId));
+
+            if (processQueue) ReleaseMutexAndProcessPending(ticketId);
+            else ReleaseLaunchMutex(ticketId);
+
+            if (timeout == null) TentacleMetrics.ScriptCanceled();
+            else TentacleMetrics.ScriptFailed();
+            EvictStaleTerminalResults(TimeSpan.FromHours(1));
+            return stopped;
         }
         finally
         {
-            // The mutex goes with the tracked pod (see TakeForComplete): a queued script holds none, a launching one's belongs to its launcher.
-            if (releaseMutex && claim == CancelClaim.Tracked) ReleaseMutexAndProcessPending(ticket.TaskId);
-
-            EvictStaleTerminalResults(TimeSpan.FromHours(1));
+            _podStopsInProgress.TryRemove(ticketId, out _);
         }
     }
 
-    private enum CancelClaim { Queued, HandedToLauncher, Tracked, None }
+    private static ScriptStatusResponse PendingPodStop(ScriptTicket ticket, long lastLogSequence)
+        => new(ticket, ProcessState.Pending, 0, new List<ProcessOutput>(), lastLogSequence);
 
-    /// <summary>
-    /// Under the ticket lock, serialized with Start's launch-or-queue decision, the dequeue and every publish-then-forget step of this ticket: a queued
-    /// script is taken from the queue, a launching one is handed to its launcher (or, once its pod is tracked, cancelled here), a tracked one is taken.
-    /// </summary>
-    private CancelClaim ClaimForCancel(ScriptTicket ticket, bool publishCanceled, out ScriptPodContext? ctx)
-    {
-        BeforeCancelCoreHookForTests?.Invoke();
+    private ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence)
+        => ConfirmedPodStop(ticket, lastLogSequence, _ticketLedger.HasKnownTicketStop(ticket.TaskId),
+            _ticketLedger.ReadConfirmedStartFence(ticket.TaskId));
 
-        ctx = null;
-
-        lock (_ticketLocks.For(ticket.TaskId))
+    private static ScriptStatusResponse ConfirmedPodStop(ScriptTicket ticket, long lastLogSequence, bool knownTicket, string? fenceEpoch)
+        => new(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), lastLogSequence)
         {
-            if (TryTakePendingForCancel(ticket, publishCanceled)) return CancelClaim.Queued;
-
-            if (TryTakeTrackedForCancel(ticket, publishCanceled, out ctx)) return CancelClaim.Tracked;
-
-            // Not tracked yet: either the launcher takes the cancel over, or it tracked the pod while the request was being recorded and we take that pod.
-            if (TryHandCancelToLauncher(ticket.TaskId)) return CancelClaim.HandedToLauncher;
-
-            return TryTakeTrackedForCancel(ticket, publishCanceled, out ctx) ? CancelClaim.Tracked : CancelClaim.None;
-        }
-    }
-
-    private ScriptStatusResponse CancelQueued(ScriptTicket ticket)
-    {
-        Interlocked.Decrement(ref _pendingCount);
-        RemovePendingSecret(ticket.TaskId);
-        DeletePersistedStateIfAny(WorkspaceFor(ticket.TaskId));
-        TentacleMetrics.ScriptCanceled();
-
-        return CompletedResponse(ticket, ScriptExitCodes.Canceled);
-    }
-
-    private ScriptStatusResponse CancelTrackedPod(ScriptTicket ticket, ScriptPodContext ctx)
-    {
-        StopLogStream(ctx);
-        PersistCompleteState(ticket.TaskId, ctx.WorkDir, ScriptExitCodes.Canceled, ctx.LogSequence);
-        DeleteScriptPod(ctx);
-        CleanupWorkspace(ctx.WorkDir);
-
-        TentacleMetrics.ScriptCanceled();
-
-        return new ScriptStatusResponse(ticket, ProcessState.Complete, ScriptExitCodes.Canceled, new List<ProcessOutput>(), ctx.LogSequence);
-    }
-
-    private ScriptStatusResponse CancelUnknown(ScriptTicket ticket)
-    {
-        DeletePersistedStateIfAny(WorkspaceFor(ticket.TaskId));
-
-        return CompletedResponse(ticket, ScriptExitCodes.Canceled);
-    }
-
-    // publishCanceled (V2 and the launcher): the Canceled result is the ticket's terminal result and is published BEFORE the ticket stops being
-    // tracked, so a lock-free status read never sees it in neither place. V1 reports the cancel in the response only and keeps no terminal result.
-    private bool TryTakePendingForCancel(ScriptTicket ticket, bool publishCanceled)
-    {
-        if (!publishCanceled) return _pendingScripts.TryRemove(ticket.TaskId, out _);
-
-        return _pendingScripts.TryGetValue(ticket.TaskId, out var pending) && PublishTerminalThenForget(_pendingScripts, ticket.TaskId, pending, CompletedResponse(ticket, ScriptExitCodes.Canceled));
-    }
-
-    private bool TryTakeTrackedForCancel(ScriptTicket ticket, bool publishCanceled, out ScriptPodContext? ctx)
-    {
-        if (!publishCanceled) return _scripts.TryRemove(ticket.TaskId, out ctx);
-
-        return _scripts.TryGetValue(ticket.TaskId, out ctx) && PublishTerminalThenForget(_scripts, ticket.TaskId, ctx, CompletedResponse(ticket, ScriptExitCodes.Canceled));
-    }
+            StopConfirmed = knownTicket || fenceEpoch != null,
+            KnownTicketStopConfirmed = knownTicket,
+            StartFenceEpoch = fenceEpoch
+        };
 
     public string WorkspaceBasePath => _tentacleSettings.WorkspacePath;
 
@@ -817,6 +1210,7 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
 
     public void RestoreActiveScript(ScriptPodContext ctx, IDisposable? mutexHandle)
     {
+        if (ctx.PendingTimeout != null) _podStopsRequested[ctx.TicketId] = 0;
         _scripts[ctx.TicketId] = ctx;
 
         if (mutexHandle != null)
@@ -848,7 +1242,10 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
         foreach (var kvp in _terminalResults)
         {
             if (kvp.Value.CreatedAt < cutoff && _terminalResults.TryRemove(kvp.Key, out _))
+            {
                 _lostResults.TryRemove(kvp.Key, out _);
+                _bestEffortCanceled.TryRemove(kvp.Key, out _);
+            }
         }
     }
 
@@ -874,13 +1271,20 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
             Log.Warning("Shutdown drain timed out with {Count} active scripts still running", _scripts.Count);
     }
 
-    public void ReleaseMutexForTicket(string ticketId)
+    public void ReleaseMutexForTicket(string ticketId) => TryReleaseMutexForTicket(ticketId);
+
+    private bool TryReleaseMutexForTicket(string ticketId)
     {
-        if (_mutexLocks.TryRemove(ticketId, out var lockHandle))
+        lock (_ticketLocks.For(ticketId))
         {
+            if (_podStopsRequested.ContainsKey(ticketId)) return false;
+            if (!_mutexLocks.TryRemove(ticketId, out var lockHandle)) return true;
+
             lockHandle.Dispose();
-            ProcessPendingScripts();
         }
+
+        ProcessPendingScripts();
+        return true;
     }
 
     private void ReleaseMutexAndProcessPending(string ticketId)
@@ -940,9 +1344,11 @@ public partial class ScriptPodService : IScriptService, ITentacleScriptBackend, 
     {
         lock (_ticketLocks.For(ticketId))
         {
+            if (_podStopsInProgress.ContainsKey(ticketId) || _ticketLedger.IsStartFenced(ticketId)
+                || _ticketLedger.HasLaunchIntent(ticketId)) return false;
             if (!_pendingScripts.TryGetValue(ticketId, out var current) || !ReferenceEquals(current, pending)) return false;
 
-            ClaimForLaunch(ticketId, mutexLock);
+            ClaimForLaunch(ticketId, mutexLock, pending.Command.RequireProcessTreeStop);
 
             BetweenStartMarkAndDequeueHookForTests?.Invoke();
 

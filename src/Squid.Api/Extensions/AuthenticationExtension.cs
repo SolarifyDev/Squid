@@ -35,7 +35,7 @@ public static class AuthenticationExtension
                     IssuerSigningKey = new SymmetricSecurityKey(
                         Encoding.UTF8.GetBytes(jwtKey.PadRight(256 / 8, '\0')))
                 };
-                options.Events = new JwtBearerEvents { OnMessageReceived = BearerApiKey.LeaveApiKeysToTheApiKeyScheme, OnTokenValidated = UserSessionEvents.RejectInactiveAccountAsync };
+                options.Events = new JwtBearerEvents { OnMessageReceived = BearerApiKey.LeaveApiKeysToTheApiKeyScheme, OnTokenValidated = UserSessionEvents.RejectEndedSignInAsync };
             })
             .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(
                 AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, _ => { })

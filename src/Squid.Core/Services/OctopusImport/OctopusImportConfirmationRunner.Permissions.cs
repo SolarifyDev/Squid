@@ -19,6 +19,9 @@ public sealed partial class OctopusImportConfirmationRunner
         }
     }
 
+    // Asked again when a background import starts: a project may have become private since it was confirmed.
+    private Task EnsureEveryProjectReachedAsync(CancellationToken ct) => authorizationService.EnsurePermissionAsync(new PermissionCheckRequest { UserId = _ctx.OwnerUserId, Permission = Permission.ProjectCreate, SpaceId = _ctx.SpaceId, ActsOnEveryProject = true }, ct);
+
     private IEnumerable<Permission> RequiredPermissions()
     {
         var currentResources = _ctx.Snapshot.Graph.Resources.GroupBy(r => r.SourceId, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);

@@ -65,6 +65,7 @@ public sealed class KubernetesAgentIntentRenderer : IIntentRenderer
             ExecutionMode = ExecutionMode.DirectScript,
             ContextPreparationPolicy = ContextPreparationPolicy.Apply,
             PayloadKind = PayloadKind.None,
+            DeploymentFiles = new DeploymentFileCollection(intent.Assets),
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
             EndpointContext = context.Target.EndpointContext,

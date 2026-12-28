@@ -1,0 +1,54 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "4",
+    "marker.index-html": "true",
+    "marker.index-html.dir": ".",
+    "node.package-json": "true",
+    "node.build-script": "true",
+    "node.package-manager": "npm",
+    "node.lock-file": "package-lock.json"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "npm",
+      "Source": {
+        "File": "package-lock.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "vite",
+      "Source": {
+        "File": "package.json",
+        "Line": 13
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "static-site",
+      "Score": 10,
+      "Reasons": [
+        "The package has an index.html in '.'",
+        "It is the source of a vite site, which has to be built before it can be shown"
+      ],
+      "Problem": "The input 'package' is missing or invalid: it is the source of a vite site. Build it first (usually 'npm run build'), then upload the folder the build made, or the whole project with that folder in it"
+    }
+  ]
+}

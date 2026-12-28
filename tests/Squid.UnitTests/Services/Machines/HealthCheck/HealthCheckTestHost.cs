@@ -1,4 +1,5 @@
 using Autofac;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Caching.Redis;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Machines;
@@ -7,6 +8,7 @@ using Squid.Core.Settings.Machines;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Caching;
 using Squid.Message.Models.Deployments.Machine;
+using Squid.Message.Models.Machines;
 
 namespace Squid.UnitTests.Services.Machines.HealthCheck;
 
@@ -82,4 +84,17 @@ internal sealed class HealthCheckTestHost : IDisposable
 
         return redis;
     }
+}
+
+internal static class RecordedHealth
+{
+    /// <summary>Puts recorded health on the machine the mock gives for that id, as the database does; <paramref name="then"/> sees the machine afterwards.</summary>
+    public static void RecordsHealth(this Mock<IMachineDataProvider> machines, Action<Machine> then = null, Func<int, Machine> find = null)
+        => machines.Setup(p => p.RecordHealthAsync(It.IsAny<int>(), It.IsAny<MachineHealth>(), It.IsAny<CancellationToken>())).Returns(async (int id, MachineHealth health, CancellationToken _) =>
+        {
+            var machine = find != null ? find(id) : await machines.Object.GetMachinesByIdAsync(id, CancellationToken.None);
+
+            (machine.HealthStatus, machine.HealthDetail, machine.HealthLastChecked, machine.UnavailableSince) = (health.Status, health.Detail, health.CheckedAt, health.UnavailableSince);
+            then?.Invoke(machine);
+        });
 }

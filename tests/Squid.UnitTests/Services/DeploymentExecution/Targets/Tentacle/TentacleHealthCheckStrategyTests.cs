@@ -382,9 +382,9 @@ public class TentacleHealthCheckStrategyTests
     }
 
     // ========================================================================
-    // Durable upgrade trace — when the agent reports a TERMINAL upgrade status,
-    // the strategy persists the current trace snapshot (status + events + log)
-    // to the DB exactly once (gated), so the outcome survives a server restart.
+    // Durable upgrade trace — the strategy persists the current trace snapshot
+    // (status + events + log) to the DB each time it changed (gated), so every
+    // server can show it and the outcome survives a server restart.
     // ========================================================================
 
     [Fact]
@@ -418,7 +418,7 @@ public class TentacleHealthCheckStrategyTests
     [InlineData("IN_PROGRESS")]
     [InlineData("SWAPPED")]
     [InlineData("ROLLING_BACK")]
-    public async Task CheckHealth_InFlightUpgrade_DoesNotPersistTrace(string inFlightStatus)
+    public async Task CheckHealth_InFlightUpgrade_PersistsTraceOnce_SoThatEveryServerCanShowIt(string inFlightStatus)
     {
         var machine = MachineWithEndpoint("""{"CommunicationStyle":"TentaclePolling","SubscriptionId":"sub-1","Thumbprint":"CCDD"}""", machineId: 201);
         SetupCapsClientReturning(TraceResponse(inFlightStatus));
@@ -429,9 +429,9 @@ public class TentacleHealthCheckStrategyTests
         var strategy = new TentacleHealthCheckStrategy(_clientFactory.Object, upgradeEventStore: store, upgradeTracePersister: new UpgradeTracePersister(store, persistence.Object, new UpgradeTracePersistenceGate()));
 
         await strategy.CheckHealthAsync(machine, null, CancellationToken.None);
+        await strategy.CheckHealthAsync(machine, null, CancellationToken.None);
 
-        persistence.Verify(p => p.SaveAsync(It.IsAny<int>(), It.IsAny<UpgradeTraceSnapshot>(), It.IsAny<CancellationToken>()), Times.Never,
-            "an in-flight upgrade has not concluded — persisting now would write a non-final snapshot AND re-write on every probe.");
+        persistence.Verify(p => p.SaveAsync(201, It.Is<UpgradeTraceSnapshot>(s => s.Status.Status == inFlightStatus), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

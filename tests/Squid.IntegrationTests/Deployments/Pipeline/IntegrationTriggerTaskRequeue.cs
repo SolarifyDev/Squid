@@ -169,7 +169,7 @@ public class IntegrationTriggerTaskRequeue : TriggerDeploymentFixtureBase
         public int Starts => Volatile.Read(ref _starts);
 
         public Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir,
-            CancellationToken ct, TimeSpan? timeout, SensitiveValueMasker masker, Dictionary<string, string> environmentVariables)
+            CancellationToken ct, TimeSpan? timeout, SensitiveValueMasker masker, Dictionary<string, string> environmentVariables, ScriptOutputSink outputSink)
         {
             Interlocked.Increment(ref _starts);
 

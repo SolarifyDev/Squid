@@ -8,4 +8,7 @@ public static class SquidClaimTypes
 
     /// <summary>The kind of the API key that authenticated the request (the name of an <c>ApiKeyKind</c> member); only on identities of the <see cref="AuthenticationSchemeConstants.ApiKeyAuthenticationScheme"/> scheme.</summary>
     public const string ApiKeyKind = "squid:api_key_kind";
+
+    /// <summary>The account's <c>SignInVersion</c> when a web sign-in was made; only on identities a JWT sign-in produces. Sign-ins issued before it existed carry none, which counts as 0.</summary>
+    public const string SignInVersion = "squid:sign_in_version";
 }

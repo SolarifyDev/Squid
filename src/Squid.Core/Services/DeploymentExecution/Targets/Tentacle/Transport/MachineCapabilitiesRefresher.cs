@@ -21,7 +21,7 @@ public interface IMachineCapabilitiesRefresher : IScopedDependency
     Task SyncFromStoreAsync(int machineId, CancellationToken ct);
 
     /// <summary>
-    /// Asks the agent for its capabilities within <see cref="CapabilitiesSettings.RefreshTimeout"/>, records
+    /// Asks the agent itself, never Halibut's cache of its last answer, for its capabilities within <see cref="CapabilitiesSettings.RefreshTimeout"/>, records
     /// the answer and returns it; <see langword="null"/> when the agent did not answer in time or failed, in
     /// which case nothing about its protocol can be concluded.
     /// </summary>
@@ -82,10 +82,14 @@ public sealed class MachineCapabilitiesRefresher : IMachineCapabilitiesRefresher
     {
         try
         {
-            var probe = _clientFactory.CreateCapabilitiesClient(endpoint).GetCapabilitiesAsync(new CapabilitiesRequest());
+            var probe = _clientFactory.CreateCapabilitiesClient(endpoint).GetCapabilitiesAsync(CapabilitiesRequest.AnsweredByTheAgent());
             var response = await probe.WaitAsync(_settings.RefreshTimeout, ct).ConfigureAwait(false);
 
-            return response == null ? null : await _recorder.RecordAsync(machineId, response, ct).ConfigureAwait(false);
+            if (response == null) return null;
+            await _recorder.RecordAsync(machineId, response, ct).ConfigureAwait(false);
+            // This answer belongs to the endpoint we just called. A concurrent
+            // health check may already have replaced the machine's cache entry.
+            return MachineCapabilitiesRecorder.Map(response);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

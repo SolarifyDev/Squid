@@ -9,6 +9,8 @@ public sealed class DeploymentStepScopeResolver(IRepository repository) : Locati
 {
     public override ResourceKind Kind => ResourceKind.DeploymentStep;
 
+    public override bool IsInsideAProject => true;
+
     // A step has no space of its own: it lives in its process's.
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {

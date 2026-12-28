@@ -5,6 +5,7 @@ using Squid.Api.Errors;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Middlewares.SpaceScope;
+using Squid.Message.Response;
 
 namespace Squid.Api.Filters;
 
@@ -23,9 +24,7 @@ public class GlobalExceptionFilter : IExceptionFilter
 
         LogException(context);
 
-        var response = SquidErrorResponses.From(context.Exception);
-
-        response.Code = StatusForRoute(context, response.Code);
+        var response = ResponseFor(context);
 
         WriteRetryAfter(context);
 
@@ -46,13 +45,18 @@ public class GlobalExceptionFilter : IExceptionFilter
         context.ExceptionHandled = true;
     }
 
-    private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped)
+    private static SquidResponse ResponseFor(ExceptionContext context)
     {
-        // Legacy REST keeps its pinned envelope code. Canonical REST and MCP use the shared 403 mapping.
-        if (context.Exception is CrossSpaceAccessDeniedException && !CanonicalRouteMetadata.IsCanonical(context.HttpContext))
-            return HttpStatusCode.InternalServerError;
+        if (CanonicalRouteMetadata.IsCanonical(context.HttpContext))
+            return CanonicalErrorRule.From(context.Exception);
 
-        return ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, mapped));
+        var response = SquidErrorResponses.From(context.Exception);
+
+        // Legacy REST keeps its original envelope code for cross-space denials.
+        if (context.Exception is CrossSpaceAccessDeniedException)
+            response.Code = HttpStatusCode.InternalServerError;
+
+        return response;
     }
 
     private static void WriteRetryAfter(ExceptionContext context)

@@ -39,7 +39,7 @@ public class ExternalFeedPackageVersionService(
         // upstream (e.g. 1.1.0 when 1.0.3-8 lex-sorts before it) still surfaces
         // in the dropdown. See IPackageVersionStrategy doc for why take was
         // removed from the strategy contract.
-        var versions = await strategy.ListVersionsAsync(feed, packageId, ct).ConfigureAwait(false);
+        var versions = await ExternalFeedReading.ReadAsync(feed, () => strategy.ListVersionsAsync(feed, packageId, ct), ct).ConfigureAwait(false);
 
         versions = PackageVersionFilter.Apply(versions, includePreRelease, filter, take);
 

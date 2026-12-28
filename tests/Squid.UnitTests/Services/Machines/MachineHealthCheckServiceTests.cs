@@ -32,10 +32,11 @@ public class MachineHealthCheckServiceTests
 
     public MachineHealthCheckServiceTests()
     {
+        _machineDataProvider.RecordsHealth();
         _transport.Setup(t => t.HealthChecker).Returns(_healthChecker.Object);
         _transport.Setup(t => t.CommunicationStyle).Returns(CommunicationStyle.KubernetesApi);
         _transportRegistry.Setup(r => r.Resolve(It.IsAny<CommunicationStyle>())).Returns(_transport.Object);
-        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ReturnsAsync(new HealthCheckResult(true, "ok"));
         _host = new HealthCheckTestHost(_machineDataProvider.Object, _policyDataProvider.Object, _transportRegistry.Object, HealthCheckTestHost.PassthroughRedis().Object);
         _service = _host.Service;
@@ -53,7 +54,7 @@ public class MachineHealthCheckServiceTests
 
         await _service.ManualHealthCheckAsync(machine.Id);
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(machine, It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Once);
+        _healthChecker.Verify(h => h.CheckHealthAsync(machine, It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), true), Times.Once);
     }
 
     [Fact]
@@ -79,7 +80,7 @@ public class MachineHealthCheckServiceTests
 
         await _service.ManualHealthCheckAsync(machine.Id);
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(machine, It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Once);
+        _healthChecker.Verify(h => h.CheckHealthAsync(machine, It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Once);
     }
 
     [Fact]
@@ -97,7 +98,7 @@ public class MachineHealthCheckServiceTests
     [Fact]
     public async Task RunHealthCheck_UnhealthyResult_RecordsUnavailable()
     {
-        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ReturnsAsync(new HealthCheckResult(false, "connection refused"));
 
         var machine = CreateActiveMachineWithEndpoint(CommunicationStyle.KubernetesApi);
@@ -116,7 +117,7 @@ public class MachineHealthCheckServiceTests
 
         await _service.ManualHealthCheckAsync(1);
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Never);
+        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]
@@ -203,7 +204,7 @@ public class MachineHealthCheckServiceTests
         // service" hint vs. confusing them with a generic "health check failed".
         _healthChecker.Setup(h => h.CheckHealthAsync(
                 It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(),
-                It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+                It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ReturnsAsync(new HealthCheckResult(false, "Halibut: connection refused"));
 
         var machine = CreateActiveMachineWithEndpoint(CommunicationStyle.KubernetesApi);
@@ -222,7 +223,7 @@ public class MachineHealthCheckServiceTests
     {
         // Default machine-policy connectivity behaviour: an offline agent is a genuine
         // failure (today's behaviour, preserved).
-        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ReturnsAsync(new HealthCheckResult(false, "connection refused"));
 
         var machine = CreateActiveMachineWithEndpoint(CommunicationStyle.KubernetesApi, machinePolicyId: 1);
@@ -239,7 +240,7 @@ public class MachineHealthCheckServiceTests
     {
         // MayBeOfflineAndCanBeSkipped: an offline agent is expected (elastic / transient
         // target) — reported as the benign offline_tolerated, not a hard failure.
-        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ReturnsAsync(new HealthCheckResult(false, "connection refused"));
 
         var machine = CreateActiveMachineWithEndpoint(CommunicationStyle.KubernetesApi, machinePolicyId: 1);
@@ -277,7 +278,7 @@ public class MachineHealthCheckServiceTests
 
         await _service.AutoHealthCheckForAllAsync();
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Once);
+        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Once);
     }
 
     [Fact]
@@ -288,7 +289,7 @@ public class MachineHealthCheckServiceTests
 
         await _service.AutoHealthCheckForAllAsync();
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Never);
+        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]
@@ -299,7 +300,7 @@ public class MachineHealthCheckServiceTests
 
         await _service.AutoHealthCheckForAllAsync();
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Once);
+        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Once);
     }
 
     [Theory]
@@ -316,7 +317,7 @@ public class MachineHealthCheckServiceTests
         await _service.AutoHealthCheckForAllAsync();
 
         var expected = shouldExecute ? Times.Once() : Times.Never();
-        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), expected);
+        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), expected);
     }
 
     [Fact]
@@ -479,14 +480,14 @@ public class MachineHealthCheckServiceTests
 
         await _service.AutoHealthCheckForAllAsync();
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(machine, It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Once);
+        _healthChecker.Verify(h => h.CheckHealthAsync(machine, It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()), Times.Once);
         machine.HealthStatus.ShouldBe(MachineHealthStatus.Healthy);
     }
 
     [Fact]
     public async Task RunHealthCheckForAll_UnhealthyResult_RecordsUnavailable()
     {
-        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
+        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
             .ReturnsAsync(new HealthCheckResult(false, "ClusterUrl is empty"));
 
         var machine = CreateActiveMachine(machinePolicyId: 1);
@@ -530,8 +531,8 @@ public class MachineHealthCheckServiceTests
         SetupMachineList(machine1, machine2);
 
         // Keyed by machine, not call order: the sweep probes machines in parallel.
-        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()))
-            .Returns<Machine, MachineConnectivityPolicyDto, CancellationToken, MachineHealthCheckPolicyDto>((m, _, _, _) =>
+        _healthChecker.Setup(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), It.IsAny<bool>()))
+            .Returns<Machine, MachineConnectivityPolicyDto, CancellationToken, MachineHealthCheckPolicyDto, bool>((m, _, _, _, _) =>
                 m.Id == 1 ? throw new TimeoutException("connection timeout") : Task.FromResult(new HealthCheckResult(true, "ok")));
 
         await _service.AutoHealthCheckForAllAsync();
@@ -554,7 +555,7 @@ public class MachineHealthCheckServiceTests
 
         await _service.AutoHealthCheckForAllAsync();
 
-        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>()), Times.Exactly(2));
+        _healthChecker.Verify(h => h.CheckHealthAsync(It.IsAny<Machine>(), It.IsAny<MachineConnectivityPolicyDto>(), It.IsAny<CancellationToken>(), It.IsAny<MachineHealthCheckPolicyDto>(), false), Times.Exactly(2));
     }
 
     // ========================================================================

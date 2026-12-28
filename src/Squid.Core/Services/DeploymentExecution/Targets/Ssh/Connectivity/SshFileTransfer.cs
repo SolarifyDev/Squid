@@ -2,15 +2,19 @@ using System.Security.Cryptography;
 using Renci.SshNet;
 using Renci.SshNet.Common;
 using Serilog;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 
 namespace Squid.Core.Services.DeploymentExecution.Ssh;
 
 public static class SshFileTransfer
 {
-    /// <summary>Octal digits as SSH.NET takes them (700 is rwx------): only the script, which carries the substituted sensitive values, is the deploying account's alone.</summary>
+    /// <summary>Octal digits as SSH.NET takes them (700 is rwx------): the script, which carries the substituted sensitive values, is the deploying account's alone.</summary>
     public const short ExecutablePrivateFile = 700;
 
-    public static void UploadBytes(SftpClient client, byte[] data, string remotePath)
+    /// <summary>As <see cref="ExecutablePrivateFile"/>, for a file that is only read (rw-------).</summary>
+    public const short PrivateFile = 600;
+
+    public static void UploadBytes(ISftpClient client, byte[] data, string remotePath)
     {
         SshRetryHelper.ExecuteWithRetry(() =>
         {
@@ -21,6 +25,28 @@ public static class SshFileTransfer
 
             Log.Debug("[SSH] Uploaded {Bytes} bytes to {RemotePath}", data.Length, remotePath);
         }, SshTransientErrorDetector.IsTransient);
+    }
+
+    /// <summary>Restricts the still empty file before its content is sent, so the content is never readable by others. When the server refuses that, nothing is sent and the step fails.</summary>
+    public static void UploadPrivateBytes(ISftpClient client, byte[] data, string remotePath)
+    {
+        UploadBytes(client, [], remotePath);
+        RestrictToOwner(client, remotePath);
+        UploadBytes(client, data, remotePath);
+    }
+
+    private static void RestrictToOwner(ISftpClient client, string remotePath)
+    {
+        try
+        {
+            SshRetryHelper.ExecuteWithRetry(() => client.ChangePermissions(remotePath, PrivateFile), SshTransientErrorDetector.IsTransient);
+        }
+        catch (Exception ex) when (!SshTransientErrorDetector.IsTransient(ex))
+        {
+            Log.Warning(ex, "[SSH] Could not restrict {RemotePath} to its owner; its content was not sent", remotePath);
+
+            throw new DeploymentScriptException($"The server does not let '{remotePath}' be made readable by the deploying account only, so the script's variables were not sent. Allow the account to change permissions over SFTP (chmod, SETSTAT) in its work folder, then deploy again. The server said: {ex.Message}");
+        }
     }
 
     public static void UploadFile(SftpClient client, Stream source, string remotePath)
@@ -80,7 +106,7 @@ public static class SshFileTransfer
         return Convert.ToHexString(hashBytes).ToLowerInvariant();
     }
 
-    public static void EnsureDirectoryExists(SftpClient client, string remotePath)
+    public static void EnsureDirectoryExists(ISftpClient client, string remotePath)
     {
         if (string.IsNullOrEmpty(remotePath)) return;
 
@@ -137,7 +163,7 @@ public static class SshFileTransfer
         return paths;
     }
 
-    private static void EnsureParentDirectoryExists(SftpClient client, string remotePath)
+    private static void EnsureParentDirectoryExists(ISftpClient client, string remotePath)
     {
         var lastSlash = remotePath.LastIndexOf('/');
         if (lastSlash <= 0) return;
@@ -146,7 +172,7 @@ public static class SshFileTransfer
         EnsureDirectoryExists(client, parentDir);
     }
 
-    private static bool DirectoryExists(SftpClient client, string path)
+    private static bool DirectoryExists(ISftpClient client, string path)
     {
         try
         {

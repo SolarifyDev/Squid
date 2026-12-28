@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Halibut;
@@ -134,9 +132,8 @@ public sealed class StubAgent : IAsyncDisposable
 
         runtime.Trust(serverThumbprint);
 
-        // Halibut.Listen returns the actually-bound port (caller suggestion
-        // is just a hint). Re-read for the canonical URI (Rule 12.8).
-        var assignedPort = runtime.Listen(GetEphemeralPort());
+        // Halibut binds a free port itself and says which: nothing can take it in between.
+        var assignedPort = runtime.Listen();
 
         return Task.FromResult(new StubAgent(cert, runtime, scriptService, capsService, assignedPort, subscriptionId: null));
     }
@@ -210,15 +207,6 @@ public sealed class StubAgent : IAsyncDisposable
         using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddYears(1));
 
         return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx, string.Empty), string.Empty, X509KeyStorageFlags.Exportable);
-    }
-
-    private static int GetEphemeralPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
     }
 
     /// <summary>

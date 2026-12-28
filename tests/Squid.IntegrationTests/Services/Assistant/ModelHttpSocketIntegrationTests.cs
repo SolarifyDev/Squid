@@ -20,8 +20,11 @@ public class ModelHttpSocketIntegrationTests
 {
     private const string Key = "test-key-not-real-7e41";
 
-    // Every timing is a second or less: a server silent for three seconds is silent for longer than all of them.
-    private static readonly ModelHttpTimings Short = new(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 2);
+    // Connecting may take as long as in the product: a busy machine can need seconds for it, and no test here is about that limit.
+    private static readonly ModelHttpTimings Short = new(ModelHttpTimings.Default.ConnectTimeout, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 2);
+
+    // Every timing but the pooled connection's lifetime is two seconds or less: a server silent for three seconds is silent for longer than all of them, the one for connecting included.
+    private static readonly ModelHttpTimings ShorterThanSilence = Short with { ConnectTimeout = TimeSpan.FromSeconds(2) };
 
     private static readonly TimeSpan Silence = TimeSpan.FromSeconds(3);
 
@@ -38,7 +41,7 @@ public class ModelHttpSocketIntegrationTests
         });
 
         var clock = Stopwatch.StartNew();
-        var events = await PostAsync(server.Url, Short);
+        var events = await PostAsync(server.Url, ShorterThanSilence);
 
         events.Select(e => e.Data).ShouldBe(["late"]);
         clock.Elapsed.ShouldBeGreaterThan(Silence - TimeSpan.FromMilliseconds(200));
@@ -55,7 +58,7 @@ public class ModelHttpSocketIntegrationTests
             await WriteAsync(stream, Chunk("data: second\n\n") + "0\r\n\r\n");
         });
 
-        (await PostAsync(server.Url, Short)).Select(e => e.Data).ShouldBe(["first", "second"]);
+        (await PostAsync(server.Url, ShorterThanSilence)).Select(e => e.Data).ShouldBe(["first", "second"]);
     }
 
     [Fact]

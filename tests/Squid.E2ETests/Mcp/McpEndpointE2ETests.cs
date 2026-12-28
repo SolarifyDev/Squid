@@ -77,7 +77,7 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
         foreach (var tool in tools.Select(t => t.ProtocolTool))
         {
             var applies = tool.Name == McpTools.ApplyPlan;
-            var reads = !applies && tool.Name != McpTools.PreparePackageUpload;
+            var reads = !applies && tool.Name is not (McpTools.PreparePackageUpload or McpTools.PrepareAppUpload);
 
             tool.Title.ShouldNotBeNullOrWhiteSpace(tool.Name);
             tool.InputSchema.GetProperty("type").GetString().ShouldBe("object", tool.Name);
@@ -95,7 +95,7 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
 
         var data = Data(await CallAsync(client, McpTools.GetContext));
 
-        data["agentContractVersion"]!.GetValue<int>().ShouldBe(5, "the contract that added the project trigger tools");
+        data["agentContractVersion"]!.GetValue<int>().ShouldBe(7, "the contract that added the project trigger tools");
         data["caller"]!["origin"]!.GetValue<string>().ShouldBe("Mcp");
         data["caller"]!["apiKeyKind"]!.GetValue<string>().ShouldBe(nameof(ApiKeyKind.User));
         data["defaultSpaceId"]!.GetValue<int>().ShouldBe(1);

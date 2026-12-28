@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -55,13 +54,9 @@ public sealed class StubModelServer : IAsyncDisposable
 
     private readonly WebApplication _app;
 
-    private StubModelServer(WebApplication app, int port)
-    {
-        _app = app;
-        Port = port;
-    }
+    private StubModelServer(WebApplication app) => _app = app;
 
-    public int Port { get; }
+    public int Port { get; private set; }
 
     public string Root => $"http://127.0.0.1:{Port}";
 
@@ -85,19 +80,19 @@ public sealed class StubModelServer : IAsyncDisposable
 
     public static async Task<StubModelServer> StartAsync()
     {
-        var port = FreePort();
         var builder = WebApplication.CreateSlimBuilder();
 
-        builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
 
         var app = builder.Build();
-        var stub = new StubModelServer(app, port);
+        var stub = new StubModelServer(app);
 
         app.MapPost("/v1/chat/completions", stub.OpenAiAsync);
         app.MapPost("/v1/messages", stub.AnthropicAsync);
 
         await app.StartAsync().ConfigureAwait(false);
+        stub.Port = new Uri(app.Urls.Single()).Port;
 
         return stub;
     }
@@ -106,19 +101,6 @@ public sealed class StubModelServer : IAsyncDisposable
     {
         await _app.StopAsync().ConfigureAwait(false);
         await _app.DisposeAsync().ConfigureAwait(false);
-    }
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-
-        listener.Start();
-
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-        listener.Stop();
-
-        return port;
     }
 
     private async Task OpenAiAsync(HttpContext context)

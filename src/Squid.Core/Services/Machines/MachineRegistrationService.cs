@@ -98,13 +98,13 @@ public partial class MachineRegistrationService : IMachineRegistrationService
 
     // Re-registering updates the agent's existing machine, so the caller must be acting in that machine's space. A registration presenting an
     // enrollment ticket creates a new machine, or updates only the one its ticket enrolled.
-    private void EnsureExistingMachineInCallersSpace(Machine existing)
+    private async Task EnsureExistingMachineInCallersSpaceAsync(Machine existing, CancellationToken ct)
     {
         _enrollment?.EnsureRegistersOwnMachine(existing);
 
         if (existing == null) return;
 
-        _scopeGuard?.Ensure(existing.SpaceId, []);
+        if (_scopeGuard != null) await _scopeGuard.EnsureAsync(existing.SpaceId, [], ct).ConfigureAwait(false);
     }
 
     private async Task<string> ResolveEnvironmentIdsAsync(string environmentNames, int spaceId, CancellationToken ct)
@@ -122,7 +122,7 @@ public partial class MachineRegistrationService : IMachineRegistrationService
         var environments = await _environmentDataProvider.GetEnvironmentsByNamesAsync(names, spaceId, ct).ConfigureAwait(false);
 
         // Named environments only become ids here: a scoped caller may register a machine only into environments in their scope.
-        _scopeGuard?.Ensure(spaceId, environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList());
+        if (_scopeGuard != null) await _scopeGuard.EnsureAsync(spaceId, environments.Select(e => new ResourceScopeTarget(EnvironmentId: e.Id)).ToList(), ct).ConfigureAwait(false);
 
         return JsonSerializer.Serialize(environments.Select(e => e.Id).ToList());
     }

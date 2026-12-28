@@ -25,7 +25,7 @@ public class IdentityLegacyListSqlTests : IntegrationTestBase<IdentityLegacyList
         var sql = await CaptureAsync<IAccountService>(service => service.GetAllAsync());
 
         sql.ShouldBe("""
-            SELECT u.id, u.created_by, u.created_date, u.display_name, u.is_disabled, u.is_service, u.is_system, u.last_modified_by, u.last_modified_date, u.must_change_password, u.normalized_user_name, u.password_hash, u.user_name
+            SELECT u.id, u.created_by, u.created_date, u.display_name, u.is_disabled, u.is_service, u.is_system, u.last_modified_by, u.last_modified_date, u.must_change_password, u.normalized_user_name, u.password_hash, u.sign_in_version, u.user_name
             FROM user_account AS u
             WHERE NOT (u.is_system)
             """);
@@ -73,9 +73,9 @@ public class IdentityLegacyListSqlTests : IntegrationTestBase<IdentityLegacyList
         var sql = await CaptureAsync<IScopedUserRoleDataProvider>(provider => provider.GetByTeamIdsAsync([7]));
 
         sql.ShouldBe("""
-            SELECT s.id, s.created_by, s.created_date, s.last_modified_by, s.last_modified_date, s.space_id, s.team_id, s.user_role_id
+            SELECT s.id, s.created_by, s.created_date, s.last_modified_by, s.last_modified_date, s.limited_to_projects, s.space_id, s.team_id, s.user_id, s.user_role_id
             FROM scoped_user_role AS s
-            WHERE s.team_id = ANY (@__teamIds_0)
+            WHERE s.team_id IS NOT NULL AND s.team_id = ANY (@__teamIds_0)
             """);
     }
 
@@ -85,7 +85,7 @@ public class IdentityLegacyListSqlTests : IntegrationTestBase<IdentityLegacyList
         var sql = await CaptureAsync<ISpaceDataProvider>(provider => provider.GetAllAsync());
 
         sql.ShouldBe("""
-            SELECT s.id, s.created_by, s.created_date, s.description, s.is_default, s.is_private, s.json, s.last_modified_by, s.last_modified_date, s.name, s.owner_team_id, s.slug, s.task_queue_stopped
+            SELECT s.id, s.app_run_retention_policy, s.created_by, s.created_date, s.default_runbook_run_retention_policy, s.description, s.is_default, s.is_private, s.json, s.last_modified_by, s.last_modified_date, s.name, s.owner_team_id, s.slug, s.task_queue_stopped
             FROM space AS s
             """);
     }

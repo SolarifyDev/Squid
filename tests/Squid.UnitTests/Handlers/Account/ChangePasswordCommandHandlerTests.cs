@@ -1,5 +1,6 @@
 using Squid.Core.Handlers.CommandHandlers.Account;
 using Squid.Core.Services.Account;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
@@ -13,9 +14,10 @@ public class ChangePasswordCommandHandlerTests
     private readonly Mock<IAccountService> _accountService = new();
     private readonly Mock<ICurrentUser> _currentUser = new();
     private readonly Mock<IAuthorizationService> _authorizationService = new();
+    private readonly Mock<ICallerOriginAccessor> _callerOrigin = new();
 
     private ChangePasswordCommandHandler CreateHandler() =>
-        new(_accountService.Object, _currentUser.Object, _authorizationService.Object);
+        new(_accountService.Object, _currentUser.Object, _authorizationService.Object, _callerOrigin.Object);
 
     private static Mock<IReceiveContext<ChangePasswordCommand>> CreateContext(ChangePasswordCommand command)
     {
@@ -36,6 +38,22 @@ public class ChangePasswordCommandHandlerTests
 
         _accountService.Verify(s => s.ChangePasswordAsync(1, "OldPass123", "NewPass123", true, It.IsAny<CancellationToken>()), Times.Once);
         _authorizationService.Verify(s => s.EnsurePermissionAsync(It.IsAny<PermissionCheckRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]    // an API key: there is no browser to keep signed in
+    public async Task SelfChange_AnswersTheNewSignIn_OnlyToACallerWhoIsSignedIn(bool isInteractiveSession)
+    {
+        var signIn = new ChangePasswordResponseData { AccessToken = "renewed" };
+        _currentUser.Setup(u => u.Id).Returns(1);
+        _callerOrigin.Setup(c => c.IsInteractiveSession).Returns(isInteractiveSession);
+        _accountService.Setup(s => s.ChangePasswordAsync(1, "OldPass123", "NewPass123", true, It.IsAny<CancellationToken>())).ReturnsAsync(signIn);
+
+        var command = new ChangePasswordCommand { UserId = 1, CurrentPassword = "OldPass123", NewPassword = "NewPass123" };
+        var response = await CreateHandler().Handle(CreateContext(command).Object, CancellationToken.None);
+
+        response.Data.ShouldBe(isInteractiveSession ? signIn : null);
     }
 
     [Fact]

@@ -39,7 +39,7 @@ public class InterruptionAuthorizationServiceTests
 
     public InterruptionAuthorizationServiceTests()
     {
-        var authorizationService = new AuthorizationService(_teamDataProvider.Object, _scopedRoles.ServeRolesWithScopes().Object, _roles.Object);
+        var authorizationService = new AuthorizationService(_teamDataProvider.Object, _scopedRoles.ServeRolesWithScopes().Object, _roles.Object, ProjectAccessMocks.Reader());
 
         _resolvers.Setup(r => r.Get(ResourceKind.Deployment)).Returns(_deployments.Object);
         _sut = new InterruptionAuthorizationService(_teamDataProvider.Object, authorizationService, _resolvers.Object);
@@ -153,6 +153,11 @@ public class InterruptionAuthorizationServiceTests
         // Ordinals of pre-existing permissions must not move: the new value is appended at the end.
         ((int)Permission.AdministerSystem).ShouldBe(54);
         ((int)Permission.InterruptionSubmitOverride).ShouldBe(55);
+        ((int)Permission.ProjectAccessEdit).ShouldBe(56);
+        ((int)Permission.RunbookView).ShouldBe(57);
+        ((int)Permission.RunbookEdit).ShouldBe(58);
+        ((int)Permission.RunbookPublish).ShouldBe(59);
+        ((int)Permission.RunbookRun).ShouldBe(60);
     }
 
     // ── Operator opt-out (Rule 8) ─────────────────────────────────────────────────────────────
@@ -187,7 +192,7 @@ public class InterruptionAuthorizationServiceTests
     public async Task OverrideDisabled_NonMembersAreDeniedEvenWithTheOverride_AndTeamMembersAreUnaffected(string caller)
     {
         ArrangeCaller(caller);
-        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, new AuthorizationService(_teamDataProvider.Object, _scopedRoles.Object, _roles.Object), _resolvers.Object) { AdministratorOverrideEnabled = false };
+        var sut = new InterruptionAuthorizationService(_teamDataProvider.Object, new AuthorizationService(_teamDataProvider.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader()), _resolvers.Object) { AdministratorOverrideEnabled = false };
 
         (await sut.GetAccessAsync(Interruption(ResponsibleTeamId.ToString()), UserId)).ShouldBe(InterruptionAccess.Denied);
         (await sut.GetAccessAsync(Interruption(null), UserId)).ShouldBe(InterruptionAccess.Unrestricted);

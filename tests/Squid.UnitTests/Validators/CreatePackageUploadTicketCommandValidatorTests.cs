@@ -1,4 +1,6 @@
+using Squid.Core.Validators.Apps;
 using Squid.Core.Validators.BuiltInPackages;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.BuiltInPackages;
 
@@ -27,6 +29,7 @@ public class CreatePackageUploadTicketCommandValidatorTests
         var command = new CreatePackageUploadTicketCommand { SpaceId = 1, PackageId = "Acme.Web", Mode = mode, SizeBytes = sizeBytes, Sha256 = sha256 == "sha" ? Sha : sha256 };
 
         new CreatePackageUploadTicketCommandValidator().Validate(command).IsValid.ShouldBe(valid);
+        new CreateAppUploadTicketCommandValidator().Validate(new CreateAppUploadTicketCommand { SpaceId = 1, ProjectId = 2, Mode = mode, SizeBytes = sizeBytes, Sha256 = command.Sha256 }).IsValid.ShouldBe(valid, "an app's ticket names its file the same way");
     }
 
     [Theory]

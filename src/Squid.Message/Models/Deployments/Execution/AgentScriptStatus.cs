@@ -34,8 +34,20 @@ public enum AgentScriptState
 /// <summary>One status answer from an agent, whichever protocol version produced it.</summary>
 public sealed record AgentScriptStatus(ScriptTicket Ticket, AgentScriptState State, int ExitCode, List<ProcessOutput> Logs, long NextLogSequence)
 {
+    public bool StopConfirmed { get; init; }
+    public bool KnownTicketStopConfirmed { get; init; }
+    public bool LegacyTicketStopConfirmed { get; init; }
+    public string StartFenceEpoch { get; init; }
+
+    public bool ConfirmsStopFor(ScriptTicket expectedTicket, string dispatchFenceEpoch = null)
+        => State is AgentScriptState.Completed or AgentScriptState.ResultLost && StopConfirmed && Ticket?.TaskId == expectedTicket.TaskId
+            && (KnownTicketStopConfirmed || (!string.IsNullOrEmpty(dispatchFenceEpoch) && StartFenceEpoch == dispatchFenceEpoch));
+
     /// <summary>True once polling cannot learn anything more: the script finished, or the agent says it never had / lost it.</summary>
     public bool IsTerminal => State is AgentScriptState.Completed or AgentScriptState.UnknownTicket or AgentScriptState.ResultLost;
+
+    /// <summary>The agent held the call until there was something new or the wait was over, so it can be asked again at once. False from every agent that cannot wait.</summary>
+    public bool Waited { get; init; }
 }
 
 /// <summary>Protocol-neutral outcome of a Complete call. V1 only ever produces <see cref="Completed"/>.</summary>

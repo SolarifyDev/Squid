@@ -7,6 +7,9 @@ public sealed record GitSource(string Url, string Reference = null, GitCredentia
 {
     /// <summary>Treat the reference as a short branch name and fail if that branch no longer exists.</summary>
     public bool RequireBranch { get; init; }
+
+    /// <summary>For an address typed by somebody who may not look into the server's network: only public addresses are reached, and hosts an administrator trusts.</summary>
+    public bool PublicOnly { get; init; }
 }
 
 /// <summary>A class, not a record: a generated ToString would print the password into any log it reaches.</summary>

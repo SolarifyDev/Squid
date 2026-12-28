@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using Squid.Core.Services.Machines.Upgrade;
 
@@ -121,23 +122,22 @@ public sealed class UpgradeTracePersistenceShapeTests
     }
 
     [Fact]
-    public void Signature_DerivedFromStatusAndUpdatedAt_NotSerialised()
+    public void Signature_IsTheSameForTheSameTrace_ReadBackToo_AndNotSerialised()
     {
-        var snapshot = SampleSnapshot();
+        var json = JsonSerializer.Serialize(SampleSnapshot(), UpgradeTracePersistence.SerializerOptions);
 
-        snapshot.Signature.ShouldBe("SUCCESS@2026-06-01T10:01:30.0000000+00:00");
-
-        // The dedup key is derived state — it must NOT bloat the persisted blob.
-        var json = JsonSerializer.Serialize(snapshot, UpgradeTracePersistence.SerializerOptions);
+        SampleSnapshot().Signature.ShouldBe(JsonSerializer.Deserialize<UpgradeTraceSnapshot>(json, UpgradeTracePersistence.SerializerOptions)!.Signature, "or every machine writes its trace once more after a restart");
         json.ShouldNotContain("ignature");
+        json.ShouldNotContain("sEmpty");
     }
 
     [Fact]
-    public void Signature_NullStatus_DoesNotThrow()
+    public void Signature_IsAnotherOne_WhenAnythingIsNew()
     {
-        // A snapshot with no status payload (shouldn't happen for a terminal
-        // trace, but the property must be null-safe).
-        new UpgradeTraceSnapshot().Signature.ShouldBe("@-");
+        var trace = SampleSnapshot();
+        UpgradeTraceSnapshot[] others = [trace, trace with { Log = trace.Log + "\n" }, trace with { Events = [.. trace.Events, new UpgradeEvent { Kind = "swap" }] }, trace with { Status = null }, new UpgradeTraceSnapshot()];
+
+        others.Select(o => o.Signature).ShouldBeUnique();
     }
 
     [Fact]

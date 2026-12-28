@@ -44,6 +44,68 @@ public class StaticSiteRecipeTests
         _recipe.Match(Of(Static(), StaticDir("dist"))).Reasons.ShouldContain(r => r.Contains("'dist'"));
     }
 
+    // === the source of a page that has to be built ===
+
+    private const string Vite = """{ "scripts": { "build": "vite build" }, "devDependencies": { "vite": "^7.2.0" } }""";
+
+    [Theory]
+    [InlineData("index.html", Vite)]
+    [InlineData("public/index.html", """{ "scripts": { "build": "react-scripts build" }, "dependencies": { "react-scripts": "5.0.1" } }""")]
+    public async Task ASourcePage_IsNotReady_AndSaysThatItHasToBeBuilt(string index, string packageJson)
+    {
+        var facts = await Inspect.ZipAsync((index, "<html/>"), ("package.json", packageJson));
+
+        var problem = await Should.ThrowAsync<RecipeInputInvalidException>(() => _recipe.RenderAsync(Context(facts), CancellationToken.None));
+
+        problem.Message.ShouldContain("Build it first");
+        _recipe.Match(facts).Score.ShouldBe(StaticSiteRecipe.NotBuiltScore);
+        _recipe.Match(facts).Reasons.ShouldContain(r => r.Contains("has to be built"));
+    }
+
+    [Theory]
+    [InlineData("dist")]
+    [InlineData("build")]
+    public async Task ASourcePage_UploadedWithItsBuild_ServesTheBuild(string folder)
+    {
+        var facts = await Inspect.ZipAsync(("index.html", "<html/>"), (folder + "/index.html", "<html/>"), ("package.json", Vite));
+
+        _recipe.Match(facts).Score.ShouldBe(StaticSiteRecipe.FitsScore);
+        ScriptOf(await _recipe.RenderAsync(Context(facts), CancellationToken.None)).ShouldContain($"'{folder}'");
+    }
+
+    [Theory]
+    [InlineData("a script, but nothing that builds pages", """{ "scripts": { "build": "sass a.scss a.css" }, "devDependencies": { "sass": "1" } }""")]
+    [InlineData("a framework that does not build its page", """{ "scripts": { "build": "tsc" }, "dependencies": { "express": "5" } }""")]
+    [InlineData("no build script", """{ "devDependencies": { "vite": "^7.2.0" } }""")]
+    [InlineData("no package.json", null)]
+    public async Task APageThatCanBeShownAsItIs_StaysAsBefore(string why, string packageJson)
+    {
+        var files = new List<(string, string)> { ("index.html", "<html/>"), ("dist/index.html", "<html/>") };
+        if (packageJson != null) files.Add(("package.json", packageJson));
+
+        var facts = await Inspect.ZipAsync(files.ToArray());
+
+        _recipe.Match(facts).Score.ShouldBe(StaticSiteRecipe.FitsScore, why);
+        ScriptOf(await _recipe.RenderAsync(Context(facts), CancellationToken.None)).ShouldNotContain("'dist'");
+    }
+
+    [Fact]
+    public async Task ABuiltPage_BesideThePackageJson_IsReady()
+    {
+        var facts = await Inspect.ZipAsync(("dist/index.html", "<html/>"), ("package.json", Vite));
+
+        _recipe.Match(facts).Score.ShouldBe(StaticSiteRecipe.FitsScore);
+        ScriptOf(await _recipe.RenderAsync(Context(facts), CancellationToken.None)).ShouldContain("'dist'");
+    }
+
+    [Fact]
+    public async Task ASourcePage_WhoseSquidYamlNamesThisRecipe_IsTakenAsItIs()
+    {
+        var facts = await Inspect.ZipAsync(("index.html", "<html/>"), ("package.json", Vite), ("squid.yaml", "recipe: static-site"));
+
+        await Should.NotThrowAsync(() => _recipe.RenderAsync(Context(facts), CancellationToken.None));
+    }
+
     [Fact]
     public async Task Render_MakesDeployPackageThenServeSteps_OnTheRequestedRoles()
     {

@@ -47,7 +47,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         _ctx = new ApplierContext { Application = application, Plan = application.Plan };
 
         await LoadExistingProjectAsync(ct).ConfigureAwait(false);
-        EnsureExistingProjectInScope();
+        await EnsureExistingProjectInScopeAsync(ct).ConfigureAwait(false);
         await EnsureProjectAsync(ct).ConfigureAwait(false);
         await ResolveChannelAsync(ct).ConfigureAwait(false);
         await LoadOwnedStepsAsync(ct).ConfigureAwait(false);
@@ -63,7 +63,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         _ctx = new ApplierContext { Application = application, Plan = application.Plan };
 
         await LoadExistingProjectAsync(ct).ConfigureAwait(false);
-        EnsureExistingProjectInScope();
+        await EnsureExistingProjectInScopeAsync(ct).ConfigureAwait(false);
 
         if (_ctx.Project == null) return await PreviewNewProjectAsync(ct).ConfigureAwait(false);
 
@@ -127,14 +127,18 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     private async Task LoadExistingProjectAsync(CancellationToken ct)
     {
         _ctx.Project = await publishedProjects.FindByPackageAsync(_ctx.Application.SpaceId, _ctx.Application.PackageId, ct).ConfigureAwait(false);
+
+        // Whoever publishes a new version was not asked whether they may make a project, so one that is gone by now is not made again.
+        if (_ctx.Application.ProjectId is { } projectId && _ctx.Project?.Id != projectId)
+            throw new DeploymentEntityNotFoundException("App", projectId);
     }
 
     // The package's project is only found here, by its marker: the caller must be allowed on it (in the target environment) before anything is written.
-    private void EnsureExistingProjectInScope()
+    private async Task EnsureExistingProjectInScopeAsync(CancellationToken ct)
     {
         if (_ctx.Project == null) return;
 
-        scopeGuard.Ensure(_ctx.Project.SpaceId, [new ResourceScopeTarget(_ctx.Project.Id, _ctx.Project.ProjectGroupId, _ctx.Application.EnvironmentId)]);
+        await scopeGuard.EnsureAsync(_ctx.Project.SpaceId, [new ResourceScopeTarget(_ctx.Project.Id, _ctx.Project.ProjectGroupId, _ctx.Application.EnvironmentId)], ct).ConfigureAwait(false);
     }
 
     private async Task EnsureProjectAsync(CancellationToken ct)
@@ -146,7 +150,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         await EnsureProjectNameFreeAsync(name, ct).ConfigureAwait(false);
 
         var model = await BuildProjectModelAsync(name, ct).ConfigureAwait(false);
-        var created = await projects.CreateProjectAsync(new CreateProjectCommand { Project = model }, ct).ConfigureAwait(false);
+        var created = await projects.CreatePublishedProjectAsync(new CreateProjectCommand { Project = model }, ct).ConfigureAwait(false);
 
         _ctx.Project = await projectData.GetProjectByIdAsync(created.Data.Id, ct).ConfigureAwait(false);
         _ctx.ProjectCreated = true;
@@ -166,7 +170,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
 
         var groupId = _ctx.Application.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(spaceId, ct).ConfigureAwait(false) ?? throw new PublishDefaultsMissingException("project group", spaceId);
 
-        scopeGuard.Ensure([new ResourceScopeTarget(ProjectGroupId: groupId, EnvironmentId: _ctx.Application.EnvironmentId)]);
+        await scopeGuard.EnsureAsync([new ResourceScopeTarget(ProjectGroupId: groupId, EnvironmentId: _ctx.Application.EnvironmentId)], ct).ConfigureAwait(false);
         var lifecycleId = _ctx.Application.LifecycleId ?? await publishedProjects.FirstLifecycleIdAsync(spaceId, _ctx.Application.EnvironmentId, ct).ConfigureAwait(false) ?? throw new PublishDefaultsMissingException($"lifecycle that lists environment {_ctx.Application.EnvironmentId}", spaceId);
 
         // The hash is empty until the process is built, so a run that stops half way is rebuilt by the next one.
@@ -296,7 +300,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         var packageActions = _ctx.Plan.Steps.SelectMany(s => s.Actions).Where(a => a.Package != null).Select(a => a.Name).ToList();
 
-        return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = packageActions };
+        return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, VariableSetId = _ctx.Project.VariableSetId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = packageActions };
     }
 
     private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash);

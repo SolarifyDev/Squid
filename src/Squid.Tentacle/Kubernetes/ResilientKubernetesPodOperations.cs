@@ -28,7 +28,15 @@ public class ResilientKubernetesPodOperations : IKubernetesPodOperations
     }
 
     public V1Pod CreatePod(V1Pod pod, string namespaceParameter)
-        => _retryPolicy.Execute(() => _inner.CreatePod(pod, namespaceParameter));
+    {
+        // An ambiguous POST must be settled through cancellation. Replaying it
+        // can leave a second Create in flight while the first Pod is activated.
+        if (KubernetesPodManager.HasActivationVolume(pod)) return _inner.CreatePod(pod, namespaceParameter);
+        return _retryPolicy.Execute(() => _inner.CreatePod(pod, namespaceParameter));
+    }
+
+    public void ActivateScriptPod(V1Pod pod, string namespaceParameter, string configMapName)
+        => _inner.ActivateScriptPod(pod, namespaceParameter, configMapName);
 
     public V1Pod ReadPodStatus(string name, string namespaceParameter)
         => _retryPolicy.Execute(() => _inner.ReadPodStatus(name, namespaceParameter));
@@ -41,6 +49,12 @@ public class ResilientKubernetesPodOperations : IKubernetesPodOperations
 
     public void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds = null)
         => _retryPolicy.Execute(() => _inner.DeletePod(name, namespaceParameter, gracePeriodSeconds));
+
+    public void DeletePod(string name, string namespaceParameter, int? gracePeriodSeconds, string uidPrecondition)
+        => _retryPolicy.Execute(() => _inner.DeletePod(name, namespaceParameter, gracePeriodSeconds, uidPrecondition));
+
+    public bool RemovePodFinalizer(string name, string namespaceParameter, string uid, string finalizer)
+        => _retryPolicy.Execute(() => _inner.RemovePodFinalizer(name, namespaceParameter, uid, finalizer));
 
     public V1PodList ListPods(string namespaceParameter, string labelSelector)
         => _retryPolicy.Execute(() => _inner.ListPods(namespaceParameter, labelSelector));

@@ -30,7 +30,7 @@ public class SshHealthCheckStrategy : IHealthCheckStrategy
         _protector = protector;
     }
 
-    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null)
+    public async Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null, bool askAgent = false)
     {
         var endpoint = EndpointVariableFactory.TryDeserialize<SshEndpointDto>(machine.Endpoint);
 

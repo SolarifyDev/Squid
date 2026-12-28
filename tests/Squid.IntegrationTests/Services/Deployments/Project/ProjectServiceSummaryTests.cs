@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Deployments.Project;
 using Squid.IntegrationTests.Helpers;
@@ -402,6 +403,42 @@ public class ProjectServiceSummaryTests : IntegrationTestBase<ProjectServiceSumm
         {
             result.Data.Items.Select(i => i.ChannelName).ShouldBe(["Channel A", "Channel B"], ignoreOrder: true);
         }
+    }
+
+    // A dashboard shows a few rows per project however long its history is, so the database picks them; reading the history to pick them here took longer with every deployment ever made.
+    [Theory]
+    [InlineData(false, new[] { "2.0.1" })]
+    [InlineData(true, new[] { "1.0.1", "2.0.1" })]
+    public async Task GetSummaries_LongHistory_ShowsTheNewest_PickedByTheDatabase(bool discrete, string[] expectedVersions)
+    {
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var lifecycle = await builder.CreateLifecycleAsync().ConfigureAwait(false);
+            var devEnv = await builder.CreateEnvironmentAsync("Dev").ConfigureAwait(false);
+            var group = await builder.CreateProjectGroupAsync().ConfigureAwait(false);
+            var varSet = await builder.CreateVariableSetAsync().ConfigureAwait(false);
+            var project = await builder.CreateProjectAsync(varSet.Id, 0, group.Id, lifecycle.Id, "Long history", discreteChannelRelease: discrete).ConfigureAwait(false);
+            var channelA = await builder.CreateChannelAsync(project.Id, lifecycle.Id, "Channel A").ConfigureAwait(false);
+            var channelB = await builder.CreateChannelAsync(project.Id, lifecycle.Id, "Channel B").ConfigureAwait(false);
+
+            foreach (var (channel, version) in new[] { (channelA, "1.0.0"), (channelB, "2.0.0"), (channelA, "1.0.1"), (channelB, "2.0.1") })
+            {
+                var release = await builder.CreateReleaseAsync(project.Id, channel.Id, version).ConfigureAwait(false);
+                var task = await builder.CreateServerTaskAsync("Success").ConfigureAwait(false);
+
+                await builder.CreateDeploymentAsync(project.Id, devEnv.Id, release.Id, task.Id, channel.Id).ConfigureAwait(false);
+            }
+        }).ConfigureAwait(false);
+
+        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString())).ConfigureAwait(false);
+        var capture = new SqlCapture();
+        var response = default(GetProjectSummariesResponse);
+
+        await Run<IProjectService>(async service => response = await service.GetProjectSummariesAsync(new GetProjectSummariesRequest(), CancellationToken.None).ConfigureAwait(false), capture.Registration(connectionString)).ConfigureAwait(false);
+
+        response.Data.Items.Select(i => i.ReleaseVersion).ShouldBe(expectedVersions, ignoreOrder: true);
+        capture.Commands.Where(sql => sql.Contains("FROM deployment ", StringComparison.Ordinal)).ShouldHaveSingleItem().ShouldContain("ROW_NUMBER()");
     }
 
     private record StandardSeed(int GroupId, int ProjectId, int LifecycleId, int DevEnvId, int ProdEnvId);

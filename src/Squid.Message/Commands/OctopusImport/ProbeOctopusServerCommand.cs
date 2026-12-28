@@ -7,7 +7,7 @@ namespace Squid.Message.Commands.OctopusImport;
 
 /// <summary>Checks that a URL and API key reach an Octopus server, lists its spaces and reports whether the key can read a whole space. Creates no session.</summary>
 [RequiresPermission(Permission.ProjectCreate)]
-[SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes")]
+[SpaceLevelResource("an Octopus import acts on a whole space; confirmation checks the permission of every resource kind it writes", ActsOnEveryProject = true)]
 [MessageSummary("Check that an Octopus server URL and API key work and list its spaces.")]
 [ChangeRisk(ChangeRisk.Medium)]
 public class ProbeOctopusServerCommand : ICommand, ISpaceScoped

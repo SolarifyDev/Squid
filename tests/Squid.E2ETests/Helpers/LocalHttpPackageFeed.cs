@@ -1,6 +1,6 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.E2ETests.Helpers;
 
@@ -39,10 +39,7 @@ public sealed class LocalHttpPackageFeed : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
         ArgumentNullException.ThrowIfNull(packageBytes);
 
-        var port = GetAvailablePort();
-        var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        var listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
         return new LocalHttpPackageFeed(listener, port, packageId, version, packageBytes);
     }
 
@@ -106,15 +103,6 @@ public sealed class LocalHttpPackageFeed : IAsyncDisposable
         {
             try { ctx.Response.Abort(); } catch { /* ignore */ }
         }
-    }
-
-    private static int GetAvailablePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
     }
 
     public async ValueTask DisposeAsync()
