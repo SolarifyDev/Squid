@@ -30,6 +30,10 @@ public class AppSetupDto
     /// <summary>The server asked for; null for a new version, which stays where the app runs.</summary>
     public int? MachineId { get; set; }
 
+    /// <summary>Whether variables were given, changed or taken away with it. Which ones is never said, and they are gone once it is over, so whoever publishes again has to give them again. Left out when that is not known.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? HadVariables { get; set; }
+
     public AppSetupStatus Status { get; set; }
 
     public AppSetupStep Step { get; set; }

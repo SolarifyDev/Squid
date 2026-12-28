@@ -28,6 +28,9 @@ public class AppSetupRun : IEntity<int>
     public string Steps { get; set; }
     public string StepsSha256 { get; set; }
 
+    // Known also once the variables themselves are gone. Null: from before this was recorded.
+    public bool? HadVariables { get; set; }
+
     // The version it was started with, once Version is a copy of it. A run makes one copy at most.
     public string CopiedFrom { get; set; }
 
