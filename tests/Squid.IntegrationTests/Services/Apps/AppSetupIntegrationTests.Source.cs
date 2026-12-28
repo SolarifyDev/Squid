@@ -215,6 +215,7 @@ public partial class AppSetupIntegrationTests
     [InlineData("an app that was uploaded")]
     [InlineData("a repository of the same name")]
     [InlineData("another folder of the repository")]
+    [InlineData("another branch of the repository")]
     [InlineData("an app without a version")]
     public Task APackageOfSomethingElse_GetsNoVersion_WhenNobodyNamedOne(string there) => WithRepositoryAsync(async (server, repository) =>
     {
@@ -222,6 +223,8 @@ public partial class AppSetupIntegrationTests
         var person = await AddPersonAsync(world.SpaceId, WhoMayAlsoPush);
 
         await TakeShopAsync(there, world, person, server, repository);
+
+        await SqlAsync($"UPDATE app_setup_run SET status = 'Succeeded', finished_date = now()");
 
         var before = await VersionsOfAnyCaseAsync("shop");
         var run = await StartAsync(world, person, c => (c.Name, c.PackageId, c.Version, c.SourceAddress) = ("Second shop", null, null, PageOf(server)));
@@ -254,6 +257,11 @@ public partial class AppSetupIntegrationTests
                 await StartFromAsync(world, person, $"{server.Url}/other/shop/-/tree/main/web");
                 await RunQueuedAsync();
                 break;
+            case "another branch of the repository":
+                repository.Git("branch", "next");
+                await StartFromAsync(world, person, PageOf(server).Replace("/main/", "/next/"));
+                await RunQueuedAsync();
+                break;
             default:
                 repository.Commit("api", ("api/index.html", "api"));
                 await StartFromAsync(world, person, PageOf(server, "api"));
@@ -264,16 +272,21 @@ public partial class AppSetupIntegrationTests
 
     private Task<List<int>> VersionsOfAnyCaseAsync(string packageId) => ReadAsync(r => r.QueryNoTracking<BuiltInPackage>(p => p.PackageId.ToLower() == packageId).OrderBy(p => p.Id).Select(p => p.Id).ToListAsync());
 
-    [Fact]
-    public Task TheAppOfTheSameFolder_IsToldOf_AndNotMadeTwice() => WithRepositoryAsync(async (server, _) =>
+    [Theory]
+    [InlineData("/shop/-/tree/main/web", "/shop/-/tree/main/web")]
+    [InlineData("/site", "/site")]
+    [InlineData("/site", "/site/-/tree/main")]
+    [InlineData("/site/-/tree/main", "/site.git")]
+    public Task TheAppOfTheSameFolder_IsToldOf_AndNotMadeTwice(string first, string second) => WithRepositoryAsync(async (server, _) =>
     {
         var world = await SetUpAsync();
         var person = await AddPersonAsync(world.SpaceId, WhoMayAlsoPush);
-        await StartFromAsync(world, person, PageOf(server));
+        server.Create("site", ("index.html", "one"));
+        await StartFromAsync(world, person, server.Url + first);
         await RunQueuedAsync();
         await SqlAsync($"UPDATE app_setup_run SET status = 'Succeeded', finished_date = now()");
 
-        await Should.ThrowAsync<AppAlreadyExistsException>(() => StartFromAsync(world, person, PageOf(server)));
+        await Should.ThrowAsync<AppAlreadyExistsException>(() => StartFromAsync(world, person, server.Url + second));
     });
 
     [Fact]
