@@ -342,6 +342,25 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
     }
 
     [Fact]
+    public async Task AutoDeployToAllEnvironments_WarnsAboutProtectedEnvironmentsInPreviewAndConfirmation()
+    {
+        var protect = await _api.SendAsync(_administrator, Credential.Jwt, null, HttpMethod.Put, $"/api/v2/environments/{_world.EnvironmentId}/protection", new { spaceId = 1, isProtected = true });
+        protect.Status.ShouldBe(HttpStatusCode.OK, protect.Raw);
+
+        await using var client = await ConnectAsync(_agentKey);
+        var plan = await PreviewAsync(client, McpTools.PlanCreateTrigger, new
+        {
+            projectId = _world.ProjectId, name = "Auto deploy", triggerType = "DeploymentTarget", actionType = "AutoDeploy",
+            configuration = new { schemaVersion = 1, environmentIds = Array.Empty<int>() }
+        });
+        var unconfirmed = await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan), expectError: true);
+
+        Data(plan.Result)["operations"]![0]!["riskReasons"]!.AsArray().Select(r => r!["environmentId"]!.GetValue<int>()).ShouldContain(_world.EnvironmentId);
+        Structured(unconfirmed)["errorKind"]!.GetValue<string>().ShouldBe("ConfirmationRequired");
+        Text(unconfirmed).ShouldContain($"touches protected environment {_worldName}-environment (#{_world.EnvironmentId})");
+    }
+
+    [Fact]
     public async Task GitRepositoryTrigger_CanBeDiscovered_Planned_ConfirmedAndReadOverMcp()
     {
         const string url = "https://example.com/team/app.git";

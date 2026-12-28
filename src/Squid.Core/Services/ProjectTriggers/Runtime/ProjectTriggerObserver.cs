@@ -3,7 +3,9 @@ using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Git.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Core.Settings.Git;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Runtime;
@@ -85,14 +87,19 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
         var now = _time.GetUtcNow();
 
         await using var actor = ProjectTriggerExecutionUser.BeginScope(scope, snapshot.Trigger.ExecutionUserId);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
-        if (pollingType != null) timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var budget = pollingType switch
+        {
+            null => Timeout.InfiniteTimeSpan,
+            ProjectTriggerTypes.GitRepository => actor.Resolve<GitSourceSetting>().CommandTimeout,
+            _ => TimeSpan.FromSeconds(20)
+        };
+        using var timeout = new CancellationTokenSource(budget, _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
         try
         {
             return await EvaluateSourceAsync(
-                actor, snapshot, definition, key, input, pollingType, now, timeout.Token).ConfigureAwait(false);
+                actor, snapshot, definition, key, input, pollingType, now, linked.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -101,12 +108,14 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
             var failed = input ?? new TriggerObservation(key, "{}", now);
             var reason = ex switch
             {
+                OperationCanceledException when timeout.IsCancellationRequested => "Source check timed out.",
                 PermissionDeniedException => "Source check authorization was denied.",
                 GitSourceException git => git.Message,
+                TriggerActionRejectedException rejected => rejected.Message,
                 _ => "Source check failed."
             };
             var outcome = new TriggerEvaluation(cursor, [], reason,
-                pollingType == null ? snapshot.State?.NextDueAt : now.AddMinutes(1));
+                pollingType == null ? snapshot.State?.NextDueAt : _time.GetUtcNow().AddMinutes(1));
 
             if (pollingType != null) return (failed, outcome);
 

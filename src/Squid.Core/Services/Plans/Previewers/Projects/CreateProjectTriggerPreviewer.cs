@@ -1,4 +1,5 @@
 using FluentValidation;
+using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -6,10 +7,11 @@ using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.ProjectTriggers;
+using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.Core.Services.Plans.Previewers.Projects;
 
-public sealed class CreateProjectTriggerPreviewer(IProjectTriggerManagementService triggers) : OperationPreviewer<CreateProjectTriggerCommand>
+public sealed class CreateProjectTriggerPreviewer(IProjectTriggerManagementService triggers, IRepository repository) : OperationPreviewer<CreateProjectTriggerCommand>
 {
     protected override async Task<IReadOnlyCollection<int>> PreviewCommandAsync(CreateProjectTriggerCommand command, PlanOperationPreviewDto preview, CancellationToken ct)
     {
@@ -24,6 +26,10 @@ public sealed class CreateProjectTriggerPreviewer(IProjectTriggerManagementServi
 
             if (resources.ChannelId is int channelId) preview.Details.Add($"Channel #{channelId}.");
             if (definition.TriggerType == ProjectTriggerTypes.GitRepository) DescribeGitRepositories(definition.ConfigurationJson, preview);
+
+            if (resources.AllDestinationEnvironments)
+                return await repository.QueryNoTracking<DeploymentEnvironment>(e => e.SpaceId == definition.SpaceId)
+                    .Select(e => e.Id).ToListAsync(ct).ConfigureAwait(false);
 
             return resources.Destinations.Concat(new[] { resources.SourceEnvironmentId }.OfType<int>()).Distinct().ToArray();
         }
