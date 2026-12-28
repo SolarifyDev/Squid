@@ -824,6 +824,33 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         (await ScalarAsync("SELECT LENGTH(facts::text) AS \"Value\" FROM builtin_package")).ShouldBeLessThan(2048);
     }
 
+    /// <summary>What PostgreSQL has no place for in jsonb: the NUL character, and half of a pair that stands for one character.</summary>
+    [Theory]
+    [InlineData("api\0x/Dockerfile", "FROM x\nEXPOSE 80\n")]
+    [InlineData("web\0/app.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />")]
+    [InlineData("Dockerfile\0", "FROM x\n")]
+    [InlineData("squid.yaml", "recipe: \"Docker\\0\"\nrun:\n  command: \"a\\0b\"\n")]
+    [InlineData("squid.yaml", "recipe: \"a\\ud83d\"\nhealth: {path: \"/\\udc00\"}\n")]
+    [InlineData("squid.yaml", "parts:\n  web: {dockerfile: \"a\\0b/Dockerfile\", command: \"x\\0y\"}\n  api: {dockerfile: \"b\\ud83d/Dockerfile\"}\n")]
+    [InlineData("package.json", "{\"scripts\":{\"build\":\"vite\\u0000\",\"start\":\"node a\\ud83d\"},\"engines\":{\"node\":\"20\\u0000\"},\"packageManager\":\"npm\\u0000@1\"}")]
+    [InlineData("app.json", "{\"env\":{\"NAME\\u0000\":{\"description\":\"a\\u0000b\",\"value\":\"c\\u0000d\"},\"OTHER\":{\"description\":\"a\\ud83d\"}}}")]
+    [InlineData("docker-compose.yml", "services:\n  \"we\\0b\": {build: \"a\\0b\", command: \"x\\0\"}\n  api: {build: ., image: \"i\\ud83d\", environment: {A: \"b\\0\"}}\n")]
+    [InlineData("Procfile", "web: node a\0b\nworker: node \0\n")]
+    [InlineData(".gitmodules", "[submodule \"a\0\"]\n\tpath = a\0b\n\turl = https://example.com/a\0\n")]
+    [InlineData("Dockerfile", "FROM x\0 AS a\0\nEXPOSE 80\0\nRUN echo > /data/a\0b\nVOLUME /da\0ta\n")]
+    public async Task Push_OfTextADatabaseHasNoPlaceFor_StoresThePackageAndItsOtherFacts(string file, string content)
+    {
+        var setup = await SetUpAsync();
+
+        await PushAsync(setup.SpaceId, ZipOf([(file, content), ("Makefile", "all:\n"), ("index.html", "x")]), packageId: "Acme.Web", version: "1.0.0");
+
+        var dto = await Run<IBuiltInPackageQueryService, Squid.Message.Models.BuiltInPackages.BuiltInPackageVersionDto>(q => q.GetVersionAsync(new GetBuiltInPackageVersionRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web", Version = "1.0.0" }, CancellationToken.None));
+
+        dto.Facts.Get(PackageFactKeys.FilesCount).ShouldBe("3");
+        dto.Facts.Is(PackageFactKeys.MarkerIndexHtml).ShouldBeTrue();
+        System.Text.Json.JsonSerializer.Serialize(dto.Facts).ShouldNotContain("\\u0000");
+    }
+
     private static byte[] ZipOf(IEnumerable<(string Name, string Content)> entries)
     {
         using var buffer = new MemoryStream();
