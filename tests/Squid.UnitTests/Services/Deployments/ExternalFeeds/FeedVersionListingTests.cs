@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
@@ -76,6 +77,30 @@ public class FeedVersionListingTests
 
         listing.Completed.ShouldBeFalse();
         listing.Failure.ShouldBe("Docker registry returned an invalid response.");
+    }
+
+    [Fact]
+    public async Task Helm_CancellingWhileTheIndexIsStalled_InterruptsTheRead()
+    {
+        // Hand the parser a real HTTP response whose server never finishes sending the body.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var headers = client.GetAsync($"http://{listener.LocalEndpoint}/index.yaml", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+        await using var stream = connection.GetStream();
+        await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n\r\nentries:\n"u8.ToArray(), timeout.Token);
+        using var response = await headers;
+        var strategy = new HelmPackageVersionStrategy(Factory(new Stub([response])));
+        using var cancellation = new CancellationTokenSource();
+        var listing = Task.Run(() =>
+        {
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(200));
+            return strategy.ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", cancellation.Token);
+        });
+
+        await Should.ThrowAsync<OperationCanceledException>(() => listing.WaitAsync(TimeSpan.FromSeconds(4)));
     }
 
     [Fact]

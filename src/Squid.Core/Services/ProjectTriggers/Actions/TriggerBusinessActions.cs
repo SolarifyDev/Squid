@@ -69,8 +69,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         switch (actionType)
         {
             case ProjectTriggerActions.CreateRelease:
-                return new TriggerActionResult(
-                    await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false));
+                return await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
             case ProjectTriggerActions.DeployNewRelease:
                 return await DeployNewReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
             case ProjectTriggerActions.AutoDeploy:
@@ -87,9 +86,9 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
     {
         await ValidateTargetsAsync(definition, plan, ct).ConfigureAwait(false);
 
-        var releaseId = await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
+        var release = await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
 
-        return await CreateDeploymentAsync(definition, plan, releaseId, ct).ConfigureAwait(false);
+        return await CreateDeploymentAsync(definition, plan, release.ReleaseId, ct).ConfigureAwait(false);
     }
 
     private async Task<TriggerActionResult> DeployExistingReleaseAsync(
@@ -103,7 +102,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
             definition.ActionType == ProjectTriggerActions.AutoDeploy ? baseline : null).ConfigureAwait(false);
     }
 
-    private async Task<int> CreateReleaseAsync(
+    private async Task<TriggerActionResult> CreateReleaseAsync(
         Project project, ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
     {
         if (plan.ChannelId is not > 0 || plan.ReleaseId != null || plan.BaselineDeploymentId != null)
@@ -112,7 +111,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         var channelId = plan.ChannelId.Value;
         var externalFeed = definition.TriggerType == ProjectTriggerTypes.ExternalFeed;
 
-        await _packages.ValidateAsync(definition, plan, ct).ConfigureAwait(false);
+        var references = await _packages.ValidateAsync(definition, plan, ct).ConfigureAwait(false);
 
         if (externalFeed && plan.ExternalFeedChanges is { Count: > 0 } changed)
         {
@@ -131,10 +130,17 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
 
             // A release is reused only when every frozen selection matches it. Checking changes independently can match
             // different releases (A=1.1 from one, B=1.1 from another) and silently skip the combination.
-            var existingRelease = await _dataProvider.FindReleaseMatchingPackagesAsync(
+            var matches = await _dataProvider.FindReleasesMatchingPackagesAsync(
                 project.SpaceId, project.Id, channelId, candidates, ct).ConfigureAwait(false);
 
-            if (existingRelease.HasValue) return existingRelease.Value;
+            // ReleaseSelectedPackage stores the container name. Only the process snapshot identifies the actual image.
+            foreach (var match in matches.DistinctBy(m => m.SnapshotId))
+            {
+                var snapshot = await _snapshots.LoadProcessSnapshotAsync(match.SnapshotId, ct).ConfigureAwait(false);
+                if (snapshot.OriginalProcessId == project.DeploymentProcessId
+                    && TriggerPackageReferences.MatchesSnapshot(snapshot, channelId, references))
+                    return new TriggerActionResult(match.ReleaseId) { ReleaseReused = true };
+            }
         }
 
         var version = await TriggerReleaseVersion.AllocateAsync(
@@ -154,7 +160,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
             project, created.Release.ProjectDeploymentProcessSnapshotId, channelId, plan,
             externalFeed, ct).ConfigureAwait(false);
 
-        return created.Release.Id;
+        return new TriggerActionResult(created.Release.Id);
     }
 
     private static bool SamePackage(CreateReleaseSelectedPackageDto left, CreateReleaseSelectedPackageDto right) =>

@@ -43,6 +43,24 @@ public sealed class ExternalFeedTriggerHandler(
         }
     }
 
+    public bool HasEquivalentConfiguration(ProjectTriggerDefinition definition, string storedConfiguration)
+    {
+        Configuration stored;
+        try
+        {
+            stored = ReadConfiguration(definition with { ConfigurationJson = storedConfiguration });
+        }
+        catch (ArgumentException)
+        {
+            // An invalid older configuration can be replaced, but its cursor cannot be reused.
+            return false;
+        }
+
+        var proposed = ReadConfiguration(definition);
+        return stored.ChannelId == proposed.ChannelId
+            && stored.Sources.Select(s => s.Key).ToHashSet().SetEquals(proposed.Sources.Select(s => s.Key));
+    }
+
     public async Task<TriggerObservation> PollAsync(
         ProjectTriggerDefinition definition, string cursor, DateTimeOffset now, CancellationToken ct)
     {
@@ -58,8 +76,7 @@ public sealed class ExternalFeedTriggerHandler(
                     + listings[(reference.FeedId, reference.PackageId)].Failure);
 
             var versions = listings[(reference.FeedId, reference.PackageId)].Versions;
-            var version = versions.Where(v => FeedVersion.TryParse(v, out _)
-                    && packages.IsAllowed(reference.ActionName, v, inputs.Rules))
+            var version = versions.Where(v => packages.IsAutomaticCandidate(reference.ActionName, v, inputs.Rules))
                 .OrderByDescending(v => { FeedVersion.TryParse(v, out var parsed); return parsed; })
                 .ThenBy(v => v, StringComparer.Ordinal).FirstOrDefault();
             observed.Add(new FeedObservation
@@ -116,8 +133,7 @@ public sealed class ExternalFeedTriggerHandler(
         if (observation.SourceKey != SourceKey || observed == null || observed.Count != expected.Count
             || observed.Any(o => o == null || o.Identity == null || !expected.ContainsKey(o.Identity))
             || observed.Select(o => o.Identity).Distinct(StringComparer.Ordinal).Count() != observed.Count
-            || observed.Any(o => o.Version != null && (!FeedVersion.TryParse(o.Version, out _)
-                || !packages.IsAllowed(expected[o.Identity].ActionName, o.Version, inputs.Rules))))
+            || observed.Any(o => o.Version != null && !packages.IsAutomaticCandidate(expected[o.Identity].ActionName, o.Version, inputs.Rules)))
             throw new InvalidOperationException("Invalid external feed observation.");
 
         var previous = string.IsNullOrEmpty(cursor) ? [] : ReadObservations(cursor, configuration.Multiple) ?? [];
@@ -140,10 +156,14 @@ public sealed class ExternalFeedTriggerHandler(
             return new TriggerEvaluation(nextCursor, [], previous.Count == 0
                 ? "External feed baseline established." : "No newer matching package version.", nextDueAt);
 
+        // A missing watched version must not fall back to an unversioned tag during dependency resolution.
+        if (observed.Any(o => o.Version == null))
+            throw new TriggerActionRejectedException("A watched package has no version allowed by the Channel. The next poll will retry.");
+
         var plan = new TriggerActionPlan
         {
             ChannelId = configuration.ChannelId,
-            SelectedPackages = observed.Where(o => o.Version != null).Select(o =>
+            SelectedPackages = observed.Select(o =>
             {
                 var reference = expected[o.Identity];
                 return new CreateReleaseSelectedPackageDto
@@ -321,7 +341,7 @@ public sealed class ExternalFeedTriggerHandler(
             bindings = [ReadSource(root, false)];
         }
 
-        if (bindings.Select(s => (s.ActionName.ToUpperInvariant(), s.PackageReferenceName.ToUpperInvariant())).Distinct().Count() != bindings.Count)
+        if (bindings.Select(s => s.Key).Distinct().Count() != bindings.Count)
             throw new ArgumentException("External feed sources cannot contain duplicate package bindings.");
 
         return new Configuration(channelId, bindings, multiple);
@@ -341,7 +361,10 @@ public sealed class ExternalFeedTriggerHandler(
     }
 
     private sealed record Configuration(int ChannelId, List<Source> Sources, bool Multiple);
-    private sealed record Source(string ActionName, string PackageReferenceName);
+    private sealed record Source(string ActionName, string PackageReferenceName)
+    {
+        public (string Action, string Reference) Key => (ActionName.ToUpperInvariant(), PackageReferenceName.ToUpperInvariant());
+    }
 
     private sealed record FeedTriggerObservation(
         string SourceKey, string EvidenceJson, DateTimeOffset ObservedAt,

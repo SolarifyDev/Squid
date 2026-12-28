@@ -64,7 +64,10 @@ public sealed class TriggerActionPlan
     public bool UseGuidedFailure { get; set; }
 }
 
-public sealed record TriggerActionResult(int ReleaseId, int? DeploymentId = null, int? TaskId = null);
+public sealed record TriggerActionResult(int ReleaseId, int? DeploymentId = null, int? TaskId = null)
+{
+    public bool ReleaseReused { get; init; }
+}
 
 public interface IProjectTriggerHandler : IScopedDependency
 {
@@ -89,6 +92,9 @@ public interface IProjectTriggerHandler : IScopedDependency
 public interface IProjectTriggerWriteValidator
 {
     Task ValidateForWriteAsync(ProjectTriggerDefinition definition, CancellationToken ct);
+
+    /// <summary>Whether a differently formatted configuration preserves the same execution and source cursors.</summary>
+    bool HasEquivalentConfiguration(ProjectTriggerDefinition definition, string storedConfiguration) => false;
 }
 
 public interface IProjectTriggerRegistry : IScopedDependency

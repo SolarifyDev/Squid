@@ -105,12 +105,39 @@ internal static class TriggerPackageReferences
     internal static void ValidateSnapshot(
         DeploymentProcessSnapshotDto snapshot, int channelId, string preparedFingerprint, bool skipDynamic = false)
     {
-        var references = snapshot.Data.StepSnapshots.Where(s => !s.IsDisabled)
+        EnsureFingerprint(ReadSnapshot(snapshot, channelId, skipDynamic), preparedFingerprint);
+    }
+
+    internal static bool MatchesSnapshot(DeploymentProcessSnapshotDto snapshot, int channelId,
+        IReadOnlyList<TriggerPackageReference> expected)
+    {
+        // Historical releases can include extra packages. Each current binding must identify exactly one package.
+        static (string, string) Key(TriggerPackageReference reference) =>
+            (reference.ActionName.ToUpperInvariant(), reference.PackageReferenceName.ToUpperInvariant());
+
+        try
+        {
+            var bindings = ReadSnapshot(snapshot, channelId, skipDynamic: true).ToLookup(Key);
+            return expected.All(reference =>
+            {
+                var matches = bindings[Key(reference)];
+                return matches.Count() == 1 && matches.First().FeedId == reference.FeedId
+                    && matches.First().PackageId == reference.PackageId;
+            });
+        }
+        catch (TriggerActionRejectedException)
+        {
+            // An unresolvable historical binding cannot establish a match. Keep looking at older releases.
+            return false;
+        }
+    }
+
+    private static List<TriggerPackageReference> ReadSnapshot(DeploymentProcessSnapshotDto snapshot, int channelId, bool skipDynamic)
+    {
+        return snapshot.Data.StepSnapshots.Where(s => !s.IsDisabled)
             .SelectMany(s => s.ActionSnapshots)
             .Where(a => !a.IsDisabled && (a.Channels.Count == 0 || a.Channels.Contains(channelId)))
             .SelectMany(a => ReadAction(a.Name, a.Properties, a.ActionType, skipDynamic)).ToList();
-
-        EnsureFingerprint(references, preparedFingerprint);
     }
 
     internal static void EnsureFingerprint(

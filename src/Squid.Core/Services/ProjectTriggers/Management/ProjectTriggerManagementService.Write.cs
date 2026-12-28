@@ -45,7 +45,7 @@ public sealed partial class ProjectTriggerManagementService
 
         var executionChanged = trigger.TriggerType != definition.TriggerType
             || trigger.ActionType != definition.ActionType
-            || !SameConfiguration(trigger.ConfigurationJson, command.Configuration);
+            || !SameConfiguration(trigger.ConfigurationJson, command.Configuration, definition);
 
         if (executionChanged) UpdateExecution(trigger, definition);
 
@@ -180,13 +180,16 @@ public sealed partial class ProjectTriggerManagementService
             project.Id, project.SpaceId, command.TriggerType, command.ActionType, command.Configuration.GetRawText());
     }
 
-    private static bool SameConfiguration(string stored, JsonElement proposed)
+    private bool SameConfiguration(string stored, JsonElement proposed, ProjectTriggerDefinition definition)
     {
         try
         {
             using var document = JsonDocument.Parse(stored);
 
-            return JsonElement.DeepEquals(document.RootElement, proposed);
+            if (JsonElement.DeepEquals(document.RootElement, proposed)) return true;
+
+            return _registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator
+                && validator.HasEquivalentConfiguration(definition, stored);
         }
         catch (JsonException)
         {

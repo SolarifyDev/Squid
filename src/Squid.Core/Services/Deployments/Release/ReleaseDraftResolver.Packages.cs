@@ -96,7 +96,7 @@ public sealed partial class ReleaseDraftResolver
     // A pre-release is a candidate only when a rule of the channel names a pre-release tag for the step; the rule then decides which tags match.
     private static List<string> Candidates(PackageReferenceDto reference, List<string> versioned, List<ChannelVersionRule> channelRules)
     {
-        var preReleaseAllowed = ChannelVersionRuleValidator.FindApplicableRules(channelRules, reference.ActionName).Any(r => !string.IsNullOrWhiteSpace(r.PreReleaseTag));
+        var preReleaseAllowed = ChannelVersionRuleValidator.AllowsPreRelease(channelRules, reference.ActionName);
 
         return versioned.Where(v => preReleaseAllowed || !IsPreRelease(v)).ToList();
     }

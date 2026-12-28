@@ -9,6 +9,8 @@ public sealed record TriggerActionMachine(string EnvironmentIds, MachineHealthSt
 
 public sealed record TriggerPackageAction(int Id, string Name, string ActionType);
 
+public sealed record TriggerReleaseCandidate(int ReleaseId, int SnapshotId);
+
 public interface ITriggerActionDataProvider : IScopedDependency
 {
     bool HasActiveTransaction { get; }
@@ -38,7 +40,7 @@ public interface ITriggerActionDataProvider : IScopedDependency
 
     Task<List<string>> GetReleaseVersionsAsync(int spaceId, int projectId, int channelId, CancellationToken ct);
 
-    Task<int?> FindReleaseMatchingPackagesAsync(int spaceId, int projectId, int channelId,
+    Task<List<TriggerReleaseCandidate>> FindReleasesMatchingPackagesAsync(int spaceId, int projectId, int channelId,
         IReadOnlyList<CreateReleaseSelectedPackageDto> packages, CancellationToken ct);
 
     IAsyncEnumerable<SuccessfulTriggerDeployment> ReadSuccessfulDeploymentsAsync(
@@ -170,48 +172,52 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
             $"SELECT pg_advisory_xact_lock({ReleaseVersionLockNamespace}, {channelId})", ct).ConfigureAwait(false);
     }
 
-    public async Task<int?> FindReleaseMatchingPackagesAsync(int spaceId, int projectId, int channelId,
+    public async Task<List<TriggerReleaseCandidate>> FindReleasesMatchingPackagesAsync(int spaceId, int projectId, int channelId,
         IReadOnlyList<CreateReleaseSelectedPackageDto> packages, CancellationToken ct)
     {
         var selections = (packages ?? []).Where(p => p != null).ToList();
 
-        if (selections.Count == 0 || selections.Count != (packages?.Count ?? 0)) return null;
+        if (selections.Count == 0 || selections.Count != (packages?.Count ?? 0)) return [];
 
         var first = selections[0];
         var firstAction = (first.ActionName ?? string.Empty).ToUpperInvariant();
         var firstReference = (first.PackageReferenceName ?? string.Empty).ToUpperInvariant();
 
-        var candidateIds = await (
+        var candidates = await (
                 from release in _repository.QueryNoTracking<Release>(
                     r => r.SpaceId == spaceId && r.ProjectId == projectId && r.ChannelId == channelId)
                 join package in _repository.QueryNoTracking<ReleaseSelectedPackage>(
                     p => p.FeedId == first.FeedId && p.Version == first.Version
                         && p.ActionName.ToUpper() == firstAction && (p.PackageReferenceName ?? string.Empty).ToUpper() == firstReference)
                     on release.Id equals package.ReleaseId
-                select release.Id)
+                join snapshot in _repository.QueryNoTracking<DeploymentProcessSnapshot>()
+                    on release.ProjectDeploymentProcessSnapshotId equals snapshot.Id
+                select new { release.Id, release.ProjectDeploymentProcessSnapshotId })
             .Distinct()
-            .OrderByDescending(id => id)
+            .OrderByDescending(r => r.Id)
             .ToListAsync(ct).ConfigureAwait(false);
 
-        if (candidateIds.Count == 0) return null;
+        if (candidates.Count == 0) return [];
 
+        var candidateIds = candidates.Select(r => r.Id).ToArray();
         var stored = await _repository.QueryNoTracking<ReleaseSelectedPackage>(
                 p => candidateIds.Contains(p.ReleaseId))
             .ToListAsync(ct).ConfigureAwait(false);
         var byRelease = stored.ToLookup(p => p.ReleaseId);
 
-        foreach (var releaseId in candidateIds)
+        var matches = new List<TriggerReleaseCandidate>();
+        foreach (var candidate in candidates)
         {
-            var rows = byRelease[releaseId];
+            var rows = byRelease[candidate.Id];
 
             if (selections.All(selection => rows.Any(row => row.FeedId == selection.FeedId
                 && string.Equals(row.ActionName, selection.ActionName, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(row.PackageReferenceName ?? string.Empty, selection.PackageReferenceName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(row.Version, selection.Version, StringComparison.Ordinal))))
-                return releaseId;
+                matches.Add(new TriggerReleaseCandidate(candidate.Id, candidate.ProjectDeploymentProcessSnapshotId));
         }
 
-        return null;
+        return matches;
     }
 
     public async Task<List<string>> GetReleaseVersionsAsync(

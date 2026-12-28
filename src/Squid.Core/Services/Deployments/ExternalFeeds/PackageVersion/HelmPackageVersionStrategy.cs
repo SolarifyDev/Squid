@@ -72,16 +72,23 @@ public class HelmPackageVersionStrategy(ISquidHttpClientFactory httpClientFactor
         try
         {
             await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            // YamlDotNet reads synchronously. Close the underlying response on cancellation so a stalled read can finish.
+            using var interrupt = ct.Register(body.Dispose);
             await using var decoded = Decode(body, response.Content.Headers.ContentEncoding);
             using var reader = new StreamReader(new BoundedReadStream(decoded, limit, ct), Encoding.UTF8);
 
             var scan = ScanChartVersions(reader, packageId, cap);
+            ct.ThrowIfCancellationRequested();
 
             // A strict caller must never act on a truncated list; the picker keeps the partial answer it always showed.
             if (strict && scan.Truncated)
                 return FeedVersionListing.Failed(scan.Versions, EnumerationLimitFailure(cap));
 
             return FeedVersionListing.Of(scan.Versions);
+        }
+        catch (Exception ex) when (ct.IsCancellationRequested && ex is IOException or YamlException or InvalidOperationException)
+        {
+            throw new OperationCanceledException("Helm index reading was cancelled.", ex, ct);
         }
         catch (HelmIndexTooLargeException)
         {

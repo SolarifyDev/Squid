@@ -15,6 +15,7 @@ using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Jobs;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Enums;
@@ -111,10 +112,20 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
         var db = scope.Resolve<SquidDbContext>();
         var builder = new TestDataBuilder(scope.Resolve<IRepository>(), db);
         var manual = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0.0-rc.1");
-        db.Add(new ReleaseSelectedPackage
+        var processId = (await db.Set<Project>().SingleAsync()).DeploymentProcessId;
+        var snapshots = scope.Resolve<IDeploymentSnapshotService>();
+        manual.ProjectDeploymentProcessSnapshotId = (await snapshots.SnapshotProcessFromIdAsync(processId)).Id;
+        var orphan = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0.0-rc.2");
+        orphan.ProjectDeploymentProcessSnapshotId = int.MaxValue;
+        foreach (var release in new[] { manual, orphan })
         {
-            ReleaseId = manual.Id, ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "2.3.4"
-        });
+            db.Add(new ReleaseSelectedPackage
+            {
+                ReleaseId = release.Id, ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "2.3.4"
+            });
+        }
+
+        (await db.Set<DeploymentAction>().SingleAsync()).Name = "DEPLOY";
         await db.SaveChangesAsync();
         versions.Setup(x => x.ReadAllVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()))
             .ReturnsAsync(FeedVersionListing.Of(["2.3.4", "2.2.0"]));
@@ -130,7 +141,8 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
         await tx.CommitAsync();
 
         result.ReleaseId.ShouldBe(manual.Id);
-        (await db.Set<Release>().CountAsync()).ShouldBe(1);
+        result.ReleaseReused.ShouldBeTrue();
+        (await db.Set<Release>().CountAsync()).ShouldBe(2);
     }
 
     [Fact]
@@ -410,12 +422,17 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             await db.SaveChangesAsync();
             return feed.Id;
         });
+        await using var scope = CurrentScope.BeginLifetimeScope();
+        var snapshots = scope.Resolve<IDeploymentSnapshotService>();
         var latestMatch = await Run<SquidDbContext, int>(async db =>
         {
             var builder = new TestDataBuilder(new EfRepository(db), db);
             var a = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0");
             var b = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "2.0");
             var c = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "3.0");
+            var processId = (await db.Set<Project>().SingleAsync()).DeploymentProcessId;
+            var snapshot = await snapshots.SnapshotProcessFromIdAsync(processId);
+            foreach (var release in new[] { a, b, c }) release.ProjectDeploymentProcessSnapshotId = snapshot.Id;
             db.AddRange(
                 new ReleaseSelectedPackage { ReleaseId = a.Id, ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "1.1" },
                 new ReleaseSelectedPackage { ReleaseId = a.Id, ActionName = "Deploy", PackageReferenceName = "worker", FeedId = feedId, Version = "1.0" },
@@ -428,7 +445,6 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             return c.Id;
         });
 
-        await using var scope = CurrentScope.BeginLifetimeScope();
         var data = scope.Resolve<ITriggerActionDataProvider>();
 
         var crossed = new[]
@@ -447,14 +463,14 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             new CreateReleaseSelectedPackageDto { ActionName = "deploy", PackageReferenceName = "WEB", FeedId = feedId, Version = "1.1" }
         };
 
-        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, crossed, default)).ShouldBeNull();
-        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, existing, default)).ShouldBe(latestMatch);
-        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, reorderedCasing, default)).ShouldBe(latestMatch);
-        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId,
-            [new CreateReleaseSelectedPackageDto { ActionName = "Unnamed", FeedId = feedId, Version = "1.0" }], default)).ShouldBe(latestMatch);
-        (await data.FindReleaseMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId,
-            [new CreateReleaseSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "9.9" }], default)).ShouldBeNull();
-        (await data.FindReleaseMatchingPackagesAsync(2, seed.ProjectId, seed.ChannelId, existing, default)).ShouldBeNull();
+        (await data.FindReleasesMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, crossed, default)).ShouldBeEmpty();
+        (await data.FindReleasesMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, existing, default)).First().ReleaseId.ShouldBe(latestMatch);
+        (await data.FindReleasesMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId, reorderedCasing, default)).First().ReleaseId.ShouldBe(latestMatch);
+        (await data.FindReleasesMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId,
+            [new CreateReleaseSelectedPackageDto { ActionName = "Unnamed", FeedId = feedId, Version = "1.0" }], default)).First().ReleaseId.ShouldBe(latestMatch);
+        (await data.FindReleasesMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId,
+            [new CreateReleaseSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "9.9" }], default)).ShouldBeEmpty();
+        (await data.FindReleasesMatchingPackagesAsync(2, seed.ProjectId, seed.ChannelId, existing, default)).ShouldBeEmpty();
     }
 
     private Task<(int ActorId, int FeedId)> SeedFeedPackageAsync() => Run<SquidDbContext, (int, int)>(async db =>

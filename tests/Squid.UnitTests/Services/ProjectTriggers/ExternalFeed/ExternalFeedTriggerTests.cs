@@ -120,9 +120,17 @@ public class ExternalFeedTriggerTests
     public async Task NoChangeOlderEquivalentOrEmptyVersions_PreserveCursorWithoutPreparing(string baseline, string candidate)
     {
         using var db = await SeedAsync();
+        if (baseline.Contains("-rc."))
+        {
+            var rule = await db.Set<ChannelVersionRule>().SingleAsync();
+            rule.PreReleaseTag = @"^rc\.\d+$";
+            await db.SaveChangesAsync();
+        }
+
         var trigger = Trigger(db);
         ReturnVersions("event", baseline);
         var initial = await PollAndEvaluate(trigger, Definition(), null, Now);
+        EvidenceVersion(initial.NextCursor).ShouldBe(baseline);
         ReturnVersions("event", candidate == null ? [] : [candidate]);
 
         var result = await PollAndEvaluate(trigger, Definition(), initial.NextCursor, Now.AddMinutes(1));
@@ -155,6 +163,44 @@ public class ExternalFeedTriggerTests
         _versions.Verify(v => v.ReadAllVersionsAsync(6, "web", It.IsAny<CancellationToken>()), Times.Once);
         _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(3));
         _versions.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AutomaticSelections_WithoutPrereleaseRules_UseStableVersionsForWatchedAndOtherPackages()
+    {
+        using var db = await SeedAsync();
+        var trigger = Trigger(db);
+        ReturnVersions("event", "1.0.0");
+        var baseline = await PollAndEvaluate(trigger, Definition(), null, Now);
+        ReturnVersions("event", "1.9.0-beta.1", "1.2.0");
+        ReturnVersions("web", "1.8.0-rc.1", "1.1.0");
+
+        var result = await PollAndEvaluate(trigger, Definition(), baseline.NextCursor, Now.AddMinutes(1));
+
+        EvidenceVersion(result.NextCursor).ShouldBe("1.2.0");
+        result.Occurrences.Single().Action.SelectedPackages.Select(p => p.Version).ShouldBe(["1.1.0", "1.2.0"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task UnversionedWatchedSource_BlocksTheReleaseUntilBothSourcesHaveVersions()
+    {
+        using var db = await SeedAsync();
+        var rule = await db.Set<ChannelVersionRule>().SingleAsync();
+        rule.ActionNames = "Observed";
+        await db.SaveChangesAsync();
+        var trigger = Trigger(db);
+        var definition = MultipleDefinition();
+        ReturnVersions("event", "1.0.0");
+        ReturnVersions("web", "latest");
+        var baseline = await PollAndEvaluate(trigger, definition, null, Now);
+        ReturnVersions("event", "1.1.0");
+
+        await Should.ThrowAsync<TriggerActionRejectedException>(() =>
+            PollAndEvaluate(trigger, definition, baseline.NextCursor, Now.AddMinutes(1)));
+
+        ReturnVersions("web", "1.2.0");
+        var retry = await PollAndEvaluate(trigger, definition, baseline.NextCursor, Now.AddMinutes(2));
+        retry.Occurrences.Single().Action.SelectedPackages.Select(p => p.Version).ShouldBe(["1.1.0", "1.2.0"], ignoreOrder: true);
     }
 
     [Fact]

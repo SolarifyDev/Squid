@@ -14,6 +14,7 @@ using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.IntegrationTests.Base;
 using Squid.IntegrationTests.Helpers;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.ProjectTriggers;
@@ -70,6 +71,73 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
     }
 
     [Fact]
+    public async Task SameContainerAndVersion_AfterChangingTheImage_CreatesANewRelease()
+    {
+        var seed = await SeedAsync(false);
+        await RunTriggerTickAsync();
+        _available = ["1.1.0"];
+        _clock.Advance();
+        await RunTriggerTickAsync();
+        await AssertReleaseAsync(seed, "1.1.0");
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var containers = await db.Set<DeploymentActionProperty>().SingleAsync(p => p.PropertyName == KubernetesProperties.Containers);
+            containers.PropertyValue = JsonSerializer.Serialize(new[] { new { Name = seed.Reference, PackageId = "replacement", FeedId = seed.FeedId } });
+            await db.SaveChangesAsync();
+        });
+        _versions.Setup(v => v.ReadAllVersionsAsync(seed.FeedId, "replacement", It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(FeedVersionListing.Of(_available.ToList())));
+        _available = ["1.0.0"];
+        _clock.Advance();
+        await RunTriggerTickAsync();
+        _available = ["1.1.0"];
+        _clock.Advance();
+        await RunTriggerTickAsync();
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var releases = await db.Set<Release>().OrderBy(r => r.Id).ToListAsync();
+            releases.Count.ShouldBe(2);
+            releases[1].ProjectDeploymentProcessSnapshotId.ShouldNotBe(releases[0].ProjectDeploymentProcessSnapshotId);
+            (await db.Set<ProjectTriggerRun>().OrderBy(r => r.Id).Select(r => r.ReleaseId).ToListAsync())
+                .ShouldBe([releases[0].Id, releases[1].Id]);
+        });
+    }
+
+    [Fact]
+    public async Task ReorderingTheSameSourcesThroughUpdate_PreservesThePendingVersionChange()
+    {
+        var seed = await SeedAsync(false);
+        await using var scope = OpenScope();
+        var db = scope.Resolve<SquidDbContext>();
+        var project = await db.Set<Project>().SingleAsync();
+        _access.Setup(x => x.EnsureProjectAsync(Owner, project.Id, 1, Permission.ProjectEdit, It.IsAny<CancellationToken>())).ReturnsAsync(project);
+        var containers = await db.Set<DeploymentActionProperty>().SingleAsync(p => p.PropertyName == KubernetesProperties.Containers);
+        containers.PropertyValue = JsonSerializer.Serialize(new[] { seed.Reference, "second" }
+            .Select(name => new { Name = name, PackageId = "web", FeedId = seed.FeedId }));
+        var sources = new[] { seed.Reference, "second" }.Select(name => new { actionName = "Deploy", packageReferenceName = name }).ToArray();
+        var trigger = await db.Set<ProjectTrigger>().SingleAsync();
+        trigger.ConfigurationJson = JsonSerializer.Serialize(new { schemaVersion = 1, channelId = seed.ChannelId, sources });
+        await db.SaveChangesAsync();
+        await ScanAsync();
+        var baseline = await StateAsync();
+        _available = ["1.1.0"];
+
+        await scope.Resolve<IProjectTriggerManagementService>().UpdateAsync(new UpdateProjectTriggerCommand
+        {
+            SpaceId = 1, ProjectId = project.Id, TriggerId = trigger.Id, ExpectedRevision = trigger.Revision,
+            Name = "Updated", TriggerType = trigger.TriggerType, ActionType = trigger.ActionType,
+            Configuration = JsonSerializer.SerializeToElement(new { schemaVersion = 1, channelId = seed.ChannelId, sources = sources.Reverse() })
+        }, default);
+
+        (await StateAsync()).Cursor.ShouldBe(baseline.Cursor);
+        _clock.Advance();
+        await RunTriggerTickAsync();
+        (await db.Set<Release>().CountAsync()).ShouldBe(1);
+    }
+
+    [Fact]
     public async Task ManualReleaseUsingObservedVersion_IsReusedInsteadOfDuplicated()
     {
         var seed = await SeedAsync(helm: false);
@@ -93,8 +161,17 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         }
 
         (await ExecuteAsync()).ShouldBe(1);
-        await AssertReleaseAsync(seed, "1.1.0");
-        await Run<SquidDbContext>(async db => (await db.Set<ProjectTriggerRun>().SingleAsync()).ReleaseId.ShouldBe(releaseId));
+        await AssertReleaseAsync(seed, "1.1.0", expectedStatus: ProjectTriggerRunStatuses.Skipped);
+        await Run<SquidDbContext>(async db =>
+        {
+            var run = await db.Set<ProjectTriggerRun>().SingleAsync();
+            run.ReleaseId.ShouldBe(releaseId);
+            run.Reason.ShouldContain("Reused");
+            var project = await db.Set<Project>().SingleAsync();
+            await using var scope = OpenScope();
+            var detail = await scope.Resolve<IProjectTriggerDataProvider>().DetailAsync(project, seed.TriggerId, default);
+            detail.Model.LastReleaseId.ShouldBeNull();
+        });
     }
 
     [Fact]
@@ -121,7 +198,8 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
             var release = await db.Set<Release>().SingleAsync();
             var runs = await db.Set<ProjectTriggerRun>().ToListAsync();
             runs.Count.ShouldBe(2);
-            runs.ShouldAllBe(r => r.Status == ProjectTriggerRunStatuses.ReleaseCreated && r.ReleaseId == release.Id);
+            runs.ShouldAllBe(r => r.ReleaseId == release.Id);
+            runs.Select(r => r.Status).ShouldBe([ProjectTriggerRunStatuses.ReleaseCreated, ProjectTriggerRunStatuses.Skipped], ignoreOrder: true);
             (await db.Set<ReleaseSelectedPackage>().SingleAsync()).Version.ShouldBe("1.1.0");
         });
     }
@@ -252,7 +330,8 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         (await db.Set<Release>().CountAsync()).ShouldBe(0);
     });
 
-    private Task AssertReleaseAsync(Seed seed, string version, int attempts = 1) => Run<SquidDbContext>(async db =>
+    private Task AssertReleaseAsync(Seed seed, string version, int attempts = 1,
+        string expectedStatus = ProjectTriggerRunStatuses.ReleaseCreated) => Run<SquidDbContext>(async db =>
     {
         var release = await db.Set<Release>().SingleAsync();
         (release.ProjectId, release.ChannelId).ShouldBe((seed.Definition.ProjectId, seed.ChannelId));
@@ -264,7 +343,7 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         (selected.ReleaseId, selected.ActionName, selected.PackageReferenceName, selected.FeedId, selected.Version)
             .ShouldBe((release.Id, "Deploy", seed.Reference, seed.FeedId, version));
         var run = await db.Set<ProjectTriggerRun>().SingleAsync();
-        run.Status.ShouldBe(ProjectTriggerRunStatuses.ReleaseCreated);
+        run.Status.ShouldBe(expectedStatus);
         run.ReleaseId.ShouldBe(release.Id);
         run.Attempts.ShouldBe(attempts);
     });

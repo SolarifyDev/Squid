@@ -22,8 +22,8 @@ public interface ITriggerReleasePackageResolver : IScopedDependency
     /// <summary>The package references and Channel rules a trigger reads, without resolving versions.</summary>
     Task<TriggerReleaseInputs> LoadInputsAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct);
 
-    /// <summary>Whether a version of the action's package satisfies the Channel's version rules.</summary>
-    bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules);
+    /// <summary>Whether the External Feed trigger can automatically select this version.</summary>
+    bool IsAutomaticCandidate(string action, string version, IReadOnlyList<ChannelVersionRule> rules);
 }
 
 /// <summary>The package bindings a trigger observes and the Channel rules that decide which versions apply.</summary>
@@ -87,7 +87,8 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             var candidates = await GetAvailableVersionsAsync(reference, available, strict, ct).ConfigureAwait(false);
 
             var version = candidates.FirstOrDefault(candidate => (observed == null || candidate == observed.Version)
-                && IsAllowed(reference.ActionName, candidate, inputs.Rules));
+                && (strict ? IsAutomaticCandidate(reference.ActionName, candidate, inputs.Rules)
+                    : IsAllowed(reference.ActionName, candidate, inputs.Rules)));
 
             if (version == null)
                 throw new TriggerActionRejectedException("No version from the bound feed satisfies the observed package selection and Channel rules.");
@@ -132,7 +133,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
     }
 
     // Called under the business transaction. Only stored references, pins and Channel rules are read here.
-    internal async Task ValidateAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
+    internal async Task<IReadOnlyList<TriggerPackageReference>> ValidateAsync(ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
     {
         var inputs = await LoadInputsAsync(definition, plan, ct).ConfigureAwait(false);
 
@@ -142,6 +143,8 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
 
         if (supplied.Count != inputs.References.Count)
             throw new TriggerActionRejectedException("A selected version is required for every applicable package reference.");
+
+        return inputs.References;
     }
 
     public async Task<TriggerReleaseInputs> LoadInputsAsync(
@@ -249,7 +252,12 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         return (action?.ToUpperInvariant(), (reference ?? string.Empty).ToUpperInvariant());
     }
 
-    public bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules)
+    public bool IsAutomaticCandidate(string action, string version, IReadOnlyList<ChannelVersionRule> rules) =>
+        FeedVersion.TryParse(version, out var parsed)
+        && (!parsed.IsPreRelease || ChannelVersionRuleValidator.AllowsPreRelease(rules, action))
+        && IsAllowed(action, version, rules);
+
+    private bool IsAllowed(string action, string version, IReadOnlyList<ChannelVersionRule> rules)
     {
         if (string.IsNullOrWhiteSpace(version) || version.Length > 200) return false;
 
