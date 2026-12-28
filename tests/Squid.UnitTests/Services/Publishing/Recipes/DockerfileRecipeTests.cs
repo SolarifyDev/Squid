@@ -53,6 +53,32 @@ public class DockerfileRecipeTests
         ScriptOf(await _recipe.RenderAsync(Context(facts), CancellationToken.None)).ShouldContain($"CONTAINER_PORT={expected}");
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task OnlyAProjectThatNamesPort_IsGivenOne(bool variables, bool parts)
+    {
+        var without = await ScriptAsync(named: false);
+        var with = await ScriptAsync(named: true);
+
+        without.ShouldNotContain("PORT=$CONTAINER_PORT");
+        without.ShouldNotContain("docker_run_with_port");
+        with.ShouldContain($"  {(variables ? "docker_run_app" : "docker run")} --env \"PORT=$CONTAINER_PORT\" \"$@\"\n");
+        with.ShouldContain("\n  docker_run_with_port ");
+        with.ShouldNotMatch(@"\{\{\w+\}\}");
+
+        async Task<string> ScriptAsync(bool named)
+        {
+            var facts = Of(Dockerfile(), (PackageFactKeys.DockerfileExposePort, "8080"));
+
+            if (named) facts.Values[PackageFactKeys.PortNamed] = PackageFactKeys.True;
+
+            return ScriptOf(await _recipe.RenderAsync(new RecipeRenderContext { PackageId = "Acme.Web", Facts = facts, TargetRoles = ["web"], PassesVariables = variables, Parts = parts ? [] : null }, CancellationToken.None));
+        }
+    }
+
     [Fact]
     public async Task Render_NoPortAnywhere_AsksForOne()
     {

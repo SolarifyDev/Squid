@@ -76,6 +76,35 @@ public class PublishRecipeDockerE2ETests : PublishRecipeDockerTest
         app.ContainersOf().ShouldBe([app.ContainerName], "the previous container must be removed once the new one is healthy");
     }
 
+    [Theory]
+    [InlineData(null, null, null, "PORT=8080")]
+    [InlineData(9000, null, null, "PORT=9000")]
+    [InlineData(null, "LEVEL", "info", "PORT=8080")]
+    [InlineData(null, "PORT", "1234", "PORT=1234")]
+    [InlineData(null, "PORT", "", "PORT=")]
+    [InlineData(null, "Port", "1234", "PORT=3000", "Port=1234")]
+    [InlineData(null, "port", "12\n34", "PORT=3000", "port=12\n34")]
+    public async Task AnAppThatNamesPort_IsToldWhereToListen_UnlessItWasGivenOne(int? asked, string name, string value, params string[] expected)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp { ContainerPort = asked };
+
+        if (name != null) app.Variables = new() { [name] = value };
+
+        // Where nobody gave a port the page only answers when the app got the published one; the project itself says 3000.
+        var given = string.Equals(name, "PORT", StringComparison.OrdinalIgnoreCase);
+        var files = PublishedApp.DockerfileApp("version-one", $"[\"sh\",\"-c\",\"exec httpd -f -p {(given ? "8080" : "$PORT")} -h /www\"]");
+
+        files[0].Content += "ENV PORT=3000\n";
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), files);
+
+        run.ExitCode.ShouldBe(0, run.Describe("the app listens on the port that is published"));
+        (await app.GetAsync("/")).ShouldBe("version-one");
+        System.Text.Json.JsonSerializer.Deserialize<string[]>(app.Inspect("{{json .Config.Env}}")).Where(v => v.StartsWith("port=", StringComparison.OrdinalIgnoreCase)).ShouldBe(expected, ignoreOrder: true);
+    }
+
     [Fact]
     public async Task TheAppsVariables_ReachItExactly_AndNowhereElseOnTheHost()
     {

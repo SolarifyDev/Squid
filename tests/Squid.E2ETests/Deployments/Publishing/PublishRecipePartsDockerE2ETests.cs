@@ -45,6 +45,26 @@ public class PublishRecipePartsDockerE2ETests : PublishRecipePartsDockerTest
         string[] EnvironmentOf(string container) => System.Text.Json.JsonSerializer.Deserialize<string[]>(Docker("inspect", "--format", "{{json .Config.Env}}", container).Output).Where(v => !v.StartsWith("PATH=")).Order(StringComparer.Ordinal).ToArray();
     }
 
+    [Theory]
+    [InlineData(null, null, "PORT=8080")]
+    [InlineData("web", "1234", "PORT=1234")]
+    [InlineData("worker", "1234", "PORT=8080")]
+    public async Task OnlyThePublicPart_IsToldItsPort(string partWithItsOwn, string value, string ofThePublicPart)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp("web", "worker");
+
+        if (partWithItsOwn != null) app.PartVariables = new() { [(partWithItsOwn, "PORT")] = value };
+
+        await DeployedAsync(app, "1.0.0", [.. FilesOf(app, "1.0.0"), ("app/.env.example", "PORT=3000\n")]);
+
+        PortOf(app.ContainerName).ShouldBe([ofThePublicPart]);
+        PortOf(app.PartContainer("worker")).ShouldBe(partWithItsOwn == "worker" ? [$"PORT={value}"] : []);
+
+        string[] PortOf(string container) => System.Text.Json.JsonSerializer.Deserialize<string[]>(Docker("inspect", "--format", "{{json .Config.Env}}", container).Output).Where(v => v.StartsWith("PORT=")).ToArray();
+    }
+
     [Fact]
     public async Task ANewVersion_ReplacesEveryPart_AddsNewOnes_AndTakesOldOnesAway()
     {
