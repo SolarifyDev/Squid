@@ -14,6 +14,7 @@ public sealed class PublicValuesNotConfirmedException(IReadOnlyList<BuildPublicV
 
     public const string ByName = "If they may be public, a person has to confirm each by its name.";
     public const string OnlyAPerson = "Only a person can confirm that: signed in to Squid, or by approving the plan that names them. An API key or an AI agent cannot.";
+    public const string InApps = "Publish this version from Apps: there a person can confirm that they may be public.";
     public const string NothingToKeepItWith = "This Squid has no encryption key, so it cannot keep a confirmation until a later step. Publish the version directly instead, or set the key first.";
 
     public IReadOnlyList<BuildPublicValue> Values { get; } = values;

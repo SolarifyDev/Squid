@@ -35,9 +35,17 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     [ResourceScope(ResourceKind.Machine)]
     public int? MachineId { get; set; }
 
+    /// <summary>With <see cref="Version"/>, a package that was uploaded. With <see cref="SourceAddress"/> only for a new app, where it may be left out: the package is named after the repository then.</summary>
     public string PackageId { get; set; }
 
     public string Version { get; set; }
+
+    /// <summary>
+    /// Instead of a version: the https address of a public repository, or of the page of a folder in it, as copied from the browser. What it holds now is stored as a new version and published. For a new app this
+    /// needs the permission to edit the space's packages. Marked as a secret because people paste addresses with a password in them; that part is dropped and never stored.
+    /// </summary>
+    [SecretField]
+    public string SourceAddress { get; set; }
 
     /// <summary>Optional: the port the app listens on, when it is not the one its package declares.</summary>
     public int? ContainerPort { get; set; }

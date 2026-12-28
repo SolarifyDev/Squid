@@ -25,24 +25,43 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
-        var run = BuildRun(command, people.Current(command.SpaceId.GetValueOrDefault()));
-        var confirmed = await publicValues.ConfirmAsync(command, ct).ConfigureAwait(false);
-        var id = await store.AddAsync(run, new AppSetupExtras(variables.Protect(command.Variables, run.SpaceId), confirmed), new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace), ct).ConfigureAwait(false);
-
-        if (id == null) throw await InProgressAsync(run, ct).ConfigureAwait(false);
+        var run = await BuildRunAsync(command, people.Current(command.SpaceId.GetValueOrDefault()), ct).ConfigureAwait(false);
+        var confirmed = await ConfirmPublicValuesAsync(command, ct).ConfigureAwait(false);
+        var id = await AddAsync(run, command, confirmed, ct).ConfigureAwait(false);
 
         await guard.RecordAsync(confirmed, ct).ConfigureAwait(false);
 
-        queue.Continue(id.Value);
+        queue.Continue(id);
 
-        return AppSetupProjection.Describe(await data.FindAsync(id.Value, ct).ConfigureAwait(false));
+        return AppSetupProjection.Describe(await data.FindAsync(id, ct).ConfigureAwait(false));
     }
 
-    private AppSetupRun BuildRun(StartAppSetupCommand command, ActingPerson person) => new()
+    // There is no file to ask about before the repository is read, and none of the files a build takes public values from is taken from one. Publishing asks again, whatever the version holds.
+    private async Task<IReadOnlyList<PublicValueConfirmation>> ConfirmPublicValuesAsync(StartAppSetupCommand command, CancellationToken ct) => command.SourceAddress != null ? [] : await publicValues.ConfirmAsync(command, ct).ConfigureAwait(false);
+
+    // Two starts at the same moment may find the same name free. One gets it; the other looks again, unless it is the same address, and then it is refused as any second start is.
+    private async Task<int> AddAsync(AppSetupRun run, StartAppSetupCommand command, IReadOnlyList<PublicValueConfirmation> confirmed, CancellationToken ct)
+    {
+        var limits = new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace, setting.MaxFetchingPerPerson, setting.MaxFetchingPerSpace, setting.MaxFetching);
+        var extras = new AppSetupExtras(variables.Protect(command.Variables, run.SpaceId), confirmed);
+
+        while (true)
+        {
+            if (await store.AddAsync(run, extras, limits, ct).ConfigureAwait(false) is { } id) return id;
+
+            var taken = run.PackageId;
+
+            if (AppSetupSources.IsNamedBySquid(command)) run.PackageId = await sources.FindPackageAsync(command, people.Current(run.SpaceId), ct).ConfigureAwait(false);
+
+            if (run.PackageId == taken) throw await InProgressAsync(run, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<AppSetupRun> BuildRunAsync(StartAppSetupCommand command, ActingPerson person, CancellationToken ct) => new()
     {
         SpaceId = person.SpaceId,
         UserId = person.UserId,
@@ -51,8 +70,9 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         ProjectId = command.ProjectId,
         Name = command.Name,
         MachineId = command.MachineId,
-        PackageId = command.PackageId.Trim(),
-        Version = command.Version.Trim(),
+        PackageId = command.SourceAddress == null ? command.PackageId.Trim() : await sources.FindPackageAsync(command, person, ct).ConfigureAwait(false),
+        Version = command.Version?.Trim(),
+        Source = AppSetupSources.Of(command.SourceAddress, AppSetupSources.IsNamedBySquid(command)),
         ContainerPort = command.ContainerPort,
         HealthPath = command.HealthPath,
         PackageSha256 = command.PackageSha256,

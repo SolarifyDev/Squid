@@ -25,4 +25,7 @@ public class RecipeDeclaration
 
     /// <summary>It can run an app of several parts (<see cref="AppPart"/>), and one that had several and is one program now. Publishing refuses parts for any other recipe.</summary>
     public bool RunsParts { get; init; }
+
+    /// <summary>Squid builds the project, which puts its public values into files everybody can read. So every release of such an app is asked about them.</summary>
+    public bool Builds { get; init; }
 }

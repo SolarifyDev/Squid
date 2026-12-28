@@ -41,6 +41,7 @@ public class HumanOnlyMessagesGuardTests
         "SaveSecretSlotValueCommand",
         "SendAssistantMessageCommand",
         "StartAppSetupCommand",
+        "StoreAppSourceCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
         "TestAssistantModelConnectionCommand",

@@ -52,6 +52,9 @@ public class PackagePart
 
     public FindingConfidence Confidence { get; set; }
 
-    /// <summary>Something is missing that a person has to give: its Dockerfile, or its command.</summary>
+    /// <summary>
+    /// Something only a person can give is missing: its command was left out, or the Dockerfile the Compose file names is not there. A part whose files name no Dockerfile at all, as a process of a <c>Procfile</c>, does not need
+    /// a person for that: whether Squid can build it without one is for the recipe to say.
+    /// </summary>
     public bool NeedsPerson { get; set; }
 }

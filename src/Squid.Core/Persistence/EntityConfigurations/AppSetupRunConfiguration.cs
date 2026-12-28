@@ -10,6 +10,7 @@ public class AppSetupRunConfiguration : IEntityTypeConfiguration<AppSetupRun>
         builder.HasKey(r => r.Id);
         builder.Property(r => r.Status).HasConversion<string>();
         builder.Property(r => r.Step).HasConversion<string>();
+        builder.Property(r => r.Source).HasColumnType("jsonb");
     }
 }
 
