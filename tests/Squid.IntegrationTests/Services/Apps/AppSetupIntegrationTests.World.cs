@@ -24,6 +24,7 @@ using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Security;
 using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Apps;
+using Squid.Core.Settings.Git;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.Deployments.Deployment;
@@ -83,6 +84,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         builder.RegisterType<EverythingIsARefusal>().As<IRefusalReader>().SingleInstance();
         builder.RegisterType<StoppableJobs>().AsSelf().As<ISquidBackgroundJobClient>().SingleInstance();
         builder.RegisterDecorator<StoppableStore, IAppSetupStore>();
+        builder.RegisterInstance(new GitSourceSetting { TrustedHosts = ["localhost"] });
         builder.RegisterDecorator<RemovableKey, IMasterKeyProvider>();
         RegisterPlans(builder);
         builder.RegisterDecorator<StoppableDeployments, IDeploymentService>();
@@ -447,6 +449,17 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             server.EnsureUp();
 
             return inner.ReleaseAsync(runId, claim, failed);
+        }
+
+        public async Task<bool> KeepFetchedAsync(int runId, int claim, AppSetupFetched fetched, CancellationToken ct)
+        {
+            await server.ReachAsync("source stored", ct);
+
+            var isKept = await inner.KeepFetchedAsync(runId, claim, fetched, ct);
+
+            await server.ReachAsync("source kept", ct);
+
+            return isKept;
         }
 
         public async Task<bool> BeginPublishAsync(int runId, int claim, CancellationToken ct)

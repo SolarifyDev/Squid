@@ -16,6 +16,9 @@ public interface IBuiltInPackageDataProvider : IScopedDependency
 
     Task<List<BuiltInPackage>> ListVersionsAsync(int feedId, string packageId, CancellationToken ct);
 
+    /// <summary>The newest version of the package <paramref name="packageId"/> and of each whose id is that and a dash and more.</summary>
+    Task<List<BuiltInPackage>> ListNewestAsync(int feedId, string packageId, CancellationToken ct);
+
     /// <summary>The packages whose id contains <paramref name="filter"/> (all when empty), ordered by id.</summary>
     Task<List<BuiltInPackageDto>> ListPackagesAsync(int feedId, string filter, int take, CancellationToken ct);
 

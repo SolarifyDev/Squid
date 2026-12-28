@@ -1339,6 +1339,13 @@ StartAppSetupCommand | the other space                                          
 StartAppSetupCommand | a deleted project                                         : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
 StartAppSetupCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 StartAppSetupCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StoreAppSourceCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StoreAppSourceCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+StoreAppSourceCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+StoreAppSourceCommand | the other space                                          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+StoreAppSourceCommand | a deleted project                                        : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+StoreAppSourceCommand | a deleted project of the other space                     : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+StoreAppSourceCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 SubmitInterruptionCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 SubmitInterruptionCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
 SubmitInterruptionCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-

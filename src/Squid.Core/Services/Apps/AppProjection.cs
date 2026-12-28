@@ -67,7 +67,7 @@ public static class AppProjection
     {
         if (package == null || PackageOrigins.Read(package.Origin, package.Sha256) is not { } origin) return null;
 
-        return new AppVersionOriginDto { Kind = origin.Kind, UploadedBy = package.UploadedBy, Commit = origin.Commit };
+        return new AppVersionOriginDto { Kind = origin.Kind, UploadedBy = package.UploadedBy, Repository = origin.Repository, Reference = origin.Reference, Folder = origin.Folder, Commit = origin.Commit };
     }
 
     /// <summary>The app's own setting for the environment; null when nothing was given and its package's own applies.</summary>

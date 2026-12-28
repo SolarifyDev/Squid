@@ -15,6 +15,7 @@ public static class AppSetupProjection
         Name = state.Run.Name,
         PackageId = state.Run.PackageId,
         Version = state.Run.Version,
+        Source = AppSetupSources.Read(state.Run.Source),
         MachineId = state.Run.MachineId,
         Status = state.Run.Status,
         Step = state.Run.Step,

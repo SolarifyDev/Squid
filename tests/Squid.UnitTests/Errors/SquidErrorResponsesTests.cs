@@ -201,6 +201,8 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupInProgressException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupFetchLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSourcePackageTakenException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupBusyException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretRevealClosedException), HttpStatusCode.Conflict },
