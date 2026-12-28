@@ -5,7 +5,6 @@ using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Events;
 using Squid.Message.Commands.Authentication;
-using Squid.Message.Constants;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
 using Squid.Message.Models.Events;
@@ -34,15 +33,15 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
         IMfaSecretProtector secretProtector,
         IMfaFactorVerificationService factorVerification,
         IEventService eventService,
-        TimeProvider time = null,
-        ITwoFactorFactorProviderRegistry providerRegistry = null)
+        ITwoFactorFactorProviderRegistry providerRegistry,
+        TimeProvider time = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
         _secretProtector = secretProtector;
         _factorVerification = factorVerification;
         _eventService = eventService;
-        _providerRegistry = providerRegistry;
+        _providerRegistry = providerRegistry ?? throw new ArgumentNullException(nameof(providerRegistry));
         _time = time ?? TimeProvider.System;
     }
 
@@ -77,7 +76,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
             CallerMfaEnabled = callerMfaEnabled,
             EnrolledUserCount = enrolledUserCount,
             TotalInteractiveUserCount = totalInteractiveUserCount,
-            SupportedFactorTypes = _providerRegistry?.SupportedFactorTypes?.ToList() ?? [MfaFactorTypes.Totp]
+            SupportedFactorTypes = _providerRegistry.SupportedFactorTypes.ToList()
         };
     }
 
@@ -98,6 +97,9 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
                 var row = await LoadTrackedOrCreateAsync(token).ConfigureAwait(false);
                 var previousRequireTwoFactor = row.RequireTwoFactor;
                 var previousPolicyVersion = row.TwoFactorPolicyVersion;
+
+                if (command.ExpectedPolicyVersion.HasValue && previousPolicyVersion != command.ExpectedPolicyVersion.Value)
+                    throw new AuthenticationSettingsConcurrentChangeException();
 
                 if (previousRequireTwoFactor == command.RequireTwoFactor)
                     return;

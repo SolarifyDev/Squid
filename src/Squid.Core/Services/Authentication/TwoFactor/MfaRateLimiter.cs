@@ -35,9 +35,6 @@ public sealed class MfaRateLimitKeyProvider : IMfaRateLimitKeyProvider
 
 public sealed class MfaRateLimiter : IMfaRateLimiter
 {
-    private const int PurgeBatchSize = 5000;
-    private const int MaxPurgeBatches = 100;
-
     private readonly IRepository _repository;
     private readonly TwoFactorAuthenticationSetting _setting;
     private readonly IMfaRateLimitKeyProvider _keyProvider;
@@ -232,7 +229,7 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         }
 
         var totalDeleted = 0;
-        for (var batch = 0; batch < MaxPurgeBatches; batch++)
+        for (var batch = 0; batch < MfaServiceSupport.MaxPurgeBatches; batch++)
         {
             var deleted = await _repository.Database.ExecuteSqlInterpolatedAsync($"""
                 DELETE FROM mfa_rate_limit
@@ -240,13 +237,13 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                     SELECT ctid FROM mfa_rate_limit
                     WHERE window_started_at <= {cutoff}
                       AND (blocked_until IS NULL OR blocked_until <= {now})
-                    LIMIT {PurgeBatchSize}
+                    LIMIT {MfaServiceSupport.PurgeBatchSize}
                 )
                 """, ct).ConfigureAwait(false);
 
             totalDeleted += deleted;
 
-            if (deleted < PurgeBatchSize)
+            if (deleted < MfaServiceSupport.PurgeBatchSize)
                 break;
         }
 
@@ -314,6 +311,7 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         DateTimeOffset now,
         CancellationToken ct)
     {
+        EnsureRelationalDatabase();
         var subjectHash = ComputeSubjectHash(scope, subject);
 
         await _repository.Database.ExecuteSqlInterpolatedAsync($"""
@@ -340,6 +338,7 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         DateTimeOffset blockUntil,
         CancellationToken ct)
     {
+        EnsureRelationalDatabase();
         var subjectHash = ComputeSubjectHash(scope, subject);
 
         return _repository.Database.ExecuteSqlInterpolatedAsync($"""
@@ -361,5 +360,11 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                 END
             WHERE bucket.blocked_until IS NULL OR bucket.blocked_until <= {now}
             """, ct);
+    }
+
+    private void EnsureRelationalDatabase()
+    {
+        if (_repository.Database == null || !_repository.Database.IsRelational())
+            throw new InvalidOperationException("MfaRateLimiter requires a relational PostgreSQL database for atomic rate-limit updates.");
     }
 }

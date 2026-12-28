@@ -87,6 +87,8 @@ public class CompletePasswordChangeChallengeCommandValidatorTests
 
         new UpdateAuthenticationSettingsCommandValidator().Validate(new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorVerificationCode = "" }).IsValid.ShouldBeFalse();
         new UpdateAuthenticationSettingsCommandValidator().Validate(new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorVerificationCode = "123456" }).IsValid.ShouldBeTrue();
+        new UpdateAuthenticationSettingsCommandValidator().Validate(new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorVerificationCode = "123456", ExpectedPolicyVersion = 0 }).IsValid.ShouldBeTrue();
+        new UpdateAuthenticationSettingsCommandValidator().Validate(new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorVerificationCode = "123456", ExpectedPolicyVersion = -1 }).IsValid.ShouldBeFalse();
     }
 
     [Fact]

@@ -28,6 +28,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
     private readonly Mock<IMfaSecretProtector> _secretProtector = new();
     private readonly Mock<IMfaFactorVerificationService> _mfaService = new();
     private readonly Mock<IEventService> _eventService = new();
+    private readonly ITwoFactorFactorProviderRegistry _providerRegistry = new TwoFactorFactorProviderRegistry([new TotpFactorProvider()]);
     private readonly FakeTimeProvider _time = new(InitialUtc);
     private readonly List<RecordEventRequest> _recordedEvents = [];
     private readonly AuthenticationSettingsService _sut;
@@ -60,6 +61,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             _secretProtector.Object,
             _mfaService.Object,
             _eventService.Object,
+            _providerRegistry,
             _time);
     }
 
@@ -121,6 +123,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             mockProtector.Object,
             mockMfa.Object,
             mockEvents.Object,
+            _providerRegistry,
             _time);
 
         await Should.ThrowAsync<MfaMasterKeyRequiredException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
@@ -153,6 +156,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             mockProtector.Object,
             mockMfa.Object,
             mockEvents.Object,
+            _providerRegistry,
             _time);
 
         await Should.ThrowAsync<MfaNotEnrolledException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
@@ -185,6 +189,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             mockProtector.Object,
             mockMfa.Object,
             mockEvents.Object,
+            _providerRegistry,
             _time);
 
         await Should.ThrowAsync<MfaVerificationFailedException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
@@ -370,6 +375,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             _secretProtector.Object,
             _mfaService.Object,
             mockEvents.Object,
+            _providerRegistry,
             _time);
 
         await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
@@ -404,6 +410,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
             _secretProtector.Object,
             _mfaService.Object,
             mockEvents.Object,
+            _providerRegistry,
             _time);
 
         await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => service.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
@@ -415,6 +422,56 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         mockRepo.Verify(r => r.ClearChangeTracker(), Times.Once);
         mockEvents.Verify(e => e.RecordAsync(It.Is<RecordEventRequest>(r => r.Category == EventCategory.TwoFactorPolicyChanged), It.IsAny<CancellationToken>()), Times.Once);
         mockUow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ExpectedPolicyVersion_MatchesSucceeds_AndStaleThrowsConcurrentChange()
+    {
+        await SeedUsersAndMfaAsync();
+
+        var enabled = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorVerificationCode = "123456",
+            ExpectedPolicyVersion = 0
+        });
+        enabled.TwoFactorPolicyVersion.ShouldBe(1);
+
+        // Stale version must fail even when RequireTwoFactor equals the current stored state.
+        await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorVerificationCode = "654321",
+            ExpectedPolicyVersion = 0
+        }));
+
+        var disabled = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            OperatorVerificationCode = "654321",
+            ExpectedPolicyVersion = 1
+        });
+        disabled.RequireTwoFactor.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GetAsync_ReflectsRegisteredFactorProvidersWithoutHardcodingTotp()
+    {
+        var customProvider = new Mock<ITwoFactorFactorProvider>();
+        customProvider.SetupGet(p => p.FactorType).Returns("webauthn");
+        var customRegistry = new TwoFactorFactorProviderRegistry([customProvider.Object]);
+        var service = new AuthenticationSettingsService(
+            _repository,
+            _db,
+            _secretProtector.Object,
+            _mfaService.Object,
+            _eventService.Object,
+            customRegistry,
+            _time);
+
+        var dto = await service.GetAsync(1);
+
+        dto.SupportedFactorTypes.ShouldBe(["webauthn"]);
     }
 
     private static Mock<IRepository> CreateRepositoryWithRow(AuthenticationSettings existingRow)

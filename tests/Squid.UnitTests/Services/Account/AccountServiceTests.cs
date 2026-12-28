@@ -176,6 +176,20 @@ public class AccountServiceTests
         _repository.Verify(r => r.UpdateAsync(It.Is<UserAccount>(u => u.Id == user.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task Login_SystemUser_ThrowsUnauthorized()
+    {
+        var systemUser = CreateUserWithPassword("SystemPass123");
+        systemUser.IsSystem = true;
+        SetupFindUser(systemUser);
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => _sut.LoginAsync(new LoginRequest
+        {
+            UserName = systemUser.UserName,
+            Password = "SystemPass123"
+        }));
+    }
+
     [Theory]
     [InlineData(true)]     // their own change
     [InlineData(false)]    // an administrator's reset

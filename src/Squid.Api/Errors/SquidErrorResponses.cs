@@ -88,7 +88,7 @@ public static class SquidErrorResponses
         RunbookConflictException => HttpStatusCode.Conflict,
         RunbookValidationException => HttpStatusCode.BadRequest,
         RunbookEntityNotFoundException => HttpStatusCode.NotFound,
-        ProcessContextMismatchException => HttpStatusCode.BadRequest
+        ProcessContextMismatchException => HttpStatusCode.BadRequest,
         UnauthorizedAccessException => HttpStatusCode.Unauthorized,
         PermissionDeniedException => HttpStatusCode.Forbidden,
         ResourceNotFoundException => HttpStatusCode.NotFound,

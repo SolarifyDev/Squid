@@ -625,6 +625,71 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         }, b => b.RegisterInstance(setting));
     }
 
+    [Fact]
+    public async Task UpdateAuthenticationSettings_StaleExpectedPolicyVersion_ThrowsConflictAndRefundsRateLimitSlot()
+    {
+        await ResetGlobalSettingsAsync();
+
+        var adminId = await AddUserAsync("stale-policy-admin");
+        var adminSecret = await EnrollSelfAsync(adminId);
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            RateLimitWindowSeconds = 120,
+            RateLimitBlockSeconds = 60,
+            RateLimitMaxAccountAttempts = 3,
+            RateLimitMaxIpAttempts = 30
+        };
+        var clientIp = "203.0.113.88";
+
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var enabled = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s =>
+            s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+            {
+                RequireTwoFactor = true,
+                OperatorVerificationCode = ComputeTotp(adminSecret),
+                ExpectedPolicyVersion = 0
+            }), b =>
+            {
+                b.RegisterInstance(setting);
+                b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
+            });
+        enabled.TwoFactorPolicyVersion.ShouldBe(1);
+
+        // Repeat 4 stale-version updates (exceeding RateLimitMaxAccountAttempts=3): each must throw 409 Conflict
+        // and refund its rate-limit slot rather than locking the admin out with 429.
+        for (var i = 0; i < 4; i++)
+        {
+            Clock.Advance(TimeSpan.FromSeconds(35));
+            await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() =>
+                Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s =>
+                    s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+                    {
+                        RequireTwoFactor = false,
+                        OperatorVerificationCode = ComputeTotp(adminSecret),
+                        ExpectedPolicyVersion = 0
+                    }), b =>
+                    {
+                        b.RegisterInstance(setting);
+                        b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
+                    }));
+        }
+
+        // With the current version (1), the next update still succeeds immediately (not rate-limited).
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var disabled = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s =>
+            s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+            {
+                RequireTwoFactor = false,
+                OperatorVerificationCode = ComputeTotp(adminSecret),
+                ExpectedPolicyVersion = 1
+            }), b =>
+            {
+                b.RegisterInstance(setting);
+                b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
+            });
+        disabled.RequireTwoFactor.ShouldBeFalse();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private async Task<NpgsqlConnection> OpenConnectionAsync()

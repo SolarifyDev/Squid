@@ -154,7 +154,7 @@ public class AccountService : IAccountService
         var user = await _repository.FirstOrDefaultAsync<UserAccount>(
             x => x.NormalizedUserName == userName.ToUpperInvariant(), cancellationToken).ConfigureAwait(false);
 
-        if (user == null || user.IsDisabled || user.IsService)
+        if (user == null || user.IsDisabled || user.IsService || user.IsSystem)
             throw new UnauthorizedAccessException("Invalid username or password");
 
         var verifyResult = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);

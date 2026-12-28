@@ -15,8 +15,6 @@ public sealed class MfaChallengeStore(
     TimeProvider time = null) : IMfaChallengeStore
 {
     private const int TokenByteLength = 32;
-    private const int PurgeBatchSize = 5000;
-    private const int MaxPurgeBatches = 100;
 
     private readonly IRepository _repository = repository ?? throw new ArgumentNullException(nameof(repository));
     private readonly IUnitOfWork _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
@@ -156,37 +154,37 @@ public sealed class MfaChallengeStore(
         // so PostgreSQL uses ix_mfa_auth_challenge_expires_at and ix_mfa_auth_challenge_consumed_at.
         var totalDeleted = 0;
 
-        for (var batch = 0; batch < MaxPurgeBatches; batch++)
+        for (var batch = 0; batch < MfaServiceSupport.MaxPurgeBatches; batch++)
         {
             var deleted = await _repository.Database.ExecuteSqlInterpolatedAsync($"""
                 DELETE FROM mfa_auth_challenge
                 WHERE ctid IN (
                     SELECT ctid FROM mfa_auth_challenge
                     WHERE expires_at <= {cutoff}
-                    LIMIT {PurgeBatchSize}
+                    LIMIT {MfaServiceSupport.PurgeBatchSize}
                 )
                 """, ct).ConfigureAwait(false);
 
             totalDeleted += deleted;
 
-            if (deleted < PurgeBatchSize)
+            if (deleted < MfaServiceSupport.PurgeBatchSize)
                 break;
         }
 
-        for (var batch = 0; batch < MaxPurgeBatches; batch++)
+        for (var batch = 0; batch < MfaServiceSupport.MaxPurgeBatches; batch++)
         {
             var deleted = await _repository.Database.ExecuteSqlInterpolatedAsync($"""
                 DELETE FROM mfa_auth_challenge
                 WHERE ctid IN (
                     SELECT ctid FROM mfa_auth_challenge
                     WHERE consumed_at IS NOT NULL AND consumed_at <= {cutoff}
-                    LIMIT {PurgeBatchSize}
+                    LIMIT {MfaServiceSupport.PurgeBatchSize}
                 )
                 """, ct).ConfigureAwait(false);
 
             totalDeleted += deleted;
 
-            if (deleted < PurgeBatchSize)
+            if (deleted < MfaServiceSupport.PurgeBatchSize)
                 break;
         }
 
