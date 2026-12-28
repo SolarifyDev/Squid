@@ -2,11 +2,14 @@ using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Constants;
+using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Publishing;
 using Xunit;
 
@@ -34,6 +37,9 @@ public partial class PublishPackageIntegrationTests
         (await CountsAsync()).ShouldBe(before);
 
         var first = await PublishWithoutScriptsAsync(space, "1.0.0");
+
+        await AddHandPackageStepAsync((await ProjectAsync(first.ProjectId)).DeploymentProcessId);
+
         var second = await PublishAsync(space, "1.0.1");
 
         second.ProjectId.ShouldBe(first.ProjectId, "said once, the next version is not asked");
@@ -107,7 +113,16 @@ public partial class PublishPackageIntegrationTests
         var release = await QueryAsync(r => r.QueryNoTracking<Squid.Core.Persistence.Entities.Deployments.Release>(x => x.Id == releaseId).SingleAsync());
         var process = await Run<IDeploymentSnapshotService, Squid.Message.Models.Deployments.Snapshots.DeploymentProcessSnapshotDto>(s => s.LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, CancellationToken.None));
 
-        return process.Data.StepSnapshots.SelectMany(s => s.ActionSnapshots).Single(a => a.ActionType == SpecialVariables.ActionTypes.TentaclePackage).Properties.GetValueOrDefault(RunPackageScripts);
+        return process.Data.StepSnapshots.SelectMany(s => s.ActionSnapshots).First(a => a.ActionType == SpecialVariables.ActionTypes.TentaclePackage).Properties.GetValueOrDefault(RunPackageScripts);
+    }
+
+    // A package step of the person's own is theirs: what it runs is not what publishing asks about.
+    private Task AddHandPackageStepAsync(int processId)
+    {
+        var action = new CreateOrUpdateDeploymentActionModel { Name = "Hand package", ActionType = SpecialVariables.ActionTypes.TentaclePackage, IsRequired = true, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.PackageId, PropertyValue = PackageId }] };
+        var step = new CreateOrUpdateDeploymentStepModel { Name = "Hand package", StepType = "Action", Condition = "Success", StartTrigger = "StartAfterPrevious", PackageRequirement = "LetSquidDecide", IsRequired = true, Properties = [new StepPropertyModel { PropertyName = SpecialVariables.Step.TargetRoles, PropertyValue = Role }], Actions = [action] };
+
+        return Run<IDeploymentStepService, Squid.Message.Events.Deployments.Step.DeploymentStepCreatedEvent>(s => s.CreateDeploymentStepAsync(new CreateDeploymentStepCommand { SpaceId = 0, ProcessId = processId, Step = step }, CancellationToken.None));
     }
 
     private Task ForgetThePropertyAsync(int projectId, bool olderPlan) => Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>

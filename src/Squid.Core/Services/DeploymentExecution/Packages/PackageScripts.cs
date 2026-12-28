@@ -16,7 +16,7 @@ internal static class PackageScripts
     {
         var name = PackageArchiveSafety.StripLeadingCurrentDirectory(entryName);
 
-        if (string.IsNullOrEmpty(name) || name.Contains('/')) return null;
+        if (string.IsNullOrEmpty(name)) return null;
 
         // Windows drops dots and spaces at the end of a name, and writes "name:stream" into the file called name.
         name = name.Split(':')[0].TrimEnd('.', ' ');
