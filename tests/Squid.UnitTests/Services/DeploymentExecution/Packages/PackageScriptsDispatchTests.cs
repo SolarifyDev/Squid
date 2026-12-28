@@ -109,21 +109,30 @@ public sealed class PackageScriptsDispatchTests : IDisposable
         }
     }
 
-    // The script as the agent runs it, by the machine's own bash, with a squid-calamari that only writes down what it was asked.
+    // The script as the agent runs it, by the machine's own bash, and by PowerShell where there is one (GitHub's Linux machines have it), with a squid-calamari that only writes down what it was asked.
     [Theory]
-    [InlineData("echo 'usage: deploy-package'", false)]
-    [InlineData("true", false)]
-    [InlineData("exit 3", false)]
-    [InlineData("echo 'Unknown option --help' >&2; exit 1", false)]
-    [InlineData("echo Squid.Action.Package.RunPackageScript", false)]
-    [InlineData("echo 'run conventions (not with Squid.Action.Package.RunPackageScripts=False).'", true)]
-    [InlineData("echo 'not with Squid.Action.Package.RunPackageScripts=False'; exit 1", true)]
-    public async Task AnAgentThatCannotLeaveThemOut_StopsBeforeUnpacking(string help, bool deploys)
+    [InlineData("listening", "echo 'usage: deploy-package'", false)]
+    [InlineData("listening on Windows", "echo 'usage: deploy-package'", false)]
+    [InlineData("listening", "true", false)]
+    [InlineData("listening on Windows", "true", false)]
+    [InlineData("listening", "exit 3", false)]
+    [InlineData("listening on Windows", "exit 3", false)]
+    [InlineData("listening", "echo 'Unknown option --help' >&2; exit 1", false)]
+    [InlineData("listening on Windows", "echo 'Unknown option --help' >&2; exit 1", false)]
+    [InlineData("listening", "echo Squid.Action.Package.RunPackageScript", false)]
+    [InlineData("listening on Windows", "echo Squid.Action.Package.RunPackageScript", false)]
+    [InlineData("listening", "echo 'run conventions (not with Squid.Action.Package.RunPackageScripts=False).'", true)]
+    [InlineData("listening on Windows", "echo 'run conventions (not with Squid.Action.Package.RunPackageScripts=False).'", true)]
+    [InlineData("listening", "echo 'not with Squid.Action.Package.RunPackageScripts=False'; exit 1", true)]
+    [InlineData("listening on Windows", "echo 'not with Squid.Action.Package.RunPackageScripts=False'; exit 1", true)]
+    public async Task AnAgentThatCannotLeaveThemOut_StopsBeforeUnpacking(string target, string help, bool deploys)
     {
-        if (OperatingSystem.IsWindows()) return;
+        var shell = target.EndsWith("Windows") ? "pwsh" : "bash";
 
-        var sent = await SendAsync("listening", Archive("web.nupkg", "PreDeploy.sh"), (RunPackageScripts, "False"));
-        var (exitCode, output, errors) = RunWithCalamari(sent.Script, help);
+        if (OperatingSystem.IsWindows() || !IsInstalled(shell)) return;
+
+        var sent = await SendAsync(target, Archive("web.nupkg", "PreDeploy.sh"), (RunPackageScripts, "False"));
+        var (exitCode, output, errors) = RunWithCalamari(shell, sent.Script, help);
         var calls = await File.ReadAllLinesAsync(Path.Combine(_folder, "calls.txt"));
 
         exitCode.ShouldBe(deploys ? 0 : 1, output + errors);
@@ -143,16 +152,18 @@ public sealed class PackageScriptsDispatchTests : IDisposable
         UtilService.GetEmbeddedScriptContent("AskCalamariToLeavePackageScriptsOut.ps1").ShouldContain($".Contains('{RunPackageScripts}')");
     }
 
-    private (int ExitCode, string Output, string Errors) RunWithCalamari(string script, string help)
+    private static bool IsInstalled(string program) => (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator).Any(folder => File.Exists(Path.Combine(folder, program)));
+
+    private (int ExitCode, string Output, string Errors) RunWithCalamari(string shell, string script, string help)
     {
         var calamari = Path.Combine(_folder, "squid-calamari");
-        var path = Path.Combine(_folder, "deploy.sh");
+        var path = Path.Combine(_folder, shell == "bash" ? "deploy.sh" : "deploy.ps1");
 
         File.WriteAllText(calamari, $"#!/usr/bin/env bash\necho \"$*\" >> '{_folder}/calls.txt'\nif [ \"$2\" = --help ]; then\n{help}\nfi\n");
         File.SetUnixFileMode(calamari, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         File.WriteAllText(path, script);
 
-        var start = new ProcessStartInfo("bash", [path]) { RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo(shell, [path]) { RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment["PATH"] = $"{_folder}:{Environment.GetEnvironmentVariable("PATH")}";
 
         using var process = Process.Start(start)!;

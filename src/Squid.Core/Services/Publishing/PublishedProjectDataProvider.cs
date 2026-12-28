@@ -134,10 +134,12 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
 
     public async Task<List<bool>> OwnedActionsHavePropertyAsync(int processId, string actionType, string propertyName, CancellationToken ct)
     {
+        var having = repository.QueryNoTracking<DeploymentActionProperty>(p => p.PropertyName == propertyName);
+
         return await (from step in repository.QueryNoTracking<DeploymentStep>(s => s.ProcessId == processId)
                       join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
                       join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == actionType) on step.Id equals action.StepId
-                      select repository.QueryNoTracking<DeploymentActionProperty>(p => p.ActionId == action.Id && p.PropertyName == propertyName).Any()).ToListAsync(ct).ConfigureAwait(false);
+                      select having.Any(p => p.ActionId == action.Id)).ToListAsync(ct).ConfigureAwait(false);
     }
 
     private async Task<bool> UpsertLockedAsync(int variableSetId, string name, int environmentId, string value, CancellationToken ct)
