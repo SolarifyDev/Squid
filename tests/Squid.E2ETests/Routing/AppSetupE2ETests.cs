@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -19,6 +21,7 @@ using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Constants;
 using Squid.Message.Models.LiveEvents;
+using Squid.Message.Models.Publishing;
 using Xunit;
 
 namespace Squid.E2ETests.Routing;
@@ -90,6 +93,35 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         var list = await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"{Setups}?projectId={waiting.Data["projectId"]}");
         list.Data!["items"]!.AsArray().Single()!["status"]!.GetValue<string>().ShouldBe("Succeeded");
         (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"{Setups}?openOnly=true")).Data!["totalCount"]!.GetValue<int>().ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task TheVariablesOfAnApp_AreListed_WithoutTheValueOfASecret(Credential credential)
+    {
+        const string secret = "postgres://app:hunter2@db/app";
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var app = await NewAppAsync() with { Version = "1.0.1", Variables = [new() { Name = "DATABASE_URL", Value = secret }, new() { Name = "LEVEL", Value = "info", IsSensitive = false }] };
+        await PushAsync(app.PackageId, app.Version, ProjectWithDockerfile());
+        var started = await _api.PostAsync(publisher, Setups, app);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        await AdvanceAsync(started);
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        var path = $"/api/v2/apps/{waiting.Data!["projectId"]}/variables";
+
+        var list = await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path);
+
+        list.Status.ShouldBe(HttpStatusCode.OK, list.Raw);
+        list.Raw.ShouldNotContain("hunter2");
+        list.Data!["canEdit"]!.GetValue<bool>().ShouldBeTrue("whoever publishes an app owns it");
+        list.Data["items"]!.AsArray().Select(v => (v!["name"]!.GetValue<string>(), v["value"]?.GetValue<string>(), v["isSensitive"]!.GetValue<bool>(), v["inUse"]!.GetValue<bool>())).ShouldBe([("DATABASE_URL", null, true, false), ("LEVEL", "info", false, false)]);
+
+        await EndDeploymentAsync(waiting, "Success");
+        (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path)).Data!["items"]!.AsArray().Select(v => v!["inUse"]!.GetValue<bool>()).ShouldBe([true, true]);
+
+        var stranger = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 2);
+        (await _api.SendAsync(stranger, credential, 2, HttpMethod.Get, path)).Status.ShouldBe(HttpStatusCode.NotFound);
     }
 
     // Until approvals exist for it, an AI agent publishes through a plan, never by a run: it neither starts nor stops one, whatever its key may do.
@@ -241,7 +273,7 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         return fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, state), CancellationToken.None));
     }
 
-    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null, string Steps = null, string StepsSha256 = null);
+    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null, string Steps = null, string StepsSha256 = null, List<AppVariableModel> Variables = null);
 
     private async Task<AppBody> NewAppAsync()
     {
@@ -254,9 +286,21 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         return new AppBody(packageId, machineId, packageId, "1.0.0");
     }
 
-    private Task PushAsync(string packageId, string version)
+    // The one kind of app here that takes variables.
+    private static byte[] ProjectWithDockerfile()
     {
-        var bytes = PackageFiles.Zip($"shop {version}");
+        using var stream = new MemoryStream();
+
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        using (var writer = new StreamWriter(archive.CreateEntry("Dockerfile").Open()))
+            writer.Write("FROM scratch\nEXPOSE 8080\n");
+
+        return stream.ToArray();
+    }
+
+    private Task PushAsync(string packageId, string version, byte[] bytes = null)
+    {
+        bytes ??= PackageFiles.Zip($"shop {version}");
 
         return fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
     }

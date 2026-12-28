@@ -52,6 +52,10 @@ public partial class PublishPackageIntegrationTests
         await EndAsync(second.TaskId, TaskState.Failed);
 
         Lines(await VariablesOfAsync(space, first.ProjectId)).ShouldBe(["DATABASE_URL=(secret) unknown", "LEVEL=debug not online", "NEW=(secret) not online", "REGION=eu online"], "version 1.0.0 still runs");
+
+        await EndAsync(second.TaskId, TaskState.Success);
+
+        Lines(await VariablesOfAsync(space, first.ProjectId)).ShouldBe(["DATABASE_URL=(secret) online", "LEVEL=debug online", "NEW=(secret) online", "REGION=eu online"], "the newest that worked is the one online");
         (await VariablesOfAsync(space, first.ProjectId)).CanEdit.ShouldBeTrue();
     }
 
