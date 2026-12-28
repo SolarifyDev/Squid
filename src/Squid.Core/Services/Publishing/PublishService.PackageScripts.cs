@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Constants;
 using Squid.Message.Models.Publishing;
@@ -19,10 +20,10 @@ public sealed partial class PublishService
 
         if (project != null && await HasReleaseOfThisVersionAsync(project, ct).ConfigureAwait(false)) return;
 
-        // A step made before it could say whether the scripts run does not say it, and runs them.
-        var stepsThatSay = project == null ? [] : await publishedProjects.OwnedActionsHavePropertyAsync(project.DeploymentProcessId, SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.Action.PackageRunScripts, ct).ConfigureAwait(false);
+        // A step made before it could say so runs the scripts, and so does one a person set to run them.
+        var stepValues = project == null ? [] : await publishedProjects.OwnedActionPropertyValuesAsync(project.DeploymentProcessId, SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.Action.PackageRunScripts, ct).ConfigureAwait(false);
 
-        if (stepsThatSay.Count > 0 && stepsThatSay.TrueForAll(says => says)) return;
+        if (stepValues.Count > 0 && stepValues.TrueForAll(PackageScripts.AreLeftOut)) return;
 
         var files = await PackageScriptFilesAsync(ct).ConfigureAwait(false);
 
@@ -31,7 +32,7 @@ public sealed partial class PublishService
         if (!_ctx.Command.WithoutPackageScripts)
             throw new PackageScriptsNotRunException(files);
 
-        _ctx.PackageScripts = new PublishPreviewPackageScriptsDto { Files = files, RanBefore = stepsThatSay.Count > 0 };
+        _ctx.PackageScripts = new PublishPreviewPackageScriptsDto { Files = files, RanBefore = stepValues.Count > 0 };
     }
 
     private bool LeavesPackageScriptsOut() => _ctx.Plan.Steps.SelectMany(s => s.Actions).Any(a => a.Properties.ContainsKey(SpecialVariables.Action.PackageRunScripts));

@@ -50,9 +50,11 @@ public partial class PublishPackageIntegrationTests
 
     // An app published by an earlier Squid runs the scripts. Its online release is not touched by the refusal, and deploys as it was made when it is published again.
     [Theory]
-    [InlineData(true)]  // published by an earlier Squid
-    [InlineData(false)] // a person took the property out of the step
-    public async Task AnAppWhoseStepRunsThem_IsAskedForItsNextVersion_NotForTheOneItHas(bool olderPlan)
+    [InlineData(true, null)]    // published by an earlier Squid
+    [InlineData(false, null)]   // a person took the property out of the step
+    [InlineData(false, "True")] // a person set it to True
+    [InlineData(true, "True")]  // the same, and the recipe's plan changed since
+    public async Task AnAppWhoseStepRunsThem_IsAskedForItsNextVersion_NotForTheOneItHas(bool olderPlan, string says)
     {
         var space = await SetUpAsync();
 
@@ -61,7 +63,7 @@ public partial class PublishPackageIntegrationTests
 
         var first = await PublishWithoutScriptsAsync(space, "1.0.0");
 
-        await ForgetThePropertyAsync(first.ProjectId, olderPlan);
+        await SetThePropertyAsync(first.ProjectId, olderPlan, says);
 
         var before = await CountsAsync();
 
@@ -125,14 +127,18 @@ public partial class PublishPackageIntegrationTests
         return Run<IDeploymentStepService, Squid.Message.Events.Deployments.Step.DeploymentStepCreatedEvent>(s => s.CreateDeploymentStepAsync(new CreateDeploymentStepCommand { SpaceId = 0, ProcessId = processId, Step = step }, CancellationToken.None));
     }
 
-    private Task ForgetThePropertyAsync(int projectId, bool olderPlan) => Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    private Task SetThePropertyAsync(int projectId, bool olderPlan, string says) => Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
     {
         var project = await repository.Query<Project>(p => p.Id == projectId).SingleAsync();
         var marker = PublishedProjectMarker.TryParse(project.Json);
 
         if (olderPlan) project.Json = project.Json.Replace(marker.PlanHash, "an-older-plan");
 
-        foreach (var property in await repository.Query<DeploymentActionProperty>(p => p.PropertyName == RunPackageScripts).ToListAsync()) await repository.DeleteAsync(property);
+        foreach (var property in await repository.Query<DeploymentActionProperty>(p => p.PropertyName == RunPackageScripts).ToListAsync())
+        {
+            if (says == null) await repository.DeleteAsync(property);
+            else property.PropertyValue = says;
+        }
 
         await unitOfWork.SaveChangesAsync();
     });

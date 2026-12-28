@@ -24,10 +24,10 @@ public partial class PublishServiceTests
         return facts;
     }
 
-    private void GivenTheApp(params bool[] packageStepsThatSay)
+    private void GivenTheApp(params string[] packageStepValues)
     {
         _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, DeploymentProcessId = 77 });
-        _data.Setup(d => d.OwnedActionsHavePropertyAsync(77, SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.Action.PackageRunScripts, It.IsAny<CancellationToken>())).ReturnsAsync([.. packageStepsThatSay]);
+        _data.Setup(d => d.OwnedActionPropertyValuesAsync(77, SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.Action.PackageRunScripts, It.IsAny<CancellationToken>())).ReturnsAsync([.. packageStepValues]);
         _channels.Setup(c => c.GetDefaultChannelByProjectIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new Channel { Id = 70 });
     }
 
@@ -54,14 +54,15 @@ public partial class PublishServiceTests
         (await Should.ThrowAsync<PackageScriptsNotRunException>(() => Service().PreviewAsync(Command(), CancellationToken.None))).Files.ShouldBe(refused.Files);
     }
 
-    // An app from before has a package step that says nothing, and runs them; one that a person took the word out of is the same. Saying yes rebuilds the step, so it is true.
+    // An app from before has a package step that says nothing, and runs them; one that a person took the word out of, or set to True, is the same. Saying yes rebuilds the step, so it is true.
     [Theory]
-    [InlineData(null, false)]
-    [InlineData(false, true)]
-    public async Task SayingWithoutThem_PublishesAndMakesTheStepsSaySo(bool? stepSays, bool ranBefore)
+    [InlineData(false, null, false)]
+    [InlineData(true, null, true)]
+    [InlineData(true, "True", true)]
+    public async Task SayingWithoutThem_PublishesAndMakesTheStepsSaySo(bool published, string stepSays, bool ranBefore)
     {
         StoredPackage(WithScripts("PreDeploy.sh"));
-        if (stepSays is { } says) GivenTheApp(says);
+        if (published) GivenTheApp([stepSays]);
 
         await Service().PublishAsync(Without(), CancellationToken.None);
 
@@ -76,18 +77,22 @@ public partial class PublishServiceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    [InlineData(true, false)]
-    public async Task AnAppIsAsked_UntilEveryPackageStepSaysIt(params bool[] stepsThatSay)
+    [InlineData(false, "False")]
+    [InlineData(false, "false")]
+    [InlineData(true, "True")] // a person set it
+    [InlineData(true, "#{RunThem}")]
+    [InlineData(true, "")]
+    [InlineData(true, "False", null)]
+    [InlineData(true, "False", "True")]
+    public async Task AnAppIsAsked_UntilEveryPackageStepSaysFalse(bool asked, params string[] stepValues)
     {
         StoredPackage(WithScripts("PreDeploy.sh"));
-        GivenTheApp(stepsThatSay);
+        GivenTheApp(stepValues);
 
-        if (stepsThatSay.Contains(false)) await Should.ThrowAsync<PackageScriptsNotRunException>(() => Service().PublishAsync(Command(), CancellationToken.None));
+        if (asked) await Should.ThrowAsync<PackageScriptsNotRunException>(() => Service().PublishAsync(Command(), CancellationToken.None));
         else await Service().PublishAsync(Command(), CancellationToken.None);
 
-        _applications.Count.ShouldBe(stepsThatSay.Contains(false) ? 0 : 1);
+        _applications.Count.ShouldBe(asked ? 0 : 1);
         if (_applications.Count > 0) _applications[0].RebuildSteps.ShouldBeFalse();
     }
 
@@ -95,7 +100,7 @@ public partial class PublishServiceTests
     public async Task AVersionThatHasARelease_IsNotAskedAbout_BecauseItsReleaseDeploysAsItWas()
     {
         StoredPackage(WithScripts("PreDeploy.sh"));
-        GivenTheApp(false);
+        GivenTheApp([null]);
         _releaseData.Setup(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3" });
 
         await Service().PublishAsync(Command(), CancellationToken.None);

@@ -73,7 +73,7 @@ public sealed class CalamariPayloadBuilder : ICalamariPayloadBuilder
     // An older agent runs the package's scripts whatever the step says. Whether it is one is asked only when there is something it could run, so nearly every package is sent as it always was.
     private static string AskFirst(ScriptExecutionRequest request, string archivePath, ScriptSyntax syntax)
     {
-        if (!IsFalse(ValueOf(request, SpecialVariables.Action.PackageRunScripts)) || !MayHaveScripts(request, archivePath)) return string.Empty;
+        if (!PackageScripts.AreLeftOut(ValueOf(request, SpecialVariables.Action.PackageRunScripts)) || !MayHaveScripts(request, archivePath)) return string.Empty;
 
         return UtilService.GetEmbeddedScriptContent(syntax == ScriptSyntax.Bash ? "AskCalamariToLeavePackageScriptsOut.sh" : "AskCalamariToLeavePackageScriptsOut.ps1");
     }
@@ -83,8 +83,6 @@ public sealed class CalamariPayloadBuilder : ICalamariPayloadBuilder
     {
         return ValueOf(request, SpecialVariables.Action.InstallationDirectoryMode) == "Custom" || PackageScripts.FindIn(archivePath) is not { Count: 0 };
     }
-
-    private static bool IsFalse(string value) => bool.TryParse(value, out var flag) && !flag;
 
     private static string ValueOf(ScriptExecutionRequest request, string name) => request.Variables?.Find(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase))?.Value;
 }

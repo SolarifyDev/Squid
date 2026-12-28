@@ -11,6 +11,9 @@ internal static class PackageScripts
 {
     public static readonly IReadOnlyList<string> Names = ["PreDeploy.sh", "PostDeploy.sh", "PreDeploy.ps1", "PostDeploy.ps1"];
 
+    /// <summary>What the step's property says: only False leaves the scripts out. Nothing, True and anything else run them.</summary>
+    public static bool AreLeftOut(string runPackageScripts) => bool.TryParse(runPackageScripts, out var run) && !run;
+
     /// <summary>The script an entry of an archive becomes on the target, as the archive spells it; null when it becomes none. In any case, because Windows and macOS find it in any.</summary>
     public static string NameOf(string entryName)
     {
