@@ -40,6 +40,18 @@ public class PublishPackagePreviewerTests
         preview.Details.ShouldBe(SampleDetails);
     }
 
+    // What a person approves has to say that something is lost.
+    [Theory]
+    [InlineData("keep", "The steps Squid made for this app were changed by hand and stay as they are, for the later versions too")]
+    [InlineData("replace", "The steps Deploy package, Build and run were changed by hand. Squid makes them again and what was changed is lost")]
+    public void TheDetails_SayWhatBecomesOfChangedSteps(string answer, string line)
+    {
+        var publish = Sample();
+        publish.ChangedSteps = new PublishPreviewChangedStepsDto { Names = ["Deploy package", "Build and run"], Answer = answer };
+
+        PublishPackagePreviewer.DetailsOf(publish).ShouldContain(line);
+    }
+
     [Fact]
     public void TheDetailsOfAnExistingProjectAndRelease_SayTheyAreUsed()
     {
@@ -256,6 +268,18 @@ public class PublishPackagePreviewerTests
         [new PermissionDeniedException(Permission.ProcessEdit, "out of scope"), "PermissionDenied", null],
         [new PublishDefaultsMissingException("project group", 1), "Rejected", null]
     ];
+
+    [Fact]
+    public async Task ChangedSteps_AreABlocker_ThatGivesWhatTheAnswerHasToName()
+    {
+        var preview = new PlanOperationPreviewDto();
+        var refusal = new StepsChangedByHandException(new ChangedSteps { Names = ["Deploy package"], Sha256 = "ab12" });
+
+        _publishing.Setup(p => p.PreviewAsync(It.IsAny<PublishPackageCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        await new PublishPackagePreviewer(_publishing.Object).PreviewAsync(new PublishPackageCommand(), preview, CancellationToken.None);
+
+        preview.Blockers.ShouldHaveSingleItem().ShouldSatisfyAllConditions(b => b.Code.ShouldBe("steps_changed_by_hand"), b => b.Field.ShouldBe("steps"), b => b.Message.ShouldBe($"{refusal.Message} (stepsSha256: ab12)"));
+    }
 
     [Theory]
     [MemberData(nameof(Refusals))]

@@ -71,7 +71,16 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     /// </summary>
     public List<string> ConfirmedPublicNames { get; set; } = new();
 
-    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf);
+    /// <summary>
+    /// Optional, for an app whose steps a person changed: one of <see cref="PublishStepsAnswers"/>. It is needed when this version would have Squid make the steps again. It does nothing for a version that was published before,
+    /// which runs with the steps it had then.
+    /// </summary>
+    public string Steps { get; set; }
+
+    /// <summary>With <c>replace</c>: the steps that may be lost, by the <c>stepsSha256</c> of the refusal. When they are others by now, it is asked again.</summary>
+    public string StepsSha256 { get; set; }
+
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps)];
 }
 
 public class StartAppSetupResponse : SquidResponse<AppSetupDto>

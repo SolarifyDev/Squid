@@ -10,7 +10,7 @@ public interface IPersonBehindCall : IScopedDependency
 {
     bool IsThere { get; }
 
-    /// <summary>Until it is disposed, the operations that run are those of a plan a person approved. Only the apply of plans calls it.</summary>
+    /// <summary>Until it is disposed, what runs was decided by a person before: they approved the plan, or started the work. Only the apply of plans and <c>ActingPersonRunner</c> call it.</summary>
     IDisposable RunApprovedPlan();
 }
 

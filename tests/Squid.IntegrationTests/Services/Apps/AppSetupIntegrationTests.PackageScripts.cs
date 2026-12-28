@@ -65,12 +65,12 @@ public partial class AppSetupIntegrationTests
         next.WithoutPackageScripts.ShouldBeFalse("it was not said again");
     }
 
-    // The person is gone by then, so the run's second publish has to know their answer as the first did.
+    // The person is gone by then, so the run's second publish has to know their answer as the first did. It is no answer to a step somebody changed meanwhile, when the version has no release left that holds its own steps.
     [Theory]
-    [InlineData("nothing")]
-    [InlineData("the step runs them again")]
-    [InlineData("the step runs them again and the release is gone")]
-    public async Task APortRepair_KeepsTheAnswer_AndIsNotRefusedHalfway(string changedInBetween)
+    [InlineData("nothing", null)]
+    [InlineData("the step runs them again", null)]
+    [InlineData("the step runs them again and the release is gone", AppSetupResultCodes.StepsChangedByHand)]
+    public async Task APortRepair_KeepsTheAnswer_AndIsNotRefusedHalfway(string changedInBetween, string refused)
     {
         var world = await SetUpAsync();
         await PushAsync(world.SpaceId, AppPackage, "1.0.0", WithScripts("Dockerfile", "FROM busybox\nEXPOSE 8080\n"));
@@ -82,7 +82,10 @@ public partial class AppSetupIntegrationTests
         await GoOnAsync();
 
         var second = await StateAsync(first.Run.Id);
-        (second.Run.Status, second.Attempt.Number, second.Run.WithoutPackageScripts).ShouldBe((AppSetupStatus.Waiting, 2, true), $"{second.Run.ResultCode} {second.Run.ResultDetail}");
+        (second.Run.Status, second.Attempt.Number, second.Run.WithoutPackageScripts).ShouldBe((refused == null ? AppSetupStatus.Waiting : AppSetupStatus.Failed, 2, true), $"{second.Run.ResultCode} {second.Run.ResultDetail}");
+        if (refused != null) second.Run.ResultCode.ShouldBe(refused);
+        if (refused != null) return;
+
         (await InputAsync(second, PlanInputNames.ContainerPort)).ShouldBe("3000");
     }
 

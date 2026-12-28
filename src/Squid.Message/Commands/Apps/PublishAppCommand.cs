@@ -62,11 +62,20 @@ public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
     /// </summary>
     public List<string> ConfirmedPublicNames { get; set; } = new();
 
+    /// <summary>
+    /// Optional, for an app whose steps a person changed: one of <see cref="PublishStepsAnswers"/>. It is needed when this version would have Squid make the steps again. It does nothing for a version that was published before,
+    /// which runs with the steps it had then.
+    /// </summary>
+    public string Steps { get; set; }
+
+    /// <summary>With <c>replace</c>: the steps that may be lost, by the <c>stepsSha256</c> of the refusal. When they are others by now, it is asked again.</summary>
+    public string StepsSha256 { get; set; }
+
     /// <summary>Optional, for a new version: the newest deployment the caller knows of. Refused when the app has a newer one, so nothing is published over what somebody else just did.</summary>
     [ResourceScopeExempt("only compared with the ids of the scoped app's own deployments; nothing is read or changed by it")]
     public int? SeenDeploymentId { get; set; }
 
-    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf);
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps)];
 }
 
 public class PublishAppResponse : SquidResponse<PublishAppResponseData>

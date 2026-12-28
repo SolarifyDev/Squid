@@ -216,9 +216,11 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
     {
         var removed = planned.Where(p => p.Change == AppVariableChange.Remove).ToList();
         var left = stored.Where(v => ReachesTheApp(v) && !(v.IsOwnedIn(target.EnvironmentId) && removed.Any(r => v.IsNamed(r.Name, r.Part)))).ToList();
-        var adds = planned.Any(p => p.Change is AppVariableChange.Set or AppVariableChange.Generate);
+        var added = planned.Where(p => p.Change is AppVariableChange.Set or AppVariableChange.Generate).ToList();
+        var leftHere = left.Where(v => v.AppliesIn(target.EnvironmentId)).ToList();
+        var here = added.Select(p => p.Part).Concat(leftHere.Select(v => v.Part)).Select(part => part == null ? AppVariableNames.Prefix : AppVariableNames.PartPrefix).Distinct().ToList();
 
-        return new AppVariablePlan { Variables = planned, StoredForParts = storedForParts, HasAny = adds || left.Count > 0, HasAnyInEnvironment = adds || left.Any(v => v.AppliesIn(target.EnvironmentId)) };
+        return new AppVariablePlan { Variables = planned, StoredForParts = storedForParts, HasAny = added.Count > 0 || left.Count > 0, HasAnyInEnvironment = here.Count > 0, PrefixesInEnvironment = here };
 
         bool ReachesTheApp(StoredAppVariable variable) => variable.Part == null || target.Parts.Contains(variable.Part);
     }

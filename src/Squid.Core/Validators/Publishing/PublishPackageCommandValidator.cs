@@ -18,5 +18,6 @@ public class PublishPackageCommandValidator : FluentMessageValidator<PublishPack
         RuleForEach(c => c.TargetRoles).Must(role => !PersonText.HasHiddenCharacters(role)).WithMessage($"A target role {HiddenCharactersMessage}.");
         RuleFor(c => c.PackageSha256).Matches("^[0-9a-fA-F]{64}$").When(c => c.PackageSha256 != null).WithMessage("The SHA-256 has to be 64 hexadecimal digits.");
         ConfirmedPublicNamesRules.Add(this, c => c.ConfirmedPublicNames, c => c.PackageSha256);
+        StepsAnswerRules.Add(this, c => c.Steps, c => c.StepsSha256);
     }
 }

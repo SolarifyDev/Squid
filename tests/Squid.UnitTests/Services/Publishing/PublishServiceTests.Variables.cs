@@ -19,7 +19,7 @@ public partial class PublishServiceTests
     private AppVariablePlan _variables = new();
     private PublishTarget _variableTarget;
 
-    private static AppVariablePlan OneSecret(AppVariableChange change = AppVariableChange.Set) => new() { Variables = [new PlannedAppVariable("DATABASE_URL", change, true, "postgres://hunter2")], HasAny = true, HasAnyInEnvironment = true };
+    private static AppVariablePlan OneSecret(AppVariableChange change = AppVariableChange.Set) => new() { Variables = [new PlannedAppVariable("DATABASE_URL", change, true, "postgres://hunter2")], HasAny = true, HasAnyInEnvironment = true, PrefixesInEnvironment = [AppVariableNames.Prefix] };
 
     private static PackageFacts DockerfileOnly() => Facts((PackageFactKeys.MarkerDockerfile, "true"), (PackageFactKeys.DockerfileExposePort, "8080"));
 

@@ -21,6 +21,16 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     /// <summary>The step property that marks a process step as built by publishing; steps without it were added by a person and are never replaced by a publish.</summary>
     public const string OwnedStepProperty = "Squid.Publish.Owned";
 
+    private const string StepsHashKey = "stepsHash";
+    private const string StepsKey = "steps";
+    private const string StepsOfAPerson = "person";
+
+    /// <summary>The fingerprint without the roles; null for a project last published before there was one.</summary>
+    public string StepsHash { get; init; }
+
+    /// <summary>A person changed the steps and said they stay. The recipe and the fingerprints are still those the steps were made with.</summary>
+    public bool KeepsSteps { get; init; }
+
     /// <summary>The parts the app was last published with. Null: it never had any, and nothing is written about them. Empty: it had some and is one program now.</summary>
     public IReadOnlyList<AppPart> Parts { get; init; }
 
@@ -36,6 +46,8 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 
         var marker = new JsonObject { ["packageId"] = PackageId, ["recipe"] = Recipe, ["planHash"] = PlanHash };
 
+        if (StepsHash != null) marker[StepsHashKey] = StepsHash;
+        if (KeepsSteps) marker[StepsKey] = StepsOfAPerson;
         if (Parts != null) marker[PartsKey] = JsonSerializer.SerializeToNode(Parts, PartsJson);
 
         root[JsonKey] = marker;
@@ -124,7 +136,7 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 
         var packageId = Text(node, "packageId");
 
-        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { Parts = PartsOf(node) };
+        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { StepsHash = Text(node, StepsHashKey), KeepsSteps = Text(node, StepsKey) == StepsOfAPerson, Parts = PartsOf(node) };
     }
 
     private static List<AppPart> PartsOf(JsonElement node) => node.TryGetProperty(PartsKey, out var parts) ? parts.Deserialize<List<AppPart>>(PartsJson) : null;

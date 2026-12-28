@@ -129,6 +129,7 @@ public class AppSetupTests
     [InlineData("changed meanwhile", AppSetupResultCodes.Refused)]
     [InlineData("fault", AppSetupResultCodes.UnexpectedError)]
     [InlineData("scripts", AppSetupResultCodes.PackageScriptsNotRun)]
+    [InlineData("steps", AppSetupResultCodes.StepsChangedByHand)]
     [InlineData("permission", AppSetupResultCodes.AccessLost)]
     [InlineData("person", AppSetupResultCodes.AccessLost)]
     public async Task APublishThatThrows_EndsTheRun_OrIsTriedAgain(string what, string code)
@@ -145,6 +146,7 @@ public class AppSetupTests
             "app gone" => new DeploymentEntityNotFoundException("Project", 7),
             "changed meanwhile" => new LastProjectOwnerException(7),
             "scripts" => new PackageScriptsNotRunException(["PreDeploy.sh", "PostDeploy.ps1"]),
+            "steps" => new StepsChangedByHandException(new Squid.Message.Models.Publishing.ChangedSteps { Names = ["Deploy package", "Build and run"] }),
             "fault" => new NullReferenceException("secret detail"),
             _ => new AppServerChangeException("Shop")
         };
@@ -153,6 +155,7 @@ public class AppSetupTests
         {
             "fault" => "Squid ran into an unexpected error while it published this version. Its log says more.",
             "scripts" => "PreDeploy.sh, PostDeploy.ps1",
+            "steps" => "Deploy package, Build and run",
             _ => thrown.Message
         };
 

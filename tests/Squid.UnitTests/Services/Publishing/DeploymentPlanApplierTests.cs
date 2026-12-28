@@ -116,6 +116,18 @@ public partial class DeploymentPlanApplierTests
         applied.ShouldSatisfyAllConditions(a => a.ProjectId.ShouldBe(ProjectId), a => a.ChannelId.ShouldBe(ChannelId), a => a.ProjectCreated.ShouldBeTrue(), a => a.ProcessUpdated.ShouldBeFalse(), a => a.PackageActionNames.ShouldBe(["Deploy package"]));
     }
 
+    [Theory]
+    [InlineData(false, new[] { "Fetch the site" }, new[] { "Fetch the site" })]
+    [InlineData(false, new string[0], new[] { "Deploy package" })]
+    [InlineData(true, new[] { "Fetch the site" }, new[] { "Deploy package" })]
+    public async Task TheReleasesPackageActions_AreTheStoredOnes_UnlessTheStepsAreMadeAgain(bool planChanged, string[] stored, string[] expected)
+    {
+        ProjectExistsWithMarker(planChanged ? "another" : DeploymentPlanFingerprint.Of(Plan()));
+        _published.Setup(p => p.OwnedPackageActionNamesAsync(ProcessId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(stored.ToList());
+
+        (await Applier().ApplyAsync(Application(Plan()), CancellationToken.None)).PackageActionNames.ShouldBe(expected);
+    }
+
     [Fact]
     public async Task NewPackage_RecordsTheFingerprint_AfterTheStepsExist()
     {
@@ -126,7 +138,56 @@ public partial class DeploymentPlanApplierTests
 
         await Applier().ApplyAsync(Application(plan), CancellationToken.None);
 
-        PublishedProjectMarker.TryParse(updated.Json).ShouldBe(new PublishedProjectMarker("Acme.Web", "static-site", DeploymentPlanFingerprint.Of(plan)));
+        PublishedProjectMarker.TryParse(updated.Json).ShouldBe(new PublishedProjectMarker("Acme.Web", "static-site", DeploymentPlanFingerprint.Of(plan)) { StepsHash = DeploymentPlanFingerprint.WithoutRoles(plan) });
+    }
+
+    // Asked only where the steps would be lost: with the plan they were made from, or a version that has a release, nothing happens to them.
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public async Task StepsNobodyDecidedAbout_AreRefused_WhereTheyWouldBeReplaced(bool planChanged, bool hasRelease, bool refused)
+    {
+        ProjectExistsWithMarker(planChanged ? "another" : DeploymentPlanFingerprint.Of(Plan()));
+        ProcessHas([Step(1, 1)], Owned(1));
+        CaptureDeletedSteps();
+        if (hasRelease) ReleaseExists();
+        var application = Application(Plan());
+        (application.PackageVersion, application.ChangedSteps) = ("1.0.0", new ChangedSteps { Names = ["step 1"], Question = StepsQuestion.KeepOrReplace });
+
+        foreach (var act in new Func<Task>[] { () => Applier().ApplyAsync(application, CancellationToken.None), () => Applier().PreviewAsync(application, CancellationToken.None) })
+        {
+            if (refused) (await Should.ThrowAsync<StepsChangedByHandException>(act)).Names.ShouldBe("step 1");
+            else await act();
+        }
+
+        _deleted.ShouldBeNull();
+        _createdSteps.ShouldBeEmpty();
+    }
+
+    // The recipe and the fingerprint stay those the steps were made with, so that a version that needs others is still noticed.
+    [Fact]
+    public async Task KeptSteps_AreLeftAlone_AndTheProjectRemembersIt()
+    {
+        ProjectExistsWithMarker("another");
+        ProcessHas([Step(1, 1)], Owned(1));
+        CaptureDeletedSteps();
+        ProjectEntity updated = null;
+        _projectData.Setup(d => d.UpdateProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback<ProjectEntity, bool, CancellationToken>((p, _, _) => updated = p).Returns(Task.CompletedTask);
+        var application = Application(Plan());
+        application.KeepSteps = true;
+
+        (await Applier().PreviewAsync(application, CancellationToken.None)).Process.ShouldBe(PublishProcessChange.Keep);
+        updated.ShouldBeNull();
+        (await Applier().ApplyAsync(application, CancellationToken.None)).ProcessUpdated.ShouldBeFalse();
+
+        PublishedProjectMarker.TryParse(updated.Json).ShouldBe(new PublishedProjectMarker("Acme.Web", "static-site", "another") { KeepsSteps = true });
+
+        await Applier().ApplyAsync(application, CancellationToken.None);
+
+        _projectData.Verify(d => d.UpdateProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once, "the next version has nothing new to remember");
+        _deleted.ShouldBeNull();
+        _createdSteps.ShouldBeEmpty();
     }
 
     [Fact]

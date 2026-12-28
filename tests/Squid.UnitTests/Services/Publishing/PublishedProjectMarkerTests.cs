@@ -12,6 +12,11 @@ public class PublishedProjectMarkerTests
         var marker = new PublishedProjectMarker("Acme.Web", "static-site", "abc123");
 
         PublishedProjectMarker.TryParse(marker.ToJson()).ShouldBe(marker);
+        marker.ToJson().ShouldBe("""{"squidPublish":{"packageId":"Acme.Web","recipe":"static-site","planHash":"abc123"}}""", "what is not known is not written");
+
+        var full = marker with { StepsHash = "def456", KeepsSteps = true };
+
+        PublishedProjectMarker.TryParse(full.ToJson()).ShouldBe(full);
     }
 
     // An app that never had parts keeps the marker every Squid before wrote; one that had some says so for good.

@@ -155,6 +155,26 @@ public partial class AppVariableServiceTests
         var plan = await PlanForPartsAsync(parts.Split(' ', StringSplitOptions.RemoveEmptyEntries), []);
 
         (plan.HasAny, plan.HasAnyInEnvironment).ShouldBe((has, has));
+        plan.PrefixesInEnvironment.ShouldBe(has ? [AppVariableNames.PartPrefix] : []);
+    }
+
+    [Theory]
+    [InlineData(false, EnvironmentId, "")]
+    [InlineData(true, EnvironmentId, "Squid.Publish.Env.")]
+    [InlineData(true, EnvironmentId + 1, "")]
+    public async Task WhatTheAppsStepsHaveToPassOn_IsSaid_ForThisEnvironment(bool stored, int environmentId, string prefixes)
+    {
+        if (stored) Stored("A", "x", false, environmentId);
+
+        string.Join(' ', (await PlanForPartsAsync(["api", Worker], [])).PrefixesInEnvironment).ShouldBe(prefixes);
+    }
+
+    [Fact]
+    public async Task WhatThisPublishAdds_HasToBePassedOnToo()
+    {
+        var plan = await PlanForPartsAsync(["api", Worker], [], new AppVariableModel { Name = "A", Value = "x" }, new AppVariableModel { Name = "B", Value = "y", Part = Worker }, new AppVariableModel { Name = "C", Value = "z", Part = Worker });
+
+        plan.PrefixesInEnvironment.ShouldBe([AppVariableNames.Prefix, AppVariableNames.PartPrefix]);
     }
 
     [Theory]

@@ -41,6 +41,7 @@ public sealed partial class PublishService
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
+        await DecideAboutStepsAsync(isPreview: true, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
         await ShowPublicValuesAsync(ct).ConfigureAwait(false);
         _ctx.Previewed = await applier.PreviewAsync(BuildApplication(), ct).ConfigureAwait(false);
@@ -248,6 +249,7 @@ public sealed partial class PublishService
             StoredPartVariables = _ctx.Variables.StoredForParts.Count == 0 ? null : _ctx.Variables.StoredForParts,
             Build = _ctx.Plan.Build,
             PackageScripts = _ctx.PackageScripts,
+            ChangedSteps = DescribeChangedSteps(),
             Release = DescribeRelease(),
             Deployment = new PublishPreviewDeploymentDto { EnvironmentId = _ctx.Command.EnvironmentId, EnvironmentName = _ctx.EnvironmentName, TargetRoles = ProcessRoles(), Targets = _ctx.Targets.Select(m => m.Name).ToList() }
         };
@@ -256,6 +258,8 @@ public sealed partial class PublishService
 
         return preview;
     }
+
+    private PublishPreviewChangedStepsDto DescribeChangedSteps() => _ctx.StepsDecision is { } decision && (decision.Keeps || decision.Replaces) ? new PublishPreviewChangedStepsDto { Names = _ctx.OwnSteps.Names, Answer = decision.Keeps ? PublishStepsAnswers.Keep : PublishStepsAnswers.Replace } : null;
 
     private Dictionary<string, string> ShownInputs() => _ctx.InputValues.ToDictionary(i => i.Key, i => _ctx.Plan.Inputs.Any(p => p.Secret && string.Equals(p.Name, i.Key, StringComparison.OrdinalIgnoreCase)) ? SecretShown : i.Value);
 

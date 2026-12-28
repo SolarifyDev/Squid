@@ -32,6 +32,16 @@ public class AppController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>Whether the app's steps are still as Squid made them. When a person changed them, publishing asks whether they stay (<c>steps: keep</c>) or are made again (<c>steps: replace</c>).</summary>
+    [CanonicalRoute("GET", "{projectId:int}/steps")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppStepsResponse))]
+    public async Task<IActionResult> GetAppStepsAsync([FromRoute] int projectId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAppStepsRequest, GetAppStepsResponse>(new GetAppStepsRequest { ProjectId = projectId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>The servers an app can run on; the ones that cannot be chosen now say why.</summary>
     [CanonicalRoute("GET", "servers")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppServersResponse))]

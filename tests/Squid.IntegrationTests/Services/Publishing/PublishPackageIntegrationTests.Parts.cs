@@ -1,6 +1,8 @@
 using Autofac;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
@@ -26,15 +28,20 @@ public partial class PublishPackageIntegrationTests
         public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct) => new DockerfileRecipe().RenderAsync(context, ct);
     }
 
-    private Task<PublishPackageResponseData> PublishPartsAsync(Space space, string version, List<AppPart> parts, string recipe = "with-parts", List<AppVariableModel> variables = null)
+    private Task<PublishPackageResponseData> PublishPartsAsync(Space space, string version, List<AppPart> parts, string recipe = "with-parts", List<AppVariableModel> variables = null, Action<PublishPackageCommand> answer = null)
     {
         var command = PublishCommand(space);
         command.Version = version;
         command.RecipeKind = recipe;
         command.Parts = parts;
         command.Variables = variables;
+        answer?.Invoke(command);
 
-        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None), b => b.RegisterType<PartsRecipe>().As<IDeployRecipe>());
+        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None), b =>
+        {
+            b.RegisterType<PartsRecipe>().As<IDeployRecipe>();
+            b.RegisterInstance(Mock.Of<IPersonBehindCall>(p => p.IsThere)).As<IPersonBehindCall>();
+        });
     }
 
     private Task<List<Variable>> StoredForPartsAsync() => QueryAsync(r => r.QueryNoTracking<Variable>(v => v.Name.EndsWith("TOKEN")).ToListAsync());

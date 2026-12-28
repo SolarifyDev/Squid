@@ -90,6 +90,7 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         }
 
         if (ex is PublicValuesNotConfirmedException) return AppSetupOutcome.Failed(AppSetupResultCodes.PublicValuesNotConfirmed, ex.Message);
+        if (ex is StepsChangedByHandException steps) return AppSetupOutcome.Failed(AppSetupResultCodes.StepsChangedByHand, steps.Names);
         if (ex is PackageScriptsNotRunException scripts) return AppSetupOutcome.Failed(AppSetupResultCodes.PackageScriptsNotRun, scripts.FileNames);
 
         if (ex is GitSourceException or AppSetupSourceEmptyException)

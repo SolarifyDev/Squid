@@ -42,6 +42,10 @@ public class PublishPreviewDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
 
+    /// <summary>The steps a person changed and what becomes of them; left out when there are none, or when this publish does not touch them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishPreviewChangedStepsDto ChangedSteps { get; set; }
+
     public PublishPreviewReleaseDto Release { get; set; }
 
     public PublishPreviewDeploymentDto Deployment { get; set; }
@@ -148,4 +152,13 @@ public enum PublishStepSource
 
     /// <summary>A step a person added to the process, kept where it is.</summary>
     Person = 3
+}
+
+public class PublishPreviewChangedStepsDto
+{
+    /// <summary>All the steps Squid made. Which of them was changed cannot be told.</summary>
+    public IReadOnlyList<string> Names { get; set; } = [];
+
+    /// <summary>One of <see cref="PublishStepsAnswers"/>.</summary>
+    public string Answer { get; set; }
 }
