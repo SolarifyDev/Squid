@@ -57,7 +57,7 @@ public sealed class AppSetupHold : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            if (!_over.IsCancellationRequested) Log.Warning(ex, "App setup: the lease of a run could not be renewed");
+            if (!_over.IsCancellationRequested) Log.Warning(ex, "The lease of a run could not be renewed");
 
             return null;
         }

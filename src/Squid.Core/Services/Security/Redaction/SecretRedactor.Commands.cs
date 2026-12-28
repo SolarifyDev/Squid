@@ -40,7 +40,7 @@ public sealed partial class SecretRedactor
     ];
 
     // echo x | docker login --password-stdin
-    private static readonly Regex PipedSecret = Pattern(@"(?<!\|)\|(?!\|)" + Gap + @"(?:--password-stdin\b|\bchpasswd\b|\bpasswd\b|\bConvertTo-SecureString\b|\bsecret[ \t]+create\b|\bsudo\b[^\r\n|]{0,40}[ \t]-S\b)", RegexOptions.IgnoreCase);
+    private static readonly Regex PipedSecret = Pattern(@"(?<!\|)\|(?!\|)" + Gap + @"(?:--password-stdin\b|\bbase64\b|\bchpasswd\b|\bpasswd\b|\bConvertTo-SecureString\b|\bsecret[ \t]+create\b|\bsudo\b[^\r\n|]{0,40}[ \t]-S\b)", RegexOptions.IgnoreCase);
     private static readonly Regex Echo = Pattern(@"\b(?:echo|printf|Write-Output)\b(?:[ \t]+-\w+)*[ \t]+", RegexOptions.IgnoreCase | RegexOptions.RightToLeft);
     private static readonly Regex OnlyAVariable = Pattern(@"^[""']?\$(?:\w+|\{\w+\}|env:\w+)[""']?\z");
 
