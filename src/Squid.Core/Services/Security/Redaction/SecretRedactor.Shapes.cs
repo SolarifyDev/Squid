@@ -13,7 +13,7 @@ public sealed partial class SecretRedactor
     private static readonly Regex KeyBlock = Pattern(@"-{4,5} ?BEGIN (?<kind>[^\r\n-]{1,60}?) ?-{4,5}[\s\S]*?(?:-{4,5} ?END \k<kind> ?-{4,5}|\z)|PuTTY-User-Key-File[\s\S]*");
 
     // Looser than PlainSecretPatterns: the first half of a token is enough.
-    private static readonly Regex TokenStart = Pattern(@"(?<![A-Za-z0-9])(?:(?:sk|rk|pk|whsec|gh[pousr]|github_pat|glpat|xox[a-z]|npg|sbp|npm|hf|shp[a-z]{2}|dop_v1|doo_v1|dapi|vercel|figd|pat|ntn|lin_api)[-_][A-Za-z0-9_\-]{6,}|(?:AKIA|ASIA)[A-Z0-9]{4,}|AIza[A-Za-z0-9_\-]{6,}|SG\.[A-Za-z0-9_\-.]{6,}|API-[A-Z0-9]{8,}|AGE-SECRET-KEY-[A-Z0-9]+|eyJ[A-Za-z0-9_\-]{8,}(?:\.[A-Za-z0-9_\-]*)*)");
+    private static readonly Regex TokenStart = Pattern(@"(?<![A-Za-z0-9])(?:(?:sk|rk|pk|whsec|gh[pousr]|github_pat|glpat|xox[a-z]|npg|sbp|sb_secret|npm|hf|shp[a-z]{2}|dop_v1|doo_v1|dapi|vercel|figd|pat|ntn|lin_api)[-_][A-Za-z0-9_\-]{6,}|(?:AKIA|ASIA)[A-Z0-9]{4,}|AIza[A-Za-z0-9_\-]{6,}|SG\.[A-Za-z0-9_\-.]{6,}|API-[A-Z0-9]{8,}|AGE-SECRET-KEY-[A-Z0-9]+|(?:eyJ|ewo)[A-Za-z0-9_\-]{8,}(?:\.[A-Za-z0-9_\-]*)*)");
 
     private static readonly Regex UrlCredentials = Pattern(@"(?<=:?//)(?:[^\s""'`<>/@]+|[^\s""'`<>/:@]*:[^\s""'`<>]*)(?=@)");
 

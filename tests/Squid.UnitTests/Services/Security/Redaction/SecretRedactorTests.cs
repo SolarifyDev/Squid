@@ -223,6 +223,8 @@ public class SecretRedactorTests
     [InlineData("ghp", "_abcdefgh")]
     [InlineData("xoxb", "-abcdefgh")]
     [InlineData("glpat", "-abcdefgh")]
+    [InlineData("sb_secret", "_abcdefgh")]
+    [InlineData("ewog", "ICJ0eXBl")]
     [InlineData("AIza", "abcdefgh")]
     [InlineData("eyJhbGciOiJ", "IUzI1NiJ9.eyJzdWIi.abc")]
     [InlineData("API-", "ABCDEFGHIJ")]
