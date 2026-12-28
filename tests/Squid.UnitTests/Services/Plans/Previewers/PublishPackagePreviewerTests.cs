@@ -91,6 +91,35 @@ public class PublishPackagePreviewerTests
     }
 
     [Fact]
+    public void TheDetails_SayWhatBecomesOfEachPart_AndWhatItIsStartedWith()
+    {
+        var publish = Sample();
+
+        publish.Parts = [new() { Name = "api", Change = AppPartChange.Keep }, new() { Name = "worker", Change = AppPartChange.Add, Command = "work\nmore" }, new() { Name = "mailer", Change = AppPartChange.Change }, new() { Name = "old", Change = AppPartChange.Remove }];
+
+        PublishPackagePreviewer.DetailsOf(publish).Where(l => l.Contains(" the part ")).ShouldBe(["Keep the part api", "Add the part worker, started with: work\\u000Amore", "Change the part mailer", "Take away the part old"]);
+    }
+
+    [Fact]
+    public void TheDetails_NameTheVariablesOfParts_AlsoThoseNobodyMentioned()
+    {
+        var publish = Sample();
+
+        publish.Variables = [new() { Name = "TOKEN", Part = "worker", Change = AppVariableChange.Set, IsSensitive = true }];
+        publish.StoredPartVariables = [new() { Part = "mailer", Name = "KEY", IsSensitive = true, Used = true }, new() { Part = "mailer", IsSensitive = true, Used = true }, new() { Part = "old", Name = "PLAIN" }];
+
+        PublishPackagePreviewer.DetailsOf(publish).Where(l => l.Contains(" the part ") || l.StartsWith("The part")).ShouldBe([
+            "Set the app's variable TOKEN of the part worker (a secret) for Production",
+            "The part mailer gets KEY (a secret), which was stored for an earlier part of this name",
+            "The part mailer gets variables that were stored for an earlier part of this name. You may not see which",
+            "PLAIN is still stored for the part old, which the app no longer has: nothing uses it"
+        ]);
+    }
+
+    [Fact]
+    public void ARefusedListOfParts_IsAProblemOfThePartsField() => PublishPackagePreviewer.BlockerOf(new RecipeInputInvalidException("parts", "x")).Field.ShouldBe("parts");
+
+    [Fact]
     public void ARefusedVariable_IsAProblemOfTheVariablesField()
     {
         PublishPackagePreviewer.BlockerOf(new RecipeInputInvalidException("variables", "x")).Field.ShouldBe("variables");

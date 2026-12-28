@@ -7,6 +7,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.Publishing;
@@ -91,8 +92,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         _ => PlanIssues.Single(exception)
     };
 
-    // The roles and the variables are fields of the request; every other input is a key of its inputs.
-    private static string FieldOf(string input) => input is TargetRolesField or AppVariableService.Field ? input : $"inputs.{input}";
+    // The roles, the variables and the parts are fields of the request; every other input is a key of its inputs.
+    private static string FieldOf(string input) => input is TargetRolesField or AppVariableService.Field or AppPartRules.Field ? input : $"inputs.{input}";
 
     /// <summary>What the publish will do, one line each, as a person reads it before confirming; every value is cleaned and cut.</summary>
     public static IEnumerable<string> DetailsOf(PublishPreviewDto publish)
@@ -110,11 +111,32 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
 
         foreach (var (name, value) in publish.Inputs) yield return $"Set {V(name)} = {V(value)} for {V(publish.Deployment.EnvironmentName)}";
 
-        foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead" : string.Empty)}";
+        foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.Part == null ? string.Empty : $" of the part {V(variable.Part)}")}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead" : string.Empty)}";
+
+        foreach (var part in publish.Parts ?? []) yield return PartLine(part);
+
+        foreach (var variable in publish.StoredPartVariables ?? []) yield return StoredVariableLine(variable);
 
         foreach (var line in ReleaseLines(publish.Release)) yield return line;
 
         yield return $"Deploy to {V(publish.Deployment.EnvironmentName)} (#{publish.Deployment.EnvironmentId}) on {Join(publish.Deployment.Targets)} (roles {Join(publish.Deployment.TargetRoles)})";
+    }
+
+    // The command runs on the person's server, so whoever approves the plan reads it.
+    private static string PartLine(PublishPreviewPartDto part)
+    {
+        var action = part.Change switch { AppPartChange.Add => "Add", AppPartChange.Change => "Change", AppPartChange.Remove => "Take away", _ => "Keep" };
+
+        return $"{action} the part {V(part.Name)}{(part.Command == null ? string.Empty : $", started with: {V(part.Command)}")}";
+    }
+
+    private static string StoredVariableLine(PublishPreviewStoredVariableDto variable)
+    {
+        if (variable.Name == null) return $"The part {V(variable.Part)} gets variables that were stored for an earlier part of this name. You may not see which";
+
+        var name = $"{V(variable.Name)}{(variable.IsSensitive ? " (a secret)" : string.Empty)}";
+
+        return variable.Used ? $"The part {V(variable.Part)} gets {name}, which was stored for an earlier part of this name" : $"{name} is still stored for the part {V(variable.Part)}, which the app no longer has: nothing uses it";
     }
 
     private static string VariableAction(AppVariableChange change) => change switch

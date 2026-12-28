@@ -104,5 +104,21 @@ public static class AppVariableNames
 {
     public const string Prefix = "Squid.Publish.Env.";
 
-    public static string Name(string variable) => Prefix + variable;
+    /// <summary>Those of one part of the app only: the part's name and a dot come next, and a part's name has no dot.</summary>
+    public const string PartPrefix = "Squid.Publish.PartEnv.";
+
+    public static string Name(string variable, string part = null) => part == null ? Prefix + variable : $"{PartPrefix}{part}.{variable}";
+
+    /// <summary>What <see cref="Name"/> made the name from, or a null variable when it is no variable of an app.</summary>
+    public static (string Part, string Variable) Parse(string name)
+    {
+        if (After(name, Prefix) is { } variable) return (null, variable);
+
+        var rest = After(name, PartPrefix);
+        var dot = rest?.IndexOf('.') ?? -1;
+
+        return dot > 0 && dot < rest.Length - 1 ? (rest[..dot], rest[(dot + 1)..]) : (null, null);
+    }
+
+    private static string After(string name, string prefix) => name.Length > prefix.Length && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? name[prefix.Length..] : null;
 }

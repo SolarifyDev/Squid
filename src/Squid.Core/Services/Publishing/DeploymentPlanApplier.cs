@@ -6,6 +6,7 @@ using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Constants;
@@ -237,7 +238,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         var marker = PublishedProjectMarker.TryParse(_ctx.Project.Json);
 
-        return _ctx.Application.RebuildSteps || marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal);
+        return _ctx.Application.RebuildSteps || marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal) || !PartsOfApp.AreSame(marker.Parts, _ctx.Application.Parts);
     }
 
     // Publishing a version that has a release is promoting that release: it deploys with the process snapshot it was made with, so rebuilding the process now only
@@ -303,7 +304,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, VariableSetId = _ctx.Project.VariableSetId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = packageActions };
     }
 
-    private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash);
+    private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash) { Parts = _ctx.Application.Parts };
 
     private CreateOrUpdateDeploymentStepModel ToStepModel(PlanStep step)
     {

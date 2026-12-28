@@ -10,6 +10,9 @@ namespace Squid.Core.Services.Publishing.AppVariables;
 /// <summary>A stored variable of an app, its value as it is stored: encrypted when it is sensitive.</summary>
 public sealed record StoredAppVariable(int Id, string Name, bool IsSensitive, string StoredValue, int SortOrder, IReadOnlyList<(VariableScopeType Type, string Value)> Scopes)
 {
+    /// <summary>The part of the app it is for, or null for the whole app.</summary>
+    public string Part { get; init; }
+
     /// <summary>Publishing keeps its variables for one environment each. One with any other scope was made by a person and is never changed here.</summary>
     public bool IsOwnedIn(int environmentId) => Scopes is [(VariableScopeType.Environment, var only)] && only == Text(environmentId);
 
@@ -20,7 +23,8 @@ public sealed record StoredAppVariable(int Id, string Name, bool IsSensitive, st
         return environments.Count == 0 || environments.Any(s => s.Value == Text(environmentId));
     }
 
-    public bool IsNamed(string name) => string.Equals(Name, name, StringComparison.OrdinalIgnoreCase);
+    /// <summary>The same name for another part is another variable.</summary>
+    public bool IsNamed(string name, string part) => string.Equals(Name, name, StringComparison.OrdinalIgnoreCase) && string.Equals(Part, part, StringComparison.OrdinalIgnoreCase);
 
     private static string Text(int id) => id.ToString(CultureInfo.InvariantCulture);
 }
@@ -39,12 +43,12 @@ public sealed class AppVariableDataProvider(IRepository repository, IVariableDat
 {
     public async Task<List<StoredAppVariable>> GetAsync(int variableSetId, CancellationToken ct)
     {
-        var rows = (await variables.GetStoredVariablesByVariableSetIdAsync(variableSetId, ct).ConfigureAwait(false)).Where(v => IsAppVariable(v.Name)).ToList();
-        var ids = rows.Select(r => r.Id).ToList();
+        var rows = (await variables.GetStoredVariablesByVariableSetIdAsync(variableSetId, ct).ConfigureAwait(false)).Select(v => (Row: v, Key: AppVariableNames.Parse(v.Name))).Where(v => v.Key.Variable != null).ToList();
+        var ids = rows.Select(r => r.Row.Id).ToList();
         var found = await repository.QueryNoTracking<VariableScope>(s => ids.Contains(s.VariableId)).ToListAsync(ct).ConfigureAwait(false);
         var byVariable = found.ToLookup(s => s.VariableId, s => (s.ScopeType, s.ScopeValue));
 
-        return rows.Select(r => new StoredAppVariable(r.Id, r.Name[AppVariableNames.Prefix.Length..], r.IsSensitive, r.Value, r.SortOrder, byVariable[r.Id].ToList())).ToList();
+        return rows.Select(r => new StoredAppVariable(r.Row.Id, r.Key.Variable, r.Row.IsSensitive, r.Row.Value, r.Row.SortOrder, byVariable[r.Row.Id].ToList()) { Part = r.Key.Part }).ToList();
     }
 
     public Task<bool> ApplyAsync(int variableSetId, int environmentId, IReadOnlyList<PlannedAppVariable> changes, CancellationToken ct)
@@ -52,15 +56,13 @@ public sealed class AppVariableDataProvider(IRepository repository, IVariableDat
         return variables.ExecuteWithVariableSetLockedAsync(variableSetId, token => ApplyLockedAsync(variableSetId, environmentId, changes, token), ct);
     }
 
-    private static bool IsAppVariable(string name) => name.Length > AppVariableNames.Prefix.Length && name.StartsWith(AppVariableNames.Prefix, StringComparison.OrdinalIgnoreCase);
-
     // Read again under the lock: the plan was made before it.
     private async Task<bool> ApplyLockedAsync(int variableSetId, int environmentId, IReadOnlyList<PlannedAppVariable> changes, CancellationToken ct)
     {
         var owned = (await GetAsync(variableSetId, ct).ConfigureAwait(false)).Where(v => v.IsOwnedIn(environmentId)).ToList();
         var changed = false;
 
-        foreach (var change in changes.Where(c => c.Change != AppVariableChange.Keep)) changed |= await ApplyOneAsync(variableSetId, environmentId, change, owned.Where(v => v.IsNamed(change.Name)).ToList(), ct).ConfigureAwait(false);
+        foreach (var change in changes.Where(c => c.Change != AppVariableChange.Keep)) changed |= await ApplyOneAsync(variableSetId, environmentId, change, owned.Where(v => v.IsNamed(change.Name, change.Part)).ToList(), ct).ConfigureAwait(false);
 
         if (changed) await BumpVersionAsync(variableSetId, ct).ConfigureAwait(false);
 
@@ -91,7 +93,7 @@ public sealed class AppVariableDataProvider(IRepository repository, IVariableDat
 
     private async Task AddAsync(int variableSetId, int environmentId, PlannedAppVariable change, int sortOrder, CancellationToken ct)
     {
-        var variable = new Variable { Name = AppVariableNames.Name(change.Name), Value = change.Value, IsSensitive = change.IsSensitive, SortOrder = sortOrder, Type = VariableType.String, Description = "Given to the app when it is published" };
+        var variable = new Variable { Name = AppVariableNames.Name(change.Name, change.Part), Value = change.Value, IsSensitive = change.IsSensitive, SortOrder = sortOrder, Type = VariableType.String, Description = "Given to the app when it is published" };
 
         await variables.AddVariablesAsync(variableSetId, [variable], ct).ConfigureAwait(false);
         await scopes.AddVariableScopesAsync([new VariableScope { VariableId = variable.Id, ScopeType = VariableScopeType.Environment, ScopeValue = environmentId.ToString(CultureInfo.InvariantCulture) }], ct).ConfigureAwait(false);

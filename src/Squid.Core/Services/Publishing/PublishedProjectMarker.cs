@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing;
 
@@ -13,8 +14,15 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 {
     public const string JsonKey = "squidPublish";
 
+    private const string PartsKey = "parts";
+
+    private static readonly JsonSerializerOptions PartsJson = new(JsonSerializerDefaults.Web);
+
     /// <summary>The step property that marks a process step as built by publishing; steps without it were added by a person and are never replaced by a publish.</summary>
     public const string OwnedStepProperty = "Squid.Publish.Owned";
+
+    /// <summary>The parts the app was last published with. Null: it never had any, and nothing is written about them. Empty: it had some and is one program now.</summary>
+    public IReadOnlyList<AppPart> Parts { get; init; }
 
     public string ToJson() => ToJson(null);
 
@@ -26,7 +34,11 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     {
         var root = ParseObject(existingJson) ?? new JsonObject();
 
-        root[JsonKey] = new JsonObject { ["packageId"] = PackageId, ["recipe"] = Recipe, ["planHash"] = PlanHash };
+        var marker = new JsonObject { ["packageId"] = PackageId, ["recipe"] = Recipe, ["planHash"] = PlanHash };
+
+        if (Parts != null) marker[PartsKey] = JsonSerializer.SerializeToNode(Parts, PartsJson);
+
+        root[JsonKey] = marker;
 
         return root.ToJsonString();
     }
@@ -112,8 +124,10 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 
         var packageId = Text(node, "packageId");
 
-        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash"));
+        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { Parts = PartsOf(node) };
     }
+
+    private static List<AppPart> PartsOf(JsonElement node) => node.TryGetProperty(PartsKey, out var parts) ? parts.Deserialize<List<AppPart>>(PartsJson) : null;
 
     private static string Text(JsonElement node, string name) => node.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

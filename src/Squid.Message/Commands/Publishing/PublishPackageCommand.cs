@@ -45,6 +45,11 @@ public class PublishPackageCommand : ICommand, ISpaceScoped, ITakesPersonsDecisi
     public List<AppVariableModel> Variables { get; set; } = new();
 
     /// <summary>
+    /// Optional: the programs the app runs as, when it is more than one. Left out, the app keeps the parts it has; an empty list makes it one program again. All parts are published together, as one version. Only a recipe that can run parts takes them.
+    /// </summary>
+    public List<AppPart> Parts { get; set; }
+
+    /// <summary>
     /// Optional: publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it, the first publish that would leave them out is refused and names them; later ones are not.
     /// </summary>
     public bool WithoutPackageScripts { get; set; }
