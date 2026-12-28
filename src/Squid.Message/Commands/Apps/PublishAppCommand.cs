@@ -52,6 +52,9 @@ public class PublishAppCommand : ICommand, ISpaceScoped
 
     /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file.</summary>
     public string PackageSha256 { get; set; }
+
+    /// <summary>Optional, for a new version: the newest deployment the caller knows of. Refused when the app has a newer one, so nothing is published over what somebody else just did.</summary>
+    public int? SeenDeploymentId { get; set; }
 }
 
 public class PublishAppResponse : SquidResponse<PublishAppResponseData>

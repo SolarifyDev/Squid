@@ -13,7 +13,11 @@ using SpaceEntity = Squid.Core.Persistence.Entities.Deployments.Space;
 namespace Squid.Core.Services.Apps.Setups;
 
 /// <summary>A run with its newest attempt; no attempt before it published. <paramref name="TaskState"/>: of the attempt's deployment, null without one.</summary>
-public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt, string TaskState = null);
+public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt, string TaskState = null)
+{
+    /// <summary>Every attempt, oldest first.</summary>
+    public IReadOnlyList<AppSetupAttempt> Attempts { get; init; } = Attempt == null ? [] : [Attempt];
+}
 
 /// <summary>A deployment made after a run was started: its version, and who asked for it.</summary>
 public sealed record AppSetupRival(int DeploymentId, int? TaskId, int DeployedBy, string Version);
@@ -112,6 +116,8 @@ public sealed class AppSetupDataProvider(IRepository repository, IResourceScopeF
                    select new { Attempt = a, TaskState = t.State };
         var attempts = await read.ToListAsync(ct).ConfigureAwait(false);
 
-        return runs.Select(r => (Run: r, Last: attempts.LastOrDefault(a => a.Attempt.RunId == r.Id))).Select(x => new AppSetupState(x.Run, x.Last?.Attempt, x.Last?.TaskState)).ToList();
+        var byRun = attempts.ToLookup(a => a.Attempt.RunId);
+
+        return runs.Select(r => (Run: r, Last: byRun[r.Id].LastOrDefault())).Select(x => new AppSetupState(x.Run, x.Last?.Attempt, x.Last?.TaskState) { Attempts = byRun[x.Run.Id].Select(a => a.Attempt).ToList() }).ToList();
     }
 }

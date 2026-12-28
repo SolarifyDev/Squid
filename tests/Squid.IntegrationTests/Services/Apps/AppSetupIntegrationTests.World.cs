@@ -447,6 +447,17 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             await server.ReachAsync("waiting", ct);
         }
 
+        public async Task<bool> RepairAsync(int runId, int claim, AppSetupRepair repair, CancellationToken ct)
+        {
+            await server.ReachAsync("before the repair", ct);
+
+            var repaired = await inner.RepairAsync(runId, claim, repair, ct);
+
+            await server.ReachAsync("repaired", ct);
+
+            return repaired;
+        }
+
         public async Task FinishAsync(int runId, int claim, AppSetupOutcome outcome, CancellationToken ct)
         {
             await server.ReachAsync("before the end is written", ct);

@@ -6,6 +6,7 @@ using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
+using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
@@ -18,23 +19,24 @@ public interface IAppSetupPublisher : IScopedDependency
     /// Publishes what the run holds, once, as whoever started it, and leaves the run waiting for the deployment. May be called again after any interruption: a deployment the run already made is found and followed, never
     /// made a second time. Answers how the run ends when nothing is published, null otherwise; throws what publishing throws.
     /// </summary>
-    Task<AppSetupOutcome> PublishAsync(AppSetupRun run, int claim, CancellationToken ct);
+    Task<AppSetupOutcome> PublishAsync(AppSetupState state, int claim, CancellationToken ct);
 }
 
-public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, IAppSetupVariables variables, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
+public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, IAppSetupVariables variables, IAppSetupRepairer repairer, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
 {
-    public async Task<AppSetupOutcome> PublishAsync(AppSetupRun run, int claim, CancellationToken ct)
+    public async Task<AppSetupOutcome> PublishAsync(AppSetupState state, int claim, CancellationToken ct)
     {
+        var run = state.Run;
         var projectId = run.ProjectId ?? await FindOwnProjectAsync(run, ct).ConfigureAwait(false);
         var newer = projectId == null ? [] : await data.GetDeploymentsAfterAsync(projectId.Value, run.SeenDeploymentId, ct).ConfigureAwait(false);
 
-        if (newer.FirstOrDefault(d => IsOwn(d, run)) is { } own) return await FollowAsync(run, claim, projectId.Value, own, ct).ConfigureAwait(false);
+        if (newer.FirstOrDefault(d => IsOwn(d, run)) is { } own) return await FollowAsync(state, claim, projectId.Value, own, ct).ConfigureAwait(false);
 
         if (newer.Count > 0) return AppSetupOutcome.Failed(AppSetupResultCodes.Superseded, newer[^1].Version);
         if (run.CreatedDate < DateTimeOffset.UtcNow - setting.PublishWithin) return AppSetupOutcome.Failed(AppSetupResultCodes.Expired);
 
-        // The last thing before publishing: it fails when the run was cancelled, or is another server's by now.
-        if (!await store.BeginPublishAsync(run.Id, claim, ct).ConfigureAwait(false)) return null;
+        // The last thing before publishing: it fails when the run was cancelled, is another server's by now, or may not publish again. Only the last still holds the run, so only then is there an end to write.
+        if (!await store.BeginPublishAsync(run.Id, claim, ct).ConfigureAwait(false)) return EndOfRefused(run);
 
         var (isHeld, stored) = await store.ReadVariablesAsync(run.Id, claim, ct).ConfigureAwait(false);
 
@@ -43,9 +45,19 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         var command = BuildCommand(run, projectId, variables.Read(stored, run.SpaceId));
         var published = await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command, token), ct).ConfigureAwait(false);
 
-        await store.WaitForDeploymentAsync(run.Id, claim, new AppSetupDeployment(published.Data.ProjectId, published.Data.DeploymentId, published.Data.TaskId), ct).ConfigureAwait(false);
+        await WaitAsync(state, claim, new AppSetupDeployment(published.Data.ProjectId, published.Data.DeploymentId, published.Data.TaskId), ct).ConfigureAwait(false);
 
         return null;
+    }
+
+    // Only a run that has published before has a reason already.
+    private static AppSetupOutcome EndOfRefused(AppSetupRun run) => run.ResultCode == null ? null : AppSetupOutcome.Failed(run.ResultCode, run.ResultDetail);
+
+    // The history first: interrupted in between, the deployment is found again and it is written again. It never names a change that no deployment has.
+    private async Task WaitAsync(AppSetupState state, int claim, AppSetupDeployment deployment, CancellationToken ct)
+    {
+        await repairer.KeepTraceAsync(state, deployment.ProjectId, ct).ConfigureAwait(false);
+        await store.WaitForDeploymentAsync(state.Run.Id, claim, deployment, ct).ConfigureAwait(false);
     }
 
     // A new app this run was making when it was interrupted: made after the run was started, by the same person. Any other one is left to publishing, which refuses a package that is an app already.
@@ -61,12 +73,14 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
     // The same version by the same person since they started the run. Were it made by hand on another page, following it is still right: it is what they asked for.
     private static bool IsOwn(AppSetupRival deployment, AppSetupRun run) => deployment.TaskId != null && deployment.DeployedBy == run.UserId && string.Equals(deployment.Version, run.Version, StringComparison.OrdinalIgnoreCase);
 
-    private async Task<AppSetupOutcome> FollowAsync(AppSetupRun run, int claim, int projectId, AppSetupRival own, CancellationToken ct)
+    private async Task<AppSetupOutcome> FollowAsync(AppSetupState state, int claim, int projectId, AppSetupRival own, CancellationToken ct)
     {
         await EnsureStartedAsync(own.TaskId.Value, ct).ConfigureAwait(false);
 
-        if (await store.BeginPublishAsync(run.Id, claim, ct).ConfigureAwait(false))
-            await store.WaitForDeploymentAsync(run.Id, claim, new AppSetupDeployment(projectId, own.DeploymentId, own.TaskId.Value), ct).ConfigureAwait(false);
+        // One that was begun needs no second leave to be followed.
+        if (state.Run.Step != AppSetupStep.Publish && !await store.BeginPublishAsync(state.Run.Id, claim, ct).ConfigureAwait(false)) return EndOfRefused(state.Run);
+
+        await WaitAsync(state, claim, new AppSetupDeployment(projectId, own.DeploymentId, own.TaskId.Value), ct).ConfigureAwait(false);
 
         return null;
     }
@@ -99,6 +113,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         ContainerPort = run.ContainerPort,
         HealthPath = run.HealthPath,
         Variables = variables,
-        PackageSha256 = run.PackageSha256
+        PackageSha256 = run.PackageSha256,
+        SeenDeploymentId = run.SeenDeploymentId
     };
 }

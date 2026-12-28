@@ -170,6 +170,7 @@ public static class SquidErrorResponses
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         AppServerNotUsableException => HttpStatusCode.Conflict,
         AppServerChangeException => HttpStatusCode.Conflict,
+        AppPublishedMeanwhileException => HttpStatusCode.Conflict,
         AppAlreadyExistsException => HttpStatusCode.Conflict,
         AppUploadRefusedException => HttpStatusCode.Conflict,
         AppVersionNotDeletableException => HttpStatusCode.Conflict,
