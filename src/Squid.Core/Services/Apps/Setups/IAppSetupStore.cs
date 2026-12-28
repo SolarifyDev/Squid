@@ -1,5 +1,7 @@
+using System.Globalization;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Message.Enums.Apps;
+using Squid.Message.Models.Apps;
 
 namespace Squid.Core.Services.Apps.Setups;
 
@@ -8,6 +10,16 @@ public sealed record AppSetupLimits(int PerPerson, int PerSpace);
 
 /// <summary>What a publish made.</summary>
 public sealed record AppSetupDeployment(int ProjectId, int DeploymentId, int TaskId);
+
+/// <summary>Why a publish failed, and the one setting that is changed for the next: the port the app listens on in its container.</summary>
+public sealed record AppSetupRepair(string Code, string Detail, int FromPort, int ContainerPort)
+{
+    public string Changed => AppSetupRepairs.ContainerPort;
+
+    public string From => FromPort.ToString(CultureInfo.InvariantCulture);
+
+    public string To => ContainerPort.ToString(CultureInfo.InvariantCulture);
+}
 
 /// <summary>How a run ended.</summary>
 public sealed record AppSetupOutcome(AppSetupStatus Status, string Code = null, string Detail = null)
@@ -41,12 +53,19 @@ public interface IAppSetupStore : ISingletonDependency
     /// <summary>Gives the run back. <paramref name="failed"/> counts against it; a server that is only shutting down has not failed it.</summary>
     Task ReleaseAsync(int runId, int claim, bool failed);
 
-    /// <summary>Right before publishing: from here on the run can no longer simply be cancelled, and it has used its publish. The same publish when it is begun again after an interruption.</summary>
-    /// <returns>False when the claim no longer holds the run or it was cancelled: nothing may be published.</returns>
+    /// <summary>
+    /// Right before publishing: from here on the run can no longer simply be cancelled, and it has used one of its publishes. The same publish when it is begun again after an interruption. This is the one place that asks
+    /// whether what was approved still covers a second or later one.
+    /// </summary>
+    /// <returns>False when the claim no longer holds the run, it was cancelled, or the approval does not cover this publish: nothing may be published.</returns>
     Task<bool> BeginPublishAsync(int runId, int claim, CancellationToken ct);
 
     /// <summary>The run waits for its deployment and nobody holds it. When the deployment is over already, the run is queued again at once.</summary>
     Task WaitForDeploymentAsync(int runId, int claim, AppSetupDeployment deployment, CancellationToken ct);
+
+    /// <summary>The last publish failed for a reason Squid can repair: its attempt ends, and the run is queued for the next one with the changed setting.</summary>
+    /// <returns>False when the claim no longer holds the run, or the approval does not cover another publish; then nothing is changed.</returns>
+    Task<bool> RepairAsync(int runId, int claim, AppSetupRepair repair, CancellationToken ct);
 
     Task FinishAsync(int runId, int claim, AppSetupOutcome outcome, CancellationToken ct);
 

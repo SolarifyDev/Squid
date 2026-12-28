@@ -143,6 +143,7 @@ public class SquidErrorResponsesTests
         { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
         { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
         { typeof(AppServerChangeException), HttpStatusCode.Conflict },
+        { typeof(AppPublishedMeanwhileException), HttpStatusCode.Conflict },
         { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(AppUploadRefusedException), HttpStatusCode.Conflict },
         { typeof(AppVersionNotDeletableException), HttpStatusCode.Conflict },
