@@ -24,6 +24,9 @@ internal sealed class BuiltInArchiveVerifier(IPackageInspectionService inspectio
         var walked = PackageArchiveInspector.Inspect(path, format, packageId, ArchiveLimits.Default, inspection.CreateScanner(), ct);
         var facts = await inspection.InspectAsync(path, format, walked.Scan, ct).ConfigureAwait(false);
 
+        // Not an inspector's fact: publishing asks a person about these files, so it has to be there whatever became of the inspection.
+        facts.Values[PackageFactKeys.PackageScripts] = walked.PackageScripts.Count == 0 ? PackageFactKeys.NoPackageScripts : string.Join(", ", walked.PackageScripts);
+
         return new VerifiedArchive(walked, facts, FoundPublicValues.Of(walked.Scan));
     }
 }

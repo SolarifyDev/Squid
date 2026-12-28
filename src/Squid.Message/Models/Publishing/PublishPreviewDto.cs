@@ -30,6 +30,10 @@ public class PublishPreviewDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BuildDescription Build { get; set; }
 
+    /// <summary>The package's scripts this publish is the first to leave out. Null when there is nothing to say: the package has none, the app was asked before, or the version has a release already.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
+
     public PublishPreviewReleaseDto Release { get; set; }
 
     public PublishPreviewDeploymentDto Deployment { get; set; }
@@ -40,6 +44,14 @@ public class PublishPreviewDto
     /// </summary>
     [JsonIgnore]
     public string StateStamp { get; set; }
+}
+
+public class PublishPreviewPackageScriptsDto
+{
+    public List<string> Files { get; set; } = new();
+
+    /// <summary>The app's steps as they are now run such scripts, so an app that relies on them behaves differently after this publish.</summary>
+    public bool RanBefore { get; set; }
 }
 
 public class PublishPreviewProjectDto

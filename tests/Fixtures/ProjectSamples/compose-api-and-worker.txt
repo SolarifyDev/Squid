@@ -1,0 +1,23 @@
+-- compose.yaml --
+services:
+  api:
+    build: .
+    ports: ["8080:3000"]
+    environment:
+      ROLE: api
+      LOG_LEVEL: info
+      REPORT_TOKEN: not-a-real-token
+  mail_worker:
+    build:
+      context: .
+    command: ["node", "worker.js", "--queue", "mail and more"]
+    environment:
+      ROLE: worker
+      LOG_LEVEL: info
+  redis:
+    image: redis:8
+-- Dockerfile --
+FROM node:24
+EXPOSE 3000
+-- package.json --
+{ "name": "shop" }

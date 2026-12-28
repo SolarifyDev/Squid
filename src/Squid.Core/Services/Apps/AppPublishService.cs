@@ -48,7 +48,7 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
         await EnsureProjectDefaultsAsync(ct).ConfigureAwait(false);
         await ResolveInputsAsync(ct).ConfigureAwait(false);
 
-        var published = await publishing.PublishAsync(BuildPackageCommand(), new PublishPlacement(_ctx.MachineIds, _ctx.App?.Id, command.PackageSha256), ct).ConfigureAwait(false);
+        var published = await publishing.PublishAsync(BuildPackageCommand(), new PublishPlacement(_ctx.MachineIds, _ctx.App?.Id, command.PackageSha256, command.SeenDeploymentId), ct).ConfigureAwait(false);
 
         return new PublishAppResponseData { ProjectId = published.ProjectId, EnvironmentId = _ctx.EnvironmentId, ReleaseId = published.ReleaseId, DeploymentId = published.DeploymentId, TaskId = published.TaskId };
     }
@@ -191,7 +191,8 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
             TargetRoles = _ctx.Roles,
             Inputs = _ctx.Inputs,
             Variables = _ctx.Command.Variables ?? [],
-            ConfirmedPublicNames = _ctx.Command.ConfirmedPublicNames ?? []
+            ConfirmedPublicNames = _ctx.Command.ConfirmedPublicNames ?? [],
+            WithoutPackageScripts = _ctx.Command.WithoutPackageScripts
         };
     }
 

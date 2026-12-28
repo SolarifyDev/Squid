@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Enums.Apps;
 
 namespace Squid.Message.Models.Apps;
@@ -38,9 +39,34 @@ public class AppSetupDto
     /// <summary>What has to happen for the app to be online, in order. A page shows these as they come and leaves out a code it does not know.</summary>
     public List<AppSetupItemDto> Items { get; set; } = [];
 
+    /// <summary>What Squid itself changed to publish again, in order; left out when it changed nothing.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AppSetupRepairDto> Repairs { get; set; }
+
     public DateTimeOffset CreatedDate { get; set; }
 
     public DateTimeOffset? FinishedDate { get; set; }
+}
+
+/// <summary>One thing Squid changed after a publish failed, and why.</summary>
+public class AppSetupRepairDto
+{
+    /// <summary>Why the publish before failed: one of <see cref="Publishing.PublishFailureCodes"/>.</summary>
+    public string Code { get; set; }
+
+    /// <summary>What was changed: one of <see cref="AppSetupRepairs"/>. A page leaves out one it does not know.</summary>
+    public string Changed { get; set; }
+
+    public string From { get; set; }
+
+    public string To { get; set; }
+}
+
+/// <summary>What Squid may change by itself to publish again.</summary>
+public static class AppSetupRepairs
+{
+    /// <summary>The port the app listens on inside its container. Where it is reached does not change.</summary>
+    public const string ContainerPort = "container_port";
 }
 
 /// <summary>Why a run ended without its deployment having failed. A failed deployment gives one of <see cref="Publishing.PublishFailureCodes"/>.</summary>
@@ -51,6 +77,9 @@ public static class AppSetupResultCodes
 
     /// <summary>Values that look private would become public and no person has confirmed them; the detail names them.</summary>
     public const string PublicValuesNotConfirmed = "public_values_not_confirmed";
+
+    /// <summary>The package has scripts an app never runs, and nobody agreed to that yet; the detail names the files, separated by ", ". Starting it again with <c>withoutPackageScripts</c> agrees.</summary>
+    public const string PackageScriptsNotRun = "package_scripts_not_run";
 
     /// <summary>Squid itself failed in a way that trying again does not help; what happened is in its log.</summary>
     public const string UnexpectedError = "unexpected_error";

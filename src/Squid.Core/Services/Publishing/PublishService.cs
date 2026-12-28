@@ -2,6 +2,7 @@ using System.Globalization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
@@ -70,12 +71,24 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
+        await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
         await ConfirmPublicValuesAsync(ct).ConfigureAwait(false);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await StoreVariablesAsync(ct).ConfigureAwait(false);
         await EnsureReleaseAsync(ct).ConfigureAwait(false);
         await EnsureDeployableAsync(ct).ConfigureAwait(false);
+        await EnsureNothingNewerAsync(ct).ConfigureAwait(false);
+    }
+
+    // Last, so that as little time as possible is left for somebody else's deployment to come between. Refused, everything above is undone.
+    private async Task EnsureNothingNewerAsync(CancellationToken ct)
+    {
+        if (_ctx.Placement?.SeenDeploymentId is not { } seen) return;
+
+        var newer = await publishedProjects.FindVersionDeployedAfterAsync(_ctx.Applied.ProjectId, seen, ct).ConfigureAwait(false);
+
+        if (newer != null) throw new AppPublishedMeanwhileException(newer);
     }
 
     private async Task LoadFeedAsync(CancellationToken ct)
@@ -215,6 +228,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             ProjectGroupId = _ctx.Command.ProjectGroupId,
             LifecycleId = _ctx.Command.LifecycleId,
             Plan = _ctx.Plan,
+            RebuildSteps = _ctx.PackageScripts != null,
             InputValues = _ctx.InputValues
         };
     }
@@ -337,6 +351,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public IDeployRecipe Recipe { get; set; }
         public DeploymentPlan Plan { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
+        public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
         public AppVariablePlan Variables { get; set; }
         public bool VariablesChanged { get; set; }
         public AppliedPlan Applied { get; set; }

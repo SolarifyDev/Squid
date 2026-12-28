@@ -64,6 +64,9 @@ public sealed class PackageInspectionContext
     /// <summary>Records an environment variable the project says it reads.</summary>
     public void AddVariable(PackageVariable variable) => (Facts.Variables ??= []).Add(variable);
 
+    /// <summary>Records the programs the project runs as.</summary>
+    public void SetParts(List<PackagePart> parts) => Facts.Parts = parts;
+
     /// <summary>The file's text, or null when it is absent or too big to read.</summary>
     public async Task<string> TryReadTextAsync(string relativePath, CancellationToken ct)
     {

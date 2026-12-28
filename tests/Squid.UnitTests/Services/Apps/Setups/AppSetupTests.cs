@@ -22,6 +22,7 @@ using Squid.Core.Services.Security;
 using Squid.Core.Settings.Apps;
 using Squid.Core.Validators.Apps;
 using Squid.Core.Validators.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Enums;
@@ -51,7 +52,8 @@ public class AppSetupTests
     public void StartingARun_AsksForThePermissionsOfPublishing_AndTakesTheSameFields()
     {
         Permissions(typeof(StartAppSetupCommand)).ShouldBe(Permissions(typeof(PublishAppCommand)), ignoreOrder: true);
-        Fields(typeof(StartAppSetupCommand)).ShouldBe(Fields(typeof(PublishAppCommand)), ignoreOrder: true);
+        Fields(typeof(PublishAppCommand)).Except(Fields(typeof(StartAppSetupCommand))).ShouldBe([$"{nameof(PublishAppCommand.SeenDeploymentId)} {typeof(int?)} "], "a run looks itself, at the moment it is started");
+        Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).ShouldBeEmpty();
     }
 
     // Every list and the live stream load the whole run: what it keeps for the app must not come along.
@@ -121,6 +123,7 @@ public class AppSetupTests
     [InlineData("not confirmed", AppSetupResultCodes.PublicValuesNotConfirmed)]
     [InlineData("changed meanwhile", AppSetupResultCodes.Refused)]
     [InlineData("fault", AppSetupResultCodes.UnexpectedError)]
+    [InlineData("scripts", AppSetupResultCodes.PackageScriptsNotRun)]
     [InlineData("permission", AppSetupResultCodes.AccessLost)]
     [InlineData("person", AppSetupResultCodes.AccessLost)]
     public async Task APublishThatThrows_EndsTheRun_OrIsTriedAgain(string what, string code)
@@ -136,15 +139,23 @@ public class AppSetupTests
             "not confirmed" => new Squid.Core.Services.Publishing.Exceptions.PublicValuesNotConfirmedException([], Squid.Core.Services.Publishing.Exceptions.PublicValuesNotConfirmedException.OnlyAPerson),
             "app gone" => new DeploymentEntityNotFoundException("Project", 7),
             "changed meanwhile" => new LastProjectOwnerException(7),
+            "scripts" => new PackageScriptsNotRunException(["PreDeploy.sh", "PostDeploy.ps1"]),
             "fault" => new NullReferenceException("secret detail"),
             _ => new AppServerChangeException("Shop")
+        };
+
+        var detail = what switch
+        {
+            "fault" => "Squid ran into an unexpected error while it published this version. Its log says more.",
+            "scripts" => "PreDeploy.sh, PostDeploy.ps1",
+            _ => thrown.Message
         };
 
         var (store, runner) = Runner(p => p.ThrowsAsync(thrown));
 
         await runner.AdvanceAsync(7, CancellationToken.None);
 
-        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Status == AppSetupStatus.Failed && o.Code == code && o.Detail == (what == "fault" ? "Squid ran into an unexpected error while it published this version. Its log says more." : thrown.Message)), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
+        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Status == AppSetupStatus.Failed && o.Code == code && o.Detail == detail), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
         store.Verify(s => s.ReleaseAsync(7, 3, true), Times.Exactly(code == null ? 1 : 0));
     }
 
@@ -152,7 +163,7 @@ public class AppSetupTests
     public async Task AServerThatIsShuttingDown_LetsGoOfTheRun_WithoutCountingItAsAFailure()
     {
         using var stopping = new CancellationTokenSource();
-        var (store, runner) = Runner(p => p.Returns<AppSetupRun, int, CancellationToken>(async (_, _, ct) =>
+        var (store, runner) = Runner(p => p.Returns<AppSetupState, int, CancellationToken>(async (_, _, ct) =>
         {
             await stopping.CancelAsync();
             ct.ThrowIfCancellationRequested();
@@ -172,9 +183,9 @@ public class AppSetupTests
         var people = new Mock<IActingPersonRunner>(MockBehavior.Strict);
         store.Setup(s => s.BeginPublishAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         store.Setup(s => s.ReadVariablesAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync((false, null));
-        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), Mock.Of<IServerTaskDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<ISquidBackgroundJobClient>(), new AppSetupSetting());
+        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), Mock.Of<IServerTaskDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<IAppSetupRepairer>(), Mock.Of<ISquidBackgroundJobClient>(), new AppSetupSetting());
 
-        (await publisher.PublishAsync(new AppSetupRun { Id = 7, SpaceId = 1, PackageId = "Acme", CreatedDate = DateTimeOffset.UtcNow }, 3, CancellationToken.None)).ShouldBeNull();
+        (await publisher.PublishAsync(new AppSetupState(new AppSetupRun { Id = 7, SpaceId = 1, PackageId = "Acme", CreatedDate = DateTimeOffset.UtcNow }, null), 3, CancellationToken.None)).ShouldBeNull();
 
         people.VerifyNoOtherCalls();
     }
@@ -197,7 +208,7 @@ public class AppSetupTests
         store.Setup(s => s.ClaimAsync(7, It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(3);
         store.Setup(s => s.RenewAsync(7, 3, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         data.Setup(d => d.FindAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new AppSetupState(new AppSetupRun { Id = 7, Step = AppSetupStep.Prepare }, null));
-        publish(publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupRun>(), 3, It.IsAny<CancellationToken>())));
+        publish(publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupState>(), 3, It.IsAny<CancellationToken>())));
 
         return (store, new AppSetupRunner(store.Object, data.Object, publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), new AppSetupSetting()));
     }

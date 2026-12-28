@@ -50,6 +50,9 @@ public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
     /// </summary>
     public List<AppVariableModel> Variables { get; set; } = new();
 
+    /// <summary>Publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it such a package is refused, once per app, and the scripts are named.</summary>
+    public bool WithoutPackageScripts { get; set; }
+
     /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file.</summary>
     public string PackageSha256 { get; set; }
 
@@ -58,6 +61,10 @@ public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
     /// with <see cref="PackageSha256"/>, the file they looked at. It is remembered for the package as long as the value stays the same.
     /// </summary>
     public List<string> ConfirmedPublicNames { get; set; } = new();
+
+    /// <summary>Optional, for a new version: the newest deployment the caller knows of. Refused when the app has a newer one, so nothing is published over what somebody else just did.</summary>
+    [ResourceScopeExempt("only compared with the ids of the scoped app's own deployments; nothing is read or changed by it")]
+    public int? SeenDeploymentId { get; set; }
 
     IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf);
 }

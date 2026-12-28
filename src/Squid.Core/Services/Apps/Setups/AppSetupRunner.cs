@@ -1,6 +1,6 @@
 using System.Data.Common;
 using Squid.Core.Persistence.Db;
-using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Errors;
@@ -41,25 +41,29 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
     private async Task WorkAsync(int runId, int claim, CancellationToken ct)
     {
         var state = await data.FindAsync(runId, ct).ConfigureAwait(false);
-        var outcome = state.Run.Step == AppSetupStep.Verify ? await verifier.VerifyAsync(state, claim, ct).ConfigureAwait(false) : await PublishAsync(state.Run, claim, ct).ConfigureAwait(false);
+        var outcome = state.Run.Step == AppSetupStep.Verify ? await verifier.VerifyAsync(state, claim, ct).ConfigureAwait(false) : await PublishAsync(state, claim, ct).ConfigureAwait(false);
 
         if (outcome != null) await store.FinishAsync(runId, claim, outcome, ct).ConfigureAwait(false);
     }
 
     // An answer of publishing is final, as it is when the same publish is sent directly. What only says that Squid itself is in trouble is tried again.
-    private async Task<AppSetupOutcome> PublishAsync(AppSetupRun run, int claim, CancellationToken ct)
+    private async Task<AppSetupOutcome> PublishAsync(AppSetupState state, int claim, CancellationToken ct)
     {
         try
         {
-            return await publisher.PublishAsync(run, claim, ct).ConfigureAwait(false);
+            return await publisher.PublishAsync(state, claim, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ActingPersonLostException or PermissionDeniedException or CrossSpaceAccessDeniedException)
         {
             return AppSetupOutcome.Failed(AppSetupResultCodes.AccessLost, ex.Message);
         }
+        catch (AppPublishedMeanwhileException ex)
+        {
+            return AppSetupOutcome.Failed(AppSetupResultCodes.Superseded, ex.Version);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException && !IsTroubleOfSquid(ex))
         {
-            return OutcomeOf(ex, run.Id);
+            return OutcomeOf(ex, state.Run.Id);
         }
     }
 
@@ -74,6 +78,7 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         }
 
         if (ex is PublicValuesNotConfirmedException) return AppSetupOutcome.Failed(AppSetupResultCodes.PublicValuesNotConfirmed, ex.Message);
+        if (ex is PackageScriptsNotRunException scripts) return AppSetupOutcome.Failed(AppSetupResultCodes.PackageScriptsNotRun, scripts.FileNames);
 
         if (refusals.Read(ex) is { } answer)
         {

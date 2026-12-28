@@ -42,7 +42,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         return AppSetupProjection.Describe(await data.FindAsync(id.Value, ct).ConfigureAwait(false));
     }
 
-    private static AppSetupRun BuildRun(StartAppSetupCommand command, ActingPerson person) => new()
+    private AppSetupRun BuildRun(StartAppSetupCommand command, ActingPerson person) => new()
     {
         SpaceId = person.SpaceId,
         UserId = person.UserId,
@@ -55,7 +55,10 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         Version = command.Version.Trim(),
         ContainerPort = command.ContainerPort,
         HealthPath = command.HealthPath,
-        PackageSha256 = command.PackageSha256
+        PackageSha256 = command.PackageSha256,
+        WithoutPackageScripts = command.WithoutPackageScripts,
+        MaxPublishes = setting.MaxPublishes,
+        ApprovedUntil = DateTimeOffset.UtcNow + setting.ApprovedFor
     };
 
     private async Task<AppSetupInProgressException> InProgressAsync(AppSetupRun run, CancellationToken ct)

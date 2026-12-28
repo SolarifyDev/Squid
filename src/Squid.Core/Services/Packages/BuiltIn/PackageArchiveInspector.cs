@@ -9,8 +9,8 @@ using Squid.Message.Constants;
 
 namespace Squid.Core.Services.Packages.BuiltIn;
 
-/// <summary>What one walk over a pushed archive learned: the content fingerprint, the files at the root, the small root manifests the version tokens read, and, when a scanner was given, what package inspection needs.</summary>
-internal sealed record PackageArchiveInspection(string ContentFingerprint, IReadOnlyList<string> RootFileNames, IReadOnlyDictionary<string, string> RootManifests, PackageArchiveScan Scan = null);
+/// <summary>What one walk over a pushed archive learned: the content fingerprint, the files at the root, the small root manifests the version tokens read, the deployment scripts at the top, and, when a scanner was given, what package inspection needs.</summary>
+internal sealed record PackageArchiveInspection(string ContentFingerprint, IReadOnlyList<string> RootFileNames, IReadOnlyDictionary<string, string> RootManifests, IReadOnlyList<string> PackageScripts, PackageArchiveScan Scan = null);
 
 internal sealed record ArchiveLimits(int MaxEntries, long MaxUncompressedBytes, int MaxCompressionRatio, long CompressionRatioFloorBytes)
 {
@@ -64,6 +64,7 @@ internal static class PackageArchiveInspector
         foreach (var entry in zip.Entries)
         {
             walk.CheckName(entry.FullName);
+            walk.NoteScript(entry.FullName);
 
             if (entry.Name.Length == 0) continue;
 
@@ -84,6 +85,7 @@ internal static class PackageArchiveInspector
         {
             walk.CountEntries(1);
             walk.CheckName(entry.Name);
+            if (PackageScripts.CanBeFile(entry)) walk.NoteScript(entry.Name);
 
             // The gzip stream cannot seek: an entry's data has to be read past (and is counted) before the next entry, or the reader returns garbage.
             if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile && entry.DataStream != null) walk.ReadFile(entry.Name, entry.DataStream, entry.Length);
@@ -96,6 +98,7 @@ internal static class PackageArchiveInspector
         private readonly List<(string Path, string Hash)> _files = new();
         private readonly List<string> _root = new();
         private readonly Dictionary<string, string> _manifests = new();
+        private readonly List<string> _scripts = new();
         private int _entries;
         private long _unpacked;
 
@@ -115,6 +118,11 @@ internal static class PackageArchiveInspector
 
             if (PackageArchiveSafety.IsUnsafeArchiveEntry(entryName))
                 throw new InvalidOperationException($"The archive of {packageId} is refused: '{entryName}' would escape the project's own folder (zip-slip).");
+        }
+
+        public void NoteScript(string entryName)
+        {
+            if (PackageScripts.NameOf(entryName) is { } script) _scripts.Add(script);
         }
 
         public void ReadFile(string entryName, Stream data, long declaredLength)
@@ -142,7 +150,7 @@ internal static class PackageArchiveInspector
             if (data != null) Pump(data, null, null);
         }
 
-        public PackageArchiveInspection Finish() => new(Fingerprint(), _root, _manifests, scanner?.Finish());
+        public PackageArchiveInspection Finish() => new(Fingerprint(), _root, _manifests, PackageScripts.Distinct(_scripts), scanner?.Finish());
 
         private void Pump(Stream data, IncrementalHash hash, CappedBuffer keep)
         {

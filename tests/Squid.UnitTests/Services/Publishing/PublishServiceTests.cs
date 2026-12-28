@@ -48,6 +48,8 @@ public partial class PublishServiceTests
     public PublishServiceTests()
     {
         _feeds.Setup(f => f.GetAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new ExternalFeed { Id = FeedId });
+        GivenStoredScripts();
+        _data.Setup(d => d.OwnedActionPropertyValuesAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _applier.Setup(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).Callback<PlanApplication, CancellationToken>((a, _) => _applications.Add(a)).ReturnsAsync(() => _applied);
         _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>())).Callback<CreateReleaseCommand, ReleaseDraftOptions, CancellationToken>((c, o, _) => { _releaseCommands.Add(c); _releaseOptions.Add(o); }).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
         _appVariables.Setup(v => v.PlanAsync(It.IsAny<Project>(), It.IsAny<int>(), It.IsAny<PublishTarget>(), It.IsAny<IReadOnlyList<AppVariableModel>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _variables);

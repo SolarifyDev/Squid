@@ -11,6 +11,7 @@ using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Packages.BuiltIn.Retention;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Commands.Apps;
@@ -22,6 +23,7 @@ using Squid.Message.Enums.Apps;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Plans;
+using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Plans;
 using Squid.Message.Requests.Publishing;
 
@@ -218,11 +220,14 @@ public partial class AppSetupIntegrationTests
         if (how.StartsWith("stored")) await SqlAsync($"UPDATE builtin_package SET public_values = NULL WHERE package_id = {SitePackage}");
         else await SqlAsync($"UPDATE builtin_package SET public_values = jsonb_set(public_values, ARRAY['sha256'], '\"0000\"') WHERE package_id = {SitePackage}");
 
+        await SqlAsync($"UPDATE builtin_package SET facts = facts #- '{{values,package.scripts}}' WHERE package_id = {SitePackage}");
+
         (await Should.ThrowAsync<RecipeInputInvalidException>(async () => await PublishSiteAsync(world, sha256: await ShaOfAsync()))).Message.ShouldContain("Upload the same files again");
 
         await Run<Squid.Core.Services.Packages.BuiltIn.IBuiltInPackagePushService, Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageResponseData>(push => push.PushAsync(new() { SpaceId = world.SpaceId, FileName = $"{SitePackage}.zip", PackageId = SitePackage, Content = new MemoryStream(Site()) }, CancellationToken.None));
 
         (await CountAsync<BuiltInPackage>()).ShouldBe(4, "the same files make no new version");
+        PackageFactsJson.Deserialize((await ReadAsync(r => r.QueryNoTracking<BuiltInPackage>(p => p.PackageId == SitePackage).SingleAsync())).Facts).Get(PackageFactKeys.PackageScripts).ShouldBe(PackageFactKeys.NoPackageScripts, "the facts are stored anew as a whole");
         await PublishSiteAsync(world, sha256: await ShaOfAsync());
         (await ConfirmationsAsync()).ShouldBe(1);
     }

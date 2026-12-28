@@ -141,9 +141,11 @@ public class SquidErrorResponsesTests
         { typeof(PublishDefaultsMissingException), HttpStatusCode.BadRequest },
         { typeof(PublishProjectNameConflictException), HttpStatusCode.Conflict },
         { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
+        { typeof(PackageScriptsNotRunException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
         { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
         { typeof(AppServerChangeException), HttpStatusCode.Conflict },
+        { typeof(AppPublishedMeanwhileException), HttpStatusCode.Conflict },
         { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(AppUploadRefusedException), HttpStatusCode.Conflict },
         { typeof(AppVersionNotDeletableException), HttpStatusCode.Conflict },
@@ -391,7 +393,16 @@ public class SquidErrorResponsesTests
 
     // Built without running a constructor, so every exception type gets an instance; an abstract type stands in through a concrete subclass.
     // A validation failure is built for real: the mapper reads its list of errors.
-    private static Exception Instance(Type type) => type == typeof(ValidationException) ? new ValidationException("invalid") : (Exception)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => type.IsAssignableFrom(t) && !t.IsAbstract) : type);
+    [Fact]
+    public void From_PackageScriptsNotRun_NamesTheFilesUnderTheFieldThatAgrees()
+    {
+        var response = SquidErrorResponses.From(new PackageScriptsNotRunException(["PreDeploy.sh", "PostDeploy.ps1"]));
+
+        response.ErrorKind.ShouldBe("package_scripts_not_run");
+        response.FieldErrors.ShouldHaveSingleItem().ShouldSatisfyAllConditions(f => f.Field.ShouldBe("withoutPackageScripts"), f => f.Message.ShouldBe("PreDeploy.sh, PostDeploy.ps1"));
+    }
+
+    private static Exception Instance(Type type) => type == typeof(ValidationException) ? new ValidationException("invalid") : type == typeof(PackageScriptsNotRunException) ? new PackageScriptsNotRunException(["PreDeploy.sh"]) : (Exception)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => type.IsAssignableFrom(t) && !t.IsAbstract) : type);
 
     private static string Json(SquidResponse response) => JsonSerializer.Serialize(response, response.GetType());
 

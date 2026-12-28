@@ -290,7 +290,7 @@ public class VariablesInspectorTests
     {
         var facts = await Inspect.ZipAsync(("index.html", "<html/>"));
 
-        PackageFactsJson.Serialize(facts).ShouldBe("""{"Values":{"archive.wrapped":"false","archive.root":"","files.count":"1","marker.index-html":"true","marker.index-html.dir":"."}}""");
+        PackageFactsJson.Serialize(facts).ShouldBe("""{"Values":{"archive.wrapped":"false","archive.root":"","files.count":"1","marker.index-html":"true","marker.index-html.dir":".","package.scripts":"none"}}""");
     }
 
     [Fact]

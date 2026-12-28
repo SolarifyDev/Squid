@@ -21,6 +21,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.Storage;
+using Squid.Core.Services.Security;
 using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
@@ -82,6 +83,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         builder.RegisterType<EverythingIsARefusal>().As<IRefusalReader>().SingleInstance();
         builder.RegisterType<StoppableJobs>().AsSelf().As<ISquidBackgroundJobClient>().SingleInstance();
         builder.RegisterDecorator<StoppableStore, IAppSetupStore>();
+        builder.RegisterDecorator<RemovableKey, IMasterKeyProvider>();
         RegisterPlans(builder);
         builder.RegisterDecorator<StoppableDeployments, IDeploymentService>();
         builder.RegisterInstance(new AppSetupSetting { RenewEvery = TimeSpan.FromMilliseconds(200) });
@@ -316,6 +318,16 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
 
     public sealed class ServerStoppedException(string at) : Exception($"The server stopped: {at}");
 
+    /// <summary>The installation's encryption key, which many have not set.</summary>
+    private sealed class RemovableKey(IMasterKeyProvider inner, StoppableServer server) : IMasterKeyProvider
+    {
+        public MasterKeyEntry GetActiveKey() => server.HasNoKey ? null : inner.GetActiveKey();
+
+        public MasterKeyEntry GetKey(int keyId) => inner.GetKey(keyId);
+
+        public IReadOnlyList<MasterKeyEntry> GetAllKeys() => inner.GetAllKeys();
+    }
+
     /// <summary>Once it stopped it writes nothing more, not even that it lets go: as a process that was killed.</summary>
     public sealed class StoppableServer
     {
@@ -332,12 +344,15 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         /// <summary>The database does not answer the renewals.</summary>
         public bool CannotRenew { get; set; }
 
+        public bool HasNoKey { get; set; }
+
         public void StartAgain()
         {
             StopAt = null;
             StoppedAt = null;
             Meanwhile = default;
             CannotRenew = false;
+            HasNoKey = false;
             _isDown = false;
         }
 
@@ -450,6 +465,17 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             await server.ReachAsync("deployment made", ct);
             await inner.WaitForDeploymentAsync(runId, claim, deployment, ct);
             await server.ReachAsync("waiting", ct);
+        }
+
+        public async Task<bool> RepairAsync(int runId, int claim, AppSetupRepair repair, CancellationToken ct)
+        {
+            await server.ReachAsync("before the repair", ct);
+
+            var repaired = await inner.RepairAsync(runId, claim, repair, ct);
+
+            await server.ReachAsync("repaired", ct);
+
+            return repaired;
         }
 
         public async Task FinishAsync(int runId, int claim, AppSetupOutcome outcome, CancellationToken ct)

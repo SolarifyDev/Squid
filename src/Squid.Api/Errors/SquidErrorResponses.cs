@@ -67,6 +67,8 @@ public static class SquidErrorResponses
             response.FieldErrors = [new SquidFieldError(runbookValidationEx.Field, response.Msg)];
         else if (exception is PublicValuesNotConfirmedException { Values: { } unconfirmed })
             response.FieldErrors = unconfirmed.Select(v => new SquidFieldError($"{PublicValuesNotConfirmedException.Field}.{v.Name}", $"{v.Name} in {v.File} looks private")).ToList();
+        else if (exception is PackageScriptsNotRunException scripts)
+            response.FieldErrors = [new SquidFieldError(PackageScriptsNotRunException.Field, scripts.FileNames)];
 
         return response;
     }
@@ -170,9 +172,11 @@ public static class SquidErrorResponses
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
+        PackageScriptsNotRunException => HttpStatusCode.Conflict,
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         AppServerNotUsableException => HttpStatusCode.Conflict,
         AppServerChangeException => HttpStatusCode.Conflict,
+        AppPublishedMeanwhileException => HttpStatusCode.Conflict,
         AppAlreadyExistsException => HttpStatusCode.Conflict,
         AppUploadRefusedException => HttpStatusCode.Conflict,
         AppVersionNotDeletableException => HttpStatusCode.Conflict,
@@ -260,7 +264,12 @@ public static class SquidErrorResponses
 
     private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception) ?? PublishErrorKind(exception);
 
-    private static string PublishErrorKind(Exception exception) => exception is PublicValuesNotConfirmedException ? PublicValuesNotConfirmedException.ErrorKind : null;
+    private static string PublishErrorKind(Exception exception) => exception switch
+    {
+        PublicValuesNotConfirmedException => PublicValuesNotConfirmedException.ErrorKind,
+        PackageScriptsNotRunException => PackageScriptsNotRunException.ErrorKind,
+        _ => null
+    };
 
     private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 

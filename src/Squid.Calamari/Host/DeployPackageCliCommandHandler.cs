@@ -9,7 +9,8 @@ public sealed class DeployPackageCliCommandHandler : ICommandHandler
     public CommandDescriptor Descriptor { get; } = new(
         "deploy-package",
         "deploy-package --archive=<path> [--hash=<sha256>] [--mode=<Versioned|Custom>] [--final-dir=<path>] [--variables=<path>] [--sensitive=<path>] [--password=<pw>]",
-        "Deploy a package archive into a durable installation directory and run conventions.");
+        // The server looks for the name of this variable here, to know that this version leaves the scripts out when it says so.
+        $"Deploy a package archive into a durable installation directory and run conventions (not with {PackageInstallOptionProperties.RunPackageScripts}=False).");
 
     public async Task<int> ExecuteAsync(string[] args, CancellationToken ct)
     {
