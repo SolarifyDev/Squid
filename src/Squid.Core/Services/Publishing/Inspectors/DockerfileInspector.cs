@@ -36,7 +36,7 @@ public sealed class DockerfileInspector : IPackageInspector
         foreach (var file in others) context.AddFinding(new PackageFinding { Key = PackageFindingKeys.Dockerfile, Value = PackageInspectionContext.Cap(file.Path), Source = new PackageFindingSource { File = PackageInspectionContext.Cap(file.Path) }, Confidence = FindingConfidence.High, NeedsPerson = choice });
     }
 
-    private static string FirstExposedPort(string dockerfile)
+    internal static string FirstExposedPort(string dockerfile)
     {
         var tokens = ExposeLine.Matches(dockerfile).SelectMany(m => m.Groups["ports"].Value.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
 
