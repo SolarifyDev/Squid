@@ -216,4 +216,28 @@ public class PublishRecipeRecoveryDockerE2ETests : PublishRecipeDockerTest
         (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one", "the previous version is serving again");
         app.ContainersOf().ShouldBe([app.ContainerName]);
     }
+
+    // Whatever went on alone would change the containers under the next deployment.
+    [Fact]
+    public async Task KilledOutrightWhileGoingBack_NothingGoesOnWithoutTheScript()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        // The first rename puts the old container aside, the second gives it its name back.
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), app.NewShim(s => (s.StopAfterRun, s.PauseAfter, s.PauseNth) = (2, "rename", 2)), "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+        running.Kill();
+
+        app.IsRunning(app.ContainerName).ShouldBeFalse("it was killed before it started the old container again");
+
+        var next = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-three", command: "[\"sh\",\"-c\",\"exit 1\"]"), version: "3.0.0");
+
+        next.ExitCode.ShouldNotBe(0);
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+    }
 }
