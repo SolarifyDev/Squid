@@ -42,6 +42,16 @@ public class AppController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>The variables the app runs with where it is published to, and whether the online version has each of them yet. The value of a secret is never in it. They are changed with a publish.</summary>
+    [CanonicalRoute("GET", "{projectId:int}/variables")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppVariablesResponse))]
+    public async Task<IActionResult> GetAppVariablesAsync([FromRoute] int projectId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAppVariablesRequest, GetAppVariablesResponse>(new GetAppVariablesRequest { ProjectId = projectId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>The servers an app can run on; the ones that cannot be chosen now say why.</summary>
     [CanonicalRoute("GET", "servers")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppServersResponse))]
