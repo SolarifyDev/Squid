@@ -19,7 +19,8 @@ public sealed partial class SecretRedactor
 
     private static readonly Regex SignInHeader = Pattern(@"\b(?:Bearer|Basic|Digest)[ \t]+(?<value>[^\s""'`]{6,})", RegexOptions.IgnoreCase);
 
-    private static readonly Regex SignInOption = Pattern(@"(?<![\w-])(?:-u|--user)[ =]*[""']?[^\s:""']*:(?<value>[^\s""']+)|\b(?:sshpass|mysql\w*|mariadb[\w-]*|login|useradd|usermod|redis-cli)\b[^\r\n]*?[\s""']-[pa][\s""',]*(?<value>[^\s""']+)|:(?<value>[^\s""':]+)[""']?\s*\|\s*(?:sudo\s+)?chpasswd");
+    // app:x@tcp(db:3306), app:x@host. Not npm:left-pad@latest, me:3000/@vite or an image with its hash.
+    private static readonly Regex UserAndPassword = Pattern(@"(?<![\w/@:.\-])(?!(?:npm|mailto|file|link|portal|patch|workspace|docker-image|git|github|https?):)[\w.\-+%]{1,64}:(?!//|\d{1,5}/)(?<value>[^\s""'`<>]{1,200})(?=@(?!sha\d+:)(?:[A-Za-z\[(]|\d{1,3}(?:\.\d{1,3}){3}))");
 
     private static readonly Regex HookAddress = Pattern(@"(?<=hooks\.slack\.com/|discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot)[^\s""'`<>]+", RegexOptions.IgnoreCase);
 
@@ -29,19 +30,25 @@ public sealed partial class SecretRedactor
 
     private static readonly Regex RestOfWrapped = Pattern(@"\G[ \t]*\\?\r?\n[ \t]*(?<value>[A-Za-z0-9+/=_\-]+)[ \t]*\\?(?=\r?\n|\z)");
 
+    private readonly HashSet<int> _wrappedFrom = new();
+
     private void HideShapes()
     {
-        foreach (Match match in KeyBlock.Matches(_text)) Hide(match.Index, match.Index + match.Length);
+        foreach (var match in Each(KeyBlock)) Hide(match.Index, match.Index + match.Length);
 
-        foreach (var match in PlainSecretPatterns.Find(_text)) HideWithRest(match.Index, match.Index + match.Length);
+        foreach (var match in PlainSecretPatterns.Find(_text))
+        {
+            Check();
+            HideWithRest(match.Index, match.Index + match.Length);
+        }
 
         foreach (var pattern in new[] { TokenStart, UrlCredentials, HookAddress, Uuid })
-            foreach (Match match in pattern.Matches(_text)) HideWithRest(match.Index, match.Index + match.Length);
+            foreach (var match in Each(pattern)) HideWithRest(match.Index, match.Index + match.Length);
 
-        foreach (var pattern in new[] { SignInHeader, SignInOption })
-            foreach (Match match in pattern.Matches(_text)) HideWithRest(match.Groups["value"].Index, match.Groups["value"].Index + match.Groups["value"].Length);
+        foreach (var pattern in new[] { SignInHeader, UserAndPassword })
+            foreach (var match in Each(pattern)) HideWithRest(match.Groups["value"].Index, match.Groups["value"].Index + match.Groups["value"].Length);
 
-        foreach (Match match in Candidate.Matches(_text))
+        foreach (var match in Each(Candidate))
             if (LooksRandom(match.Value)) HideWithRest(match.Index, match.Index + match.Length);
     }
 
@@ -56,8 +63,10 @@ public sealed partial class SecretRedactor
 
     private void HideWrapped(int end)
     {
-        while (RestOfWrapped.Match(_text, end) is { Success: true } next && next.Groups["value"] is var rest && !rest.Value.All(c => char.IsAsciiLetterLower(c) || c == '-'))
+        // Where another one was followed from already, the rest is hidden: a file of nothing but such lines is gone over once.
+        while (_wrappedFrom.Add(end) && RestOfWrapped.Match(_text, end) is { Success: true } next && next.Groups["value"] is var rest && !rest.Value.All(c => char.IsAsciiLetterLower(c) || c == '-'))
         {
+            Check();
             Hide(rest.Index, rest.Index + rest.Length);
             end = next.Index + next.Length;
         }

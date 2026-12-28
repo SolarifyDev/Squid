@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
+using Squid.Core.Services.Security.Redaction.Exceptions;
 
 namespace Squid.Core.Services.Security.Redaction;
 
@@ -15,35 +18,67 @@ public sealed partial class SecretRedactor
     public const string Marker = "[hidden]";
 
     private readonly string _text;
+    private readonly TimeSpan _limit;
+    private readonly CancellationToken _ct;
+    private readonly long _startedAt = Stopwatch.GetTimestamp();
     private readonly List<(int Start, int End)> _spans = new();
 
-    private SecretRedactor(string text)
+    private SecretRedactor(string text, TimeSpan limit, CancellationToken ct)
     {
         _text = text;
+        _limit = limit;
+        _ct = ct;
     }
 
-    /// <summary>Throws <see cref="System.Text.RegularExpressions.RegexMatchTimeoutException"/> for a text that would take too long: it must then not be shown at all.</summary>
-    public static RedactedText Redact(string path, string text)
+    /// <summary>Throws <see cref="RedactionTimedOutException"/> for a text that takes longer than <paramref name="limit"/>: it must then not be shown at all.</summary>
+    public static RedactedText Redact(string path, string text, TimeSpan limit, CancellationToken ct) => new SecretRedactor(text, limit, ct).Run(r =>
     {
-        var redactor = new SecretRedactor(text);
+        r.HideShapes();
+        r.HideNamedValues();
+        r.HidePairs();
+        r.HideCommands();
 
-        redactor.HideShapes();
-        redactor.HideNamedValues();
-        redactor.HidePairs();
-
-        if (IsVariablesFile(path)) redactor.HideDoubtfulVariables();
-
-        return redactor.Build();
-    }
+        if (IsVariablesFile(path)) r.HideDoubtfulVariables();
+    });
 
     /// <summary>A path without what looks like a credential in it.</summary>
-    public static string RedactPath(string path)
+    public static string RedactPath(string path, TimeSpan limit, CancellationToken ct) => new SecretRedactor(path, limit, ct).Run(r => r.HideShapes()).Text;
+
+    private RedactedText Run(Action<SecretRedactor> hide)
     {
-        var redactor = new SecretRedactor(path);
+        try
+        {
+            Check();
+            hide(this);
 
-        redactor.HideShapes();
+            return Build();
+        }
+        catch (RegexMatchTimeoutException ex)
+        {
+            throw new RedactionTimedOutException(_limit, ex);
+        }
+    }
 
-        return redactor.Build().Text;
+    // In every loop: the text comes from a stranger, who may have written it to keep this server busy.
+    private void Check()
+    {
+        _ct.ThrowIfCancellationRequested();
+
+        if (Stopwatch.GetElapsedTime(_startedAt) > _limit) throw new RedactionTimedOutException(_limit);
+    }
+
+    private IEnumerable<Match> Each(Regex pattern) => Each(pattern, _text);
+
+    private IEnumerable<Match> Each(Regex pattern, string text)
+    {
+        for (var match = pattern.Match(text); match.Success; match = match.NextMatch())
+        {
+            Check();
+
+            yield return match;
+        }
+
+        Check();
     }
 
     private static bool IsVariablesFile(string path) => path[(path.LastIndexOf('/') + 1)..].StartsWith(".env", StringComparison.OrdinalIgnoreCase);
@@ -66,6 +101,8 @@ public sealed partial class SecretRedactor
 
         foreach (var (start, end) in merged)
         {
+            Check();
+
             result.Append(_text, at, start - at).Append(Marker);
 
             // A key of thirty lines is still thirty lines, so what follows it keeps its line number.

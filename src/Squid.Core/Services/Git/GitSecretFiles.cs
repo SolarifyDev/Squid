@@ -10,10 +10,16 @@ public static class GitSecretFiles
     private static readonly string[] Templates = [".env.example", ".env.sample"];
 
     // More names, of files an app may well need: a snapshot keeps them, but nobody is shown what is in them.
-    private static readonly string[] PrivateFolders = [".kube", ".gnupg", ".azure", ".git", "gcloud"];
-    private static readonly string[] PrivateNames = [".netrc", "_netrc", ".git-credentials", ".dockercfg", ".pgpass", ".my.cnf", ".htpasswd", ".vault-token", ".terraformrc", ".s3cfg", ".boto", "credentials", "credentials.json", "secrets.json"];
-    private static readonly string[] PrivateBeginnings = [".env", "id_"];
+    private static readonly string[] PrivateFolders = [".kube", ".gnupg", ".azure", ".git", "gcloud", "secrets"];
+    private static readonly string[] PrivateNames = [".netrc", "_netrc", ".git-credentials", ".dockercfg", ".pgpass", ".my.cnf", ".htpasswd", ".vault-token", ".terraformrc", ".s3cfg", ".boto", "credentials", "credentials.json", "credentials.yml.enc", "auth.json", ".yarnrc.yml", "wp-config.php", "local.settings.json", "env"];
+    private static readonly string[] PrivateBeginnings = [".env", "env.", "id_"];
     private static readonly string[] PrivateParts = ["pem", "key", "pfx", "p12", "p8", "ppk", "jks", "keystore", "kdbx", "ovpn", "env", "tfstate", "tfvars"];
+    private static readonly string[] PrivateEndings = ["sql", "csv", "tsv", "dump", "bak", "log"];
+    private static readonly string[] PrivateInside = ["kubeconfig", "service-account", "service_account", "serviceaccount", "adminsdk", "client_secret"];
+
+    // A word only counts in a file of data: src/token-list.tsx is a program.
+    private static readonly string[] PrivateWords = ["secret", "secrets", "password", "passwords", "token", "tokens"];
+    private static readonly string[] DataEndings = ["json", "yaml", "yml", "toml", "ini", "txt", "xml", "properties"];
 
     public static bool Matches(string path)
     {
@@ -34,8 +40,17 @@ public static class GitSecretFiles
     {
         if (Templates.Contains(name)) return false;
 
-        return PrivateNames.Contains(name) || name.Contains("kubeconfig") || PrivateBeginnings.Any(b => name.StartsWith(b, StringComparison.Ordinal)) || name.Split('.').Skip(1).Any(PrivateParts.Contains);
+        var parts = name.Split('.');
+
+        return PrivateNames.Contains(name) || PrivateInside.Any(name.Contains) || PrivateBeginnings.Any(b => name.StartsWith(b, StringComparison.Ordinal))
+            || parts.Skip(1).Any(PrivateParts.Contains) || (parts.Length > 1 && PrivateEndings.Contains(parts[^1])) || IsHistory(name) || IsDataNamedAfterSecret(name, parts);
     }
+
+    // What somebody typed into a shell or a database: .bash_history, .psql_history.
+    private static bool IsHistory(string name) => name.StartsWith('.') && name.EndsWith("_history", StringComparison.Ordinal);
+
+    private static bool IsDataNamedAfterSecret(string name, string[] parts)
+        => (parts.Length == 1 || DataEndings.Contains(parts[^1])) && name.Split('.', '-', '_', ' ').Any(PrivateWords.Contains);
 
     private static bool IsDockerSignIn(string[] parts) => parts.Length > 1 && parts[^2] == ".docker" && parts[^1] == "config.json";
 

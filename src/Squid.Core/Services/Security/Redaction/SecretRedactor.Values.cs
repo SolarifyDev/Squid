@@ -16,7 +16,14 @@ public sealed partial class SecretRedactor
     private static readonly Regex JoinedText = Pattern(@"\G\s*(?:\\\s*)?(?:(?:\+|\.{1,2}|&|\|\||\?\?|//[^\r\n]*)\s*)*[A-Za-z@$]{0,2}(?=[""'`])");
     private static readonly Regex TextPrefix = Pattern(@"\G[A-Za-z@$]{0,2}(?=[""'`])");
 
+    // Behind a value, on its line: a comment, or the value taken when the first is not there. An old password is often left in either.
+    private static readonly Regex Comment = Pattern(@"\G[ \t]*[,;)\]}]{0,5}[ \t]*(?=#|//|/\*|--[ \t]|<!--)");
+    private static readonly Regex OtherValue = Pattern(@"\G[ \t]*(?:\|\||&&|\?|(?:or|and|xor|if|else|unless)\b)", RegexOptions.IgnoreCase);
+
     private static readonly Regex VariableLine = Pattern(@"^[ \t]*#?[ \t]*(?:export[ \t]+)?(?<name>[A-Za-z_][\w.\-]*)[ \t]*=[ \t]*(?<value>[^\r\n]*)", RegexOptions.Multiline);
+
+    private readonly HashSet<int> _joinedFrom = new();
+    private List<int> _lineStarts;
 
     /// <summary>Hides the value that begins at <paramref name="at"/>. Returns where it ends.</summary>
     private int HideValue(int at, string sign)
@@ -29,7 +36,7 @@ public sealed partial class SecretRedactor
         {
             start = reference.Index + reference.Length;
 
-            if (EndOfReference.IsMatch(_text, start)) return start;
+            if (EndOfReference.IsMatch(_text, start)) return HideComment(start);
         }
 
         return HideAt(start, sign);
@@ -63,13 +70,22 @@ public sealed partial class SecretRedactor
     {
         var end = EndOfLine(start);
 
-        while (end < _text.Length && _text[start..end].TrimEnd().EndsWith('\\')) end = EndOfLine(end + 1);
+        while (end < _text.Length && IsContinued(start, end)) end = EndOfLine(end + 1);
 
         if (indentedGoesOn) end = EndOfIndented(end);
 
         Hide(start, end);
 
         return end;
+    }
+
+    private bool IsContinued(int start, int end)
+    {
+        Check();
+
+        while (end > start && char.IsWhiteSpace(_text[end - 1])) end--;
+
+        return end > start && _text[end - 1] == '\\';
     }
 
     private int HideText(int quote)
@@ -86,6 +102,10 @@ public sealed partial class SecretRedactor
     {
         while (at < _text.Length && JoinedText.Match(_text, at) is { Success: true } joined)
         {
+            Check();
+
+            if (!_joinedFrom.Add(at)) return at;
+
             var quote = at + joined.Length;
             var end = EndOfText(quote);
 
@@ -93,13 +113,25 @@ public sealed partial class SecretRedactor
             at = end;
         }
 
+        if (Comment.IsMatch(_text, at)) return HideComment(at);
+
         var next = SkipBlanks(at);
 
+        if (OtherValue.IsMatch(_text, at)) return HideRest(next);
         if (next >= _text.Length || IsLineEnd(next) || _text[next] is ',' or ';' or ')' or ']' or '}' or '>' or '/' or '<' or '#' or ':' or '\\' or '|' || (next > at && char.IsLetterOrDigit(_text[next]))) return at;
 
-        Hide(next, EndOfLine(next));
+        return HideRest(next);
+    }
 
-        return EndOfLine(next);
+    private int HideComment(int at) => Comment.Match(_text, at) is { Success: true } comment ? HideRest(comment.Index + comment.Length) : at;
+
+    private int HideRest(int at)
+    {
+        var end = EndOfLine(at);
+
+        Hide(at, end);
+
+        return end;
     }
 
     // Everything under a secret name is one, but the names in there stay.
@@ -110,6 +142,8 @@ public sealed partial class SecretRedactor
 
         while (at < end)
         {
+            Check();
+
             var c = _text[at];
 
             if (c is ':' or '=') nameMayFollow = false;
@@ -151,7 +185,7 @@ public sealed partial class SecretRedactor
     {
         var at = 0;
 
-        foreach (Match line in VariableLine.Matches(_text))
+        foreach (var line in Each(VariableLine))
         {
             if (line.Index < at) continue;
 
@@ -181,6 +215,8 @@ public sealed partial class SecretRedactor
     {
         while (start < end)
         {
+            Check();
+
             var lineEnd = Math.Min(EndOfLine(start), end);
 
             if (!_text[start..lineEnd].TrimStart().StartsWith('#')) Hide(start, lineEnd);
@@ -204,6 +240,25 @@ public sealed partial class SecretRedactor
     }
 
     private bool IsLineEnd(int at) => at >= _text.Length || _text[at] is '\r' or '\n';
+
+    // Looked up, not searched for: a file may be one long line.
+    private int StartOfLine(int at)
+    {
+        _lineStarts ??= LineStarts();
+
+        var found = _lineStarts.BinarySearch(at);
+
+        return _lineStarts[found >= 0 ? found : ~found - 1];
+    }
+
+    private List<int> LineStarts()
+    {
+        var starts = new List<int> { 0 };
+
+        for (var end = _text.IndexOf('\n'); end >= 0; end = _text.IndexOf('\n', end + 1)) starts.Add(end + 1);
+
+        return starts;
+    }
 
     private int EndOfLine(int at)
     {
@@ -252,12 +307,14 @@ public sealed partial class SecretRedactor
     // Where the lines end that follow this line's end and are indented further than its first word. Empty lines in between belong to them, and so does a list that begins right under the name.
     private int EndOfIndented(int lineEnd)
     {
-        var lineStart = lineEnd == 0 ? 0 : _text.LastIndexOf('\n', lineEnd - 1) + 1;
+        var lineStart = StartOfLine(lineEnd);
         var indent = SkipDashes(lineStart) - lineStart;
         var end = Math.Min(lineEnd, _text.Length);
 
         for (var next = EndOfLine(lineEnd) + 1; next < _text.Length; next = EndOfLine(next) + 1)
         {
+            Check();
+
             var first = SkipBlanks(next);
 
             if (IsLineEnd(first)) continue;

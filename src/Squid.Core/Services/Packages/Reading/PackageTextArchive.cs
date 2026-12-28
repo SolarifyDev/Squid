@@ -1,13 +1,13 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
-using System.Text.RegularExpressions;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.Git;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Security.Redaction;
+using Squid.Core.Services.Security.Redaction.Exceptions;
 using Squid.Core.Settings.BuiltInFeed;
 using Squid.Message.Constants;
 using Squid.Message.Models.BuiltInPackages;
@@ -33,9 +33,10 @@ internal sealed class PackageTextArchive(string path, PackageReadingSetting sett
         {
             var format = BuiltInPackageFormats.Detect(path);
             var entries = List(format);
-            var texts = ReadTexts(format, Choose(entries, wanted));
+            var named = entries.Where(e => e.Path.Length <= setting.MaxNameLength).ToList();
+            var texts = ReadTexts(format, Choose(named, wanted));
 
-            return _result with { Names = entries.Take(setting.MaxNames).Select(e => SecretRedactor.RedactPath(e.Path)).ToList(), FileCount = entries.Count, Files = texts };
+            return _result with { Names = named.Take(setting.MaxNames).Select(e => ShownPath(e.Path)).ToList(), FileCount = entries.Count, Files = texts };
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnsupportedPackageFormatException)
         {
@@ -98,7 +99,19 @@ internal sealed class PackageTextArchive(string path, PackageReadingSetting sett
 
     private void Leave(string file, string reason)
     {
-        if (_result.NotRead.Count < setting.MaxNames) _result.NotRead.Add(new PackageFileNotRead(SecretRedactor.RedactPath(file), reason));
+        if (_result.NotRead.Count < setting.MaxNames && file.Length <= setting.MaxNameLength) _result.NotRead.Add(new PackageFileNotRead(ShownPath(file), reason));
+    }
+
+    private string ShownPath(string file)
+    {
+        try
+        {
+            return SecretRedactor.RedactPath(file, setting.MaxTimePerFile, ct);
+        }
+        catch (RedactionTimedOutException)
+        {
+            return SecretRedactor.Marker;
+        }
     }
 
     private List<PackageTextContent> ReadTexts(BuiltInPackageFormat format, List<Entry> chosen)
@@ -120,15 +133,13 @@ internal sealed class PackageTextArchive(string path, PackageReadingSetting sett
     {
         if (Decode(read()) is not { } text) return NotRead(entry, PackageFileNotReadReasons.NotText);
 
-        ct.ThrowIfCancellationRequested();
-
         try
         {
-            var redacted = SecretRedactor.Redact(entry.Path, text);
+            var redacted = SecretRedactor.Redact(entry.Path, text, setting.MaxTimePerFile, ct);
 
-            return new PackageTextContent(SecretRedactor.RedactPath(entry.Path), redacted.Text, redacted.Hidden);
+            return new PackageTextContent(ShownPath(entry.Path), redacted.Text, redacted.Hidden);
         }
-        catch (RegexMatchTimeoutException)
+        catch (RedactionTimedOutException)
         {
             return NotRead(entry, PackageFileNotReadReasons.NotChecked);
         }

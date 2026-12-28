@@ -59,6 +59,26 @@ public class PackageTextReaderTests
     [InlineData(".git/config")]
     [InlineData("infra/terraform.tfstate.backup")]
     [InlineData("secrets.json")]
+    [InlineData("db/seed.sql")]
+    [InlineData("users.csv")]
+    [InlineData("app.log")]
+    [InlineData("config.php.bak")]
+    [InlineData("home/.bash_history")]
+    [InlineData(".psql_history")]
+    [InlineData("auth.json")]
+    [InlineData(".yarnrc.yml")]
+    [InlineData("wp-config.php")]
+    [InlineData("local.settings.json")]
+    [InlineData("config/credentials.yml.enc")]
+    [InlineData("my-service-account.json")]
+    [InlineData("shop-firebase-adminsdk-ab.json")]
+    [InlineData("client_secret_1.json")]
+    [InlineData("db-password.txt")]
+    [InlineData("api_tokens.yaml")]
+    [InlineData("password")]
+    [InlineData("secrets/db.conf")]
+    [InlineData("env")]
+    [InlineData("env.production")]
     public async Task AFileThatMayHoldASecret_IsNeverOpened(string path)
     {
         var texts = await ReadAsync(Pack(false, (path, "horse")), path);
@@ -72,6 +92,10 @@ public class PackageTextReaderTests
     [InlineData("app/.env.sample")]
     [InlineData("docker/config.json")]
     [InlineData("src/keyboard.js")]
+    [InlineData("src/token-list.tsx")]
+    [InlineData("src/environment.ts")]
+    [InlineData("src/history.json")]
+    [InlineData("logs/readme.md")]
     [InlineData("src/environment.ts")]
     public async Task AFileThatOnlySoundsLikeOne_IsRead(string path) => (await ReadAsync(Pack(false, (path, "")), path)).Files.Single().Path.ShouldBe(path);
 
@@ -164,6 +188,32 @@ public class PackageTextReaderTests
         texts.Names.ShouldBe(["a.txt"]);
         texts.FileCount.ShouldBe(2);
         texts.Files.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AFileWithAVeryLongPath_IsCounted_ButNeitherNamedNorRead()
+    {
+        var shown = string.Concat(Enumerable.Repeat("a/", 255)) + "bb";
+        var tooLong = shown + "b";
+
+        var texts = await ReadAsync(Pack(true, (shown, "1"), (tooLong, "2")), shown, tooLong);
+
+        texts.Names.ShouldBe([shown]);
+        texts.Files.Select(f => f.Path).ShouldBe([shown]);
+        texts.NotRead.ShouldBeEmpty();
+        texts.FileCount.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AFileWhoseSecretsAreNotFoundInTime_IsNotShown()
+    {
+        _setting.MaxTimePerFile = TimeSpan.Zero;
+
+        var texts = await ReadAsync(Pack(false, ("a.txt", "a")), "a.txt");
+
+        texts.Files.ShouldBeEmpty();
+        texts.NotRead.Single().Reason.ShouldBe(PackageFileNotReadReasons.NotChecked);
+        texts.Names.ShouldBe(["[hidden]"]);
     }
 
     [Fact]

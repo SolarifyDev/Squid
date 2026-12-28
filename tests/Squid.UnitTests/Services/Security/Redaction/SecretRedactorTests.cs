@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Squid.Core.Services.Security.Redaction;
+using Squid.Core.Services.Security.Redaction.Exceptions;
 
 namespace Squid.UnitTests.Services.Security.Redaction;
 
@@ -9,6 +10,9 @@ namespace Squid.UnitTests.Services.Security.Redaction;
 public class SecretRedactorTests
 {
     private const string Plain = "blue-horse 7";
+
+    // Far more than any of these takes, so that a busy machine fails none of them.
+    private static RedactedText Redact(string path, string text) => SecretRedactor.Redact(path, text, TimeSpan.FromSeconds(30), CancellationToken.None);
 
     // === the value of a secret name, however the two are written ===
 
@@ -84,7 +88,27 @@ public class SecretRedactorTests
         "config['@']['live'] = '#';",
         "variable \"@\" { default = \"#\" }",
         "@ (for the admin): #",
-        "@（管理員）：#"
+        "@（管理員）：#",
+        "@＝#",
+        "x.@(user, \"#\")",
+        "x.@(\"admin\", \"#\")",
+        "x.@({ user: \"admin\", value: f(\"#\") })",
+        "x.@ (user, '#')",
+        "- --@\n- #",
+        "  - \"--@\"\n  - \"#\"",
+        "[tool, --@, #]",
+        "@=$(cat <<EOF\n#\nEOF\n)\nport=3000",
+        "cat > @ <<'EOF'\n#\nEOF\nport=3000",
+        "cat <<-EOF > @\n#\n#",
+        "INSERT INTO users (name, @) VALUES ('admin', '#')",
+        "insert into users (`@`, name)\nvalues ('#', 'a, b'), ('#', f(1, 2))",
+        "INSERT INTO users (name, @) VALUES ('a, b', '#')",
+        "INSERT INTO users (name, @) VALUES (f(1, 2), '#')",
+        "@: 'a', // #",
+        "@: 'a' -- #",
+        "@ = 'a' or \"#\"",
+        "@ = \"a\" if x else #",
+        "@: ${OTHER} // #"
     }.SelectMany(way => new[] { "DB_PASSWORD", "clientSecret", "api-key", "smtp.passwd", "SESSION_TOKEN" }.Select(name => new object[] { way, name }));
 
     [Theory]
@@ -92,7 +116,7 @@ public class SecretRedactorTests
     public void TheValueOfASecretName_IsHidden_HoweverItIsWritten_AndTheNameAndLinesStay(string way, string name)
     {
         var text = way.Replace("@", name).Replace("#", Plain);
-        var result = SecretRedactor.Redact("config/app.txt", text);
+        var result = Redact("config/app.txt", text);
 
         result.Text.ShouldNotContain("blue");
         result.Text.ShouldNotContain("horse");
@@ -132,10 +156,46 @@ public class SecretRedactorTests
     [InlineData("密碼：blue-horse")]
     [InlineData("数据库密码: blue-horse")]
     [InlineData("Passwort: blue-horse")]
+    [InlineData("password: 'a' # blue-horse")]
+    [InlineData("new NetworkCredential(\"admin\", \"blue-horse\")")]
+    [InlineData("setCredentials('admin', 'blue-horse')")]
+    [InlineData("basicAuth(\"admin\", \"blue-horse\")")]
+    [InlineData("sql.Open(\"mysql\", \"app:blue-horse@tcp(127.0.0.1:3306)/shop\")")]
+    [InlineData("sftp app:blue-horse@host")]
+    [InlineData("rsync app:blue/horse@10.0.0.1:/data .")]
+    [InlineData("INSERT INTO passwords (name, hint) VALUES ('a', 'blue-horse')")]
+    [InlineData("CREATE USER app IDENTIFIED BY 'blue-horse'")]
+    [InlineData("CREATE USER app IDENTIFIED WITH mysql_native_password BY 'blue-horse';")]
+    [InlineData("ConvertTo-SecureString 'blue-horse' -AsPlainText -Force")]
+    [InlineData("ConvertTo-SecureString -AsPlainText -Force -String blue-horse")]
+    [InlineData("\"blue-horse\" | ConvertTo-SecureString -AsPlainText -Force")]
+    [InlineData("echo blue-horse | docker login -u me --password-stdin")]
+    [InlineData("printf 'blue-horse' | docker login \\\n  --password-stdin")]
+    [InlineData("echo -n blue-horse | docker secret create greeting -")]
+    [InlineData("kubectl create secret generic a --from-literal=greeting=blue-horse")]
+    [InlineData("kubectl create secret generic a --from-literal 'greeting=blue-horse'")]
+    [InlineData("openssl enc -aes-256-cbc -k blue-horse -in a")]
+    [InlineData("openssl rsa -passin pass:blue-horse -in a")]
+    [InlineData("keytool -genkey -storepass blue-horse -alias a")]
+    [InlineData("keytool -genkey -keypass blue-horse -alias a")]
+    [InlineData("mongosh -u root -p blue-horse")]
+    [InlineData("mongo admin -u root -pblue-horse")]
+    [InlineData("sqlcmd -S db -U sa -P blue-horse")]
+    [InlineData("sqlcmd -S db -U sa -Pblue-horse")]
+    [InlineData("7z a -pblue-horse a.7z")]
+    [InlineData("- mysqladmin\n- ping\n- -pblue-horse")]
+    [InlineData("- mysql\n- -p\n- blue-horse")]
+    [InlineData("rabbitmqctl add_user app blue-horse")]
+    [InlineData("ldapsearch -x -D cn=admin -w blue-horse")]
+    [InlineData("net user app blue-horse /add")]
+    [InlineData("  stringData:\n    greeting: blue-horse")]
+    [InlineData("密碼是 blue-horse")]
+    [InlineData("默认密码为blue-horse")]
+    [InlineData("contraseña es blue-horse")]
     [InlineData("kind: Secret\nmetadata:\n  name: app\nstringData:\n  greeting: blue-horse")]
     [InlineData("kind: ConfigMap\n---\ndata:\n  greeting: blue-horse\nkind: Secret\n---\nkind: Service")]
     [InlineData("{\"kind\": \"Secret\", \"data\": {\"greeting\": \"blue-horse\"}}")]
-    public void OtherWaysToPassASecret_AreHidden(string text) => SecretRedactor.Redact("notes.md", text).Text.ShouldNotContain("horse");
+    public void OtherWaysToPassASecret_AreHidden(string text) => Redact("notes.md", text).Text.ShouldNotContain("horse");
 
     // === what looks like a secret, under a name that says nothing ===
 
@@ -150,8 +210,8 @@ public class SecretRedactorTests
     [InlineData("qwpoeirutyalskdjfhgzmxncbvqpwo")]
     public void SomethingRandom_IsHidden_UnderAnyName(string value)
     {
-        SecretRedactor.Redact("a.yaml", $"note: {value}").Text.ShouldBe($"note: {SecretRedactor.Marker}");
-        SecretRedactor.Redact("a.js", $"run(\"{value}\")").Text.ShouldNotContain(value);
+        Redact("a.yaml", $"note: {value}").Text.ShouldBe($"note: {SecretRedactor.Marker}");
+        Redact("a.js", $"run(\"{value}\")").Text.ShouldNotContain(value);
     }
 
     // Written in pieces, so that nobody's scanner takes this file for one that holds a key.
@@ -164,7 +224,7 @@ public class SecretRedactorTests
     [InlineData("eyJhbGciOiJ", "IUzI1NiJ9.eyJzdWIi.abc")]
     [InlineData("API-", "ABCDEFGHIJ")]
     public void AKnownKindOfToken_IsHidden_EvenItsFirstPart(string start, string rest)
-        => SecretRedactor.Redact("a.js", $"run(\"{start}{rest}\")").Text.ShouldBe($"run(\"{SecretRedactor.Marker}\")");
+        => Redact("a.js", $"run(\"{start}{rest}\")").Text.ShouldBe($"run(\"{SecretRedactor.Marker}\")");
 
     [Theory]
     [InlineData("SUPABASE_ANON_KEY")]
@@ -172,8 +232,8 @@ public class SecretRedactorTests
     [InlineData("SITE_KEY")]
     public void ANameMeantToBePublic_KeepsItsValue_UnlessThatIsASecret(string name)
     {
-        SecretRedactor.Redact("a.txt", $"{name}=abc").Text.ShouldBe($"{name}=abc");
-        SecretRedactor.Redact("a.txt", $"{name}=sk" + "_live_abcdefgh").Text.ShouldBe($"{name}={SecretRedactor.Marker}");
+        Redact("a.txt", $"{name}=abc").Text.ShouldBe($"{name}=abc");
+        Redact("a.txt", $"{name}=sk" + "_live_abcdefgh").Text.ShouldBe($"{name}={SecretRedactor.Marker}");
     }
 
     [Theory]
@@ -184,23 +244,23 @@ public class SecretRedactorTests
     {
         var text = $"first\n  -----BEGIN {kind}-----\n  QUJD\n  xy==\n  -----END {kind}-----\nlast: 1";
 
-        SecretRedactor.Redact("notes.txt", text).Text.ShouldBe($"first\n  {SecretRedactor.Marker}\n\n\n\nlast: 1");
+        Redact("notes.txt", text).Text.ShouldBe($"first\n  {SecretRedactor.Marker}\n\n\n\nlast: 1");
     }
 
     [Fact]
     public void AKeyBlockWithoutItsEnd_IsHiddenToTheEndOfTheFile()
-        => SecretRedactor.Redact("notes.txt", "a\n-----BEGIN EC PRIVATE KEY-----\nQUJD\nabc").Text.ShouldBe($"a\n{SecretRedactor.Marker}\n\n");
+        => Redact("notes.txt", "a\n-----BEGIN EC PRIVATE KEY-----\nQUJD\nabc").Text.ShouldBe($"a\n{SecretRedactor.Marker}\n\n");
 
     [Fact]
     public void AKeyFileOfPuTTY_IsHiddenAsAWhole()
-        => SecretRedactor.Redact("notes.txt", "PuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 1\nAAAAabc").Text.ShouldNotContain("AAAAabc");
+        => Redact("notes.txt", "PuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 1\nAAAAabc").Text.ShouldNotContain("AAAAabc");
 
     [Theory]
     [InlineData("a = \"ghp_abcdefgh\" +\n    \"second\"")]
     [InlineData("a = \"k3v9x2m7q8w1z5t4r6y0\" \\\n    \"second\"")]
     [InlineData("a: k3v9x2m7q8w1z5t4r6y0k3v9x2m7q8w1z5t4r6y0\n  Second1\nb: 1")]
     public void ASecretSplitOverLines_IsHiddenToItsEnd(string text)
-        => SecretRedactor.Redact("a.txt", text).Text.ToLowerInvariant().ShouldNotContain("second");
+        => Redact("a.txt", text).Text.ToLowerInvariant().ShouldNotContain("second");
 
     // === an example file ===
 
@@ -211,8 +271,8 @@ public class SecretRedactorTests
     [InlineData("PORT=3000\nblue horse", "horse")]
     public void AnExampleFile_ShowsOnlyValuesKnownToBeHarmless(string text, string gone)
     {
-        SecretRedactor.Redact("app/.env.example", text).Text.ShouldNotContain(gone);
-        SecretRedactor.Redact("app/readme.txt", text).Text.ShouldContain(gone);
+        Redact("app/.env.example", text).Text.ShouldNotContain(gone);
+        Redact("app/readme.txt", text).Text.ShouldContain(gone);
     }
 
     [Fact]
@@ -220,7 +280,7 @@ public class SecretRedactorTests
     {
         const string text = "# the app's port\r\nPORT=3000\r\n\r\nLOG_LEVEL=info\r\nAPI_URL=\"http://localhost:4000\"\r\n";
 
-        SecretRedactor.Redact(".env.example", text).ShouldBe(new RedactedText(text, 0));
+        Redact(".env.example", text).ShouldBe(new RedactedText(text, 0));
     }
 
     // === what has to stay, or there would be nothing to give advice on ===
@@ -235,15 +295,28 @@ public class SecretRedactorTests
     [InlineData("config-map.yaml", "kind: ConfigMap\ndata:\n  greeting: hello\n---\nkind: Service\nspec:\n  type: ClusterIP")]
     [InlineData("README.md", "| Route | Port |\n|---|---|\n| /health | 3000 |\n\n| a |")]
     [InlineData("app.ini", "[server]\nport = 3000\n[log]\nlevel = info")]
+    [InlineData("package.json", "{ \"alias\": \"npm:left-pad@latest\", \"bugs\": \"mailto:me@example.com\" }")]
+    [InlineData("compose.yaml", "image: node:20@sha256:abc\nproxy: localhost:3000/@vite/client")]
+    [InlineData("deploy.sh", "echo \"$ROBOT\" | docker login -u me --password-stdin\necho hello | grep h\ncat <<EOF > app.conf\nport 3000\nEOF")]
+    [InlineData("seed.js", "db.run(\"INSERT INTO shops (name, city) VALUES ('Horse', 'Oslo')\")")]
+    [InlineData("main.cpp", "int x = secret << shift;\nint y = 2;")]
     [InlineData("ci.yaml", "token: ${{ secrets.DEPLOY_TOKEN }}\nTOKEN_TTL: 3600\npasswordLogin: true\nPASSWORD_MIN_LENGTH: 8")]
-    public void WhatIsNoSecret_StaysWordForWord(string path, string text) => SecretRedactor.Redact(path, text).ShouldBe(new RedactedText(text, 0));
+    public void WhatIsNoSecret_StaysWordForWord(string path, string text) => Redact(path, text).ShouldBe(new RedactedText(text, 0));
 
     [Fact]
-    public void AKeyThatIsNoName_IsHidden() => SecretRedactor.Redact("a.xml", "<maps key=\"blue-horse\" zoom=\"3\" />").Text.ShouldNotContain("horse");
+    public void LinesHandedToACommand_AreHiddenToTheirEnd_AndWhatFollowsStays()
+        => Redact("run.sh", "cat <<EOF > password\nblue\nEOF\nport 3000").Text.ShouldBe($"cat <<EOF > password\n{SecretRedactor.Marker}\nEOF\nport 3000");
+
+    [Fact]
+    public void AnApostropheInProse_DoesNotHideTheRestOfTheFile()
+        => Redact("notes.md", "The token (it's in the vault) is not here.\nNext line.").Text.ShouldEndWith("\nNext line.");
+
+    [Fact]
+    public void AKeyThatIsNoName_IsHidden() => Redact("a.xml", "<maps key=\"blue-horse\" zoom=\"3\" />").Text.ShouldNotContain("horse");
 
     [Fact]
     public void TheNextEntryOfAList_KeepsItsValue()
-        => SecretRedactor.Redact("k8s.yaml", "- name: A\n  value: one\n- name: DB_PASSWORD\n  value: x\n- name: PORT\n  value: 3000").Text.ShouldBe($"- name: A\n  value: one\n- name: DB_PASSWORD\n  value: {SecretRedactor.Marker}\n- name: PORT\n  value: 3000");
+        => Redact("k8s.yaml", "- name: A\n  value: one\n- name: DB_PASSWORD\n  value: x\n- name: PORT\n  value: 3000").Text.ShouldBe($"- name: A\n  value: one\n- name: DB_PASSWORD\n  value: {SecretRedactor.Marker}\n- name: PORT\n  value: 3000");
 
     [Fact]
     public void ASettingsFileOfAProgramWithSeveralRoles_ShowsTheRole_AndNoneOfItsSecrets()
@@ -258,7 +331,7 @@ public class SecretRedactorTests
             }
             """;
 
-        var shown = SecretRedactor.Redact("appsettings.json", text).Text;
+        var shown = Redact("appsettings.json", text).Text;
 
         shown.ShouldNotContain("horse");
         new[] { "\"Host\": \"cache\"", "\"Hosting\": \"Api\"", "\"From\": \"shop@example.com\"", "\"Count\": 3", "ConnectionStrings", "ApiKey" }.ShouldAllBe(part => shown.Contains(part));
@@ -291,14 +364,60 @@ public class SecretRedactorTests
     [InlineData("\n---\nkind: Secret\ndata: a")]
     [InlineData("login ")]
     [InlineData("password (")]
+    [InlineData("setPassword(")]
+    [InlineData("setPassword('a',")]
+    [InlineData("- --password\n")]
+    [InlineData("--password,")]
+    [InlineData("password <<EOF\n")]
+    [InlineData("INSERT INTO a (password) VALUES ('a'),")]
+    [InlineData("INSERT INTO a (")]
+    [InlineData("echo a |")]
+    [InlineData("a:a@a")]
+    [InlineData("stringData: {")]
+    [InlineData("password: 'a' + ")]
+    [InlineData("\"k3v9x2m7q8w1z5t4r6y0\" + ")]
     public void AFileOfOneThingOverAndOver_IsDoneInTime_OrNotShown(string piece)
     {
-        var text = string.Concat(Enumerable.Repeat(piece, 64 * 1024 / piece.Length));
         var watch = Stopwatch.StartNew();
 
-        try { SecretRedactor.Redact(".env.example", text); }
-        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+        try { SecretRedactor.Redact(".env.example", Repeated(piece, 64), TimeSpan.FromSeconds(2), CancellationToken.None); }
+        catch (RedactionTimedOutException) { }
 
+        // Two seconds, one more for a pattern that was begun just before, and the rest for a busy machine.
         watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10), $"64 KB of '{piece}' took {watch.Elapsed}");
     }
+
+    // Twice as much must not take four times as long. Each of these once did.
+    [Theory]
+    [InlineData("key: ")]
+    [InlineData("name=token value=")]
+    [InlineData("key=\"password\" value=")]
+    [InlineData("value: name: secret ")]
+    [InlineData("A1b2C3d4E5f6G7h8I9j0\n")]
+    public void AFileOfOneThingOverAndOver_IsRead_WithoutGoingOverItAgainAndAgain(string piece)
+    {
+        var watch = Stopwatch.StartNew();
+
+        Redact("a.txt", Repeated(piece, 512));
+
+        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(20), $"512 KB of '{piece}' took {watch.Elapsed}");
+    }
+
+    [Fact]
+    public void ATextThatTakesTooLong_IsNotShown()
+        => Should.Throw<RedactionTimedOutException>(() => SecretRedactor.Redact("a.txt", Repeated("password: a\n", 64), TimeSpan.FromTicks(1), CancellationToken.None)).Limit.ShouldBe(TimeSpan.FromTicks(1));
+
+    [Fact]
+    public void ACallerThatGivesUp_StopsItInTheMiddleOfAFile()
+    {
+        using var givesUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        var text = Repeated("password: 'a'\nk3v9x2m7q8w1z5t4r6y0 setPassword('a')\n", 8 * 1024);
+        var watch = Stopwatch.StartNew();
+
+        Should.Throw<OperationCanceledException>(() => SecretRedactor.Redact("a.txt", text, TimeSpan.FromMinutes(10), givesUp.Token));
+
+        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+    }
+
+    private static string Repeated(string piece, int kilobytes) => string.Concat(Enumerable.Repeat(piece, kilobytes * 1024 / piece.Length));
 }
