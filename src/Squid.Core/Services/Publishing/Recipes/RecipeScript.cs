@@ -12,12 +12,13 @@ public static class RecipeScript
     private const string ResourcePrefix = "Squid.Core.Resources.Recipes.";
     private const string PreludeTemplate = "Prelude";
     private const string ContainerAppTemplate = "ContainerApp";
+    private const string RunOneTemplate = "ContainerAppRun";
 
     private static readonly Regex Placeholder = new(@"\{\{(\w+)\}\}", RegexOptions.Compiled);
 
     public static string Render(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts)
     {
-        var template = Load(PreludeTemplate) + Load(recipeTemplate) + string.Concat(parts.Select(Load)) + Load(ContainerAppTemplate);
+        var template = Load(PreludeTemplate) + Load(recipeTemplate) + string.Concat(parts.Select(Load)) + Load(ContainerAppTemplate) + Load(RunOneTemplate);
 
         return Placeholder.Replace(template, match => ValueOf(match.Groups[1].Value, values));
     }
