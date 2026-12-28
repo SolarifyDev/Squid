@@ -342,7 +342,12 @@ public partial class AppSetupIntegrationTests
 
         await FailAsync(state, ListensOn("3000"));
         await RunQueuedAsync();
-        if (when.StartsWith("begun")) await RunQueuedUntilTheServerStopsAsync("publish counted");
+        if (when.StartsWith("begun"))
+        {
+            await RunQueuedUntilTheServerStopsAsync("publish counted");
+            Server.StartAgain();
+        }
+
         await PublishAppVersionAsync(world, world.Owner, "1.0.0", state.Run.ProjectId, port);
         if (when.StartsWith("begun")) await AnotherServerGoesOnAsync();
         if (when == "an hour later") await SqlAsync($"UPDATE app_setup_run SET approved_until = now() - interval '1 minute'");
