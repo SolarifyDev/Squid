@@ -6,6 +6,7 @@ using Mediator.Net.Pipeline;
 using Squid.Core.Extensions;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.Security;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.OctopusImport;
 using Squid.Message.Commands.ProjectTriggers;
@@ -63,6 +64,9 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
         if (message is PushBuiltInPackageCommand push)
             return new { push.SpaceId, push.PackageId, push.Version, push.Replace, push.FileName, push.Source, push.DeclaredSizeBytes };
 
+        if (message is PushAppVersionCommand version)
+            return new { version.SpaceId, version.ProjectId, version.Version, version.FileName, version.DeclaredSizeBytes };
+
         if (message is ProbeOctopusServerCommand probe)
             return new { probe.SpaceId, ServerHost = OctopusImportServerSourceService.ServerHostOf(probe.ServerUrl), probe.OctopusSpaceId };
 
@@ -79,7 +83,7 @@ public class LoggerSpecification<TContext> : IPipeSpecification<TContext>
     // Task log reads are polled (the UI, an agent following a deployment): their lines are already stored, so the log gets counts and cursors, not the lines again.
     private static object GetSafeResult(object result) => result switch
     {
-        CreatePackageUploadTicketResponse ticket => new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning },
+        SquidResponse<PackageUploadTicketDto> ticket => new { ticket.Code, ticket.Msg, ticket.Data?.Method, ticket.Data?.ExpiresAt, ticket.Data?.Warning },
         SquidResponse<ServerTaskLogPageDto> page => new { page.Code, Lines = page.Data?.Items?.Count, page.Data?.HasMore, page.Data?.NextAfterSequenceNumber },
         SquidResponse<ServerTaskProgressUpdateDto> wait => new { wait.Code, wait.Data?.State, wait.Data?.IsCompleted, Lines = wait.Data?.NewLines?.Count, wait.Data?.HasMoreLines, wait.Data?.NextSequenceNumber },
         _ => GetSafeValue(result)

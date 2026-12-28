@@ -81,6 +81,9 @@ public sealed class GitHttpsServer : IAsyncLifetime
         return repository;
     }
 
+    /// <summary>A repository made by <see cref="Create"/>, once more.</summary>
+    public TestRepository Open(string name) => new(Path.Combine(Root, name + ".git"));
+
     private async Task HandleAsync(HttpContext context)
     {
         var path = context.Request.Path.Value!;
@@ -219,6 +222,20 @@ public sealed class TestRepository
         return Git("rev-parse", "HEAD");
     }
 
+    /// <summary>Adds symbolic links to the last commit's files.</summary>
+    public string CommitLinks(params (string Path, string Target)[] links)
+    {
+        foreach (var (path, target) in links)
+        {
+            var link = Path.Combine(_directory, path);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+            File.CreateSymbolicLink(link, target);
+        }
+
+        return Commit("links");
+    }
+
     public string Git(params string[] arguments) => Run(null, arguments);
 
     public string GitWithInput(string file, params string[] arguments) => Run(file, arguments);
@@ -232,7 +249,7 @@ public sealed class TestRepository
 
         using var process = Process.Start(start)!;
 
-        if (input != null) process.StandardInput.Write(File.ReadAllText(input));
+        if (input != null) process.StandardInput.BaseStream.Write(File.ReadAllBytes(input));
 
         process.StandardInput.Close();
 

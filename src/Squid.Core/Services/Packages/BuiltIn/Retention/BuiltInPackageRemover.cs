@@ -11,9 +11,16 @@ public interface IBuiltInPackageRemover : IScopedDependency
 
     /// <summary>
     /// Deletes the row unless a release selects its version, and says whether it did. The release check is part of the DELETE itself (the very predicate of
-    /// <c>ReleaseSelectionSql</c>, as the replace of a version uses), so a release created a moment ago still stops it.
+    /// <c>ReleaseSelectionSql</c>, as the replace of a version uses), made after taking the row, so a release created a moment ago or being created right now still stops it.
+    /// It waits a few seconds for a release being created, then throws what <see cref="BuiltInPackageVersionLock.IsHeld"/> tells.
     /// </summary>
     Task<bool> DeleteIfUnusedAsync(int id, CancellationToken ct);
+
+    /// <summary>As <see cref="DeleteIfUnusedAsync"/>, without waiting: a version a release being created holds is left alone.</summary>
+    Task<bool> DeleteIfFreeAsync(int id, CancellationToken ct);
+
+    /// <summary>As <see cref="DeleteIfUnusedAsync"/>, and only while the row is the newest of its package and was uploaded through the app by this person since then: every condition is part of the DELETE.</summary>
+    Task<bool> DeleteAppVersionIfUnusedAsync(int id, int uploadedBy, DateTimeOffset since, CancellationToken ct);
 
     /// <summary>
     /// True when any stored version still points at the blob. Blobs are named by content, so several versions, even of different packages, can share one. A version
@@ -32,11 +39,36 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
         return repository.QueryNoTracking<BuiltInPackage>(p => p.Id == id).FirstOrDefaultAsync(ct);
     }
 
-    public async Task<bool> DeleteIfUnusedAsync(int id, CancellationToken ct)
-    {
-        var notSelected = $"NOT {ReleaseSelectionSql.Selects("builtin_package.feed_id", "builtin_package.package_id", "builtin_package.version")}";
+    private static readonly string NotSelected = $"NOT {ReleaseSelectionSql.Selects("builtin_package.feed_id", "builtin_package.package_id", "builtin_package.version")}";
 
-        var deleted = await repository.Database.ExecuteSqlRawAsync($"DELETE FROM builtin_package WHERE id = {{0}} AND {notSelected}", [id], ct).ConfigureAwait(false);
+    public Task<bool> DeleteIfUnusedAsync(int id, CancellationToken ct) => DeleteAsync(BuiltInPackageVersionLock.TakeRowSql, id, ct);
+
+    public async Task<bool> DeleteIfFreeAsync(int id, CancellationToken ct)
+    {
+        try
+        {
+            return await DeleteAsync(BuiltInPackageVersionLock.TakeFreeRowSql, id, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (BuiltInPackageVersionLock.IsHeld(ex))
+        {
+            return false;
+        }
+    }
+
+    private async Task<bool> DeleteAsync(string takeRowSql, int id, CancellationToken ct)
+    {
+        var deleted = await repository.Database.ExecuteSqlRawAsync($"{takeRowSql}DELETE FROM builtin_package WHERE id = {{0}} AND {NotSelected}", [id], ct).ConfigureAwait(false);
+
+        return deleted > 0;
+    }
+
+    public async Task<bool> DeleteAppVersionIfUnusedAsync(int id, int uploadedBy, DateTimeOffset since, CancellationToken ct)
+    {
+        var deleted = await repository.Database.ExecuteSqlRawAsync($$"""
+            {{BuiltInPackageVersionLock.TakeRowSql}}
+            DELETE FROM builtin_package WHERE id = {0} AND source = {1} AND published_by = {2} AND published_date >= {3} AND {{NotSelected}}
+              AND NOT EXISTS (SELECT 1 FROM builtin_package n WHERE n.feed_id = builtin_package.feed_id AND lower(n.package_id) = lower(builtin_package.package_id) AND (n.published_date, n.id) > (builtin_package.published_date, builtin_package.id))
+            """, [id, BuiltInPackageRecorder.AppSource, uploadedBy, since], ct).ConfigureAwait(false);
 
         return deleted > 0;
     }

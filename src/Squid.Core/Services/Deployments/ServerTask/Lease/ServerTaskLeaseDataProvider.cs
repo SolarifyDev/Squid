@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Deployments.Runbooks;
 using Squid.Core.Services.LiveEvents;
 using Squid.Message.Models.Deployments.ServerTask;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
@@ -24,6 +25,12 @@ public interface IServerTaskLeaseDataProvider : IScopedDependency
 
     /// <summary>Renews the lease only while <paramref name="owner"/> still holds it on a running task; returns 0 when it does not.</summary>
     Task<int> RenewAsync(int taskId, string owner, CancellationToken ct = default);
+
+    /// <summary>
+    /// Marks a reaper's running claim immediately stale again so the next sweep can retry promptly instead of waiting a full stale window,
+    /// while matching <paramref name="owner"/> and running state so another node's active lease is never modified.
+    /// </summary>
+    Task<int> ReleaseStaleClaimAsync(int taskId, string owner, TimeSpan staleAfter, CancellationToken ct = default);
 
     Task<List<StaleServerTask>> GetStaleAsync(TimeSpan staleAfter, int take, CancellationToken ct = default);
 
@@ -57,15 +64,22 @@ public class ServerTaskLeaseDataProvider(IRepository repository, ILiveSignal liv
             s => s.SetProperty(t => t.LeaseRenewedAt, t => DateTimeOffset.UtcNow),
             ct);
 
+    public Task<int> ReleaseStaleClaimAsync(int taskId, string owner, TimeSpan staleAfter, CancellationToken ct = default)
+        => repository.ExecuteUpdateAsync<ServerTaskEntity>(
+            t => t.Id == taskId && t.LeaseOwner == owner && (t.State == TaskState.Executing || t.State == TaskState.Cancelling),
+            s => s.SetProperty(t => t.LeaseRenewedAt, t => DateTimeOffset.UtcNow - staleAfter),
+            ct);
+
     public async Task<List<StaleServerTask>> GetStaleAsync(TimeSpan staleAfter, int take, CancellationToken ct = default)
     {
         var stale = await repository.QueryNoTracking<ServerTaskEntity>(IsStale(staleAfter))
-            .OrderBy(t => t.LeaseRenewedAt)
+            .OrderBy(t => t.LeaseRenewedAt ?? t.LastModifiedDate)
+            .ThenBy(t => t.Id)
             .Take(take)
-            .Select(t => new { t.Id, t.State, t.LeaseOwner })
+            .Select(t => new { t.Id, t.State, t.LeaseOwner, t.ServerTaskType })
             .ToListAsync(ct).ConfigureAwait(false);
 
-        return stale.Select(t => new StaleServerTask(t.Id, t.State, t.LeaseOwner)).ToList();
+        return stale.Select(t => new StaleServerTask(t.Id, t.State, t.LeaseOwner) { ServerTaskType = t.ServerTaskType }).ToList();
     }
 
     public async Task<int> RecoverAsync(StaleServerTask task, string toState, TimeSpan staleAfter, CancellationToken ct = default)
@@ -114,7 +128,9 @@ public class ServerTaskLeaseDataProvider(IRepository repository, ILiveSignal liv
     private static Expression<Func<ServerTaskEntity, bool>> Running()
         => t => t.State == TaskState.Executing || t.State == TaskState.Cancelling;
 
-    private static Expression<Func<ServerTaskEntity, bool>> IsStale(TimeSpan staleAfter) => Both(Running(), StaleLease(staleAfter));
+    private static Expression<Func<ServerTaskEntity, bool>> IsStale(TimeSpan staleAfter)
+        => Both(Running(), Either(StaleLease(staleAfter),
+            Both(t => t.ServerTaskType == RunbookTaskTypes.Runbook, UnleasedAndLongUntouched(staleAfter))));
 
     // The candidate as it was read: the same state, the same owner, still silent for the threshold. A renewal or a takeover in between makes this false.
     private static Expression<Func<ServerTaskEntity, bool>> StillStale(StaleServerTask task, TimeSpan staleAfter)

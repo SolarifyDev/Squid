@@ -70,7 +70,7 @@ public class TargetTagCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<
 
         var duplicate = await SendAsync(_ownerJwt, HttpMethod.Post, path, new { name });
 
-        duplicate.Status.ShouldBe(expectedStatus, "a duplicate name violates the unique index, an error no exception mapping names");
+        duplicate.Status.ShouldBe(expectedStatus, "a duplicate name violates the unique index, which has no status of its own");
         duplicate.Body["code"]!.GetValue<int>().ShouldBe(500);
     }
 

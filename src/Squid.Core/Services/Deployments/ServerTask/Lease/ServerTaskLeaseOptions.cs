@@ -13,6 +13,7 @@ public sealed class ServerTaskLeaseOptions
     public const int DefaultStaleSeconds = 300;
     public const int DefaultMaxAutoResumes = 3;
     public const int ReaperBatchSize = 50;
+    public const int ReaperMaxParallelRecoveries = 4;
 
     /// <summary>A lease goes stale only after this many renewal intervals pass without one.</summary>
     public const int MinStaleIntervals = 3;

@@ -1,0 +1,11 @@
+-- requirements.txt --
+# web
+fastapi[all]>=0.115
+psycopg2_binary==2.9.10
+redis
+-- alembic.ini --
+[alembic]
+-- main.py --
+from fastapi import FastAPI
+-- .python-version --
+3.12

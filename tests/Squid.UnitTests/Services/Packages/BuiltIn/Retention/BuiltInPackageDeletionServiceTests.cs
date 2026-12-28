@@ -173,8 +173,8 @@ public class BuiltInPackageDeletionServiceTests
     {
         _remover.Setup(r => r.FindAsync(11, It.IsAny<CancellationToken>())).ReturnsAsync(Row());
         _remover.Setup(r => r.FindAsync(12, It.IsAny<CancellationToken>())).ReturnsAsync(new BuiltInPackage { Id = 12, SpaceId = 7, PackageId = "Acme.Web", Version = "2.0.0", StoreId = 3, BlobKey = "blobs/b.zip" });
-        _remover.Setup(r => r.DeleteIfUnusedAsync(12, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        RemoverDeletes();
+        _remover.Setup(r => r.DeleteIfFreeAsync(12, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _remover.Setup(r => r.DeleteIfFreeAsync(11, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         (await Service().TryDeleteAsync(12, CancellationToken.None)).ShouldBeFalse();
         (await Service().TryDeleteAsync(11, CancellationToken.None)).ShouldBeTrue();

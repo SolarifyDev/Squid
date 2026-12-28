@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Tentacle.ScriptExecution;
@@ -111,6 +112,70 @@ public class LocalScriptServiceV2StateCorrectnessTests : IDisposable
     }
 
     [Fact]
+    public void CancelV2_WhenNaturalExitPersistsBeforeCancelClaim_PreservesNaturalExitAndDoesNotWedge()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var releaseFile = Path.Combine(Path.GetTempPath(), $"squid-v2-race-{Guid.NewGuid():N}");
+        var command = NewCommand($"while [ ! -f '{releaseFile}' ]; do sleep 0.02; done; exit 7");
+
+        try
+        {
+            service.StartScript(command);
+            var hookFired = false;
+            service.BeforeIssueCancelV2HookForTests = () =>
+            {
+                hookFired = true;
+                File.WriteAllText(releaseFile, "go");
+                WaitUntil(() => PersistedComplete(command.ScriptTicket));
+            };
+
+            var cancel = service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+
+            hookFired.ShouldBeTrue();
+            cancel.State.ShouldBe(ScriptStateV2.Completed);
+            cancel.ExitCode.ShouldBe(7);
+
+            var status = service.GetStatus(new ScriptStatusRequestV2(command.ScriptTicket, 0));
+            status.State.ShouldBe(ScriptStateV2.Completed);
+            status.ExitCode.ShouldBe(7);
+
+            var complete = service.CompleteScript(new CompleteScriptCommandV2(command.ScriptTicket, 0));
+            complete.Outcome.ShouldBe(CompleteScriptOutcomeV2.Completed);
+            complete.FinalStatus.ShouldNotBeNull();
+            complete.FinalStatus!.State.ShouldBe(ScriptStateV2.Completed);
+            complete.FinalStatus.ExitCode.ShouldBe(7);
+        }
+        finally
+        {
+            try { File.Delete(releaseFile); } catch { }
+        }
+    }
+
+    [Fact]
+    public void V1StatusAndComplete_AfterV2CancelOnNormalScript_ReturnCanceledInsteadOfWedging()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var command = NewCommand("sleep 30");
+
+        service.StartScript(command);
+        var cancel = service.CancelScript(new CancelScriptCommandV2(command.ScriptTicket, 0));
+        cancel.State.ShouldBe(ScriptStateV2.Completed);
+        cancel.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+
+        var v1Status = service.GetStatus(new ScriptStatusRequest(command.ScriptTicket, 0));
+        v1Status.State.ShouldBe(ProcessState.Complete);
+        v1Status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+
+        var v1Complete = service.CompleteScript(new CompleteScriptCommand(command.ScriptTicket, 0));
+        v1Complete.State.ShouldBe(ProcessState.Complete);
+        v1Complete.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+    }
+
+    [Fact]
     public void Start_AfterCompleteReleasedTheTicket_ReportsTheRecordedResult_AndNeverRunsTheScriptAgain()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -171,6 +236,78 @@ public class LocalScriptServiceV2StateCorrectnessTests : IDisposable
         second.FinalStatus!.ExitCode.ShouldBe(4);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrdinaryCancel_FailedStop_ReleasesIsolationWithoutClaimingProof(bool v2)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewService();
+        var first = NewCommand("exec sleep 30", ScriptIsolationLevel.FullIsolation);
+        var ticket = first.ScriptTicket;
+        service.StartScript(first);
+        using var child = Process.GetProcessById(new ScriptStateStore(WorkDir(ticket)).Load().ProcessId!.Value);
+        service.StopProcessForTests = _ => throw new IOException("Injected stop failure");
+        try
+        {
+            if (v2)
+            {
+                var canceled = service.CancelScript(new CancelScriptCommandV2(ticket, 0));
+                canceled.State.ShouldBe(ScriptStateV2.Completed);
+                canceled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+                canceled.StopConfirmed.ShouldBeFalse();
+            }
+            else
+            {
+                var canceled = service.CancelScript(new CancelScriptCommand(ticket, 0));
+                canceled.State.ShouldBe(ProcessState.Complete);
+                canceled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+                canceled.StopConfirmed.ShouldBeFalse();
+                service.CancelScript(new CancelScriptCommand(ticket, 0)).StopConfirmed.ShouldBeFalse();
+            }
+
+            service.GetStatus(new ScriptStatusRequest(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+            AssertNextScriptCanRun(service);
+            service.CompleteScript(new CompleteScriptCommand(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        }
+        finally
+        {
+            service.StopProcessForTests = null;
+            if (!child.HasExited) child.Kill(entireProcessTree: true);
+            child.WaitForExit(5000);
+        }
+    }
+
+    [Fact]
+    public void OrdinaryCancel_UnwritableLedger_ReleasesIsolationAndKeepsCanceledStateAcrossRestart()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var service = NewServiceWithUnwritableTombstones();
+        var first = NewCommand("exec sleep 30", ScriptIsolationLevel.FullIsolation);
+        var ticket = first.ScriptTicket;
+        service.StartScript(first);
+        var canceled = service.CancelScript(new CancelScriptCommand(ticket, 0));
+
+        canceled.State.ShouldBe(ProcessState.Complete);
+        canceled.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        canceled.StopConfirmed.ShouldBeFalse();
+        service.IsRunningScript(ticket.TaskId).ShouldBeFalse();
+        AssertNextScriptCanRun(service);
+        var restarted = NewServiceWithUnwritableTombstones();
+        restarted.StartScript(first).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+        restarted.CancelScript(new CancelScriptCommand(ticket, 0)).ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+    }
+
+    private void AssertNextScriptCanRun(LocalScriptService service)
+    {
+        var next = NewCommand("exit 7", ScriptIsolationLevel.FullIsolation, TimeSpan.FromSeconds(2));
+        service.StartScript(next);
+        WaitForCompleted(service, next.ScriptTicket).ExitCode.ShouldBe(7);
+        service.CompleteScript(new CompleteScriptCommandV2(next.ScriptTicket, 0));
+    }
+
     private LocalScriptService NewService(IScriptStateStoreFactory? factory = null)
     {
         var service = new LocalScriptService(factory ?? new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(_tombstoneDir));
@@ -185,7 +322,8 @@ public class LocalScriptServiceV2StateCorrectnessTests : IDisposable
         var blocker = Path.Combine(_blockedTombstoneParent, "not-a-directory");
         if (!File.Exists(blocker)) File.WriteAllText(blocker, "x");
 
-        var service = new LocalScriptService(new ScriptStateStoreFactory(), null, new ScriptTombstoneStore(Path.Combine(blocker, "tombstones")));
+        var service = new LocalScriptService(new ScriptStateStoreFactory(), null,
+            new ScriptTombstoneStore(Path.Combine(blocker, "tombstones")));
         _services.Add(service);
         return service;
     }

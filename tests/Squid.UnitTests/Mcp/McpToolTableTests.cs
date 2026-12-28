@@ -46,7 +46,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_wait_upgrade", "squid_wait_import", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_wait_upgrade", "squid_wait_import", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_prepare_app_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish"]);
     }
 
     [Fact]
@@ -57,13 +57,13 @@ public class McpToolTableTests
         McpTools.All.ShouldAllBe(t => !string.IsNullOrWhiteSpace(t.Title));
     }
 
-    // Every tool reads (a plan preview is a read), except the apply of a plan and the one Low change whose answer only a direct call hands back.
+    // Every tool reads (a plan preview is a read), except the apply of a plan and the two Low changes whose answer (a one-time upload URL) only a direct call hands back.
     [Fact]
-    public void EveryTool_SendsARead_ExceptTheApplyOfAPlan_AndOneLowDirectChange()
+    public void EveryTool_SendsARead_ExceptTheApplyOfAPlan_AndTheUploadTickets()
     {
-        McpTools.All.Where(t => t.Name != McpTools.ApplyPlan && t.Name != McpTools.PreparePackageUpload).ShouldAllBe(t => t.Kind == AgentCallKind.Read);
+        McpTools.All.Where(t => t.Name is not (McpTools.ApplyPlan or McpTools.PreparePackageUpload or McpTools.PrepareAppUpload)).ShouldAllBe(t => t.Kind == AgentCallKind.Read);
         McpTools.Find(McpTools.ApplyPlan).Kind.ShouldBe(AgentCallKind.PlanApply);
-        McpTools.All.Where(t => t.Kind == AgentCallKind.Direct).Select(t => t.Name).ShouldBe([McpTools.PreparePackageUpload]);
+        McpTools.All.Where(t => t.Kind == AgentCallKind.Direct).Select(t => t.Name).ShouldBe([McpTools.PreparePackageUpload, McpTools.PrepareAppUpload]);
         McpTools.All.Where(t => t.Kind == AgentCallKind.Direct).ShouldAllBe(t => Squid.Core.Services.Messaging.MessageMetadata.RiskOf(t.MessageType) == Squid.Message.Enums.ChangeRisk.Low);
     }
 
@@ -86,6 +86,20 @@ public class McpToolTableTests
         schema["properties"]!["idempotencyKey"]!["pattern"]!.GetValue<string>().ShouldBe(Squid.Core.Services.Idempotency.IdempotencyHeaders.KeyPattern);
         tool.ProtocolTool.Description.ShouldStartWith(Squid.Core.Services.Messaging.MessageMetadata.SummaryOf(typeof(Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand)));
         tool.ProtocolTool.Description.ShouldContain("curl");
+    }
+
+    [Fact]
+    public void ThePrepareAppUploadTool_TakesTheAppAndNoPackage_AndSaysHowToGoOn()
+    {
+        var tool = _host.Catalog.Find(McpTools.PrepareAppUpload);
+        var schema = Schema(McpTools.PrepareAppUpload);
+        var properties = schema["properties"]!.AsObject().Select(p => p.Key).ToList();
+
+        tool.Operation.Template.ShouldBe("api/v2/apps/{projectId}/upload-tickets");
+        schema["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldBe(["projectId"]);
+        properties.ShouldNotContain("packageId");
+        new[] { "version", "sizeBytes", "sha256", "mode", "spaceId", "idempotencyKey" }.ShouldBeSubsetOf(properties);
+        foreach (var said in new[] { "curl", "mode \"page\"", McpTools.WaitUpload, McpTools.PreviewPlan, "App_PublishApp", "A service account's key" }) tool.ProtocolTool.Description.ShouldContain(said);
     }
 
     // Only a Low change can be a direct tool: a Medium or High one cannot be annotated, so such a row stops the host from starting.
@@ -130,6 +144,7 @@ public class McpToolTableTests
     [InlineData(McpTools.PlanDeploy, true, false, true, false)]
     [InlineData(McpTools.ApplyPlan, false, true, true, true)]
     [InlineData(McpTools.PreparePackageUpload, false, false, true, false)]
+    [InlineData(McpTools.PrepareAppUpload, false, false, true, false)]
     [InlineData(McpTools.WaitUpload, true, false, true, false)]
     [InlineData(McpTools.WaitUpgrade, true, false, true, false)]
     [InlineData(McpTools.WaitImport, true, false, true, false)]
@@ -189,6 +204,8 @@ public class McpToolTableTests
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("targetRoles");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("inputs");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("spaceId");
+        publish["properties"]!["variables"]!["items"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["name", "value", "isSensitive", "generate", "remove"], ignoreOrder: true);
+        _host.Catalog.Find(McpTools.PlanPublish).ProtocolTool.Description.ShouldContain("\"$secret\"");
 
         foreach (var name in new[] { McpTools.RecommendRecipes, McpTools.PlanPublish })
             _host.Catalog.Find(name).ProtocolTool.Description.ShouldContain("squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish");
@@ -247,7 +264,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre27Tools() => McpTools.All.Count.ShouldBe(27);
+    public void ThereAre28Tools() => McpTools.All.Count.ShouldBe(28);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()

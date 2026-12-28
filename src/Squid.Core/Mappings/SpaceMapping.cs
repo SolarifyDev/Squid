@@ -13,6 +13,7 @@ public class SpaceMapping : Profile
             .ForSourceMember(s => s.OwnerTeamIds, o => o.DoNotValidate())
             .ForSourceMember(s => s.OwnerUserIds, o => o.DoNotValidate());
         CreateMap<UpdateSpaceCommand, Space>()
+            .ForMember(s => s.DefaultRunbookRunRetentionPolicy, o => o.Ignore())
             .ForSourceMember(s => s.OwnerTeamIds, o => o.DoNotValidate())
             .ForSourceMember(s => s.OwnerUserIds, o => o.DoNotValidate());
     }

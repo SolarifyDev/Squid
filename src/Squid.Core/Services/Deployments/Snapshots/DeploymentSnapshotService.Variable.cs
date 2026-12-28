@@ -12,6 +12,9 @@ public partial interface IDeploymentSnapshotService
     Task<VariableSetSnapshotDto> SnapshotVariableSetFromIdsAsync(List<int> variableSetIds, CancellationToken cancellationToken = default);
 
     Task<VariableSetSnapshotDto> LoadVariableSetSnapshotAsync(int variableSetSnapshotId, CancellationToken cancellationToken = default);
+
+    Task<List<VariableDto>> LoadVariablesFromSetIdsAsync(List<int> variableSetIds, CancellationToken cancellationToken = default)
+        => Task.FromResult(new List<VariableDto>());
 }
 
 public partial class DeploymentSnapshotService
@@ -48,6 +51,18 @@ public partial class DeploymentSnapshotService
 
         return _mapper.Map<VariableSetSnapshotDto>(variableSetSnapshot,
             opts => opts.AfterMap((_, dest) => dest.Data = snapshotData));
+    }
+
+    public async Task<List<VariableDto>> LoadVariablesFromSetIdsAsync(List<int> variableSetIds, CancellationToken cancellationToken = default)
+    {
+        var distinctIds = variableSetIds?.Where(id => id > 0).Distinct().ToList() ?? [];
+        if (distinctIds.Count == 0) return [];
+
+        var variables = await _variableDataProvider
+            .GetVariablesByVariableSetIdsAsync(distinctIds, cancellationToken).ConfigureAwait(false);
+
+        var snapshotData = await GenerateVariableSetSnapshotDataAsync(variables, cancellationToken).ConfigureAwait(false);
+        return snapshotData.Variables;
     }
 
     public async Task<VariableSetSnapshotDto> LoadVariableSetSnapshotAsync(int variableSetSnapshotId, CancellationToken cancellationToken = default)

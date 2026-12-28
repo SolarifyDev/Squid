@@ -94,3 +94,11 @@ public static class PlanInputVariables
 
     public static string Name(string input) => Prefix + input;
 }
+
+/// <summary>The project variables that hold a published app's own variables: the app's container gets each one under the rest of its name.</summary>
+public static class AppVariableNames
+{
+    public const string Prefix = "Squid.Publish.Env.";
+
+    public static string Name(string variable) => Prefix + variable;
+}

@@ -146,6 +146,15 @@ public class ProjectController : ControllerBase
         return Ok(response);
     }
 
+    [CanonicalRoute("GET", "{id:int}/access/candidates")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListProjectAccessCandidatesResponse))]
+    public async Task<IActionResult> ListProjectAccessCandidatesAsync([FromQuery] ListProjectAccessCandidatesRequest request, CancellationToken cancellationToken)
+    {
+        var response = await _mediator.RequestAsync<ListProjectAccessCandidatesRequest, ListProjectAccessCandidatesResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [CanonicalRoute("GET", "{id:int}/access/people")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ListProjectPeopleResponse))]
     public async Task<IActionResult> ListProjectPeopleAsync([FromQuery] ListProjectPeopleRequest request, CancellationToken cancellationToken)

@@ -18,6 +18,8 @@ public static class PackageFactKeys
     public const string MarkerCompose = "marker.compose";
     public const string MarkerIndexHtml = "marker.index-html";
     public const string MarkerIndexHtmlDir = "marker.index-html.dir";
+    /// <summary>A build output folder with an index.html of its own, when <see cref="MarkerIndexHtmlDir"/> names another one: the first is what a build made of the second.</summary>
+    public const string MarkerIndexHtmlBuiltDir = "marker.index-html.built-dir";
     public const string MarkerSquidYaml = "marker.squid-yaml";
 
     // Dockerfile
@@ -29,6 +31,10 @@ public static class PackageFactKeys
     public const string NodeStartScript = "node.start-script";
     public const string NodeEngines = "node.engines";
     public const string NodeError = "node.error";
+    /// <summary>What installs the project's packages: npm, pnpm, yarn or bun. Absent from a package pushed before this was recorded, as is <see cref="NodeLockFile"/>.</summary>
+    public const string NodePackageManager = "node.package-manager";
+    /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
+    public const string NodeLockFile = "node.lock-file";
 
     // squid.yaml
     public const string SquidRecipe = "squid.recipe";

@@ -21,10 +21,12 @@ public class PublisherOwnershipTests
     private readonly Mock<IProjectRoleService> _roles = new();
     private readonly ProjectEntity _project = new() { Id = 7, SpaceId = 3, ProjectGroupId = 20 };
     private readonly List<List<int>> _givenIn = new();
+    private bool _canOwn = true;
 
     public PublisherOwnershipTests()
     {
         _caller.Setup(c => c.Id).Returns(Caller);
+        _roles.Setup(r => r.CanOwnAsync(Caller, It.IsAny<CancellationToken>())).ReturnsAsync(() => _canOwn);
         _projects.Setup(p => p.GetProjectByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(_project);
         _roles.Setup(r => r.MakeOwnerAsync(_project, Caller, It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).Callback<ProjectEntity, int, List<int>, CancellationToken>((_, _, environments, _) => _givenIn.Add(environments)).Returns(Task.CompletedTask);
     }
@@ -69,7 +71,38 @@ public class PublisherOwnershipTests
         _givenIn.ShouldBeEmpty();
     }
 
-    private Task GiveAsync() => new PublisherOwnership(_caller.Object, _authorization.Object, _projects.Object, _roles.Object).GiveAsync(7, CancellationToken.None);
+    // Asked before the project is there: the same answer as giving it, in the environment it is published to.
+    [Theory]
+    [InlineData(20, 5, true)]
+    [InlineData(20, 6, false)]
+    [InlineData(21, 5, false)]
+    [InlineData(null, 5, false)]
+    [InlineData(0, 5, false)]
+    public async Task WhoWillOwnIt_IsKnownBefore(int? group, int environment, bool expected)
+    {
+        MayDeploy(In(5) with { ProjectGroupIds = new HashSet<int> { 20 } });
+
+        (await Ownership().WillOwnAsync(3, group, environment, CancellationToken.None)).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public async Task AnAccountThatOwnsNothing_AndSquidItself_WillNotOwnItEither(bool canOwn, bool isPerson, bool expected)
+    {
+        MayDeploy(In());
+        _canOwn = canOwn;
+        _caller.Setup(c => c.IsInternal).Returns(!isPerson);
+
+        (await Ownership().WillOwnAsync(3, 20, 5, CancellationToken.None)).ShouldBe(expected);
+        await GiveAsync();
+        _givenIn.Count.ShouldBe(expected ? 1 : 0);
+    }
+
+    private PublisherOwnership Ownership() => new(_caller.Object, _authorization.Object, _projects.Object, _roles.Object);
+
+    private Task GiveAsync() => Ownership().GiveAsync(7, CancellationToken.None);
 
     private void MayDeploy(params RoleScopeGrant[] grants) => _authorization.Setup(a => a.GetScopeGrantsAsync(It.Is<ResourceScopeRequest>(r => r.UserId == Caller && r.SpaceId == 3 && r.Permission == Permission.DeploymentCreate), It.IsAny<CancellationToken>())).ReturnsAsync(grants);
 

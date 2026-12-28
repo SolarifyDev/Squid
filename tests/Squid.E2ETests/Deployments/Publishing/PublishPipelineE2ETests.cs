@@ -257,7 +257,13 @@ public class PublishPipelineE2ETests : IClassFixture<DeploymentPipelineFixture<P
 public static class PublishCollections
 {
     public const string Pipeline = "PublishDeploymentPipeline";
+
+    /// <summary>For tests that change the machine for others: they start when all the others have ended.</summary>
+    public const string Alone = "PublishAlone";
 }
 
 [CollectionDefinition(PublishCollections.Pipeline)]
 public sealed class PublishPipelineCollection;
+
+[CollectionDefinition(PublishCollections.Alone, DisableParallelization = true)]
+public sealed class PublishAloneCollection;

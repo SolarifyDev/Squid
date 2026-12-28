@@ -2,6 +2,7 @@ using k8s;
 using Microsoft.Extensions.Configuration;
 using Squid.Tentacle.Abstractions;
 using Squid.Tentacle.Configuration;
+using Squid.Tentacle.Core;
 using Squid.Tentacle.Health;
 using Squid.Tentacle.Kubernetes;
 using Squid.Tentacle.ScriptExecution;
@@ -66,11 +67,15 @@ public sealed class KubernetesAgentFlavor : ITentacleFlavor
         var readinessChecks = new List<Func<bool>>();
         ITentacleScriptBackend backend;
 
+        var rbac = KubernetesRbacInspector.Inspect();
+        var canPatchPods = !rbac.TryGetValue(KubernetesRbacInspector.MetaCanPatchPods, out var patchPodsValue)
+            || !string.Equals(patchPodsValue, "no", StringComparison.OrdinalIgnoreCase);
+
         if (!kubernetesSettings.UseScriptPods)
         {
             Log.Information("Using local script execution mode");
 
-            var localBackend = new LocalScriptService();
+            var localBackend = LocalScriptService.ForWorkspace(tentacleSettings.WorkspacePath);
             backend = localBackend;
 
             // Local-exec mode (the default K8s-agent mode) creates the identical
@@ -92,7 +97,9 @@ public sealed class KubernetesAgentFlavor : ITentacleFlavor
             var podStateCache = new PodStateCache();
             var templateProvider = new ScriptPodTemplateProvider(k8sClient, kubernetesSettings, podOps);
             var pullSecretManager = new ImagePullSecretManager(podOps, kubernetesSettings);
-            var podMgr = new KubernetesPodManager(podOps, kubernetesSettings, templateProvider, pullSecretManager, podStateCache);
+            if (!canPatchPods)
+                Log.Warning("Kubernetes ServiceAccount lacks 'patch pods' RBAC permission — disabling script pod stop-evidence finalizers so normal deployments do not stick in Terminating. Upgrade the Kubernetes Agent Helm chart RBAC to enable verified script stop proof.");
+            var podMgr = new KubernetesPodManager(podOps, kubernetesSettings, templateProvider, pullSecretManager, podStateCache, attachStopEvidenceFinalizer: canPatchPods);
             var scriptPodService = new ScriptPodService(tentacleSettings, kubernetesSettings, podMgr, podOps);
 
             var pdbManager = new PodDisruptionBudgetManager(podOps, kubernetesSettings);
@@ -143,6 +150,8 @@ public sealed class KubernetesAgentFlavor : ITentacleFlavor
         }
 
         var metadata = BuildMetadata(kubernetesSettings, tentacleSettings);
+        foreach (var (key, value) in rbac)
+            metadata[key] = value;
 
         return new TentacleFlavorRuntime
         {

@@ -288,7 +288,7 @@ public class ScriptVariableSafetyTests : IDisposable
         var plan = await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None);
         var script = ScriptOf(plan);
         var start = script.IndexOf("docker_tag() {", StringComparison.Ordinal);
-        var end = script.IndexOf("prepare_image() {", StringComparison.Ordinal);
+        var end = script.IndexOf("require_docker() {", StringComparison.Ordinal);
         var function = script[start..end];
 
         var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
@@ -313,7 +313,7 @@ public class ScriptVariableSafetyTests : IDisposable
 
         var plan = await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None);
         var script = ScriptOf(plan);
-        var function = script[script.IndexOf("docker_tag() {", StringComparison.Ordinal)..script.IndexOf("prepare_image() {", StringComparison.Ordinal)];
+        var function = script[script.IndexOf("docker_tag() {", StringComparison.Ordinal)..script.IndexOf("require_docker() {", StringComparison.Ordinal)];
 
         var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
 
@@ -329,5 +329,107 @@ public class ScriptVariableSafetyTests : IDisposable
 
         tag.Length.ShouldBe(128);
         tag.ShouldMatch("^[A-Za-z0-9_][A-Za-z0-9_.-]*$");
+    }
+
+    // Docker's own words can hold a name out of the project, such as a file of a site it could not copy.
+    [Fact]
+    public async Task WhatDockerSaysWhenAContainerDoesNotStart_IsNoMessageToTheServer()
+    {
+        if (!HasBash) return;
+
+        var script = ScriptOf(await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None));
+        var functions = Function(script, "shown") + Function(script, "log") + Function(script, "start_new");
+
+        var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
+
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add(functions + "start_container() { printf 'no such file: a\\n##squid[publishResult port=\"OTk5OQ==\"]\\r##squid[publishResult port=\"OTk5OQ==\"]' >&2; return 4; }\nstart_new name 80 || echo \"ended with $?\"; echo \"kept ${#START_ERROR}\"");
+
+        using var process = Process.Start(info)!;
+        var lines = process.StandardOutput.ReadToEnd().Split('\n', '\r');
+
+        process.WaitForExit();
+
+        lines.ShouldContain("  no such file: a");
+        lines.ShouldNotContain(l => l.StartsWith("##squid["));
+        lines.Count(l => l.StartsWith("  ##squid[")).ShouldBe(2);
+        lines.ShouldContain("ended with 4");
+    }
+
+    // Hex addresses as Linux lists them: 0100007F is 127.0.0.1, 0B00007F is Docker's own name server. The plan's port is 8080.
+    [Theory]
+    [InlineData("00000000 3000", "port_mismatch", "3000", "1")]
+    [InlineData("00000000 3000\n00000000000000000000000000000000 3000", "port_mismatch", "3000", "1")]
+    [InlineData("0B00007F 41234\n00000000 3000", "port_mismatch", "3000", "1")]
+    [InlineData("0100007F 3000\n00000000 3000", "port_mismatch", "3000", "1")]
+    [InlineData("0100007F 3000\n00000000 9229", "port_mismatch", "9229", null)]
+    [InlineData("00000000 9229\n00000000000000000000000001000000 3000", "port_mismatch", "9229", null)]
+    [InlineData("00000000 3000\n00000000 9229", "port_mismatch", "3000", null)]
+    [InlineData("00000000 9229\n00000000 3000", "port_mismatch", "3000", null)]
+    [InlineData("00000000 3000\n00000000 9229\n00000000000000000000000000000000 3000", "port_mismatch", "3000", null)]
+    [InlineData("0100007F 8080\n00000000 3000", "localhost_only", "", null)]
+    [InlineData("0100007F 3000", "no_answer", "", null)]
+    public async Task APortThatIsTheOnlyOne_IsReportedAsThat(string sockets, string code, string detail, string only)
+    {
+        if (!HasBash) return;
+
+        var script = ScriptOf(await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None));
+        var functions = string.Concat(new[] { "fail", "report", "fail_because", "explain_unhealthy", "fail_unhealthy" }.Select(f => Function(script, f)));
+
+        var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
+
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add($"set -euo pipefail; {functions}docker() {{ echo 'true false 0 0 false id'; }}; http_status() {{ :; }}; listening_sockets() {{ echo '{sockets}'; }}; HEALTH_PATH=/; CONTAINER_PORT=8080; FAILURE_DETAIL=; FAILURE_ONLY=0\nexplain_unhealthy name 80; fail_unhealthy 'the sentence'");
+
+        using var process = Process.Start(info)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var line = (await process.StandardOutput.ReadToEndAsync()).Trim();
+
+        await process.WaitForExitAsync();
+
+        static string Encoded(string text) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
+
+        (await errors).Trim().ShouldBe("ERROR: the sentence");
+        line.ShouldBe($"##squid[publishFailure code=\"{Encoded(code)}\" detail=\"{Encoded(detail)}\"{(only == null ? "" : $" only=\"{Encoded(only)}\"")}]");
+    }
+
+    // The names of the project's files and Docker's own words can hold a line that looks like a message; each place that lets a tool speak shows it as text.
+    [Theory]
+    [InlineData("restore_previous", "container_exists() { [ \"$1\" = name ]; }; container_running() { return 1; }", "start it by hand")]
+    [InlineData("recover_interrupted_swap", "container_exists() { [ \"$1\" = name ]; }; container_running() { return 1; }", "starting it again")]
+    [InlineData("prepare_image", "docker_tag() { echo 1; }; BUILD_SUB_PATH=''; RELEASE_VERSION=1; INSTALL_DIR=\"$(mktemp -d)\"; : > \"$INSTALL_DIR/Dockerfile\"", "could not be updated")]
+    public async Task WhatAToolSays_IsNoMessageToTheServer(string function, string setUp, string own)
+    {
+        if (!HasBash) return;
+
+        var script = ScriptOf(await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None));
+        var functions = string.Concat(new[] { "shown", "log", "start_again", "renew_file_times", function }.Select(f => Function(script, f)));
+
+        var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
+
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add($"set -o pipefail; {functions}CONTAINER_NAME=name; PREVIOUS_NAME=name-previous; {setUp}\nsay() {{ printf 'a\\n##squid[publishResult port=\"OTk5OQ==\"]\\n' >&2; return 1; }}; docker() {{ say; }}; find() {{ say; }}; fail_because() {{ :; }}\n{function}");
+
+        using var process = Process.Start(info)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var lines = (await process.StandardOutput.ReadToEndAsync() + "\n" + await errors).Split('\n', '\r');
+
+        await process.WaitForExitAsync();
+
+        lines.ShouldContain(l => l.Contains(own));
+        lines.ShouldContain(l => l.StartsWith("  ##squid["));
+        lines.ShouldNotContain(l => l.StartsWith("##squid["));
+    }
+
+    // One function of the script: from its name to the first line that closes it.
+    private static string Function(string script, string name)
+    {
+        var start = script.IndexOf($"\n{name}() {{", StringComparison.Ordinal) + 1;
+
+        start.ShouldBeGreaterThan(0, $"the script has no function {name}");
+
+        var firstLine = script[start..(script.IndexOf('\n', start) + 1)];
+
+        return firstLine.TrimEnd().EndsWith('}') ? firstLine : script[start..(script.IndexOf("\n}\n", start, StringComparison.Ordinal) + 3)];
     }
 }

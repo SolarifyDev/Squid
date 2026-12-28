@@ -47,6 +47,7 @@ public sealed partial class ExecuteStepsPhase(
         var hasLegacyCoverage = ctx.ResumeBatchStates.Values.Any(batch => batch.IsLegacy || batch.StepStates.Values
             .Any(step => step.CompletedMachineIds.Count > 0 && step.SuccessfulActionMachineIds == null));
 
+        _batchStates.Clear();
         foreach (var (batch, state) in ctx.ResumeBatchStates)
             _batchStates[batch] = state;
 
@@ -119,7 +120,8 @@ public sealed partial class ExecuteStepsPhase(
 
             ApplyBatchResults(batchResults);
 
-            await PersistCheckpointAsync(_currentBatchIndex, ct).ConfigureAwait(false);
+            if (_ctx.PersistBatchProgress)
+                await PersistCheckpointAsync(_currentBatchIndex, ct).ConfigureAwait(false);
 
             _currentBatchIndex++;
         }
@@ -170,10 +172,10 @@ public sealed partial class ExecuteStepsPhase(
     /// </summary>
     private async Task EnsureCheckpointRowAsync(CancellationToken ct)
         => await RunCheckpointWriteWithRetryAsync(
-            () => checkpointService.EnsureExistsAsync(_ctx.ServerTaskId, _ctx.Deployment?.Id ?? 0, ct),
+            () => checkpointService.EnsureExistsAsync(_ctx.ServerTaskId, _ctx.Deployment?.Id, ct),
             "ensure the checkpoint row exists",
             "Resume-by-ticket is disabled for this run; a mid-script server restart will re-dispatch instead of re-attaching.",
-            ct).ConfigureAwait(false);
+            ct, required: _ctx.RequireDispatchTicket).ConfigureAwait(false);
 
     /// <summary>
     /// Maximum attempts for <see cref="PersistCheckpointAsync"/> before
@@ -237,7 +239,7 @@ public sealed partial class ExecuteStepsPhase(
         var checkpoint = new DeploymentExecutionCheckpoint
         {
             ServerTaskId = _ctx.ServerTaskId,
-            DeploymentId = _ctx.Deployment.Id,
+            DeploymentId = _ctx.Deployment?.Id,
             LastCompletedBatchIndex = batchIndex,
             FailureEncountered = _ctx.FailureEncountered,
             OutputVariablesJson = outputVariablesJson,
@@ -266,7 +268,7 @@ public sealed partial class ExecuteStepsPhase(
     /// the ensure-row was a single un-retried write, so one transient blip could
     /// silently disable resume-by-ticket for the whole run. Both now share this.</para>
     /// </summary>
-    private async Task RunCheckpointWriteWithRetryAsync(Func<Task> write, string operation, string exhaustedGuidance, CancellationToken ct)
+    private async Task RunCheckpointWriteWithRetryAsync(Func<Task> write, string operation, string exhaustedGuidance, CancellationToken ct, bool required = false)
     {
         var delay = CheckpointPersistInitialDelay;
         Exception lastException = null;
@@ -305,6 +307,9 @@ public sealed partial class ExecuteStepsPhase(
                 lastException = ex;
             }
         }
+
+        if (required)
+            throw new InvalidOperationException($"Cannot {operation} for task {_ctx.ServerTaskId}. No scripts were dispatched.", lastException);
 
         Log.Error(lastException,
             "[Deploy] Failed to {Operation} after {MaxAttempts} attempts. {Guidance}",

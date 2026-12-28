@@ -43,6 +43,7 @@ for resource in pods pods/log pods/status events secrets configmaps poddisruptio
   doc_has Role r-kubernetes-agent-tentacle "resources: [\"$resource\"]"
 done
 doc_has RoleBinding r-kubernetes-agent-tentacle "kind: Role"
+doc Role r-kubernetes-agent-tentacle | grep -A1 -F 'resources: ["pods"]' | grep -qF '"patch"' || fail "Tentacle Role must allow Pod patch"
 doc_has ClusterRole r-kubernetes-agent-tentacle 'resources: ["namespaces"]'
 doc_has ClusterRole r-kubernetes-agent-tentacle 'resourceNames: ["squid"]'
 for resource in secrets '"pods"' configmaps poddisruptionbudgets events; do
@@ -58,6 +59,7 @@ for resource in pods pods/log pods/status events secrets configmaps poddisruptio
   doc_has ClusterRole r-kubernetes-agent-tentacle "resources: [\"$resource\"]"
 done
 doc_lacks ClusterRole r-kubernetes-agent-tentacle "resourceNames"
+doc ClusterRole r-kubernetes-agent-tentacle | grep -A1 -F 'resources: ["pods"]' | grep -qF '"patch"' || fail "Tentacle ClusterRole must allow Pod patch"
 doc_absent Role r-kubernetes-agent-tentacle
 doc_absent RoleBinding r-kubernetes-agent-tentacle
 
@@ -146,7 +148,7 @@ case_ "isolateWorkspace stays false by default"
 has 'Kubernetes__IsolateWorkspaceToEmptyDir'
 grep -A1 'Kubernetes__IsolateWorkspaceToEmptyDir' <<< "$OUT" | grep -qF 'value: "false"' || fail "isolateWorkspace default changed"
 
-case_ "clusterWide=true renders the ClusterRole exactly as the pre-hardening chart did (golden)" --set tentacle.rbac.clusterWide=true
+case_ "clusterWide=true preserves the legacy ClusterRole plus Pod finalizer permissions (golden)" --set tentacle.rbac.clusterWide=true
 [ "$(doc ClusterRole r-kubernetes-agent-tentacle | sed -n '/^rules:/,$p')" = "$(cat "$CHART/tests/legacy-tentacle-clusterrole.golden.yaml")" ] || fail "legacy ClusterRole drifted from tests/legacy-tentacle-clusterrole.golden.yaml"
 
 # ── Existing install upgraded ────────────────────────────────────────────────

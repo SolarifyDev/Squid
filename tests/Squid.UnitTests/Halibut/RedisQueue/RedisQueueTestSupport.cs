@@ -33,7 +33,14 @@ internal sealed class FakeHealth : IRedisQueueHealth
 
     public IReadOnlyCollection<string> Failures => _failures;
 
-    public void RecordFailure(string source) => _failures.Enqueue(source);
+    public int FailuresUntilDown { get; set; } = int.MaxValue;
+
+    public void RecordFailure(string source)
+    {
+        _failures.Enqueue(source);
+
+        if (_failures.Count >= FailuresUntilDown) IsAvailable = false;
+    }
 
     public void RecordSuccess()
     {

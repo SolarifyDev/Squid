@@ -178,6 +178,35 @@ public class IntegrationSshHostKeyTrust : IntegrationTestBase<IntegrationSshHost
         result.Detail.ShouldContain("host key mismatch");
     }
 
+    // ── the test's own sshd ───────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]   // one after another: an address is turned away for a while after connections that did not sign in
+    [InlineData(true)]    // all open together: only so many may be signing in at a time
+    public async Task TheLocalSshd_AnswersEveryConnection_ThatNeverSignsIn(bool atOnce)
+    {
+        using var sshd = LocalSshd.Start();
+        var open = new List<System.Net.Sockets.TcpClient>();
+
+        try
+        {
+            for (var i = 0; i < 40; i++)
+            {
+                var client = new System.Net.Sockets.TcpClient();
+                open.Add(client);
+                await client.ConnectAsync(sshd.Host, sshd.Port).ConfigureAwait(false);
+
+                (await new StreamReader(client.GetStream()).ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false)).ShouldStartWith("SSH-2.0-", customMessage: $"connection {i + 1} was turned away");
+
+                if (!atOnce) client.Dispose();
+            }
+        }
+        finally
+        {
+            open.ForEach(client => client.Dispose());
+        }
+    }
+
     // ── the learn race ────────────────────────────────────────────────────
 
     [Fact]

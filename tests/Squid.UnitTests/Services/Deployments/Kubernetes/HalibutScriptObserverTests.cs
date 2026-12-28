@@ -4,6 +4,7 @@ using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 
@@ -253,6 +254,35 @@ public class HalibutScriptObserverTests
 
         result.StderrLines.ShouldContain(l => l.Contains("********"));
         result.StderrLines.ShouldNotContain(l => l.Contains("db-password"));
+    }
+
+    // === Handing a value on to the next step ===
+
+    /// <summary>What the next step gets is what the script reported. Masking what is shown must not change it: of a secret in Base64 nothing would be left to decode, and a line of a longer secret can be an ordinary word.</summary>
+    [Theory]
+    [InlineData("hunter2-secret", "##squid[setVariable name=\"VG9rZW4=\" value=\"aHVudGVyMi1zZWNyZXQ=\" sensitive='True']", "hunter2-secret", true)]
+    [InlineData("first line\nproduction", "##squid[setVariable name='Token' value='production']", "production", false)]
+    [InlineData("hunter2-secret", "##squid[setVariable name='Token' value='hunter2-secret']", "********", false)]
+    public async Task ObserveAndCompleteAsync_AReportedValue_ReachesTheNextStep_AndIsMaskedWhereItIsShown(string secret, string line, string expected, bool isSensitive)
+    {
+        var masker = new Squid.Core.Services.DeploymentExecution.Lifecycle.SensitiveValueMasker([secret]);
+        var shown = new List<string>();
+
+        _scriptClient.Setup(s => s.GetStatusAsync(It.IsAny<ScriptStatusRequest>())).ReturnsAsync(new ScriptStatusResponse(_ticket, ProcessState.Complete, 0, new List<ProcessOutput> { new(ProcessOutputSource.StdOut, "before"), new(ProcessOutputSource.StdOut, line) }, 2));
+        _scriptClient.Setup(s => s.CompleteScriptAsync(It.IsAny<CompleteScriptCommand>())).ReturnsAsync(new ScriptStatusResponse(_ticket, ProcessState.Complete, 0, new List<ProcessOutput>(), 2));
+
+        var result = await _observer.ObserveAndCompleteAsync(_machine, _scriptClient.Object, _ticket, _timeout, CancellationToken.None, masker, outputSink: (lines, _) =>
+        {
+            shown.AddRange(lines.Select(l => l.Text));
+            return Task.CompletedTask;
+        });
+
+        var variable = new ServiceMessageParser().ParseOutputVariables(result.LinesToRead)["Token"];
+
+        variable.Value.ShouldBe(expected);
+        variable.IsSensitive.ShouldBe(isSensitive);
+        shown.Concat(result.LogLines).Append(result.BuildErrorSummary()).ShouldAllBe(l => !l.Contains("aHVudGVyMi1zZWNyZXQ=") && !l.Contains("hunter2-secret") && !l.Contains("'production'"));
+        shown.Count.ShouldBe(2);
     }
 
     // === Log Truncation ===

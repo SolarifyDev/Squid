@@ -40,6 +40,9 @@ public interface IProjectRoleService : IScopedDependency
     /// asked for, and it belongs into the transaction that creates the project. An account that is no person's, or not in use, is given nothing.
     /// </summary>
     Task MakeOwnerAsync(Project project, int userId, List<int> environmentIds, CancellationToken ct);
+
+    /// <summary>Whether the account can own a project: a person's, and in use.</summary>
+    Task<bool> CanOwnAsync(int userId, CancellationToken ct);
 }
 
 public sealed class ProjectRoleService(IProjectRoleDataProvider projectRoles, IScopedUserRoleDataProvider scopedUserRoles, IUserRoleDataProvider userRoles, IProjectDataProvider projects, IResourceScopeResolverRegistry resourceScopeResolvers, IRoleGivingGuard roleGiving, IRoleGivingTransaction roleGivingTransaction, IEventService events, IUnitOfWork unitOfWork) : IProjectRoleService
@@ -65,9 +68,11 @@ public sealed class ProjectRoleService(IProjectRoleDataProvider projectRoles, IS
 
     public Task DeleteAsync(int projectId, int projectRoleId, CancellationToken ct) => roleGivingTransaction.RunAsync(() => TakeAwayAsync(projectId, projectRoleId, ct), ct);
 
+    public Task<bool> CanOwnAsync(int userId, CancellationToken ct) => projectRoles.CanOwnAsync(userId, ct);
+
     public async Task MakeOwnerAsync(Project project, int userId, List<int> environmentIds, CancellationToken ct)
     {
-        if (!await projectRoles.CanOwnAsync(userId, ct).ConfigureAwait(false)) return;
+        if (!await CanOwnAsync(userId, ct).ConfigureAwait(false)) return;
 
         var owner = await userRoles.GetBuiltInAsync(BuiltInRoles.ProjectOwner, ct).ConfigureAwait(false);
 
