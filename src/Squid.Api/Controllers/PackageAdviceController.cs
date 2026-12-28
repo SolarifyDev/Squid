@@ -4,6 +4,7 @@ using Squid.Api.Routing;
 using Squid.Core.Services.LiveEvents;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Models.LiveEvents;
+using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Publishing;
 
 namespace Squid.Api.Controllers;
@@ -46,9 +47,10 @@ public class PackageAdviceController(IMediator mediator, ILiveStreams live) : Co
     /// <summary>How far the question asked last is, as server-sent events, until it is over; then the advice is read anew. For whoever may see the package; 404 when nobody asked.</summary>
     [CanonicalRoute("GET", "{packageId}/versions/{version}/advice/events")]
     [Produces(ServerSentEvents.ContentType)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task GetPackageAdviceEventsAsync([FromQuery] GetPackageAdviceRequest request, [FromQuery] LiveStreamQuery query, CancellationToken ct)
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PackageAdviceLiveUpdateDto))]
+    public async Task GetPackageAdviceEventsAsync([FromRoute] string packageId, [FromRoute] string version, [FromQuery] LiveStreamQuery query, CancellationToken ct)
     {
+        var request = new GetPackageAdviceRequest { PackageId = packageId, Version = version };
         var now = await ReadAsync(mediator, request, ct).ConfigureAwait(false);
 
         if (now.Data.Id is not { } adviceId)
