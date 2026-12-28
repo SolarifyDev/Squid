@@ -122,6 +122,32 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
         reported.GetAttribute("only").ShouldBe(isOnly ? "1" : null, run.Describe("a second port could be one the author never meant to open"));
     }
 
+    // What a repaired publish does: the same version once more, with the port the script named. It takes over only when the page that is checked answers there. A port that is open for something else, as for metrics, does not.
+    [Theory]
+    [InlineData("exec httpd -f -p 3000 -h /www", "3000", true)]
+    [InlineData("mkdir /metrics; httpd -p 127.0.0.1:3000 -h /www; exec httpd -f -p 9229 -h /metrics", "9229", false)]
+    public async Task PublishedAgainWithTheNamedPort_TheVersionIsCheckedThere_BeforeItTakesOver(string command, string named, bool isTheApp)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+        var second = PublishedApp.DockerfileApp("version-two", Shell(command));
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        var failed = await app.DeployAsync(new DockerfileRecipe(), second, version: "2.0.0", healthTimeoutSeconds: 4);
+        Outcome(failed).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.PortMismatch), o => o.FailureDetail.ShouldBe(named));
+        if (isTheApp) Outcome(failed).IsOnlyPort.ShouldBeTrue();
+
+        app.ContainerPort = int.Parse(named);
+        var again = await app.DeployAsync(new DockerfileRecipe(), second, version: "2.0.0", healthTimeoutSeconds: 4);
+
+        (again.ExitCode == 0).ShouldBe(isTheApp, again.Describe("published again with the port the script named"));
+        (await app.GetAsync("/")).ShouldBe(isTheApp ? "version-two" : "version-one");
+        if (!isTheApp) Outcome(again).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.ErrorStatus), o => o.FailureDetail.ShouldBe("404"));
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
     [Fact]
     public async Task AVersionThatCrashesTwice_IsRefused_WithoutWaitingWhetherItSettles()
     {

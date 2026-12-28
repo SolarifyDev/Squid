@@ -54,6 +54,20 @@ public class PublishOutcomeTests
         outcome.ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(expectedCode), o => o.FailureDetail.ShouldBe(expectedDetail), o => o.Port.ShouldBeNull());
     }
 
+    [Theory]
+    [InlineData("port_mismatch", "1", true)]
+    [InlineData("port_mismatch", "true", false)]
+    [InlineData("port_mismatch", "", false)]
+    [InlineData("port_mismatch", null, false)]
+    [InlineData("no_answer", "1", false)]
+    public void ThatAPortIsTheOnlyOne_IsSaidOnlyInItsOwnWord_AndOfAWrongPort(string code, string only, bool expected)
+    {
+        var line = Failure(code, "3000").Replace("]", only == null ? "]" : $" only=\"{B64(only)}\"]");
+
+        PublishOutcomeMessages.Read(Parser, [line]).IsOnlyPort.ShouldBe(expected);
+        PublishOutcomeJson.Read(PublishOutcomeJson.With(null, PublishOutcomeMessages.Read(Parser, [line]))).Single().IsOnlyPort.ShouldBe(expected, "as it is kept with the task");
+    }
+
     [Fact]
     public void TheLastReportCounts_SoOneTheAppPrintedWhileBuildingDoesNot()
     {

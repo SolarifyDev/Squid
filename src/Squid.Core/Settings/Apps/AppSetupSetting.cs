@@ -12,6 +12,12 @@ public class AppSetupSetting : IConfigurationSetting
     /// <summary>How long after it was started a run may still begin to publish. Later it ends instead: nobody expects it any more.</summary>
     public TimeSpan PublishWithin { get; set; } = TimeSpan.FromDays(1);
 
+    /// <summary>How often a run may publish: the first time, and again after Squid repaired something.</summary>
+    public int MaxPublishes { get; set; } = 5;
+
+    /// <summary>How long after it was started a run may still publish again.</summary>
+    public TimeSpan ApprovedFor { get; set; } = TimeSpan.FromHours(1);
+
     /// <summary>How often in a row a run may be left by a server that stopped or failed on it before it ends.</summary>
     public int MaxFailures { get; set; } = 3;
 
