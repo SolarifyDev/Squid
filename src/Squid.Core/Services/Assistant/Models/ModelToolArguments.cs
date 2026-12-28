@@ -40,6 +40,7 @@ public static class ModelToolArguments
 
                 if (reader.TokenType == JsonTokenType.StartObject) keys.Push(new HashSet<string>(StringComparer.Ordinal));
                 else if (reader.TokenType == JsonTokenType.EndObject) keys.Pop();
+                else if (reader.TokenType == JsonTokenType.String) reader.GetString();
                 else if (reader.TokenType == JsonTokenType.PropertyName && !keys.Peek().Add(reader.GetString())) return $"the key \"{Shorten(reader.GetString())}\" appears twice in one object";
             }
 
@@ -48,6 +49,11 @@ public static class ModelToolArguments
         catch (JsonException)
         {
             return "the text could not be read as JSON";
+        }
+        catch (InvalidOperationException)
+        {
+            // Such as "\ud83d" alone: whoever reads it later, or sends it back to the model, would fail on it.
+            return "a text in it holds half a character";
         }
     }
 

@@ -18,20 +18,22 @@ public sealed partial class SecretRedactor
     public const string Marker = "[hidden]";
 
     private readonly string _text;
+    private readonly bool _listsPackages;
     private readonly TimeSpan _limit;
     private readonly CancellationToken _ct;
     private readonly long _startedAt = Stopwatch.GetTimestamp();
     private readonly List<(int Start, int End)> _spans = new();
 
-    private SecretRedactor(string text, TimeSpan limit, CancellationToken ct)
+    private SecretRedactor(string path, string text, TimeSpan limit, CancellationToken ct)
     {
         _text = text;
+        _listsPackages = path[(path.LastIndexOf('/') + 1)..] is "package.json" or "composer.json";
         _limit = limit;
         _ct = ct;
     }
 
     /// <summary>Throws <see cref="RedactionTimedOutException"/> for a text that takes longer than <paramref name="limit"/>: it must then not be shown at all.</summary>
-    public static RedactedText Redact(string path, string text, TimeSpan limit, CancellationToken ct) => new SecretRedactor(text, limit, ct).Run(r =>
+    public static RedactedText Redact(string path, string text, TimeSpan limit, CancellationToken ct) => new SecretRedactor(path, text, limit, ct).Run(r =>
     {
         r.HideShapes();
         r.HideNamedValues();
@@ -42,7 +44,7 @@ public sealed partial class SecretRedactor
     });
 
     /// <summary>A path without what looks like a credential in it.</summary>
-    public static string RedactPath(string path, TimeSpan limit, CancellationToken ct) => new SecretRedactor(path, limit, ct).Run(r => r.HideShapes()).Text;
+    public static string RedactPath(string path, TimeSpan limit, CancellationToken ct) => new SecretRedactor(path, path, limit, ct).Run(r => r.HideShapes()).Text;
 
     private RedactedText Run(Action<SecretRedactor> hide)
     {

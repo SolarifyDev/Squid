@@ -41,6 +41,29 @@ BuiltInPackageVersionListRequest | in Other | b : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 BuiltInPackageVersionListRequest | in no space | a : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space | b : ValidationException
+CheckPackageAdviceAccessRequest | naming nothing : aaaaaaaaabbbabbababaaaab
+CheckPackageAdviceAccessRequest | naming nothing | a : answered
+CheckPackageAdviceAccessRequest | naming nothing | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | Shop in Test : aaaaaabaabbbabbababaabab
+CheckPackageAdviceAccessRequest | Shop in Test | a : answered
+CheckPackageAdviceAccessRequest | Shop in Test | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | Billing in Production : aabbabaaabbbbbbababbabab
+CheckPackageAdviceAccessRequest | Billing in Production | a : answered
+CheckPackageAdviceAccessRequest | Billing in Production | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | the other space : abbbbbbbacccbccacbccbbac
+CheckPackageAdviceAccessRequest | the other space | a : answered
+CheckPackageAdviceAccessRequest | the other space | b : ResourceInUngrantedSpaceException
+CheckPackageAdviceAccessRequest | the other space | c : PermissionDeniedException
+CheckPackageAdviceAccessRequest | a deleted project : aabbabbbabbbbbbababbaaab
+CheckPackageAdviceAccessRequest | a deleted project | a : answered
+CheckPackageAdviceAccessRequest | a deleted project | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | a deleted project of the other space : abbbbbbbacccbccacbccbbac
+CheckPackageAdviceAccessRequest | a deleted project of the other space | a : answered
+CheckPackageAdviceAccessRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+CheckPackageAdviceAccessRequest | a deleted project of the other space | c : PermissionDeniedException
+CheckPackageAdviceAccessRequest | ids that do not exist : aaaaaaaaabbbabbababaaaab
+CheckPackageAdviceAccessRequest | ids that do not exist | a : answered
+CheckPackageAdviceAccessRequest | ids that do not exist | b : PermissionDeniedException
 CreatePlanRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 CreatePlanRequest | in Main | a : ValidationException
 CreatePlanRequest | in Other : aaaaaaaaaaaaaaaaaaaaaaaa
@@ -837,6 +860,15 @@ GetOctopusImportStatusRequest | in Other | b : PermissionDeniedException
 GetOctopusImportStatusRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetOctopusImportStatusRequest | in no space | a : PermissionDeniedException
 GetOctopusImportStatusRequest | in no space | b : UnauthorizedAccessException
+GetPackageAdviceRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetPackageAdviceRequest | in Main | a : BuiltInPackageNotFoundException
+GetPackageAdviceRequest | in Main | b : PermissionDeniedException
+GetPackageAdviceRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetPackageAdviceRequest | in Other | a : BuiltInPackageNotFoundException
+GetPackageAdviceRequest | in Other | b : PermissionDeniedException
+GetPackageAdviceRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetPackageAdviceRequest | in no space | a : PermissionDeniedException
+GetPackageAdviceRequest | in no space | b : BuiltInFeedNotFoundException
 GetPackageNotesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetPackageNotesRequest | naming nothing | a : Data(Packages[0])
 GetPackageNotesRequest | naming nothing | b : PermissionDeniedException
