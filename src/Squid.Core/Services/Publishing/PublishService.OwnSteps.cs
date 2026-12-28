@@ -1,6 +1,7 @@
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing;
@@ -29,8 +30,11 @@ public sealed partial class PublishService
         if (_ctx.OwnSteps.Steps.Count == 0 || needsPackage && !_ctx.OwnSteps.DeployThePackage)
             throw new StepsChangedByHandException(await ownSteps.DescribeAsync(_ctx.OwnSteps, _ctx.Project.Id, StepsQuestion.NoPackage, ct).ConfigureAwait(false));
 
-        if (_ctx.Variables.HasAnyInEnvironment && !_ctx.OwnSteps.Mention(AppVariableNames.Prefix))
-            throw new RecipeInputInvalidException(AppVariableService.Field, $"the app's steps were changed by hand and do not give the app its variables. {AddItToTheSteps}");
+        if (!PartsOfApp.AreSame(_ctx.PartsBefore, _ctx.Parts))
+            throw AppPartRules.Refused("the app's steps were changed by hand, so Squid cannot change the parts in them. Leave the parts out to publish it with the ones it has, or let Squid make the steps again");
+
+        if (_ctx.Variables.PrefixesInEnvironment.Any(prefix => !_ctx.OwnSteps.Mention(prefix)))
+            throw new RecipeInputInvalidException(AppVariableService.Field, $"the app's steps were changed by hand and do not give the app all of its variables. {AddItToTheSteps}");
 
         foreach (var (name, value) in _ctx.InputValues)
             if (await IsNewAsync(name, value, ct).ConfigureAwait(false) && !_ctx.OwnSteps.Mention(PlanInputVariables.Name(name)))

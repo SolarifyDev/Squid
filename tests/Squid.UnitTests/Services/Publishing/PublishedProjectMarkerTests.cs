@@ -19,6 +19,32 @@ public class PublishedProjectMarkerTests
         PublishedProjectMarker.TryParse(full.ToJson()).ShouldBe(full);
     }
 
+    // An app that never had parts keeps the marker every Squid before wrote; one that had some says so for good.
+    [Fact]
+    public void Parts_AreWritten_OnlyByAnAppThatHadSome()
+    {
+        var marker = new PublishedProjectMarker("p", "r", "h");
+        AppPart[] parts = [new() { Name = "api", Dockerfile = "Dockerfile", Port = 8080, Public = true }, new() { Name = "worker", Command = "work --all" }];
+
+        marker.ToJson().ShouldBe("""{"squidPublish":{"packageId":"p","recipe":"r","planHash":"h"}}""");
+        (marker with { Parts = parts }).ToJson().ShouldBe("""{"squidPublish":{"packageId":"p","recipe":"r","planHash":"h","parts":[{"name":"api","dockerfile":"Dockerfile","port":8080,"public":true},{"name":"worker","command":"work --all"}]}}""");
+
+        PublishedProjectMarker.TryParse(marker.ToJson()).Parts.ShouldBeNull();
+        PublishedProjectMarker.TryParse((marker with { Parts = [] }).ToJson()).Parts.ShouldBeEmpty();
+        PublishedProjectMarker.TryParse((marker with { Parts = parts }).ToJson()).Parts.ShouldBe(parts);
+    }
+
+    // The Json of an app, sent to make another project or to change one: neither gets its parts that way.
+    [Fact]
+    public void Parts_AreNeitherCopiedToAnotherProject_NorChangedByAnEdit()
+    {
+        var app = (new PublishedProjectMarker("p", "r", "h") { Parts = [new AppPart { Name = "api", Public = true }, new AppPart { Name = "worker" }] }).ToJson();
+        var edited = app.Replace("worker", "evil", StringComparison.Ordinal);
+
+        PublishedProjectMarker.Keep(app, storedJson: null).ShouldBe("{}");
+        PublishedProjectMarker.TryParse(PublishedProjectMarker.Keep(edited, app)).Parts.Select(p => p.Name).ShouldBe(["api", "worker"]);
+    }
+
     [Theory]
     [InlineData("{\"description\":\"Shop\",\"nested\":{\"a\":1}}")]
     [InlineData("{\"SourceId\":\"Projects-1\"}")]

@@ -131,6 +131,29 @@ public partial class PublishPackageIntegrationTests
         PublishedProjectMarker.TryParse((await ProjectAsync(first.ProjectId)).Json).PlanHash.ShouldBe(PublishedStepsSample.Read("static-site").Marker.PlanHash, "it still says what the steps were made from");
     }
 
+    [Fact]
+    public async Task KeptSteps_KeepTheirParts_AndOthersNeedNewSteps()
+    {
+        var space = await SetUpAsync();
+        for (var i = 0; i < 4; i++) await PushAsync(space.SpaceId, DockerfileApp($"{i}"), $"1.0.{i}");
+        var first = await PublishPartsAsync(space, "1.0.0", [Api, Worker]);
+        await AddToTheScriptAsync(first.ProjectId);
+        var process = await ProcessAsync(first.ProjectId);
+
+        await PublishPartsAsync(space, "1.0.1", null, answer: c => c.Steps = PublishStepsAnswers.Keep);
+        (await StoredPartsAsync(first.ProjectId)).ShouldBe([Api, Worker]);
+
+        var before = (await CountsAsync(), (await ProjectAsync(first.ProjectId)).Json);
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => PublishPartsAsync(space, "1.0.2", []))).Message.ShouldContain("changed by hand");
+        (await CountsAsync(), (await ProjectAsync(first.ProjectId)).Json).ShouldBe(before);
+        (await ProcessAsync(first.ProjectId)).ShouldBe(process);
+
+        var shown = (await StepsOfAsync(space, first.ProjectId)).Sha256;
+        (await PublishPartsAsync(space, "1.0.3", [], answer: c => (c.Steps, c.StepsSha256) = (PublishStepsAnswers.Replace, shown))).ProcessUpdated.ShouldBeTrue();
+        (await StoredPartsAsync(first.ProjectId)).ShouldBeEmpty();
+        (await StepsOfAsync(space, first.ProjectId)).Changed.ShouldBeFalse();
+    }
+
     // The word is written into the step that does not say, and nothing else in the steps is changed.
     [Theory]
     [InlineData(null, "False")]

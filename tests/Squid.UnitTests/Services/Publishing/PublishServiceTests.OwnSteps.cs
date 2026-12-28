@@ -174,6 +174,47 @@ public partial class PublishServiceTests
         else (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Answer("keep"), CancellationToken.None))).ShouldSatisfyAllConditions(e => e.Input.ShouldBe("variables"), e => e.Message.ShouldContain("changed by hand"), _ => _applications.ShouldBeEmpty());
     }
 
+    // Both are needed only where both are there: a step that passes on the one says nothing of the other.
+    [Theory]
+    [InlineData("part", "app part", false)]
+    [InlineData("part", "part", false)]
+    [InlineData("part", "app", true)]
+    [InlineData("app part", "part", true)]
+    [InlineData("app part", "app part", false)]
+    [InlineData("", "", false)]
+    public async Task AVariableOfAPart_NeedsAStepThatPassesThoseOn(string has, string passes, bool refused)
+    {
+        List<string> Prefixes(string of) => of.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(o => o == "app" ? AppVariableNames.Prefix : AppVariableNames.PartPrefix).ToList();
+
+        GivenAnAppOf1917(p => { ByHand(p); p.StepSnapshots[1].ActionSnapshots[0].Properties["Mine"] = string.Join(' ', Prefixes(passes)); });
+        _variables = new() { HasAny = has != "", HasAnyInEnvironment = has != "", PrefixesInEnvironment = Prefixes(has) };
+
+        if (refused) (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Answer("keep"), CancellationToken.None))).Input.ShouldBe("variables");
+        else (await ApplicationOf(Answer("keep"))).KeepSteps.ShouldBeTrue();
+    }
+
+    // Squid does not write kept steps, so other parts would be stored and never run.
+    [Theory]
+    [InlineData("keep", false, null, false)]
+    [InlineData("keep", false, "api worker", false)]
+    [InlineData("keep", false, "api other", true)]
+    [InlineData("keep", false, "", true)]
+    [InlineData(null, true, "api other", true)]
+    [InlineData("replace", false, "api other", false)]
+    public async Task OtherParts_AreRefusedWithKeptSteps(string answer, bool keptBefore, string given, bool refused)
+    {
+        var recipe = GivenAnApp(null, exists: false);
+        GivenAnAppOf1917(ByHand, keptBefore);
+        var marker = PublishedStepsSample.Read("dockerfile").Marker with { Recipe = recipe.Kind, KeepsSteps = keptBefore, Parts = Parts("api worker") };
+        _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, DeploymentProcessId = 77, VariableSetId = 71, Json = marker.ToJson() });
+        _person.Setup(p => p.IsThere).Returns(true);
+        var command = WithParts(Parts(given));
+        (command.Steps, command.StepsSha256) = (answer, answer == "replace" ? Shown() : null);
+
+        if (refused) (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(command, CancellationToken.None))).ShouldSatisfyAllConditions(e => e.Input.ShouldBe("parts"), e => e.Message.ShouldContain("changed by hand"), _ => _applications.ShouldBeEmpty());
+        else (await ApplicationOf(command)).KeepSteps.ShouldBe(answer == "keep");
+    }
+
     // The value is stored for the environment, but a script that lost it would go on without a word.
     [Theory]
     [InlineData(true, "9090", null, false)]

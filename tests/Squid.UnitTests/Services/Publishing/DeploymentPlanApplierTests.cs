@@ -238,6 +238,35 @@ public partial class DeploymentPlanApplierTests
         _stepData.Verify(d => d.DeleteDeploymentStepsAsync(It.IsAny<List<DeploymentStep>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // The steps of the plan here never change, so it is the list alone that decides.
+    [Theory]
+    [InlineData("api worker", "api worker", false)]
+    [InlineData("api worker", "api mailer", true)]
+    [InlineData("api worker", "worker api", true)]
+    [InlineData("api worker", "", true)]
+    [InlineData(null, "api worker", true)]
+    [InlineData(null, null, false)]
+    [InlineData("", "", false)]
+    public async Task AChangedListOfParts_RebuildsTheSteps_AndIsKeptWithThem(string had, string given, bool rebuilds)
+    {
+        var plan = Plan();
+        var project = NewProject((new PublishedProjectMarker("Acme.Web", "static-site", DeploymentPlanFingerprint.Of(plan)) { Parts = Parts(had) }).ToJson());
+
+        _published.Setup(p => p.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(project);
+
+        var application = Application(plan);
+        application.Parts = Parts(given);
+
+        (await Applier().PreviewAsync(application, CancellationToken.None)).Process.ShouldBe(rebuilds ? PublishProcessChange.Rebuild : PublishProcessChange.Keep);
+        (await Applier().ApplyAsync(application, CancellationToken.None)).ProcessUpdated.ShouldBe(rebuilds);
+
+        Names(PublishedProjectMarker.TryParse(project.Json).Parts).ShouldBe(given);
+    }
+
+    private static string Names(IReadOnlyList<AppPart> parts) => parts == null ? null : string.Join(' ', parts.Select(p => p.Name));
+
+    private static List<AppPart> Parts(string names) => names?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(n => new AppPart { Name = n }).ToList();
+
     [Fact]
     public async Task RecordingTheMarker_KeepsWhatElseIsInTheProjectsJson()
     {

@@ -204,7 +204,7 @@ public class McpToolTableTests
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("targetRoles");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("inputs");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("spaceId");
-        publish["properties"]!["variables"]!["items"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["name", "value", "isSensitive", "generate", "remove"], ignoreOrder: true);
+        publish["properties"]!["variables"]!["items"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["name", "part", "value", "isSensitive", "generate", "remove"], ignoreOrder: true);
         _host.Catalog.Find(McpTools.PlanPublish).ProtocolTool.Description.ShouldContain("\"$secret\"");
 
         foreach (var name in new[] { McpTools.RecommendRecipes, McpTools.PlanPublish })
