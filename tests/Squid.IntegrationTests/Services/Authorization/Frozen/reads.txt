@@ -149,6 +149,29 @@ GetAppSetupRequest | a deleted project of the other space | c : PermissionDenied
 GetAppSetupRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetAppSetupRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetAppSetupRequest | ids that do not exist | b : PermissionDeniedException
+GetAppStepsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetAppStepsRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | naming nothing | b : PermissionDeniedException
+GetAppStepsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetAppStepsRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | Shop in Test | b : PermissionDeniedException
+GetAppStepsRequest | Billing in Production : aabbabaaaabbbababaababab
+GetAppStepsRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | Billing in Production | b : PermissionDeniedException
+GetAppStepsRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetAppStepsRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppStepsRequest | the other space | c : PermissionDeniedException
+GetAppStepsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetAppStepsRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | a deleted project | b : PermissionDeniedException
+GetAppStepsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetAppStepsRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppStepsRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAppStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetAppStepsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | ids that do not exist | b : PermissionDeniedException
 GetAppsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetAppsRequest | in Main | a : Data(Items[] TotalCount=0)
 GetAppsRequest | in Main | b : PermissionDeniedException

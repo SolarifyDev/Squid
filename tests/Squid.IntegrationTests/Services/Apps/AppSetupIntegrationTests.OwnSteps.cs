@@ -139,14 +139,14 @@ public partial class AppSetupIntegrationTests
     [Fact]
     public async Task AnAgentsPlanThatReplacesThem_WaitsForThePerson()
     {
-        var (world, projectId) = await SetUpWithChangedStepsAsync();
+        var (world, _) = await SetUpWithChangedStepsAsync();
         var agent = await WithKeyAsync(world.Owner);
         var publish = new PublishPackageCommand { SpaceId = world.SpaceId, PackageId = PackageId, Version = "1.0.1", EnvironmentId = world.EnvironmentId, TargetRoles = [Role], Inputs = new() { ["hostPort"] = "8080" } };
 
         var asked = (await PreviewPlanAsync(world, agent, CallerOrigin.Mcp, publish)).Operations.Single();
         asked.Blockers.Select(b => (b.Code, b.Field)).ShouldBe([(PlanIssueCodes.StepsChangedByHand, "steps")]);
 
-        (publish.Steps, publish.StepsSha256) = (PublishStepsAnswers.Replace, (await StepsAsync(world, projectId, await ReaderOfStepsAsync(world))).Sha256);
+        (publish.Steps, publish.StepsSha256) = (PublishStepsAnswers.Replace, System.Text.RegularExpressions.Regex.Match(asked.Blockers.Single().Message, "stepsSha256: ([0-9a-f]{64})").Groups[1].Value);
 
         var plan = await PreviewPlanAsync(world, agent, CallerOrigin.Mcp, publish);
         plan.Token.ShouldNotBeNull(JsonSerializer.Serialize(plan.Operations.SelectMany(o => o.Blockers)));

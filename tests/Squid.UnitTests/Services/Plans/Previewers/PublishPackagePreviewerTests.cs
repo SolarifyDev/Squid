@@ -177,7 +177,6 @@ public class PublishPackagePreviewerTests
         [new PublishEnvironmentNotAllowedException(6, "Environment 6 is not allowed by lifecycle 2 progression. Allowed: 5."), "EnvironmentNotAllowedByLifecycle", "EnvironmentId"],
         [new RecipeInputInvalidException("targetRoles", "a role cannot contain a comma"), "InputInvalid", "targetRoles"],
         [new PackageScriptsNotRunException(["PreDeploy.sh"]), "package_scripts_not_run", "withoutPackageScripts"],
-        [new StepsChangedByHandException(new ChangedSteps { Names = ["Deploy package"] }), "steps_changed_by_hand", "steps"],
         [new PublishTargetRolesConflictException(["web"], ["api"]), "TargetRolesConflict", "targetRoles"],
         [new PublishRecipeTargetMismatchException("dockerfile", [Squid.Message.Enums.Deployments.ActionTargetKind.Ssh], [Squid.Message.Enums.Deployments.ActionTargetKind.KubernetesAgent], 6, "kubernetes-containers"), "RecipeTargetMismatch", "RecipeKind"],
         [new PublicValuesNotConfirmedException([new BuildPublicValue { Name = "VITE_KEY", File = ".env", LooksPrivate = true }], PublicValuesNotConfirmedException.ByName), "public_values_not_confirmed", "confirmedPublicNames"],
@@ -187,6 +186,18 @@ public class PublishPackagePreviewerTests
         [new PermissionDeniedException(Permission.ProcessEdit, "out of scope"), "PermissionDenied", null],
         [new PublishDefaultsMissingException("project group", 1), "Rejected", null]
     ];
+
+    [Fact]
+    public async Task ChangedSteps_AreABlocker_ThatGivesWhatTheAnswerHasToName()
+    {
+        var preview = new PlanOperationPreviewDto();
+        var refusal = new StepsChangedByHandException(new ChangedSteps { Names = ["Deploy package"], Sha256 = "ab12" });
+
+        _publishing.Setup(p => p.PreviewAsync(It.IsAny<PublishPackageCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        await new PublishPackagePreviewer(_publishing.Object).PreviewAsync(new PublishPackageCommand(), preview, CancellationToken.None);
+
+        preview.Blockers.ShouldHaveSingleItem().ShouldSatisfyAllConditions(b => b.Code.ShouldBe("steps_changed_by_hand"), b => b.Field.ShouldBe("steps"), b => b.Message.ShouldBe($"{refusal.Message} (stepsSha256: ab12)"));
+    }
 
     [Theory]
     [MemberData(nameof(Refusals))]

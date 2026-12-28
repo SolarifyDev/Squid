@@ -37,7 +37,7 @@ public class GetAppResponse : SquidResponse<AppDetailDto>
 
 [RequiresPermission(Permission.ProjectView)]
 [RequiresPermission(Permission.ProcessView)]
-[MessageSummary("Tell whether the steps of a published app are still as Squid made them, before they are kept or replaced.")]
+[MessageSummary("Tell whether the steps of a published app are still as Squid made them.")]
 public class GetAppStepsRequest : IRequest, ISpaceScoped
 {
     public int? SpaceId { get; set; }

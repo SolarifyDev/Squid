@@ -83,7 +83,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         PublicValuesNotConfirmedException => Issue(PlanIssueCodes.PublicValuesNotConfirmed, exception, PublicValuesNotConfirmedException.Field),
         PublishPackageReplacedException => Issue(PlanIssueCodes.Conflict, exception, "packageSha256"),
         PackageScriptsNotRunException => Issue(PlanIssueCodes.PackageScriptsNotRun, exception, PackageScriptsNotRunException.Field),
-        StepsChangedByHandException => Issue(PlanIssueCodes.StepsChangedByHand, exception, StepsChangedByHandException.Field),
+        StepsChangedByHandException steps => StepsIssue(steps),
         PublishTargetRolesConflictException => Issue(PlanIssueCodes.TargetRolesConflict, exception, TargetRolesField),
         PublishRecipeTargetMismatchException => Issue(PlanIssueCodes.RecipeTargetMismatch, exception, nameof(PublishPackageCommand.RecipeKind)),
         DeploymentEntityNotFoundException { EntityType: "Environment" } => Issue(PlanIssueCodes.EnvironmentNotFound, exception, nameof(PublishPackageCommand.EnvironmentId)),
@@ -166,6 +166,9 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     private static string Join(IEnumerable<string> values) => string.Join(", ", values.Select(V));
 
     private static string V(string value) => PersonText.Value(value);
+
+    // An agent that may publish need not be allowed to read the process, so it gets here what the answer has to name.
+    private static PlanIssueDto StepsIssue(StepsChangedByHandException exception) => new() { Code = PlanIssueCodes.StepsChangedByHand, Field = StepsChangedByHandException.Field, Message = $"{exception.Message} ({StepsChangedByHandException.Sha256Field}: {exception.Steps.Sha256})" };
 
     private static PlanIssueDto Issue(string code, Exception exception, string field = null) => new() { Code = code, Field = field, Message = exception.Message };
 }

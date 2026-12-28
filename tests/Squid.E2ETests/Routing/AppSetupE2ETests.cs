@@ -157,6 +157,48 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         (run.ResultCode, run.ResultDetail).ShouldBe(("refused", JsonNode.Parse(direct.Raw)!["msg"]!.GetValue<string>()));
     }
 
+    // The whole way of a person who changed a step in Deploy: the next version is refused with the names, the app says what may be lost, a key cannot agree to it, and the run a person starts replaces them.
+    [Fact]
+    public async Task ChangedSteps_AreReplaced_OnlyAfterAPersonSaysSo()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 1);
+        var command = await NewAppAsync();
+        var app = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        app.Status.ShouldBe(HttpStatusCode.OK, app.Raw);
+        var projectId = app.Data!["projectId"]!.GetValue<int>();
+        await PushAsync(command.PackageId, "1.0.1");
+        await ChangeScriptOfOlderPlanAsync(projectId);
+        var next = command with { ProjectId = projectId, Version = "1.0.1" };
+
+        var refused = await _api.PostAsync(publisher, "/api/v2/apps/publish", next);
+        refused.Status.ShouldBe(HttpStatusCode.Conflict, refused.Raw);
+        JsonNode.Parse(refused.Raw)!["errorKind"]!.GetValue<string>().ShouldBe("steps_changed_by_hand");
+
+        var steps = await _api.GetAsync(publisher, $"/api/v2/apps/{projectId}/steps");
+        steps.Status.ShouldBe(HttpStatusCode.OK, steps.Raw);
+        steps.Data!["changed"]!.GetValue<bool>().ShouldBeTrue();
+        refused.Raw.ShouldContain(steps.Data["sha256"]!.GetValue<string>());
+        var agreed = next with { Steps = "replace", StepsSha256 = steps.Data["sha256"]!.GetValue<string>() };
+
+        (await _api.SendAsync(publisher, Credential.ApiKey, 1, HttpMethod.Post, Setups, agreed)).Status.ShouldBe(HttpStatusCode.Conflict);
+        var started = await _api.SendAsync(publisher, Credential.Jwt, 1, HttpMethod.Post, Setups, agreed);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        await AdvanceAsync(started);
+
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        StatusOf(waiting).ShouldBe("Waiting", waiting.Raw);
+        (await _api.GetAsync(publisher, $"/api/v2/apps/{projectId}/steps")).Data!["changed"]!.GetValue<bool>().ShouldBeFalse();
+
+        await EndDeploymentAsync(waiting, "Success");
+        await AdvanceAsync(started);
+    }
+
+    private Task ChangeScriptOfOlderPlanAsync(int projectId) => fixture.Run<IRepository>(async repository =>
+    {
+        await repository.Database.ExecuteSqlAsync($"UPDATE project SET json = replace(json, substring(json from '\"planHash\":\"([0-9a-f]+)\"'), 'older') WHERE id = {projectId}");
+        await repository.Database.ExecuteSqlAsync($"UPDATE deployment_action_property SET property_value = property_value || ' # mine' WHERE property_name = 'Squid.Action.Script.ScriptBody' AND action_id IN (SELECT a.id FROM deployment_action a JOIN deployment_step s ON s.id = a.step_id JOIN project p ON p.deployment_process_id = s.process_id WHERE p.id = {projectId})");
+    });
+
     [Theory]
     [InlineData("nobody")]
     [InlineData("another person")]
@@ -199,7 +241,7 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         return fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, state), CancellationToken.None));
     }
 
-    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null);
+    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null, string Steps = null, string StepsSha256 = null);
 
     private async Task<AppBody> NewAppAsync()
     {
