@@ -38,7 +38,7 @@ internal static class VariableClassifier
 
     private static bool IsHarmless(string value) => VariableRules.Boolean.IsMatch(value) || VariableRules.Number.IsMatch(value) || VariableRules.HarmlessValues.Any(shape => shape.IsMatch(value));
 
-    private static bool IsSecretName(string[] words, string value)
+    internal static bool IsSecretName(string[] words, string value)
     {
         var name = string.Join('_', words);
 
