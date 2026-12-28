@@ -219,6 +219,7 @@ public partial class AppSetupIntegrationTests
         var over = await StateAsync(state.Run.Id);
         (over.Run.Status, over.Run.ResultCode).ShouldBe((status, code), over.Run.ResultDetail);
         (await MadeAsync()).ShouldBe(before, "nothing is published a second time, and nothing over what somebody else did");
+        if (code == AppSetupResultCodes.Superseded) AppSetupProjection.Describe(over).Help.ShouldBeNull("the publish that overtook it is newer, and only the newest has help");
         over.Attempts.ShouldAllBe(a => a.FinishedDate != null);
         AppSetupProjection.Describe(over).Repairs.ShouldBeNull("nothing was changed after all");
         (await TracesAsync(state.Run.ProjectId.Value)).ShouldBeEmpty("the history names no change that did not happen");
@@ -357,7 +358,7 @@ public partial class AppSetupIntegrationTests
         var after = await StateAsync(state.Run.Id);
         (after.Run.Status, after.Run.ResultCode, after.Run.ResultDetail).ShouldBe((AppSetupStatus.Failed, AppSetupResultCodes.Superseded, "1.0.0"));
         (await MadeAsync()).ShouldBe(new Made(1, 1, 2, 2), "theirs is the second, and there is no third");
-        AppSetupProjection.Describe(after).Repairs.ShouldBeNull();
+        AppSetupProjection.Describe(after).ShouldSatisfyAllConditions(d => d.Repairs.ShouldBeNull(), d => d.Help.ShouldBeNull("the publish that overtook it is newer, and only the newest has help"));
         (await TracesAsync(state.Run.ProjectId.Value)).ShouldBeEmpty();
         (await InputAsync(state, PlanInputNames.ContainerPort)).ShouldBe(port?.ToString());
     }

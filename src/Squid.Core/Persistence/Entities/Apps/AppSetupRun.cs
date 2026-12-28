@@ -52,6 +52,10 @@ public class AppSetupRun : IEntity<int>
     public string ResultCode { get; set; }
     public string ResultDetail { get; set; }
 
+    // Why publishing refused it, and the field of the request that was about. Null when it ended otherwise.
+    public string ResultReason { get; set; }
+    public string ResultField { get; set; }
+
     public DateTimeOffset CreatedDate { get; set; }
     public DateTimeOffset? FinishedDate { get; set; }
 }

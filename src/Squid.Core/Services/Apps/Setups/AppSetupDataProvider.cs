@@ -17,6 +17,12 @@ public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt, str
 {
     /// <summary>Every attempt, oldest first.</summary>
     public IReadOnlyList<AppSetupAttempt> Attempts { get; init; } = Attempt == null ? [] : [Attempt];
+
+    /// <summary>The run failed and the app was published again since, by a run or otherwise.</summary>
+    public bool IsOutdated { get; init; }
+
+    /// <summary>The newest deployment it made or knew of.</summary>
+    public int NewestDeploymentId => Math.Max(Run.SeenDeploymentId, Attempts.Max(a => a.DeploymentId) ?? 0);
 }
 
 /// <summary>A deployment made after a run was started: its version, and who asked for it.</summary>
@@ -118,6 +124,37 @@ public sealed class AppSetupDataProvider(IRepository repository, IResourceScopeF
 
         var byRun = attempts.ToLookup(a => a.Attempt.RunId);
 
-        return runs.Select(r => (Run: r, Last: byRun[r.Id].LastOrDefault())).Select(x => new AppSetupState(x.Run, x.Last?.Attempt, x.Last?.TaskState) { Attempts = byRun[x.Run.Id].Select(a => a.Attempt).ToList() }).ToList();
+        return await MarkOutdatedAsync(runs.Select(r => (Run: r, Last: byRun[r.Id].LastOrDefault())).Select(x => new AppSetupState(x.Run, x.Last?.Attempt, x.Last?.TaskState) { Attempts = byRun[x.Run.Id].Select(a => a.Attempt).ToList() }).ToList(), ct).ConfigureAwait(false);
     }
+
+    // Only failed runs are asked about, so a page that follows one that goes on costs nothing more.
+    private async Task<List<AppSetupState>> MarkOutdatedAsync(List<AppSetupState> states, CancellationToken ct)
+    {
+        var failed = states.Where(s => s.Run.Status == AppSetupStatus.Failed).ToList();
+
+        if (failed.Count == 0) return states;
+
+        var newestRuns = await NewestRunsAsync(failed, ct).ConfigureAwait(false);
+        var newestDeployments = await NewestDeploymentsAsync(failed, ct).ConfigureAwait(false);
+
+        return states.Select(s => s.Run.Status == AppSetupStatus.Failed ? s with { IsOutdated = newestRuns.GetValueOrDefault(PackageOf(s.Run)) > s.Run.Id || s.Run.ProjectId is { } app && newestDeployments.GetValueOrDefault(app) > s.NewestDeploymentId } : s).ToList();
+    }
+
+    private async Task<Dictionary<(int, string), int>> NewestRunsAsync(List<AppSetupState> failed, CancellationToken ct)
+    {
+        var spaces = failed.Select(s => s.Run.SpaceId).Distinct().ToList();
+        var names = failed.Select(s => s.Run.PackageId.ToLowerInvariant()).Distinct().ToList();
+        var newest = await repository.QueryNoTracking<AppSetupRun>(r => spaces.Contains(r.SpaceId) && names.Contains(r.PackageId.ToLower())).GroupBy(r => new { r.SpaceId, Name = r.PackageId.ToLower() }).Select(g => new { g.Key.SpaceId, g.Key.Name, Id = g.Max(r => r.Id) }).ToListAsync(ct).ConfigureAwait(false);
+
+        return newest.ToDictionary(n => (n.SpaceId, n.Name), n => n.Id);
+    }
+
+    private Task<Dictionary<int, int>> NewestDeploymentsAsync(List<AppSetupState> failed, CancellationToken ct)
+    {
+        var apps = failed.Where(s => s.Run.ProjectId != null).Select(s => s.Run.ProjectId.Value).Distinct().ToList();
+
+        return repository.QueryNoTracking<Deployment>(d => apps.Contains(d.ProjectId)).GroupBy(d => d.ProjectId).Select(g => new { g.Key, Id = g.Max(d => d.Id) }).ToDictionaryAsync(g => g.Key, g => g.Id, ct);
+    }
+
+    private static (int, string) PackageOf(AppSetupRun run) => (run.SpaceId, run.PackageId.ToLowerInvariant());
 }
