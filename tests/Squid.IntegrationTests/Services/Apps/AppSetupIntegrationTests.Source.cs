@@ -181,6 +181,30 @@ public partial class AppSetupIntegrationTests
         (await VersionsAsync(PackageId)).Count.ShouldBe(3, "only the ones that were there");
     });
 
+    // Nobody can have looked at the files before Squid fetched them, so the question about its scripts comes at the end of the first run.
+    [Fact]
+    public Task ARepositoryWithPackageScripts_IsPublishedOnlyOnceSomebodyAgreedToLeaveThemOut() => WithRepositoryAsync(async (server, repository) =>
+    {
+        var world = await SetUpAsync();
+        var person = await AddPersonAsync(world.SpaceId, WhoMayAlsoPush);
+
+        repository.Commit("scripts", ("web/PreDeploy.sh", "echo hi"));
+
+        var asked = await StartFromAsync(world, person, PageOf(server));
+        await RunQueuedAsync();
+
+        var over = (await StateAsync(asked.Id)).Run;
+        (over.Status, over.ResultCode, over.ResultDetail).ShouldBe((AppSetupStatus.Failed, AppSetupResultCodes.PackageScriptsNotRun, "PreDeploy.sh"));
+        (await MadeAsync()).ShouldBe(new Made(0, 0, 0, 0));
+
+        var agreed = await StartAsync(world, person, c => (c.PackageId, c.Version, c.SourceAddress, c.WithoutPackageScripts) = (null, null, PageOf(server), true));
+        await RunQueuedAsync();
+
+        var waiting = (await StateAsync(agreed.Id)).Run;
+        waiting.Status.ShouldBe(AppSetupStatus.Waiting, $"{waiting.ResultCode} {waiting.ResultDetail}");
+        (await MadeAsync()).ShouldBe(new Made(1, 1, 1, 1));
+    });
+
     [Theory]
     [InlineData("missing", "The folder was not found in the repository.")]
     [InlineData("secrets", "There is nothing to publish at this address: every file there looks like it holds a secret or is a link that leads out of the folder (.env, .npmrc).")]
