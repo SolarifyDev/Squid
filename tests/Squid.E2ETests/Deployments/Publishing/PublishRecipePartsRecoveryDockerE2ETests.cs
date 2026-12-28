@@ -71,6 +71,57 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
         ShouldBeOnline(app, "2.0.0", "api", "worker");
     }
 
+    // Somebody removed one of the containers that were put aside. The old version would be back without its worker, so the new one stays, as far as it came.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhenAPartOfTheOldVersionIsGone_ItNeverComesBackWithoutIt(bool killed)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp("web", "api", "worker");
+        await DeployedAsync(app, "1.0.0");
+
+        var running = await StartAsync(app, "2.0.0", s => { s.PauseAfter = "run"; s.PauseNth = 4; });
+
+        await running.WaitUntilPausedAsync();
+        Docker("rm", "-f", app.PartContainer("api") + ".previous").ExitCode.ShouldBe(0);
+
+        if (killed)
+        {
+            running.Kill();
+            Docker("kill", app.PartContainer("worker"));
+            await FailingAsync(app);
+        }
+        else
+        {
+            running.Terminate().Output.ShouldContain("the previous version cannot be put back: the containers of its parts are gone (api ");
+            app.ContainersOf().ShouldContain(app.PartContainer("worker") + ".previous", "nothing is taken away");
+            await FailingAsync(app);
+        }
+
+        ShouldBeOnline(app, "2.0.0", "api", "worker");
+    }
+
+    // The public part answers, and the version is still not one that runs.
+    [Fact]
+    public async Task KilledWhileWatching_AndAPartIsDown_TheNextDeploymentGoesBack()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp("web", "api", "worker");
+        await DeployedAsync(app, "1.0.0");
+
+        var running = await StartAsync(app, "2.0.0", s => { s.PauseAfter = "run"; s.PauseNth = 4; });
+
+        await running.WaitUntilPausedAsync();
+        running.Kill();
+        Docker("kill", app.PartContainer("worker"));
+
+        await FailingAsync(app);
+        ShouldBeOnline(app, "1.0.0", "api", "worker");
+    }
+
     [Theory]
     [InlineData("run", 3)]
     [InlineData("stop", 1)]

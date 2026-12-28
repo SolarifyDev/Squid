@@ -11,7 +11,7 @@ public sealed class CheckRunningPartsPhase(IRunningParts parts) : IDeploymentPip
 
     public async Task ExecuteAsync(DeploymentTaskContext ctx, CancellationToken ct)
     {
-        var destination = new PartsDestination(ctx.Deployment.EnvironmentId, DeploymentTargetFinder.ParseTargetSelection(ctx.Deployment.Json), ctx.Deployment.Id);
+        var destination = new PartsDestination(ctx.Deployment.EnvironmentId, DeploymentTargetFinder.ParseTargetSelection(ctx.Deployment.Json));
         var servers = await parts.FindLeftAloneAsync(ctx.Project, ctx.ProcessSnapshot?.Data, destination, ct).ConfigureAwait(false);
 
         if (servers.Count > 0) throw new DeploymentValidationException(RunningParts.Describe(ctx.Release?.Version, servers));

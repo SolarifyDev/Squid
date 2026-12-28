@@ -12,8 +12,8 @@ using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.Core.Services.Publishing.Parts;
 
-/// <summary>Where a release would be deployed. <paramref name="DeploymentId"/> is the deployment itself once there is one.</summary>
-public sealed record PartsDestination(int EnvironmentId, DeploymentTargetFinder.DeploymentMachineSelection Machines, int? DeploymentId = null);
+/// <summary>Where a release would be deployed.</summary>
+public sealed record PartsDestination(int EnvironmentId, DeploymentTargetFinder.DeploymentMachineSelection Machines);
 
 /// <summary>
 /// A release from before an app had parts knows nothing of them: deployed where they run, it starts the app's old program and leaves its workers running beside it.
@@ -74,7 +74,7 @@ public sealed class RunningParts(IRepository repository, IMachineDataProvider ma
         if (concerned.Count == 0 || PartsOfRelease.Of(await StepsAsync(deployment.StepsId, ct).ConfigureAwait(false)) is not { } parts) return [];
 
         // One that was to take the parts away and did not come to its end changed nothing, or nobody knows what: an older one answers.
-        var cleared = parts.Count > 0 ? [] : PublishOutcomeJson.Read(deployment.Outcomes).Where(o => o.Port != null && o.FailureCode == null).Select(o => o.MachineId).ToHashSet();
+        var cleared = parts.Count > 0 ? [] : PublishOutcomeJson.Read(deployment.Outcomes).Where(o => o.FailureCode == null).Select(o => o.MachineId).ToHashSet();
         var settled = concerned.Where(m => parts.Count > 0 || cleared.Contains(m.Id)).ToList();
 
         settled.ForEach(m => open.Remove(m.Id));
@@ -93,7 +93,7 @@ public sealed class RunningParts(IRepository repository, IMachineDataProvider ma
     // Newest first. A deployment whose task is gone counts as started: nobody can say that it was not.
     private Task<List<StartedDeployment>> StartedAsync(int projectId, PartsDestination destination, int page, CancellationToken ct)
     {
-        var started = from d in repository.QueryNoTracking<DeploymentEntity>(d => d.ProjectId == projectId && d.EnvironmentId == destination.EnvironmentId && d.Id != destination.DeploymentId)
+        var started = from d in repository.QueryNoTracking<DeploymentEntity>(d => d.ProjectId == projectId && d.EnvironmentId == destination.EnvironmentId)
                       join r in repository.QueryNoTracking<ReleaseEntity>() on d.ReleaseId equals r.Id
                       join t in repository.QueryNoTracking<ServerTaskEntity>() on d.TaskId equals t.Id into tasks
                       from t in tasks.DefaultIfEmpty()

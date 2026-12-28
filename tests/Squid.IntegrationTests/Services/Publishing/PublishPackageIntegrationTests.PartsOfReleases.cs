@@ -54,14 +54,14 @@ public partial class PublishPackageIntegrationTests
     }
 
     /// <summary>The deployment ran: it started, and came to its end on these servers.</summary>
-    private Task RanAsync(PublishPackageResponseData published, params int[] succeededOn) => RanAsync(published.TaskId, succeededOn);
+    private Task RanAsync(PublishPackageResponseData published, params int[] succeededOn) => RanAsync(published.TaskId, succeededOn.Select(m => new PublishOutcome { MachineId = m, Port = 8080 }).ToArray());
 
-    private Task RanAsync(int taskId, params int[] succeededOn) => Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    private Task RanAsync(int taskId, params PublishOutcome[] outcomes) => Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
     {
         var task = await repository.Query<ServerTask>(t => t.Id == taskId).SingleAsync();
 
         task.StartTime = DateTimeOffset.UtcNow;
-        foreach (var machine in succeededOn) task.JSON = PublishOutcomeJson.With(task.JSON, new PublishOutcome { MachineId = machine, Port = 8080 });
+        foreach (var outcome in outcomes.Where(o => o != null)) task.JSON = PublishOutcomeJson.With(task.JSON, outcome);
 
         await unitOfWork.SaveChangesAsync();
     });
@@ -111,12 +111,13 @@ public partial class PublishPackageIntegrationTests
         (await PublishPartsAsync(space, "1.0.0", null)).ReleaseId.ShouldBe(first.ReleaseId);
     }
 
-    // Each step is a deployment that started: P parts, E the empty list with success, e the empty list that failed, o the old version.
+    // Each step is a deployment that started: P parts, E the empty list with success, e the empty list that failed, x the one that never said how it ended, o the old version.
     [Theory]
     [InlineData("", true)]
     [InlineData("P", false)]
     [InlineData("PE", true)]
     [InlineData("Pe", false)]
+    [InlineData("Px", false)]
     [InlineData("PEo", true)]
     [InlineData("PEoP", false)]
     [InlineData("PEe", true)]
@@ -129,8 +130,7 @@ public partial class PublishPackageIntegrationTests
         {
             var again = await PublishPartsAsync(space, step switch { 'P' => "1.0.1", 'o' => "1.0.0", _ => "1.0.3" }, null);
 
-            if (step == 'e') await RanAsync(again);
-            else await RanAsync(again, server);
+            await RanAsync(again.TaskId, step == 'x' ? null : new PublishOutcome { MachineId = server, Port = step == 'e' ? null : 8080, FailureCode = step == 'e' ? PublishFailureCodes.Unknown : null });
         }
 
         await ExpectAsync(goes, () => PublishPartsAsync(space, "1.0.0", null));
