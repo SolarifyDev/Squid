@@ -48,8 +48,8 @@ public static class PublishHelpActions
 
 public static class PublishHelpWho
 {
-    /// <summary>Whoever publishes the app.</summary>
-    public const string Person = "person";
+    /// <summary>Whoever publishes the app, who need not be the one who reads this.</summary>
+    public const string Publisher = "publisher";
 
     /// <summary>Whoever looks after the server: something has to be done there before trying again can help.</summary>
     public const string Server = "server";

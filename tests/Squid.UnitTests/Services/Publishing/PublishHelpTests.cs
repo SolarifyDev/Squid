@@ -74,8 +74,8 @@ public class PublishHelpTests
     {
         PublishHelp.All.Where(h => h.Help.Actions is [PublishHelpActions.Retry]).Select(h => $"{h.Code} {h.Help.Who}").Order(StringComparer.Ordinal).ShouldBe(
         [
-            "Conflict person", "Rejected person", "agent_too_old server", "cancelled person", "docker_unreachable server", "expired person", "interrupted person", "no_docker server", "port_taken server",
-            "server_not_usable server", "server_too_small server", "server_unreachable server", "superseded person", "timed_out person"
+            "Conflict publisher", "Rejected publisher", "agent_too_old server", "cancelled publisher", "docker_unreachable server", "expired publisher", "interrupted publisher", "no_docker server", "port_taken server",
+            "server_not_usable server", "server_too_small server", "server_unreachable server", "superseded publisher", "timed_out publisher"
         ]);
     }
 

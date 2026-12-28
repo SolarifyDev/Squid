@@ -8,7 +8,7 @@ namespace Squid.Core.Services.Publishing.Outcomes;
 /// <summary>The one place that says what helps with each way a publish can end. A code without a row does not pass the tests, so nobody is left with a bare failure.</summary>
 public static class PublishHelp
 {
-    private const string Person = PublishHelpWho.Person;
+    private const string Publisher = PublishHelpWho.Publisher;
     private const string Server = PublishHelpWho.Server;
     private const string Administrator = PublishHelpWho.Administrator;
 
@@ -26,66 +26,66 @@ public static class PublishHelp
         [PublishFailureCodes.AgentTooOld] = new(Server, Retry),
         [PublishFailureCodes.ServerTooSmall] = new(Server, Retry),
         [PublishFailureCodes.PortTaken] = new(Server, Retry),
-        [PublishFailureCodes.BuildFailed] = new(Person, NewVersion, OpenLog),
-        [PublishFailureCodes.LocalhostOnly] = new(Person, NewVersion),
-        [PublishFailureCodes.BuildTooLong] = new(Person, NewVersion, Retry),
-        [PublishFailureCodes.ExitedAtStart] = new(Person, ChangeField, NewVersion, OpenLog) { Fields = ["variables"] },
-        [PublishFailureCodes.RestartLoop] = new(Person, ChangeField, NewVersion, OpenLog) { Fields = ["variables"] },
-        [PublishFailureCodes.OutOfMemory] = new(Person, NewVersion, Retry),
-        [PublishFailureCodes.PortMismatch] = new(Person, ChangeField) { Fields = ["containerPort"], Repair = AppSetupRepairs.ContainerPort },
-        [PublishFailureCodes.ErrorStatus] = new(Person, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
-        [PublishFailureCodes.NoAnswer] = new(Person, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
-        [PublishFailureCodes.Unknown] = new(Person, OpenLog, Retry),
+        [PublishFailureCodes.BuildFailed] = new(Publisher, NewVersion, OpenLog),
+        [PublishFailureCodes.LocalhostOnly] = new(Publisher, NewVersion),
+        [PublishFailureCodes.BuildTooLong] = new(Publisher, NewVersion, Retry),
+        [PublishFailureCodes.ExitedAtStart] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["variables"] },
+        [PublishFailureCodes.RestartLoop] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["variables"] },
+        [PublishFailureCodes.OutOfMemory] = new(Publisher, NewVersion, Retry),
+        [PublishFailureCodes.PortMismatch] = new(Publisher, ChangeField) { Fields = ["containerPort"], Repair = AppSetupRepairs.ContainerPort },
+        [PublishFailureCodes.ErrorStatus] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
+        [PublishFailureCodes.NoAnswer] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
+        [PublishFailureCodes.Unknown] = new(Publisher, OpenLog, Retry),
 
         // How a run ended
-        [AppSetupResultCodes.PackageScriptsNotRun] = new(Person, Answer, OpenDeploy) { Fields = ["withoutPackageScripts"] },
-        [AppSetupResultCodes.StepsChangedByHand] = new(Person, Answer) { Fields = ["steps"] },
-        [AppSetupResultCodes.PublicValuesNotConfirmed] = new(Person, Answer, NewVersion) { Fields = ["confirmedPublicNames"] },
-        [AppSetupResultCodes.ReleaseWithoutSettings] = new(Person, NewVersion),
-        [AppSetupResultCodes.SourceUnusable] = new(Person, ChangeField) { Fields = ["sourceAddress"] },
+        [AppSetupResultCodes.PackageScriptsNotRun] = new(Publisher, Answer, OpenDeploy) { Fields = ["withoutPackageScripts"] },
+        [AppSetupResultCodes.StepsChangedByHand] = new(Publisher, Answer) { Fields = ["steps"] },
+        [AppSetupResultCodes.PublicValuesNotConfirmed] = new(Publisher, Answer, NewVersion) { Fields = ["confirmedPublicNames"] },
+        [AppSetupResultCodes.ReleaseWithoutSettings] = new(Publisher, NewVersion),
+        [AppSetupResultCodes.SourceUnusable] = new(Publisher, ChangeField) { Fields = ["sourceAddress"] },
         [AppSetupResultCodes.UnexpectedError] = new(Administrator, Retry, AskAdmin),
         [AppSetupResultCodes.AccessLost] = new(Administrator, AskAdmin),
-        [AppSetupResultCodes.Superseded] = new(Person, Retry),
-        [AppSetupResultCodes.Expired] = new(Person, Retry),
-        [AppSetupResultCodes.Interrupted] = new(Person, Retry),
-        [AppSetupResultCodes.AppDeleted] = new(Person, NewApp),
+        [AppSetupResultCodes.Superseded] = new(Publisher, Retry),
+        [AppSetupResultCodes.Expired] = new(Publisher, Retry),
+        [AppSetupResultCodes.Interrupted] = new(Publisher, Retry),
+        [AppSetupResultCodes.AppDeleted] = new(Publisher, NewApp),
 
         // What an app says of itself
         [AppProblemCodes.ServerUnreachable] = new(Server, Retry),
-        [AppProblemCodes.Waiting] = new(Person, OpenDeploy),
-        [AppProblemCodes.Cancelled] = new(Person, Retry),
-        [AppProblemCodes.TimedOut] = new(Person, Retry)
+        [AppProblemCodes.Waiting] = new(Publisher, OpenDeploy),
+        [AppProblemCodes.Cancelled] = new(Publisher, Retry),
+        [AppProblemCodes.TimedOut] = new(Publisher, Retry)
     };
 
     // Of AppSetupResultCodes.Refused, which alone says nothing about what helps.
     private static readonly Dictionary<string, Row> Reasons = new(StringComparer.Ordinal)
     {
-        [PlanIssueCodes.PackageNotFound] = new(Person, NewVersion),
-        [PlanIssueCodes.NoRecipeFits] = new(Person, NewVersion),
-        [PlanIssueCodes.InputInvalid] = new(Person, ChangeField),
-        [PlanIssueCodes.ValidationFailed] = new(Person, ChangeField),
-        [PlanIssueCodes.Conflict] = new(Person, Retry),
-        [PlanIssueCodes.Rejected] = new(Person, Retry),
+        [PlanIssueCodes.PackageNotFound] = new(Publisher, NewVersion),
+        [PlanIssueCodes.NoRecipeFits] = new(Publisher, NewVersion),
+        [PlanIssueCodes.InputInvalid] = new(Publisher, ChangeField),
+        [PlanIssueCodes.ValidationFailed] = new(Publisher, ChangeField),
+        [PlanIssueCodes.Conflict] = new(Publisher, Retry),
+        [PlanIssueCodes.Rejected] = new(Publisher, Retry),
         [PlanIssueCodes.RecipeUnknown] = new(Administrator, AskAdmin),
         [PlanIssueCodes.BuiltInFeedNotFound] = new(Administrator, AskAdmin),
         [PlanIssueCodes.NotFound] = new(Administrator, AskAdmin),
         [PlanIssueCodes.EnvironmentNotFound] = new(Administrator, AskAdmin),
         [PlanIssueCodes.EnvironmentNotAllowedByLifecycle] = new(Administrator, AskAdmin),
         [PlanIssueCodes.DeploymentBlocked] = new(Administrator, AskAdmin, Retry),
-        [PlanIssueCodes.TargetRolesConflict] = new(Person, OpenDeploy),
-        [PlanIssueCodes.RecipeTargetMismatch] = new(Person, ChangeField, AskAdmin) { Fields = ["machineId"] },
-        [PublishRefusalReasons.NameTaken] = new(Person, ChangeField) { Fields = ["name"] },
+        [PlanIssueCodes.TargetRolesConflict] = new(Publisher, OpenDeploy),
+        [PlanIssueCodes.RecipeTargetMismatch] = new(Publisher, ChangeField, AskAdmin) { Fields = ["machineId"] },
+        [PublishRefusalReasons.NameTaken] = new(Publisher, ChangeField) { Fields = ["name"] },
         [PublishRefusalReasons.SpaceNotReady] = new(Administrator, AskAdmin),
         [PublishRefusalReasons.ServerNotUsable] = new(Server, Retry),
-        [PublishRefusalReasons.ServerFixed] = new(Person, NewApp),
-        [PublishRefusalReasons.AppExists] = new(Person, NewVersion),
+        [PublishRefusalReasons.ServerFixed] = new(Publisher, NewApp),
+        [PublishRefusalReasons.AppExists] = new(Publisher, NewVersion),
         [PublishRefusalReasons.PackageShared] = new(Administrator, AskAdmin)
     };
 
-    private static readonly Row WithoutReason = new(Person, Retry);
+    private static readonly Row WithoutReason = new(Publisher, Retry);
 
     // A setting that only the project's own pages have.
-    private static readonly Row SetInDeploy = new(Person, OpenDeploy);
+    private static readonly Row SetInDeploy = new(Publisher, OpenDeploy);
 
     public static PublishHelpDto For(string code) => Write(Codes.GetValueOrDefault(code ?? string.Empty) ?? WithoutReason);
 
