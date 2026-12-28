@@ -20,7 +20,7 @@ public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt, str
 }
 
 /// <summary>A deployment made after a run was started: its version, and who asked for it.</summary>
-public sealed record AppSetupRival(int DeploymentId, int? TaskId, int DeployedBy, string Version);
+public sealed record AppSetupRival(int DeploymentId, int? TaskId, int DeployedBy, string Version, int EnvironmentId);
 
 /// <summary>The reads of the runs that publish apps.</summary>
 public interface IAppSetupDataProvider : IScopedDependency
@@ -101,7 +101,7 @@ public sealed class AppSetupDataProvider(IRepository repository, IResourceScopeF
         var newer = from d in repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.Id > deploymentId)
                     join r in repository.QueryNoTracking<ReleaseEntity>() on d.ReleaseId equals r.Id
                     orderby d.Id
-                    select new AppSetupRival(d.Id, d.TaskId, d.DeployedBy, r.Version);
+                    select new AppSetupRival(d.Id, d.TaskId, d.DeployedBy, r.Version, d.EnvironmentId);
 
         return await newer.ToListAsync(ct).ConfigureAwait(false);
     }

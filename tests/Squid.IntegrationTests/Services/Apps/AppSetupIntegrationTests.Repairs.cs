@@ -10,6 +10,7 @@ using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Events;
 using Squid.Message.Models.Publishing;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
@@ -19,7 +20,8 @@ namespace Squid.IntegrationTests.Services.Apps;
 /// <summary>What Squid repairs by itself after a publish failed, and above all where it stops: starting a run approves up to five publishes of one file to one place within an hour, with nothing changed but the port inside the container.</summary>
 public partial class AppSetupIntegrationTests
 {
-    private static PublishOutcome ListensOn(string port, bool isOnly = true, string code = PublishFailureCodes.PortMismatch) => new() { MachineId = 1, FailureCode = code, FailureDetail = port, IsOnlyPort = isOnly };
+    // Of the server the run names, unless a test says another.
+    private static PublishOutcome ListensOn(string port, bool isOnly = true, string code = PublishFailureCodes.PortMismatch) => new() { FailureCode = code, FailureDetail = port, IsOnlyPort = isOnly };
 
     private async Task<(World World, AppSetupState State)> PublishedAppRunAsync(Action<StartAppSetupCommand> change = null, World world = null)
     {
@@ -44,6 +46,8 @@ public partial class AppSetupIntegrationTests
     private async Task EndAsync(AppSetupState state, string taskState, PublishOutcome[] outcomes)
     {
         var taskId = state.Attempt.TaskId.Value;
+        foreach (var outcome in outcomes.Where(o => o.MachineId == 0)) outcome.MachineId = state.Run.MachineId.Value;
+
         var json = outcomes.Aggregate((string)null, PublishOutcomeJson.With);
 
         await Run<IRepository>(r => r.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.JSON, json), CancellationToken.None));
@@ -55,6 +59,15 @@ public partial class AppSetupIntegrationTests
     {
         await RunQueuedAsync();
         await RunQueuedAsync();
+    }
+
+    private const int OtherMachine = 987654;
+
+    private Task PlaceAsync(AppSetupState state, params int[] machineIds)
+    {
+        var json = JsonSerializer.Serialize(new DeploymentRequestPayload { SpecificMachineIds = [.. machineIds] });
+
+        return Run<IRepository>(r => r.ExecuteUpdateAsync<Deployment>(d => d.Id == state.Attempt.DeploymentId, x => x.SetProperty(d => d.Json, json), CancellationToken.None));
     }
 
     private async Task<string> InputAsync(AppSetupState state, string name)
@@ -119,6 +132,8 @@ public partial class AppSetupIntegrationTests
     [InlineData("the port it was asked on")]
     [InlineData("two servers that do not agree")]
     [InlineData("one of two servers has it")]
+    [InlineData("one of two servers said nothing")]
+    [InlineData("it went to whichever server has the role")]
     [InlineData("a run of an older server")]
     [InlineData("a file that is not known")]
     [InlineData("an hour later")]
@@ -138,11 +153,13 @@ public partial class AppSetupIntegrationTests
             "no port" => [ListensOn(null)],
             "a port that is none" => [ListensOn("70000")],
             "the port it was asked on" => [ListensOn("8080")],
-            "two servers that do not agree" => [ListensOn("3000"), new() { MachineId = 2, FailureCode = PublishFailureCodes.PortMismatch, FailureDetail = "4000", IsOnlyPort = true }],
-            "one of two servers has it" => [ListensOn("3000"), new() { MachineId = 2, Port = 20000 }],
+            "two servers that do not agree" => [ListensOn("3000"), new() { MachineId = OtherMachine, FailureCode = PublishFailureCodes.PortMismatch, FailureDetail = "4000", IsOnlyPort = true }],
+            "one of two servers has it" => [ListensOn("3000"), new() { MachineId = OtherMachine, Port = 20000 }],
             _ => new[] { ListensOn("3000") }
         };
 
+        if (what.Contains("two servers")) await PlaceAsync(state, state.Run.MachineId.Value, OtherMachine);
+        if (what == "it went to whichever server has the role") await PlaceAsync(state);
         if (what == "a run of an older server") await SqlAsync($"UPDATE app_setup_run SET max_publishes = NULL, approved_until = NULL");
         if (what == "a file that is not known") await SqlAsync($"UPDATE app_setup_run SET package_sha256 = NULL");
         if (what == "an hour later") await SqlAsync($"UPDATE app_setup_run SET approved_until = approved_until - interval '61 minutes'");
@@ -311,27 +328,101 @@ public partial class AppSetupIntegrationTests
         given["DATABASE_URL"].ShouldBe(Secret);
     }
 
-    // They published the repaired version themselves, on another page, after what was approved had ended: the run ends, it does not go on asking.
+    // Published by hand while the repair waits, that deployment has whatever they gave it. Squid does not take it for its own, whatever port it has, unless its own publish was begun and it has the port Squid was changing to.
     [Theory]
-    [InlineData(false, AppSetupStatus.Waiting)]
-    [InlineData(true, AppSetupStatus.Failed)]
-    public async Task TheirOwnPublishInBetween_IsFollowedWithinTheApproval_AndEndsTheRunAfterIt(bool isLate, AppSetupStatus status)
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData(4000, false)]
+    [InlineData(3000, false)]
+    public async Task TheirOwnPublishInBetween_IsNeverShownAsWhatSquidChanged(int? port, bool isLate)
     {
         var (world, state) = await PublishedAppRunAsync();
 
         await FailAsync(state, ListensOn("3000"));
         await RunQueuedAsync();
-        await PublishAppVersionAsync(world, world.Owner, "1.0.0", state.Run.ProjectId);
+        await PublishAppVersionAsync(world, world.Owner, "1.0.0", state.Run.ProjectId, port);
         if (isLate) await SqlAsync($"UPDATE app_setup_run SET approved_until = now() - interval '1 minute'");
         await RunQueuedAsync();
 
         var after = await StateAsync(state.Run.Id);
-        after.Run.Status.ShouldBe(status, $"{after.Run.ResultCode} {after.Run.ResultDetail}");
-        (await MadeAsync()).ShouldBe(new Made(1, 1, 2, 2));
+        (after.Run.Status, after.Run.ResultCode, after.Run.ResultDetail).ShouldBe((AppSetupStatus.Failed, AppSetupResultCodes.Superseded, "1.0.0"));
+        (await MadeAsync()).ShouldBe(new Made(1, 1, 2, 2), "theirs is the second, and there is no third");
+        AppSetupProjection.Describe(after).Repairs.ShouldBeNull();
+        (await TracesAsync(state.Run.ProjectId.Value)).ShouldBeEmpty();
+        (await InputAsync(state, PlanInputNames.ContainerPort)).ShouldBe(port?.ToString());
     }
+
+    // A server that lost the run still stores its deployment while the next one is publishing: that is the run's own, so it is followed and not taken for somebody else's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADeploymentOfTheRunThatComesLate_IsFollowed(bool isRepair)
+    {
+        var (world, state) = await PublishedAppRunAsync();
+        var runId = state.Run.Id;
+
+        if (isRepair)
+        {
+            await FailAsync(state, ListensOn("3000"));
+            await RunQueuedAsync();
+        }
+        else
+        {
+            await EndTaskAsync(state.Attempt.TaskId.Value, "Success");
+            await RunQueuedAsync();
+            runId = (await StartAsync(world, change: c => (c.ProjectId, c.PackageId, c.Version) = (state.Run.ProjectId, AppPackage, "1.0.1"))).Id;
+        }
+
+        Server.Meanwhile = ("publish counted", _ => PublishAppVersionAsync(world, world.Owner, isRepair ? "1.0.0" : "1.0.1", state.Run.ProjectId, isRepair ? 3000 : null));
+        await RunQueuedAsync();
+
+        var after = await StateAsync(runId);
+        (after.Run.Status, after.Run.Step).ShouldBe((AppSetupStatus.Waiting, AppSetupStep.Verify), $"{after.Run.ResultCode} {after.Run.ResultDetail}");
+        after.Attempt.DeploymentId.ShouldBe(await ReadAsync(r => r.QueryNoTracking<Deployment>().MaxAsync(d => (int?)d.Id)));
+        (await MadeAsync()).ShouldBe(new Made(1, isRepair ? 1 : 2, 2, 2));
+        (await TracesAsync(state.Run.ProjectId.Value)).Count.ShouldBe(isRepair ? 1 : 0);
+    }
+
+    // What a person added, a database migration for example, ran once with their publish. It is not run again unasked.
+    [Theory]
+    [InlineData("a step", false)]
+    [InlineData("an action in a step of publishing", false)]
+    [InlineData("a step that is switched off", true)]
+    [InlineData("an action that is switched off", true)]
+    public async Task AnAppWithStepsOfAPerson_IsNotPublishedAgainByItself(string what, bool isRepaired)
+    {
+        var world = await SetUpWithAppAsync();
+        var app = await PublishAppVersionAsync(world, world.Owner, "1.0.0", null);
+        await AddByHandAsync(app.ProjectId, isAction: what.StartsWith("an action"), isOff: what.EndsWith("switched off"));
+        var (_, state) = await PublishedAppRunAsync(c => (c.ProjectId, c.Version, c.MachineId) = (app.ProjectId, "1.0.1", world.MachineId), world);
+
+        await FailAsync(state, ListensOn("3000"));
+        await GoOnAsync();
+
+        var after = await StateAsync(state.Run.Id);
+        if (isRepaired) (after.Run.Status, after.Attempt.Number).ShouldBe((AppSetupStatus.Waiting, 2), $"{after.Run.ResultCode} {after.Run.ResultDetail}");
+        else (after.Run.Status, after.Run.ResultCode, after.Run.ResultDetail, after.Attempt.Number).ShouldBe((AppSetupStatus.Failed, PublishFailureCodes.PortMismatch, "3000", 1));
+        (await MadeAsync()).ShouldBe(new Made(1, 2, isRepaired ? 3 : 2, isRepaired ? 3 : 2));
+    }
+
+    private Task AddByHandAsync(int projectId, bool isAction, bool isOff) => Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    {
+        var processId = await repository.QueryNoTracking<Project>(p => p.Id == projectId).Select(p => p.DeploymentProcessId).SingleAsync();
+        var step = await repository.QueryNoTracking<DeploymentStep>(s => s.ProcessId == processId).OrderByDescending(s => s.StepOrder).FirstAsync();
+
+        if (!isAction)
+        {
+            step = new DeploymentStep { ProcessId = processId, StepOrder = 50, Name = "Migrate", StepType = "Action", Condition = "Success", IsDisabled = isOff };
+            await repository.InsertAsync(step);
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        await repository.InsertAsync(new DeploymentAction { StepId = step.Id, ActionOrder = 9, Name = "Migrate", ActionType = "Squid.Script", IsDisabled = isAction && isOff });
+        await unitOfWork.SaveChangesAsync();
+    });
 
     private async Task<List<Event>> TracesAsync(int projectId) => (await ReadAsync(r => r.QueryNoTracking<Event>(e => e.DocumentId == projectId).ToListAsync())).Where(e => e.ReferencesJson.Contains("ChangedBySquidBecause")).ToList();
 
-    private Task<PublishAppResponseData> PublishAppVersionAsync(World world, Person person, string version, int? projectId) =>
-        AsAsync(person, async mediator => (await mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = world.SpaceId, ProjectId = projectId, PackageId = AppPackage, Version = version })).Data);
+    private Task<PublishAppResponseData> PublishAppVersionAsync(World world, Person person, string version, int? projectId, int? port = null) =>
+        AsAsync(person, async mediator => (await mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = world.SpaceId, ProjectId = projectId, Name = projectId == null ? "Shop" : null, MachineId = projectId == null ? world.MachineId : null, PackageId = AppPackage, Version = version, ContainerPort = port })).Data);
 }

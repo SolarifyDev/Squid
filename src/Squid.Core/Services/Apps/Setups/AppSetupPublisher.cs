@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.Identity.Acting;
@@ -35,23 +36,36 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         if (newer.Count > 0) return AppSetupOutcome.Failed(AppSetupResultCodes.Superseded, newer[^1].Version);
         if (run.CreatedDate < DateTimeOffset.UtcNow - setting.PublishWithin) return AppSetupOutcome.Failed(AppSetupResultCodes.Expired);
 
-        // The last thing before publishing: it fails when the run was cancelled, is another server's by now, or may not publish again. Only the last still holds the run, so only then is there an end to write.
-        if (!await store.BeginPublishAsync(run.Id, claim, ct).ConfigureAwait(false)) return EndOfRefused(run);
+        // The last thing before publishing: it fails when the run was cancelled, is another server's by now, or may not publish again. Only a run that published before has a reason, and ends with it.
+        if (!await store.BeginPublishAsync(run.Id, claim, ct).ConfigureAwait(false)) return run.ResultCode == null ? null : AppSetupOutcome.Failed(run.ResultCode, run.ResultDetail);
+
+        run.Step = AppSetupStep.Publish;
 
         var (isHeld, stored) = await store.ReadVariablesAsync(run.Id, claim, ct).ConfigureAwait(false);
 
         if (!isHeld) return null;
 
         var command = BuildCommand(run, projectId, variables.Read(stored, run.SpaceId));
-        var published = await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command, token), ct).ConfigureAwait(false);
 
-        await WaitAsync(state, claim, new AppSetupDeployment(published.Data.ProjectId, published.Data.DeploymentId, published.Data.TaskId), ct).ConfigureAwait(false);
+        try
+        {
+            var published = await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command, token), ct).ConfigureAwait(false);
+
+            await WaitAsync(state, claim, new AppSetupDeployment(published.Data.ProjectId, published.Data.DeploymentId, published.Data.TaskId), ct).ConfigureAwait(false);
+        }
+        catch (AppPublishedMeanwhileException) when (projectId != null)
+        {
+            if (await FindOwnDeploymentAsync(run, projectId.Value, ct).ConfigureAwait(false) is not { } late) throw;
+
+            return await FollowAsync(state, claim, projectId.Value, late, ct).ConfigureAwait(false);
+        }
 
         return null;
     }
 
-    // Only a run that has published before has a reason already.
-    private static AppSetupOutcome EndOfRefused(AppSetupRun run) => run.ResultCode == null ? null : AppSetupOutcome.Failed(run.ResultCode, run.ResultDetail);
+    // Another server that lost the run may have been about to store its deployment.
+    private async Task<AppSetupRival> FindOwnDeploymentAsync(AppSetupRun run, int projectId, CancellationToken ct) =>
+        (await data.GetDeploymentsAfterAsync(projectId, run.SeenDeploymentId, ct).ConfigureAwait(false)).FirstOrDefault(d => IsOwn(d, run));
 
     // The history first: interrupted in between, the deployment is found again and it is written again. It never names a change that no deployment has.
     private async Task WaitAsync(AppSetupState state, int claim, AppSetupDeployment deployment, CancellationToken ct)
@@ -77,10 +91,12 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
     {
         await EnsureStartedAsync(own.TaskId.Value, ct).ConfigureAwait(false);
 
-        // One that was begun needs no second leave to be followed.
-        if (state.Run.Step != AppSetupStep.Publish && !await store.BeginPublishAsync(state.Run.Id, claim, ct).ConfigureAwait(false)) return EndOfRefused(state.Run);
+        // Published by hand meanwhile, without what Squid was about to change: that change is nobody's, so the run neither claims it nor goes on.
+        if (!await repairer.HasChangeAsync(state, projectId, own.EnvironmentId, ct).ConfigureAwait(false)) return AppSetupOutcome.Failed(AppSetupResultCodes.Superseded, own.Version);
 
-        await WaitAsync(state, claim, new AppSetupDeployment(projectId, own.DeploymentId, own.TaskId.Value), ct).ConfigureAwait(false);
+        // One that was begun needs no second leave to be followed.
+        if (state.Run.Step == AppSetupStep.Publish || await store.BeginPublishAsync(state.Run.Id, claim, ct).ConfigureAwait(false))
+            await WaitAsync(state, claim, new AppSetupDeployment(projectId, own.DeploymentId, own.TaskId.Value), ct).ConfigureAwait(false);
 
         return null;
     }
