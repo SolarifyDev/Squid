@@ -28,6 +28,10 @@ public class AppSetupRun : IEntity<int>
     public int SeenProjectId { get; set; }
     public int SeenDeploymentId { get; set; }
 
+    // What was approved with it: publishes of this same file to the same place. Null: one.
+    public int? MaxPublishes { get; set; }
+    public DateTimeOffset? ApprovedUntil { get; set; }
+
     public AppSetupStatus Status { get; set; }
     public AppSetupStep Step { get; set; }
     public string WaitingFor { get; set; }
@@ -37,6 +41,7 @@ public class AppSetupRun : IEntity<int>
     public string LeaseOwner { get; set; }
     public DateTimeOffset? LeaseUntil { get; set; }
 
+    // Of the last publish while the run goes on after a repair; of the run once it is over.
     public string ResultCode { get; set; }
     public string ResultDetail { get; set; }
 

@@ -44,6 +44,9 @@ public interface IPublishedProjectDataProvider : IScopedDependency
 
     /// <summary>One entry for every action of this type in the process's steps that publishing owns: the value it has for the property, null when it has none.</summary>
     Task<List<string>> OwnedActionPropertyValuesAsync(int processId, string actionType, string propertyName, CancellationToken ct);
+
+    /// <summary>The version of the project's newest deployment when that is newer than the given one; null otherwise.</summary>
+    Task<string> FindVersionDeployedAfterAsync(int projectId, int deploymentId, CancellationToken ct);
 }
 
 public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOfWork unitOfWork, IVariableDataProvider variables) : IPublishedProjectDataProvider
@@ -140,6 +143,16 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
                       join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
                       join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == actionType) on step.Id equals action.StepId
                       select values.Where(p => p.ActionId == action.Id).Select(p => p.PropertyValue).FirstOrDefault()).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public Task<string> FindVersionDeployedAfterAsync(int projectId, int deploymentId, CancellationToken ct)
+    {
+        var newer = from d in repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.Id > deploymentId)
+                    join r in repository.QueryNoTracking<Release>() on d.ReleaseId equals r.Id
+                    orderby d.Id descending
+                    select r.Version;
+
+        return newer.FirstOrDefaultAsync(ct);
     }
 
     private async Task<bool> UpsertLockedAsync(int variableSetId, string name, int environmentId, string value, CancellationToken ct)

@@ -34,7 +34,7 @@ public sealed class AppSetupLostRunTests
         store.Setup(s => s.ClaimAsync(RunId, It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(3);
         store.Setup(s => s.RenewAsync(RunId, 3, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
         data.Setup(d => d.FindAsync(RunId, It.IsAny<CancellationToken>())).ReturnsAsync(new AppSetupState(new AppSetupRun { Id = RunId, Step = AppSetupStep.Prepare }, null));
-        publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupRun>(), 3, It.IsAny<CancellationToken>())).Returns<AppSetupRun, int, CancellationToken>(WorkUntilStoppedAsync);
+        publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupState>(), 3, It.IsAny<CancellationToken>())).Returns<AppSetupState, int, CancellationToken>(WorkUntilStoppedAsync);
 
         var logged = await LoggedAsync(() => new AppSetupRunner(store.Object, data.Object, publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), setting).AdvanceAsync(RunId, CancellationToken.None));
 
@@ -43,7 +43,7 @@ public sealed class AppSetupLostRunTests
         store.Verify(s => s.FinishAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<AppSetupOutcome>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    private static async Task<AppSetupOutcome> WorkUntilStoppedAsync(AppSetupRun run, int claim, CancellationToken ct)
+    private static async Task<AppSetupOutcome> WorkUntilStoppedAsync(AppSetupState run, int claim, CancellationToken ct)
     {
         await Task.Delay(TimeSpan.FromSeconds(30), ct);
 

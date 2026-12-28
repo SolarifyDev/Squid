@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Models.Publishing;
 
 /// <summary>What publishing an app came to on one target, as the recipe's script reported it: where the app answers, or why it failed.</summary>
@@ -16,6 +18,10 @@ public class PublishOutcome
 
     /// <summary>The fact behind the code, where it has one: the port the app does listen on, the status it answered, the exit code, the port that was taken, what the target has too little of, the minutes a build may take.</summary>
     public string FailureDetail { get; set; }
+
+    /// <summary>With <see cref="PublishFailureCodes.PortMismatch"/>: the port it names is the only one the app can be reached on from outside its container. False also when the script does not say.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsOnlyPort { get; set; }
 }
 
 /// <summary>The closed set of reasons a recipe's script can give for a failed publish. A code it does not know is recorded as <see cref="Unknown"/>.</summary>
