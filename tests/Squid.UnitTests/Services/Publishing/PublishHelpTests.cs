@@ -1,7 +1,11 @@
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using FluentValidation;
+using FluentValidation.Results;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Plans.Previewers.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
@@ -60,7 +64,7 @@ public class PublishHelpTests
             if (help.Repair != null) Constants(typeof(AppSetupRepairs)).ShouldContain(help.Repair, code);
 
             var needsFields = help.Actions.Any(a => a is PublishHelpActions.ChangeField or PublishHelpActions.Answer);
-            if (code != "InputInvalid") (help.Fields != null).ShouldBe(needsFields, code);
+            if (code is not ("InputInvalid" or "ValidationFailed")) (help.Fields != null).ShouldBe(needsFields, code);
         }
     }
 
@@ -87,11 +91,16 @@ public class PublishHelpTests
         { new RecipeInputInvalidException("healthPath", "no page"), "InputInvalid", "healthPath", "change_field", "healthPath" },
         { new RecipeInputInvalidException("hostPort", "taken"), "InputInvalid", null, "open_deploy", null },
         { new AppVariableRefusedException("DATABASE_URL has no value"), "InputInvalid", "variables", "change_field", "variables" },
+        { Invalid("ContainerPort"), "ValidationFailed", "containerPort", "change_field", "containerPort" },
+        { Invalid("Variables[0].Value"), "ValidationFailed", "variables", "change_field", "variables" },
+        { Invalid(""), "ValidationFailed", null, "open_deploy", null },
         { new PublishPackageReplacedException("shop", "1.0.0"), "Conflict", "packageSha256", "retry", null },
         { new DeploymentEntityNotFoundException("Environment", 5), "EnvironmentNotFound", null, "ask_admin", null },
         { new PublishEnvironmentNotAllowedException(5, "why"), "EnvironmentNotAllowedByLifecycle", null, "ask_admin", null },
         { new InvalidOperationException("something else"), "Rejected", null, "retry", null }
     };
+
+    private static ValidationException Invalid(string property) => new([new ValidationFailure(property, "DATABASE_URL is wrong")]);
 
     [Theory]
     [MemberData(nameof(Refusals))]

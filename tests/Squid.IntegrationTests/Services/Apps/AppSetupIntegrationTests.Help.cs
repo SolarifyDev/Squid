@@ -16,7 +16,7 @@ public partial class AppSetupIntegrationTests
 
     [Theory]
     [InlineData("name", "name_taken", "name", "change_field")]
-    [InlineData("port", "InputInvalid", "containerPort", "change_field")]
+    [InlineData("port", "ValidationFailed", "containerPort", "change_field")]
     [InlineData("server", "server_not_usable", null, "retry")]
     public async Task ARefusedRun_KeepsWhy_AndSaysWhatHelps(string what, string reason, string field, string action)
     {

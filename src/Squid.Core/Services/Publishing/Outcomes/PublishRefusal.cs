@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FluentValidation;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Previewers.Publishing;
@@ -10,12 +11,12 @@ namespace Squid.Core.Services.Publishing.Outcomes;
 
 /// <summary>Why the publish of an app was refused, for finding what helps.</summary>
 /// <param name="Reason">One of <see cref="PlanIssueCodes"/> or <see cref="PublishRefusalReasons"/>.</param>
-/// <param name="Field">The field of <see cref="PublishAppCommand"/> that was refused, by its name in the request; null when it was none of them.</param>
+/// <param name="Field">The field of <see cref="StartAppSetupCommand"/> that was refused, by its name in the request; null when it was none of them.</param>
 public sealed record PublishRefusal(string Reason, string Field = null)
 {
     private const string InputsPrefix = "inputs.";
 
-    private static readonly HashSet<string> Fields = typeof(PublishAppCommand).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)).ToHashSet(StringComparer.Ordinal);
+    private static readonly HashSet<string> Fields = typeof(StartAppSetupCommand).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)).ToHashSet(StringComparer.Ordinal);
 
     // The codes of a plan never change once published, and for the first ones they say only that it was refused.
     public static PublishRefusal Of(Exception exception) => exception switch
@@ -26,10 +27,19 @@ public sealed record PublishRefusal(string Reason, string Field = null)
         AppServerChangeException => new(PublishRefusalReasons.ServerFixed),
         AppAlreadyExistsException => new(PublishRefusalReasons.AppExists),
         AppUploadRefusedException => new(PublishRefusalReasons.PackageShared),
+        ValidationException validation => new(PlanIssueCodes.ValidationFailed, FieldOf(validation)),
         _ => OfPlan(PublishPackagePreviewer.BlockerOf(exception))
     };
 
     public static bool IsField(string name) => name != null && Fields.Contains(name);
+
+    // Something inside a list is about the list: which one it was may name a variable.
+    private static string FieldOf(ValidationException exception)
+    {
+        var name = JsonNamingPolicy.CamelCase.ConvertName((exception.Errors.FirstOrDefault()?.PropertyName ?? string.Empty).Split('.', '[')[0]);
+
+        return IsField(name) ? name : null;
+    }
 
     private static PublishRefusal OfPlan(Squid.Message.Models.Plans.PlanIssueDto issue)
     {

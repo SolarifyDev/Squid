@@ -63,6 +63,7 @@ public static class PublishHelp
         [PlanIssueCodes.PackageNotFound] = new(Person, NewVersion),
         [PlanIssueCodes.NoRecipeFits] = new(Person, NewVersion),
         [PlanIssueCodes.InputInvalid] = new(Person, ChangeField),
+        [PlanIssueCodes.ValidationFailed] = new(Person, ChangeField),
         [PlanIssueCodes.Conflict] = new(Person, Retry),
         [PlanIssueCodes.Rejected] = new(Person, Retry),
         [PlanIssueCodes.RecipeUnknown] = new(Administrator, AskAdmin),
@@ -94,7 +95,7 @@ public static class PublishHelp
     {
         var row = Reasons.GetValueOrDefault(reason ?? string.Empty) ?? WithoutReason;
 
-        if (reason == PlanIssueCodes.InputInvalid) row = PublishRefusal.IsField(field) ? row with { Fields = [field] } : SetInDeploy;
+        if (reason is PlanIssueCodes.InputInvalid or PlanIssueCodes.ValidationFailed) row = PublishRefusal.IsField(field) ? row with { Fields = [field] } : SetInDeploy;
 
         return Write(row);
     }
