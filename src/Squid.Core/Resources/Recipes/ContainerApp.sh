@@ -502,10 +502,3 @@ swap_in() {
   fail_unhealthy "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
 }
 
-require_docker
-require_http_client
-recover_interrupted_swap
-choose_host_port
-prepare_image
-verify_candidate
-swap_in

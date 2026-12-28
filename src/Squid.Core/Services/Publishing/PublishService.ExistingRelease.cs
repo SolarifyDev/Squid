@@ -16,43 +16,59 @@ public sealed partial class PublishService
 {
     private async Task LookForReleaseAsync(CancellationToken ct)
     {
-        if (_ctx.Project == null) return;
-
-        _ctx.ExistingRelease = await FindReleaseOfThisVersionAsync(_ctx.Project, ct).ConfigureAwait(false);
-
         if (_ctx.ExistingRelease != null) _ctx.ReleaseIsWithout = await FindWhatIsMissingAsync(_ctx.ExistingRelease, ct).ConfigureAwait(false);
     }
 
     // Publishing the package waits for this publish, making a release by hand does not.
     private async Task LookForReleaseMadeMeanwhileAsync(ReleaseEntity release, CancellationToken ct)
     {
+        await LookForPartsOfReleaseAsync(release, ct).ConfigureAwait(false);
+
         _ctx.ReleaseIsWithout = await FindWhatIsMissingAsync(release, ct).ConfigureAwait(false);
     }
 
     /// <summary>The version's release has all that is asked for, so nothing about the app's steps is decided now.</summary>
     private bool DeploysItsRelease => _ctx.ExistingRelease != null && _ctx.ReleaseIsWithout == null;
 
-    private async Task<ReleaseEntity> FindReleaseOfThisVersionAsync(Persistence.Entities.Deployments.Project project, CancellationToken ct)
+    private async Task FindReleaseOfThisVersionAsync(CancellationToken ct)
     {
+        if (_ctx.Project is not { } project) return;
+
         var channel = await readers.Channels.GetDefaultChannelByProjectIdAsync(project.Id, ct).ConfigureAwait(false);
 
-        return channel == null ? null : await releaseData.GetReleaseByVersionAsync(project.Id, channel.Id, _ctx.Package.Version, ct).ConfigureAwait(false);
+        _ctx.ExistingRelease = channel == null ? null : await releaseData.GetReleaseByVersionAsync(project.Id, channel.Id, _ctx.Package.Version, ct).ConfigureAwait(false);
     }
 
     // Only what was asked for, or what the app cannot do without. That its steps would be made differently today is no reason: going back to a version means going back to what it was.
     private async Task<ReleaseWithoutSettingsException> FindWhatIsMissingAsync(ReleaseEntity release, CancellationToken ct)
     {
-        if (!PartsOfApp.AreSame(_ctx.PartsBefore, _ctx.Parts))
+        if (_ctx.PartsLeftAloneOn.Count > 0)
+            return new ReleaseWithoutSettingsException(AppPartRules.Field, ReleaseSettings.Parts, RunningParts.Describe(release.Version, _ctx.PartsLeftAloneOn));
+
+        if (!PartsOfApp.AreSame(_ctx.ReleaseParts, _ctx.Parts))
             return new ReleaseWithoutSettingsException(AppPartRules.Field, ReleaseSettings.Parts, $"version {release.Version} was published with the parts the app had then, and stays as it is. Upload the app again as a new version to change them");
 
-        if (_ctx.Variables.HasAnyInEnvironment && !OwnStepsReview.Mention(await StepsOfAsync(release, ct).ConfigureAwait(false), AppVariableNames.Prefix))
-            return new ReleaseWithoutSettingsException(AppVariableService.Field, ReleaseSettings.Variables, $"version {release.Version} was first published when the app had no variables, so it would start without them. Upload the app again as a new version");
+        if (await LeavesOutVariablesAsync(release, ct).ConfigureAwait(false))
+            return new ReleaseWithoutSettingsException(AppVariableService.Field, ReleaseSettings.Variables, $"version {release.Version} was first published when the app {await VariablesItHadAsync(release, ct).ConfigureAwait(false)}, so it would start without them. Upload the app again as a new version");
 
         if (await HasOtherStepsAsync(release, ct).ConfigureAwait(false))
             return new ReleaseWithoutSettingsException(StepsChangedByHandException.Field, ReleaseSettings.Steps, $"version {release.Version} was published with other steps and stays as it is. Publish a new version to have it with the ones you chose");
 
         return null;
     }
+
+    // What is stored for a part this version does not have concerns nobody who goes back to it; a value given with this very publish does.
+    private async Task<bool> LeavesOutVariablesAsync(ReleaseEntity release, CancellationToken ct)
+    {
+        if (_ctx.Variables.Variables.Any(v => v.Part != null && v.Change is AppVariableChange.Set or AppVariableChange.Generate && !PartNames(_ctx.ReleaseParts).Contains(v.Part))) return true;
+        if (_ctx.Variables.PrefixesInEnvironment.Count == 0) return false;
+
+        var steps = await StepsOfAsync(release, ct).ConfigureAwait(false);
+
+        return _ctx.Variables.PrefixesInEnvironment.Any(prefix => !OwnStepsReview.Mention(steps, prefix));
+    }
+
+    private async Task<string> VariablesItHadAsync(ReleaseEntity release, CancellationToken ct) => OwnStepsReview.Mention(await StepsOfAsync(release, ct).ConfigureAwait(false), AppVariableNames.Prefix) ? "did not have all of the variables it has now" : "had no variables";
 
     // Seen from the release, not from the answer: a version published a second time, after it was published with that very answer, has what was asked for.
     private async Task<bool> HasOtherStepsAsync(ReleaseEntity release, CancellationToken ct)

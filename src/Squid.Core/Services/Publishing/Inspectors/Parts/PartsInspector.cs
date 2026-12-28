@@ -12,6 +12,8 @@ public sealed class PartsInspector : IPackageInspector
 {
     public const int MaxParts = 10;
 
+    private const int MaxDockerfiles = 100;
+
     // Heroku runs this one once for every version. It is no program that stays up.
     private const string RunOnce = "release";
     private const string OpenProcess = "web";
@@ -22,11 +24,22 @@ public sealed class PartsInspector : IPackageInspector
     {
         var dockerfiles = ProjectDockerfiles.Of(context);
 
+        RecordFiles(context);
         RecordNamed(context, dockerfiles);
         RecordBases(context, dockerfiles);
         RecordParts(context, dockerfiles);
 
         return Task.CompletedTask;
+    }
+
+    // Some of them would look like all of them.
+    private static void RecordFiles(PackageInspectionContext context)
+    {
+        if (context.Facts.Is(PackageFactKeys.FilesTruncated)) return;
+
+        var files = context.RelativeFiles().Where(f => f[(f.LastIndexOf('/') + 1)..].Contains(ProjectDockerfiles.AtTheTop, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal).Take(MaxDockerfiles + 1).ToList();
+
+        if (files.Count is > 0 and <= MaxDockerfiles) context.Facts.Dockerfiles = files;
     }
 
     private static void RecordNamed(PackageInspectionContext context, IReadOnlyList<ProjectDockerfile> dockerfiles)

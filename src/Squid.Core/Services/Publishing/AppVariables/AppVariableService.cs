@@ -34,6 +34,9 @@ public sealed record PublishTarget(int EnvironmentId, int? ProjectGroupId, bool 
     /// <summary>The names of the parts the app has once this is done; none for an app that is one program.</summary>
     public IReadOnlyList<string> Parts { get; init; } = [];
 
+    /// <summary>Those the app has now, when this publish goes back to a version that was made with others. A variable for one of them is no mistake.</summary>
+    public IReadOnlyList<string> PartsElsewhere { get; init; } = [];
+
     /// <summary>Those of them the app did not have before.</summary>
     public IReadOnlyList<string> NewParts { get; init; } = [];
 }
@@ -65,7 +68,7 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
         // The project was only found by its package: whoever may not see it learns nothing about its variables.
         if (project != null) await scopeGuard.EnsureAsync(project.SpaceId, [ScopeOf(project, target)], ct).ConfigureAwait(false);
 
-        EnsurePartsExist(given, target.Parts);
+        EnsurePartsExist(given, target.Parts.Union(target.PartsElsewhere).ToList());
 
         // Whether a name has a value, and whether that is a secret, shows in the answer.
         if (project != null && given.Count > 0) await EnsureMayAsync(Permission.VariableView, spaceId, ScopeOf(project, target), "You may publish this app but not see its variables. Publish without them and it keeps the ones it has, or ask somebody who may see the project's variables.", ct).ConfigureAwait(false);

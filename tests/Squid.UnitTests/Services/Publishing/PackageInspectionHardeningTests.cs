@@ -461,7 +461,7 @@ public class PackageInspectionHardeningTests
     [Fact]
     public void PackageFacts_IsDataOnly()
     {
-        typeof(PackageFacts).GetProperties().Select(p => p.Name).ShouldBe(["Values", "Findings", "Variables", "Parts"]);
+        typeof(PackageFacts).GetProperties().Select(p => p.Name).ShouldBe(["Values", "Findings", "Variables", "Parts", "Dockerfiles"]);
         typeof(PackageFacts).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly).Where(m => !m.IsSpecialName).ShouldBeEmpty("recipes receive data, with no helper that works only at push time");
     }
 
