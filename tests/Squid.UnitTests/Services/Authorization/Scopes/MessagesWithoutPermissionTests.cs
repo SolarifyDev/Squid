@@ -33,6 +33,7 @@ public class MessagesWithoutPermissionTests
     private static readonly Dictionary<string, Because> Pinned = new()
     {
         ["AdvanceAppSetupCommand"] = Because.SentOnlyBySquid,
+        ["AnswerPackageAdviceCommand"] = Because.SentOnlyBySquid,
         ["ApplyPlanCommand"] = Because.ChecksInside,
         ["ApprovePlanCommand"] = Because.OnlyTheCallersOwn,
         ["CancelAssistantRunCommand"] = Because.OnlyTheCallersOwn,
@@ -81,6 +82,7 @@ public class MessagesWithoutPermissionTests
         ["SendAssistantMessageCommand"] = Because.OnlyTheCallersOwn,
         ["SweepAppSetupsCommand"] = Because.SentOnlyBySquid,
         ["SweepOrphanedDataStreamsCommand"] = Because.SentOnlyBySquid,
+        ["SweepPackageAdviceCommand"] = Because.SentOnlyBySquid,
         ["WaitPackageUploadRequest"] = Because.OnlyTheCallersOwn
     };
 

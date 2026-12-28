@@ -243,9 +243,9 @@ public class PackageTextReaderTests
     [Fact]
     public async Task ReadingThatTakesTooLong_Ends()
     {
-        _setting.MaxTime = TimeSpan.Zero;
+        _setting.MaxTime = TimeSpan.FromMilliseconds(50);
 
-        await Should.ThrowAsync<PackageReadingTimedOutException>(() => ReadAsync(Pack(false, ("a.txt", "a")), "a.txt"));
+        await Should.ThrowAsync<PackageReadingTimedOutException>(() => new World(Pack(false, ("a.txt", "a")), _setting) { StoreNeverAnswers = true }.ReadAsync(["a.txt"]));
     }
 
     [Fact]
@@ -369,7 +369,12 @@ public class PackageTextReaderTests
         {
             var registry = new Mock<IPackageBlobStoreRegistry>();
 
-            registry.Setup(r => r.ResolveAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(_store);
+            registry.Setup(r => r.ResolveAsync(1, It.IsAny<CancellationToken>())).Returns(async (int _, CancellationToken ct) =>
+            {
+                if (StoreNeverAnswers) await Task.Delay(Timeout.Infinite, ct);
+
+                return _store;
+            });
 
             Archive = archive;
             Row = _packages.Seed(5, "shop", "1.0.0", TestArchives.Sha256Of(archive));
@@ -377,6 +382,8 @@ public class PackageTextReaderTests
             _store.Blobs[Row.BlobKey] = archive;
             _reader = new PackageTextReader(_packages, registry.Object, setting);
         }
+
+        public bool StoreNeverAnswers { get; init; }
 
         public byte[] Archive { get; }
 

@@ -98,6 +98,7 @@ AddTeamMemberCommand | the other space                                          
 AddTeamMemberCommand | ids that do not exist                                     : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 AddTeamMemberCommand | a system team                                             : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- ----SSSS -YSSY-
 AdvanceAppSetupCommand | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+AnswerPackageAdviceCommand | in Main                                             : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in Main                                                       : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in Other                                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in no space                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -124,6 +125,13 @@ CancelAppSetupCommand | a deleted project                                       
 CancelAppSetupCommand | a deleted project of the other space                     : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x x-xxY-
 CancelAppSetupCommand | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y YYYYY-
 CancelAssistantRunCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CancelPackageAdviceCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CancelPackageAdviceCommand | Shop in Test                                        : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CancelPackageAdviceCommand | Billing in Production                               : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+CancelPackageAdviceCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CancelPackageAdviceCommand | a deleted project                                   : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+CancelPackageAdviceCommand | a deleted project of the other space                : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CancelPackageAdviceCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 CancelRunbookRunCommand | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 CancelRunbookRunCommand | Shop in Test                                           : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
 CancelRunbookRunCommand | Shop in Production                                     : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
@@ -141,6 +149,13 @@ CancelServerTaskCommand | a deleted project                                     
 CancelServerTaskCommand | a deleted project of the other space                   : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- ----YYY- ----Y-
 CancelServerTaskCommand | ids that do not exist                                  : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ChangePasswordCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CheckPackageAdviceAccessRequest | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CheckPackageAdviceAccessRequest | Shop in Test                                   : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CheckPackageAdviceAccessRequest | Billing in Production                          : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+CheckPackageAdviceAccessRequest | the other space                                : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CheckPackageAdviceAccessRequest | a deleted project                              : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+CheckPackageAdviceAccessRequest | a deleted project of the other space           : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CheckPackageAdviceAccessRequest | ids that do not exist                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ConfirmOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ConfirmOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ConfirmOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -714,6 +729,9 @@ GetOctopusImportProjectsRequest | in no space                                   
 GetOctopusImportStatusRequest | in Main                                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 GetOctopusImportStatusRequest | in Other                                         : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 GetOctopusImportStatusRequest | in no space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetPackageAdviceRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetPackageAdviceRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
+GetPackageAdviceRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetPackageNotesRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetPackageNotesRequest | Shop in Test                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetPackageNotesRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx xYxxY-
@@ -1269,6 +1287,13 @@ ReplaceCertificateCommand | naming nothing                                      
 ReplaceCertificateCommand | Shop in Test                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 ReplaceCertificateCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- -----Y-x -YxxY-
 ReplaceCertificateCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
+RequestPackageAdviceCommand | naming nothing                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+RequestPackageAdviceCommand | Shop in Test                                       : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+RequestPackageAdviceCommand | Billing in Production                              : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+RequestPackageAdviceCommand | the other space                                    : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RequestPackageAdviceCommand | a deleted project                                  : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+RequestPackageAdviceCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RequestPackageAdviceCommand | ids that do not exist                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ResumeServerTaskCommand | naming nothing                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ResumeServerTaskCommand | Shop in Test                                           : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- -----Y-Y YYY-Y-
 ResumeServerTaskCommand | Shop in Production                                     : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- -----Y-Y -YY-Y-
@@ -1370,6 +1395,7 @@ SubmitInterruptionCommand | a deleted project of the other space                
 SubmitInterruptionCommand | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 SweepAppSetupsCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 SweepOrphanedDataStreamsCommand | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+SweepPackageAdviceCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 TakeResponsibilityCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 TakeResponsibilityCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
 TakeResponsibilityCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-

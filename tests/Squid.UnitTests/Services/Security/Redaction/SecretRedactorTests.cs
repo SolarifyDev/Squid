@@ -171,6 +171,9 @@ public class SecretRedactorTests
     [InlineData("\"blue-horse\" | ConvertTo-SecureString -AsPlainText -Force")]
     [InlineData("echo blue-horse | docker login -u me --password-stdin")]
     [InlineData("printf 'blue-horse' | docker login \\\n  --password-stdin")]
+    [InlineData("echo -n 'blue-horse' | base64")]
+    [InlineData("db, err := sql.Open(\"mysql\", \"app:blue-horse@/shop?parseTime=true\")")]
+    [InlineData("app:blue-horse@/")]
     [InlineData("echo -n blue-horse | docker secret create greeting -")]
     [InlineData("kubectl create secret generic a --from-literal=greeting=blue-horse")]
     [InlineData("kubectl create secret generic a --from-literal 'greeting=blue-horse'")]
@@ -220,6 +223,8 @@ public class SecretRedactorTests
     [InlineData("ghp", "_abcdefgh")]
     [InlineData("xoxb", "-abcdefgh")]
     [InlineData("glpat", "-abcdefgh")]
+    [InlineData("sb_secret", "_abcdefgh")]
+    [InlineData("ewog", "ICJ0eXBl")]
     [InlineData("AIza", "abcdefgh")]
     [InlineData("eyJhbGciOiJ", "IUzI1NiJ9.eyJzdWIi.abc")]
     [InlineData("API-", "ABCDEFGHIJ")]
@@ -286,6 +291,8 @@ public class SecretRedactorTests
     // === what has to stay, or there would be nothing to give advice on ===
 
     [Theory]
+    [InlineData("Dockerfile", "ENV Tentacle__HealthCheckPort=8080\nENV ASPNETCORE_HTTP_PORTS=8080")]
+    [InlineData("web/package.json", "{ \"devDependencies\": { \"eslint-plugin-react-hooks\": \"^4.6.0\", \"jsonwebtoken\": \"9.0.2\", \"next-auth\": \"5.0.0-beta.25\", \"csrf-token\": \"workspace:*\" } }")]
     [InlineData("Dockerfile", "FROM node:20-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci --omit=dev && npm run build\nEXPOSE 3000\nHEALTHCHECK CMD curl -f http://localhost:3000/health || exit 1\nCMD [\"node\", \"server.js\"]\n")]
     [InlineData("package.json", "{\n  \"name\": \"my-shop\",\n  \"scripts\": { \"start\": \"node server.js\", \"build\": \"vite build\" },\n  \"dependencies\": { \"@nestjs/platform-express\": \"^10.0.0\" },\n  \"keywords\": [\"shop\"]\n}")]
     [InlineData("compose.yaml", "services:\n  api:\n    build: ./api\n    ports:\n      - \"3000:3000\"\n    depends_on: [db]\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: shop\n")]
@@ -306,6 +313,31 @@ public class SecretRedactorTests
     [Fact]
     public void LinesHandedToACommand_AreHiddenToTheirEnd_AndWhatFollowsStays()
         => Redact("run.sh", "cat <<EOF > password\nblue\nEOF\nport 3000").Text.ShouldBe($"cat <<EOF > password\n{SecretRedactor.Marker}\nEOF\nport 3000");
+
+    [Theory]
+    [InlineData("package.json", "blue-horse")]
+    [InlineData("package.json", "4.6.0-blue")]
+    [InlineData("config.json", "4.6.0")]
+    public void OnlyTheVersionOfAPackage_StaysUnderANameThatSoundsLikeASecret(string path, string value)
+        => Redact(path, $"{{ \"react-hooks\": \"{value}\" }}").Text.ShouldBe($"{{ \"react-hooks\": \"{SecretRedactor.Marker}\" }}");
+
+    [Theory]
+    [InlineData("note=k3v9x2m7q8w1z5t4r6y0", "note=[hidden]")]
+    [InlineData("k3v9x2m7q8w1z5t4r6y0=note", "[hidden]")]
+    [InlineData("HealthCheckPort=8080 AspNetCoreEnvironment=Production", "HealthCheckPort=8080 AspNetCoreEnvironment=Production")]
+    public void ANameThatIsWords_Stays_AndSoDoesAValueThatIsANumberOrAWord(string text, string shown) => Redact("a.txt", text).Text.ShouldBe(shown);
+
+    // Sixteen characters are too few to look random alone, so the name in front of them counts too. Each of these was hidden before a name and its value were looked at one by one.
+    [Theory]
+    [InlineData("note=k3V9x2M7q8W1z5T4", "note=[hidden]")]
+    [InlineData("-DPARAM=k3V9x2M7q8W1z5T4", "-DPARAM=[hidden]")]
+    [InlineData("Data=k3V9x2M7q8W1z5T4;Port=1", "Data=[hidden];Port=1")]
+    [InlineData("list=a=k3V9x2M7q8W1z5T4", "list=[hidden]")]
+    [InlineData("shop_k3V9x2M7q8W1z5T4=1", "[hidden]")]
+    [InlineData("note=k3V9x2M7q8W1z5T4==", "note=[hidden]")]
+    [InlineData("note=k3V9x2M7q8W1z5T4\\\nAbc4", "note=[hidden]\\\n[hidden]")]
+    [InlineData("HealthCheckPort=80801234567890", "HealthCheckPort=[hidden]")]
+    public void AShortRandomValue_IsHidden_BehindAHarmlessName(string text, string shown) => Redact("a.txt", text).Text.ShouldBe(shown);
 
     [Fact]
     public void AnApostropheInProse_DoesNotHideTheRestOfTheFile()

@@ -41,6 +41,8 @@ public sealed partial class SecretRedactor
     private static readonly Regex BeforeItsValue = Pattern(@"\G\s*(?<quote>[""']?)[\w$.:\-]{1,128}\k<quote>[ \t]*,?\s*[""']?value[""']?\s*[:=]", RegexOptions.IgnoreCase);
     private static readonly Regex HasValue = Pattern(@"[\s""'{,]value[""']?\s*[:=]", RegexOptions.IgnoreCase);
 
+    private static readonly Regex PackageVersion = Pattern(@"\G\s*""(?:[~^<>=]{0,2}v?\d{1,4}\.\d{1,4}\.\d{1,6}(?:-(?:alpha|beta|rc|canary|next|dev)(?:\.\d{1,6}){0,2})?|[~^]\d{1,4}(?:\.\d{1,4})?|latest|\*|workspace:[*^~])""\s*[,}]");
+
     private const int MaxPairDistance = 2000;
 
     private readonly Dictionary<int, int> _hiddenFields = new();
@@ -165,7 +167,10 @@ public sealed partial class SecretRedactor
         return bracket >= 0 && _text[from + bracket] is '<' or '{' && HasValue.IsMatch(_text[(from + bracket)..at]);
     }
 
-    private int HideValueOf(string name, int at, string sign = "") => IsSecret(name, PlainValueAt(at)) ? HideValue(at, sign) : 0;
+    private int HideValueOf(string name, int at, string sign = "") => IsSecret(name, PlainValueAt(at)) && !IsVersionOfPackage(at) ? HideValue(at, sign) : 0;
+
+    // "eslint-plugin-react-hooks": "^4.6.0"
+    private bool IsVersionOfPackage(int at) => _listsPackages && PackageVersion.IsMatch(_text, at);
 
     private static bool IsSecret(string name, string value) => VariableClassifier.NamesSecret(name, value) || MoreNames.IsMatch(string.Join('_', VariableName.WordsOf(name))) || NamesInOtherLanguages.IsMatch(name);
 
