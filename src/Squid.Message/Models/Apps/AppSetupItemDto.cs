@@ -16,6 +16,9 @@ public class AppSetupItemDto
 
 public static class AppSetupItemCodes
 {
+    /// <summary>What is published is fetched from the repository and stored. Only for a run that has a source.</summary>
+    public const string Fetch = "fetch";
+
     /// <summary>The package is checked and the app, its release and its deployment are made.</summary>
     public const string Prepare = "prepare";
 

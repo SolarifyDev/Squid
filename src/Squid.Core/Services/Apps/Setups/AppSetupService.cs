@@ -24,12 +24,13 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
-        var run = BuildRun(command, people.Current(command.SpaceId.GetValueOrDefault()));
-        var id = await store.AddAsync(run, variables.Protect(command.Variables, run.SpaceId), new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace), ct).ConfigureAwait(false);
+        var run = await BuildRunAsync(command, people.Current(command.SpaceId.GetValueOrDefault()), ct).ConfigureAwait(false);
+        var limits = new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace, setting.MaxFetchingPerPerson, setting.MaxFetchingPerSpace);
+        var id = await store.AddAsync(run, variables.Protect(command.Variables, run.SpaceId), limits, ct).ConfigureAwait(false);
 
         if (id == null) throw await InProgressAsync(run, ct).ConfigureAwait(false);
 
@@ -38,7 +39,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         return AppSetupProjection.Describe(await data.FindAsync(id.Value, ct).ConfigureAwait(false));
     }
 
-    private AppSetupRun BuildRun(StartAppSetupCommand command, ActingPerson person) => new()
+    private async Task<AppSetupRun> BuildRunAsync(StartAppSetupCommand command, ActingPerson person, CancellationToken ct) => new()
     {
         SpaceId = person.SpaceId,
         UserId = person.UserId,
@@ -47,8 +48,9 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         ProjectId = command.ProjectId,
         Name = command.Name,
         MachineId = command.MachineId,
-        PackageId = command.PackageId.Trim(),
-        Version = command.Version.Trim(),
+        PackageId = command.SourceAddress == null ? command.PackageId.Trim() : await sources.FindPackageAsync(command, person, ct).ConfigureAwait(false),
+        Version = command.Version?.Trim(),
+        Source = AppSetupSources.Of(command.SourceAddress),
         ContainerPort = command.ContainerPort,
         HealthPath = command.HealthPath,
         PackageSha256 = command.PackageSha256,

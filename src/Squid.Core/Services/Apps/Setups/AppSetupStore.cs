@@ -14,12 +14,13 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string LockSpaceSql = "SELECT pg_advisory_xact_lock(hashtext('app_setup_run'), $1)";
 
-    private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*) FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
+    private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*), count(*) FILTER (WHERE user_id = $2 AND step = 'Fetch'), count(*) FILTER (WHERE step = 'Fetch') FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
 
     private const string InsertSql = """
-        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, package_sha256, max_publishes, approved_until, without_package_scripts)
-        SELECT $1, $2, $3::int, $4::int, $5::int, $6::text, $7::int, $8, $9, $10::int, $11::text, $12::text, 'Queued', 'Prepare', COALESCE((SELECT max(id) FROM project), 0), COALESCE((SELECT max(id) FROM deployment), 0),
-            COALESCE($13::text, (SELECT p.sha256 FROM builtin_package p JOIN external_feed f ON f.id = p.feed_id WHERE f.space_id = $1 AND f.feed_type = 'BuiltIn' AND lower(p.package_id) = lower($8) AND p.version = $9)), $14::int, $15::timestamptz, $16
+        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, source, package_sha256, max_publishes, approved_until, without_package_scripts)
+        SELECT $1, $2, $3::int, $4::int, $5::int, $6::text, $7::int, $8, $9::text, $10::int, $11::text, $12::text, 'Queued', CASE WHEN $16::text IS NULL THEN 'Prepare' ELSE 'Fetch' END, COALESCE((SELECT max(id) FROM project), 0), COALESCE((SELECT max(id) FROM deployment), 0),
+            $16::text::jsonb,
+            COALESCE($13::text, (SELECT p.sha256 FROM builtin_package p JOIN external_feed f ON f.id = p.feed_id WHERE f.space_id = $1 AND f.feed_type = 'BuiltIn' AND lower(p.package_id) = lower($8) AND p.version = $9)), $14::int, $15::timestamptz, $17
         RETURNING id
         """;
 
@@ -36,6 +37,8 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     private const string RenewSql = $"UPDATE app_setup_run SET lease_until = now() + make_interval(secs => $3) WHERE {Held}";
 
     private const string ReleaseSql = $"UPDATE app_setup_run SET status = 'Queued', lease_owner = NULL, lease_until = NULL, failures = failures + $3 WHERE {Held}";
+
+    private const string KeepFetchedSql = $"UPDATE app_setup_run SET step = 'Prepare', version = $3, package_sha256 = $4, source = $5::text::jsonb WHERE {Held}";
 
     /// <summary>
     /// The approval, for every publish after the first: of a file that is known, no more often and no later than approved, and never where environments are protected. The place is that of the run's last deployment, which
@@ -72,11 +75,11 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string FinishAttemptSql = "UPDATE app_setup_attempt SET result_code = $2, result_detail = $3, finished_date = now() WHERE run_id = $1 AND finished_date IS NULL";
 
-    /// <summary>Only in the first step. It asks the run's own row, which <see cref="BeginPublishSql"/> changes, so of a cancellation and a publish that meet, whichever comes second sees the first.</summary>
+    /// <summary>Only before publishing. It asks the run's own row, which <see cref="BeginPublishSql"/> changes, so of a cancellation and a publish that meet, whichever comes second sees the first.</summary>
     private const string CancelSql = """
         WITH ended AS (
             UPDATE app_setup_run SET status = 'Cancelled', result_code = NULL, result_detail = NULL, finished_date = now(), protected_variables = NULL, lease_owner = NULL, lease_until = NULL
-            WHERE id = $1 AND status IN ('Queued', 'Running') AND step = 'Prepare' RETURNING id),
+            WHERE id = $1 AND status IN ('Queued', 'Running') AND step IN ('Fetch', 'Prepare') RETURNING id),
         attempts AS (UPDATE app_setup_attempt a SET finished_date = now() FROM ended WHERE a.run_id = ended.id AND a.finished_date IS NULL)
         SELECT id FROM ended
         """;
@@ -121,7 +124,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
         try
         {
-            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath, protectedVariables, run.PackageSha256, run.MaxPublishes, run.ApprovedUntil, run.WithoutPackageScripts];
+            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath, protectedVariables, run.PackageSha256, run.MaxPublishes, run.ApprovedUntil, run.Source, run.WithoutPackageScripts];
             var ids = await AssistantDb.QueryAsync(connection, transaction, InsertSql, values, r => r.GetInt32(0), ct).ConfigureAwait(false);
 
             await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -136,10 +139,15 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private static async Task EnsureWithinLimitsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AppSetupRun run, AppSetupLimits limits, CancellationToken ct)
     {
-        var open = (await AssistantDb.QueryAsync(connection, transaction, CountOpenSql, [run.SpaceId, run.UserId], r => (Person: r.GetInt64(0), Space: r.GetInt64(1)), ct).ConfigureAwait(false)).Single();
+        var open = (await AssistantDb.QueryAsync(connection, transaction, CountOpenSql, [run.SpaceId, run.UserId], r => (Person: r.GetInt64(0), Space: r.GetInt64(1), PersonFetching: r.GetInt64(2), SpaceFetching: r.GetInt64(3)), ct).ConfigureAwait(false)).Single();
 
         if (open.Person >= limits.PerPerson) throw new AppSetupLimitReachedException(limits.PerPerson, true);
         if (open.Space >= limits.PerSpace) throw new AppSetupLimitReachedException(limits.PerSpace, false);
+
+        if (run.Source == null) return;
+
+        if (open.PersonFetching >= limits.FetchingPerPerson) throw new AppSetupFetchLimitReachedException(limits.FetchingPerPerson, true);
+        if (open.SpaceFetching >= limits.FetchingPerSpace) throw new AppSetupFetchLimitReachedException(limits.FetchingPerSpace, false);
     }
 
     public async Task<int?> ClaimAsync(int runId, string owner, TimeSpan lease, int maxFailures, CancellationToken ct)
@@ -157,6 +165,15 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     // Not stopped with the server that lets go: another one can take the run at once instead of after the lease.
     public Task ReleaseAsync(int runId, int claim, bool failed) => db.ExecuteAsync(ReleaseSql, [runId, claim, failed ? 1 : 0], CancellationToken.None);
+
+    public async Task<bool> KeepFetchedAsync(int runId, int claim, AppSetupFetched fetched, CancellationToken ct)
+    {
+        if (await db.ExecuteAsync(KeepFetchedSql, [runId, claim, fetched.Version, fetched.PackageSha256, fetched.Source], ct).ConfigureAwait(false) == 0) return false;
+
+        live.Changed(LiveTopic.AppSetup(runId));
+
+        return true;
+    }
 
     public Task<bool> BeginPublishAsync(int runId, int claim, CancellationToken ct) => WriteAsync(runId, claim, BeginPublishSql, [], (AddAttemptSql, []), ct);
 

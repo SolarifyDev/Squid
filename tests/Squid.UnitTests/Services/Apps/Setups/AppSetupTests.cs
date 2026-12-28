@@ -12,6 +12,11 @@ using Squid.Api.Errors;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Apps.Setups;
+using Squid.Core.Services.Git;
+using Squid.Core.Services.Git.Exceptions;
+using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Models.Git;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Deployments.ServerTask;
@@ -47,13 +52,13 @@ public class AppSetupTests
         store.VerifyAll();
     }
 
-    // Starting a run is the approval of one publish, so it must ask for all that the publish asks for, and offer the same.
+    // Starting a run is the approval of one publish, so it must ask for all that the publish asks for, and offer the same. Only a run can also fetch what it publishes.
     [Fact]
     public void StartingARun_AsksForThePermissionsOfPublishing_AndTakesTheSameFields()
     {
         Permissions(typeof(StartAppSetupCommand)).ShouldBe(Permissions(typeof(PublishAppCommand)), ignoreOrder: true);
         Fields(typeof(PublishAppCommand)).Except(Fields(typeof(StartAppSetupCommand))).ShouldBe([$"{nameof(PublishAppCommand.SeenDeploymentId)} {typeof(int?)} "], "a run looks itself, at the moment it is started");
-        Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).ShouldBeEmpty();
+        Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).ShouldHaveSingleItem().ShouldStartWith(nameof(StartAppSetupCommand.SourceAddress));
     }
 
     // Every list and the live stream load the whole run: what it keeps for the app must not come along.
@@ -157,6 +162,98 @@ public class AppSetupTests
         store.Verify(s => s.ReleaseAsync(7, 3, true), Times.Exactly(code == null ? 1 : 0));
     }
 
+    // The words of these are for the person, so the run ends with them. Trouble of Squid is tried again, as it is while publishing.
+    [Theory]
+    [InlineData("git", AppSetupResultCodes.SourceUnusable)]
+    [InlineData("empty", AppSetupResultCodes.SourceUnusable)]
+    [InlineData("permission", AppSetupResultCodes.AccessLost)]
+    [InlineData("package", AppSetupResultCodes.Refused)]
+    [InlineData("disk", null)]
+    public async Task AFetchThatThrows_EndsTheRun_OrIsTriedAgain_AndPublishesNothing(string what, string code)
+    {
+        Exception thrown = what switch
+        {
+            "git" => new GitSourceException(GitSourceErrorKind.FolderNotFound),
+            "empty" => new AppSetupSourceEmptyException([".env"]),
+            "permission" => new PermissionDeniedException(Permission.FeedEdit, "no"),
+            "package" => new AppAlreadyExistsException("shop", null),
+            _ => new IOException("disk")
+        };
+
+        var fetcher = new Mock<IAppSetupFetcher>();
+        fetcher.Setup(f => f.FetchAsync(It.IsAny<AppSetupRun>(), 3, It.IsAny<CancellationToken>())).ThrowsAsync(thrown);
+        var (store, runner) = Runner(p => p.ThrowsAsync(new InvalidOperationException("published")), AppSetupStep.Fetch, fetcher.Object);
+
+        await runner.AdvanceAsync(7, CancellationToken.None);
+
+        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Code == code && o.Detail == thrown.Message), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
+        store.Verify(s => s.ReleaseAsync(7, 3, true), Times.Exactly(code == null ? 1 : 0));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/acme/shop/tree/main/web", null, null, null, null)]
+    [InlineData("https://github.com/acme/shop", null, null, "shop", null)]
+    [InlineData("https://github.com/acme/shop", "1.0.0", null, null, "Give a version or the address of a repository, not both.")]
+    [InlineData("https://github.com/acme/shop", null, 7, "shop", "A new version of an app always uses the app's own package.")]
+    [InlineData("https://github.com/acme/shop", null, 7, null, null)]
+    [InlineData("https://github.com/acme/shop/pull/7", null, null, null, "This is not the https address of a repository or of a folder in it.")]
+    [InlineData("", null, null, null, "This is not the https address of a repository or of a folder in it.")]
+    public async Task AnAddress_StandsInForThePackageAndTheVersion(string address, string version, int? projectId, string packageId, string expected)
+    {
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { SourceAddress = address, Version = version, ProjectId = projectId, PackageId = packageId });
+
+        start.Errors.Select(e => e.ErrorMessage).ShouldBe(expected == null ? [] : [expected]);
+    }
+
+    [Fact]
+    public async Task TheFileOfAVersion_IsNotGivenWithAnAddress()
+    {
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { SourceAddress = "https://github.com/acme/shop", PackageSha256 = new string('a', 64) });
+
+        start.Errors.ShouldHaveSingleItem().PropertyName.ShouldBe(nameof(StartAppSetupCommand.PackageSha256));
+    }
+
+    // People paste addresses with a password in them: such a field is left out of the log and of a plan.
+    [Fact]
+    public void TheAddress_IsTreatedAsASecret_UntilItIsCleaned()
+    {
+        typeof(StartAppSetupCommand).GetProperty(nameof(StartAppSetupCommand.SourceAddress))!.GetCustomAttribute<SecretFieldAttribute>().ShouldNotBeNull();
+
+        AppSetupSources.Read(AppSetupSources.Of("https://amy:hunter2@github.com/acme/shop/tree/main/web?token=x#y")).Address.ShouldBe("https://github.com/acme/shop/tree/main/web");
+        AppSetupSources.Of(null).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("https://github.com/acme/shop", "shop")]
+    [InlineData("https://github.com/acme/Shop.js.git", "Shop.js")]
+    [InlineData("https://github.com/acme/.github/tree/main/web", "github")]
+    [InlineData("https://gitlab.com/a/b/my%20shop", "my-shop")]
+    [InlineData("https://gitlab.com/a/b/a--b_-_c~", "a-b-c")]
+    [InlineData("https://gitlab.com/a/b/%E5%95%86%E5%BA%97", null)]
+    public void ANewApp_IsNamedAfterItsRepository(string address, string expected)
+    {
+        if (expected == null)
+        {
+            Should.Throw<RecipeInputInvalidException>(() => AppSetupSources.NameOf(address));
+            return;
+        }
+
+        AppSetupSources.NameOf(address).ShouldBe(expected);
+        BuiltInPackageIds.Resolve(expected, null).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void ARunKeepsOnlyTheFirstNamesOfWhatWasLeftOut_AndHowManyThereAre()
+    {
+        var names = Enumerable.Range(0, 200).Select(i => $"{i}.pem").ToList();
+        var snapshot = new GitSnapshot(new GitRevision("https://github.com/acme/shop", "main", "abc"), 1, 1, true, true, names, names);
+
+        var kept = AppSetupSources.Read(AppSetupSources.Of(new AppSetupSourceDto { Address = "https://github.com/acme/shop" }, new GitLocation(null, "web"), snapshot));
+
+        (kept.LeftOut.Count, kept.LeftOutCount, kept.LinksLeftOut.Count, kept.LinksLeftOutCount).ShouldBe((AppSetupSources.MaxNames, 200, AppSetupSources.MaxNames, 200));
+        (kept.Address, kept.Reference, kept.Folder, kept.Commit, kept.HasSubmodules, kept.UsesLfs).ShouldBe(("https://github.com/acme/shop", "main", "web", "abc", true, true));
+    }
+
     [Fact]
     public async Task AServerThatIsShuttingDown_LetsGoOfTheRun_WithoutCountingItAsAFailure()
     {
@@ -197,7 +294,7 @@ public class AppSetupTests
         Should.Throw<AppSetupVariablesUnreadableException>(() => new AppSetupVariables(protector).Read("stored", 1)).ToString().ShouldNotContain("JsonException");
     }
 
-    private static (Mock<IAppSetupStore>, AppSetupRunner) Runner(Action<Moq.Language.Flow.ISetup<IAppSetupPublisher, Task<AppSetupOutcome>>> publish)
+    private static (Mock<IAppSetupStore>, AppSetupRunner) Runner(Action<Moq.Language.Flow.ISetup<IAppSetupPublisher, Task<AppSetupOutcome>>> publish, AppSetupStep step = AppSetupStep.Prepare, IAppSetupFetcher fetcher = null)
     {
         var store = new Mock<IAppSetupStore>();
         var data = new Mock<IAppSetupDataProvider>();
@@ -205,9 +302,9 @@ public class AppSetupTests
 
         store.Setup(s => s.ClaimAsync(7, It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(3);
         store.Setup(s => s.RenewAsync(7, 3, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        data.Setup(d => d.FindAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new AppSetupState(new AppSetupRun { Id = 7, Step = AppSetupStep.Prepare }, null));
+        data.Setup(d => d.FindAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new AppSetupState(new AppSetupRun { Id = 7, Step = step }, null));
         publish(publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupState>(), 3, It.IsAny<CancellationToken>())));
 
-        return (store, new AppSetupRunner(store.Object, data.Object, publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), new AppSetupSetting()));
+        return (store, new AppSetupRunner(store.Object, data.Object, fetcher ?? Mock.Of<IAppSetupFetcher>(), publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), new AppSetupSetting()));
     }
 }

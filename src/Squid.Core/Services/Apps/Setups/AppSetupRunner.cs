@@ -1,9 +1,11 @@
 using System.Data.Common;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Errors;
+using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.Identity.Acting;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Settings.Apps;
@@ -18,7 +20,7 @@ public interface IAppSetupRunner : IScopedDependency
     Task AdvanceAsync(int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupPublisher publisher, IAppSetupVerifier verifier, IRefusalReader refusals, AppSetupSetting setting) : IAppSetupRunner
+public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupFetcher fetcher, IAppSetupPublisher publisher, IAppSetupVerifier verifier, IRefusalReader refusals, AppSetupSetting setting) : IAppSetupRunner
 {
     private static readonly string Owner = $"{System.Environment.MachineName}/{System.Environment.ProcessId}";
 
@@ -51,7 +53,9 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
     {
         try
         {
-            return await publisher.PublishAsync(state, claim, ct).ConfigureAwait(false);
+            var ready = state.Run.Step == AppSetupStep.Fetch ? await FetchAsync(state.Run, claim, ct).ConfigureAwait(false) : state;
+
+            return ready == null ? null : await publisher.PublishAsync(ready, claim, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ActingPersonLostException or PermissionDeniedException or CrossSpaceAccessDeniedException)
         {
@@ -67,6 +71,14 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         }
     }
 
+    // The run as it is once what it publishes is stored; null when it is no longer this server's.
+    private async Task<AppSetupState> FetchAsync(AppSetupRun run, int claim, CancellationToken ct)
+    {
+        if (!await fetcher.FetchAsync(run, claim, ct).ConfigureAwait(false)) return null;
+
+        return await data.FindAsync(run.Id, ct).ConfigureAwait(false);
+    }
+
     // A fault in Squid's own code is no answer: it would only fail again, and its text is for the log.
     private AppSetupOutcome OutcomeOf(Exception ex, int runId)
     {
@@ -78,6 +90,13 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         }
 
         if (ex is PackageScriptsNotRunException scripts) return AppSetupOutcome.Failed(AppSetupResultCodes.PackageScriptsNotRun, scripts.FileNames);
+
+        if (ex is GitSourceException or AppSetupSourceEmptyException)
+        {
+            Log.Information("App setup: run {RunId} found nothing to publish at its address ({Reason})", runId, (ex as GitSourceException)?.Kind.ToString() ?? "Empty");
+
+            return AppSetupOutcome.Failed(AppSetupResultCodes.SourceUnusable, ex.Message);
+        }
 
         if (refusals.Read(ex) is { } answer)
         {

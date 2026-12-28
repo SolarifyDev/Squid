@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Packages.BuiltIn;
@@ -11,6 +12,7 @@ internal sealed partial class BuiltInPackagePushService
         // Request
         public PushBuiltInPackageCommand Command { get; } = command;
         public bool ThroughApp { get; init; }
+        public PackageOrigin Origin { get; init; }
         public ExternalFeed Feed { get; set; }
         public string PackageId { get; set; }
 

@@ -36,7 +36,7 @@ public sealed class AppSetupLostRunTests
         data.Setup(d => d.FindAsync(RunId, It.IsAny<CancellationToken>())).ReturnsAsync(new AppSetupState(new AppSetupRun { Id = RunId, Step = AppSetupStep.Prepare }, null));
         publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupState>(), 3, It.IsAny<CancellationToken>())).Returns<AppSetupState, int, CancellationToken>(WorkUntilStoppedAsync);
 
-        var logged = await LoggedAsync(() => new AppSetupRunner(store.Object, data.Object, publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), setting).AdvanceAsync(RunId, CancellationToken.None));
+        var logged = await LoggedAsync(() => new AppSetupRunner(store.Object, data.Object, Mock.Of<IAppSetupFetcher>(), publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), setting).AdvanceAsync(RunId, CancellationToken.None));
 
         logged.Select(e => (e.Level, e.RenderMessage())).ShouldBe([(LogEventLevel.Information, $"App setup: run {RunId} is no longer held by this server (cancelled, waiting, finished or taken over)")]);
         store.Verify(s => s.ReleaseAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>()), Times.Never);

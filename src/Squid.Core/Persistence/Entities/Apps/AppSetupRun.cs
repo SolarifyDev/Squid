@@ -21,6 +21,7 @@ public class AppSetupRun : IEntity<int>
     public string PackageId { get; set; }
     public string Version { get; set; }
     public string PackageSha256 { get; set; }
+    public string Source { get; set; }
     public int? ContainerPort { get; set; }
     public string HealthPath { get; set; }
     public bool WithoutPackageScripts { get; set; }

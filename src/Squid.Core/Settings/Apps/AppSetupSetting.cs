@@ -27,6 +27,12 @@ public class AppSetupSetting : IConfigurationSetting
     /// <summary>How many runs that are not over a space may have.</summary>
     public int MaxOpenPerSpace { get; set; } = 100;
 
+    /// <summary>How many of them one person may have that still read a repository, which takes the server's network, disk and time.</summary>
+    public int MaxFetchingPerPerson { get; set; } = 2;
+
+    /// <summary>The same for a space.</summary>
+    public int MaxFetchingPerSpace { get; set; } = 10;
+
     /// <summary>How long a run is kept after it ended, in a space that did not choose.</summary>
     public TimeSpan KeepFinished { get; set; } = TimeSpan.FromDays(30);
 

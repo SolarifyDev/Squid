@@ -16,7 +16,11 @@ public class AppSetupDto
 
     public string PackageId { get; set; }
 
+    /// <summary>Null while a run from a repository has not fetched it yet.</summary>
     public string Version { get; set; }
+
+    /// <summary>The repository it publishes from; null for a package that was uploaded.</summary>
+    public AppSetupSourceDto Source { get; set; }
 
     /// <summary>The server asked for; null for a new version, which stays where the app runs.</summary>
     public int? MachineId { get; set; }
@@ -77,6 +81,9 @@ public static class AppSetupResultCodes
 
     /// <summary>The package has scripts an app never runs, and nobody agreed to that yet; the detail names the files, separated by ", ". Starting it again with <c>withoutPackageScripts</c> agrees.</summary>
     public const string PackageScriptsNotRun = "package_scripts_not_run";
+
+    /// <summary>What it was to publish could not be fetched, or there is nothing in it; the detail says why, in words for the person.</summary>
+    public const string SourceUnusable = "source_unusable";
 
     /// <summary>Squid itself failed in a way that trying again does not help; what happened is in its log.</summary>
     public const string UnexpectedError = "unexpected_error";

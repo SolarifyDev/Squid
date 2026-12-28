@@ -158,6 +158,17 @@ public class AppVersionOriginDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string UploadedBy { get; set; }
 
+    /// <summary>The repository Squid fetched it from; left out, with the two below, for a file somebody sent.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Repository { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Reference { get; set; }
+
+    /// <summary>The folder of the repository; left out for all of it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Folder { get; set; }
+
     /// <summary>The commit it was built from; left out when none was given.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Commit { get; set; }

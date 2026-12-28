@@ -33,6 +33,9 @@ public sealed record GitAddress(string Url, string Path)
         return address.Path == null || GitNames.IsFolder(address.Path);
     }
 
+    /// <summary>The address as it was given, without what <see cref="TryRead"/> drops; null when that refuses it.</summary>
+    public static string Clean(string text) => TryRead(text, out _) && TryParse(text, out var url) ? url.AbsoluteUri : null;
+
     private static bool TryParse(string text, out Uri url)
     {
         url = null;
