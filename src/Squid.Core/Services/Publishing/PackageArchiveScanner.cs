@@ -74,9 +74,12 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 
         _scan.Count++;
 
-        if (_scan.Names.Count < MaxRetainedNames) _scan.Names.Add(path);
-
         TrackRoot(path);
+
+        // No file system can hold such a name, so the file gets another one when it is unpacked. Nothing is said about it under this one; only what a build could make public is still asked about.
+        if (path.Contains('\0')) return IsPrivate(path);
+
+        if (_scan.Names.Count < MaxRetainedNames) _scan.Names.Add(path);
 
         if (Matches(probes, path) || Matches(reads, path)) _scan.Present.Add(path);
 
