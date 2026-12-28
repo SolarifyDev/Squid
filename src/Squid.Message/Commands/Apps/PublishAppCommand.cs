@@ -50,6 +50,9 @@ public class PublishAppCommand : ICommand, ISpaceScoped
     /// </summary>
     public List<AppVariableModel> Variables { get; set; } = new();
 
+    /// <summary>Publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it such a package is refused, once per app, and the scripts are named.</summary>
+    public bool WithoutPackageScripts { get; set; }
+
     /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file.</summary>
     public string PackageSha256 { get; set; }
 
