@@ -1,12 +1,13 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Squid.Core.Services.Publishing.Parts;
 
 /// <summary>
-/// A part's command, written in one line, as the words its container is started with. Quotes and backslashes mean what they mean to a shell. A command that needs a shell (it joins programs, sends their output somewhere or names a
-/// variable) is given to the <c>sh</c> of the image as it is written.
+/// A part's command, written in one line, as the words its container is started with. Quotes and backslashes mean what they mean to a shell. A command that needs a shell (it joins programs, sends their output somewhere, names a
+/// variable or begins by setting one) is given to the <c>sh</c> of the image as it is written.
 /// </summary>
-internal static class CommandWords
+internal static partial class CommandWords
 {
     private const string NeedsShell = "&|;<>$";
     private const string EscapedInDoubleQuotes = "\"\\";
@@ -46,7 +47,7 @@ internal static class CommandWords
 
         if (quote != null) return null;
 
-        return command.IndexOfAny(NeedsShell.ToCharArray()) >= 0 ? ["sh", "-c", command] : words;
+        return command.IndexOfAny(NeedsShell.ToCharArray()) >= 0 || SetsAVariable().IsMatch(command) ? ["sh", "-c", command] : words;
 
         void Finish()
         {
@@ -56,4 +57,7 @@ internal static class CommandWords
             started = false;
         }
     }
+
+    [GeneratedRegex(@"^\s*[A-Za-z_][A-Za-z0-9_]*=")]
+    private static partial Regex SetsAVariable();
 }

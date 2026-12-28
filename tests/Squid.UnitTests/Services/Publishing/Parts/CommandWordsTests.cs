@@ -14,6 +14,8 @@ public class CommandWordsTests
     [InlineData("say it\"'\"s", "say|it's")]
     [InlineData("-x `id` (a) *.js", "-x|`id`|(a)|*.js")]
     [InlineData("ends with \\", "ends|with|\\")]
+    [InlineData("node app.js --mode=x", "node|app.js|--mode=x")]
+    [InlineData("\"A=b\" c", "A=b|c")]
     public void ACommand_IsSplitAsAShellDoes(string command, string words) => CommandWords.Of(command).ShouldBe(words.Split('|'));
 
     [Theory]
@@ -24,6 +26,8 @@ public class CommandWordsTests
     [InlineData("a > /log")]
     [InlineData("a < /in")]
     [InlineData("a --port $PORT")]
+    [InlineData("NODE_ENV=production node worker.js")]
+    [InlineData("  _a1='b c' d")]
     public void WhatNeedsAShell_IsGivenToOne_AsItIsWritten(string command) => CommandWords.Of(command).ShouldBe(["sh", "-c", command]);
 
     [Theory]

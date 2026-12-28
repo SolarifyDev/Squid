@@ -5,6 +5,7 @@ using Squid.Core.Services.Machines;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Message.Models.Deployments.Snapshots;
+using Squid.Message.Models.Publishing;
 using DeploymentEntity = Squid.Core.Persistence.Entities.Deployments.Deployment;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
@@ -51,12 +52,13 @@ public sealed class RunningParts(IRepository repository, IMachineDataProvider ma
 
         var open = await ServersAsync(steps, destination, ct).ConfigureAwait(false);
         var left = new List<string>();
+        var known = new Dictionary<int, List<AppPart>>();
 
         for (var page = 0; open.Count > 0; page++)
         {
             var deployments = await StartedAsync(project.Id, destination, page, ct).ConfigureAwait(false);
 
-            foreach (var deployment in deployments) left.AddRange(await SettleAsync(open, deployment, ct).ConfigureAwait(false));
+            foreach (var deployment in deployments) left.AddRange(await SettleAsync(open, known, deployment, ct).ConfigureAwait(false));
 
             if (deployments.Count < PageSize) break;
         }
@@ -67,11 +69,11 @@ public sealed class RunningParts(IRepository repository, IMachineDataProvider ma
     private static bool HadParts(ProjectEntity project) => PublishedProjectMarker.TryParse(project?.Json)?.Parts != null;
 
     // The newest deployment that knew of parts says how a server was left: takes those it answers for out of the open ones, and returns the names of those where parts may run.
-    private async Task<List<string>> SettleAsync(Dictionary<int, string> open, StartedDeployment deployment, CancellationToken ct)
+    private async Task<List<string>> SettleAsync(Dictionary<int, string> open, Dictionary<int, List<AppPart>> known, StartedDeployment deployment, CancellationToken ct)
     {
         var concerned = DeploymentTargetFinder.ApplyMachineSelection(open.Select(m => new Persistence.Entities.Deployments.Machine { Id = m.Key, Name = m.Value }).ToList(), DeploymentTargetFinder.ParseTargetSelection(deployment.Json));
 
-        if (concerned.Count == 0 || PartsOfRelease.Of(await StepsAsync(deployment.StepsId, ct).ConfigureAwait(false)) is not { } parts) return [];
+        if (concerned.Count == 0 || await PartsAsync(known, deployment.StepsId, ct).ConfigureAwait(false) is not { } parts) return [];
 
         // One that was to take the parts away and did not come to its end changed nothing, or nobody knows what: an older one answers.
         var cleared = parts.Count > 0 ? [] : PublishOutcomeJson.Read(deployment.Outcomes).Where(o => o.FailureCode == null).Select(o => o.MachineId).ToHashSet();
@@ -80,6 +82,14 @@ public sealed class RunningParts(IRepository repository, IMachineDataProvider ma
         settled.ForEach(m => open.Remove(m.Id));
 
         return parts.Count > 0 ? settled.ConvertAll(m => m.Name) : [];
+    }
+
+    // Most deployments of an app share the steps of a few releases.
+    private async Task<List<AppPart>> PartsAsync(Dictionary<int, List<AppPart>> known, int stepsId, CancellationToken ct)
+    {
+        if (!known.TryGetValue(stepsId, out var parts)) known[stepsId] = parts = PartsOfRelease.Of(await StepsAsync(stepsId, ct).ConfigureAwait(false));
+
+        return parts;
     }
 
     private async Task<Dictionary<int, string>> ServersAsync(DeploymentProcessSnapshotDataDto steps, PartsDestination destination, CancellationToken ct)
