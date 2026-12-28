@@ -12,7 +12,10 @@ internal static class PartsJson
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
-    public static string Write(IReadOnlyList<AppPart> parts) => JsonSerializer.Serialize(parts, Options);
+    /// <summary>
+    /// The list for the property of a step. A deployment puts variables into every property, wherever it finds <c>#{</c>, and a command may hold that: written so, it is the same JSON and nothing is ever put in, no secret either.
+    /// </summary>
+    public static string Write(IReadOnlyList<AppPart> parts) => JsonSerializer.Serialize(parts, Options).Replace("#", "\\u0023");
 
     public static JsonNode WriteNode(IReadOnlyList<AppPart> parts) => JsonSerializer.SerializeToNode(parts, Options);
 
