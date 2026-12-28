@@ -4,7 +4,8 @@
     "archive.root": "",
     "files.count": "4",
     "marker.dockerfile": "true",
-    "marker.squid-yaml": "true"
+    "marker.squid-yaml": "true",
+    "package.scripts": "none"
   },
   "Findings": [
     {
