@@ -177,11 +177,15 @@ public partial class DeploymentPlanApplierTests
         var application = Application(Plan());
         application.KeepSteps = true;
 
-        (await Applier().PreviewAsync(application, CancellationToken.None)).ShouldNotBeNull();
+        (await Applier().PreviewAsync(application, CancellationToken.None)).Process.ShouldBe(PublishProcessChange.Keep);
         updated.ShouldBeNull();
         (await Applier().ApplyAsync(application, CancellationToken.None)).ProcessUpdated.ShouldBeFalse();
 
         PublishedProjectMarker.TryParse(updated.Json).ShouldBe(new PublishedProjectMarker("Acme.Web", "static-site", "another") { KeepsSteps = true });
+
+        await Applier().ApplyAsync(application, CancellationToken.None);
+
+        _projectData.Verify(d => d.UpdateProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once, "the next version has nothing new to remember");
         _deleted.ShouldBeNull();
         _createdSteps.ShouldBeEmpty();
     }

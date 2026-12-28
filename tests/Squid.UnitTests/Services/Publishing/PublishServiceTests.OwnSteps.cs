@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Message.Constants;
@@ -148,6 +149,29 @@ public partial class PublishServiceTests
 
         (await Should.ThrowAsync<StepsChangedByHandException>(() => Service().PublishAsync(Answer("keep"), CancellationToken.None))).Steps.Question.ShouldBe(StepsQuestion.NoPackage);
         _applications.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ThereMustBeStepsToKeep_AlsoWhereNoneDeploysThePackage()
+    {
+        GivenAnAppOf1917(p => p.StepSnapshots.Clear(), recipe: "kubernetes-containers");
+        var command = Answer("keep");
+        (command.RecipeKind, command.Inputs) = ("kubernetes-containers", new() { ["image"] = "nginx:1" });
+
+        (await Should.ThrowAsync<StepsChangedByHandException>(() => Service().PublishAsync(command, CancellationToken.None))).Steps.Question.ShouldBe(StepsQuestion.NoPackage);
+        _applications.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AVariableThatKeptStepsDoNotPass_IsRefused(bool passed)
+    {
+        GivenAnAppOf1917(p => { ByHand(p); if (passed) p.StepSnapshots[1].ActionSnapshots[0].Properties[SpecialVariables.Action.ScriptVariablesFilePrefix] = AppVariableNames.Prefix; });
+        _variables = OneSecret();
+
+        if (passed) (await ApplicationOf(Answer("keep"))).KeepSteps.ShouldBeTrue();
+        else (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Answer("keep"), CancellationToken.None))).ShouldSatisfyAllConditions(e => e.Input.ShouldBe("variables"), e => e.Message.ShouldContain("changed by hand"), _ => _applications.ShouldBeEmpty());
     }
 
     // The value is stored for the environment, but a script that lost it would go on without a word.

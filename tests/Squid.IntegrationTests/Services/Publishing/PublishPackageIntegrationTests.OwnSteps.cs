@@ -181,20 +181,30 @@ public partial class PublishPackageIntegrationTests
         else (await PublishAsync(space, "1.0.1")).ProcessUpdated.ShouldBeTrue();
     }
 
-    // What Squid cannot put into steps it does not write is refused, rather than stored and never used.
+    // Two package actions in kept steps: only the one that does not say gets the word.
     [Fact]
-    public async Task AVariableForKeptStepsThatPassNone_IsRefused_AndNotStored()
+    public async Task LeavingScriptsOut_ChangesNoActionThatSays()
     {
         var space = await SetUpAsync();
-        var first = await PublishedBy1917Async(space);
 
-        await AddToTheScriptAsync(first.ProjectId);
+        await PushAsync(space.SpaceId, StaticSite("one"), "1.0.0");
 
-        var before = await CountsAsync();
-        var refused = await Should.ThrowAsync<RecipeInputInvalidException>(() => PublishAnsweringAsync(space, "1.0.1", c => (c.Steps, c.Variables) = (PublishStepsAnswers.Keep, [new AppVariableModel { Name = "GREETING", Value = "hi" }])));
+        var projectId = (await PublishAsync(space, "1.0.0")).ProjectId;
+        var processId = (await ProjectAsync(projectId)).DeploymentProcessId;
 
-        refused.Input.ShouldBe("variables");
-        (await CountsAsync()).ShouldBe(before);
+        await ChangeStepsAsync(projectId, (repository, steps) => repository.InsertAsync(new DeploymentAction { StepId = steps[0].Id, Name = "Says yes", ActionType = PackageActionType, ActionOrder = 2 }));
+        await ChangeActionsAsync(projectId, PackageActionType, _ => { }, async (repository, actions) =>
+        {
+            var ids = actions.Select(a => a.Id).ToList();
+
+            foreach (var said in await repository.Query<DeploymentActionProperty>(p => ids.Contains(p.ActionId) && p.PropertyName == RunPackageScripts).ToListAsync()) said.PropertyValue = "later";
+
+            await repository.InsertAsync(new DeploymentActionProperty { ActionId = actions.Single(a => a.Name == "Says yes").Id, PropertyName = RunPackageScripts, PropertyValue = "True" });
+        });
+
+        await Run<IPublishedProjectDataProvider>(d => d.LeavePackageScriptsOutAsync(processId, CancellationToken.None));
+
+        (await Run<IPublishedProjectDataProvider, List<string>>(d => d.OwnedActionPropertyValuesAsync(processId, PackageActionType, RunPackageScripts, CancellationToken.None))).ShouldBe(["False", "True"], ignoreOrder: true);
     }
 
     // The app and its release as a 1.9.17 left them: its recorded steps and marker in the place of ours.
