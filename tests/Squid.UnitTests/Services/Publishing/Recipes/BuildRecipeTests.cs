@@ -16,7 +16,7 @@ public class BuildRecipeTests
     [InlineData("go.mod", BuildRecipe.CannotBuildScore)]
     [InlineData("package.json Dockerfile", 0)]
     [InlineData("notes.txt", 0)]
-    public async Task AProjectInSource_FitsAlsoWhenItCannotBeBuilt_ButBelowEverythingElse(string files, int score)
+    public async Task AProjectInSource_FitsAlsoWhenItCannotBeBuilt(string files, int score)
     {
         new BuildRecipe().Match(await FactsOf(files)).Score.ShouldBe(score);
     }
@@ -29,6 +29,16 @@ public class BuildRecipeTests
         var facts = await FactsOf(files);
 
         (await Should.ThrowAsync<RecipeInputInvalidException>(() => new BuildRecipe().RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain(reason);
+    }
+
+    // Every score another recipe gives is a constant named ...Score.
+    [Fact]
+    public void OneThatCannotBeBuilt_IsTheLastChoice()
+    {
+        var others = typeof(BuildRecipe).Assembly.GetTypes().Where(t => t.IsAssignableTo(typeof(IDeployRecipe)) && t != typeof(BuildRecipe)).SelectMany(t => t.GetFields()).Where(f => f.IsLiteral && f.Name.EndsWith("Score")).Select(f => (int)f.GetRawConstantValue()).ToList();
+
+        others.Count.ShouldBeGreaterThan(3);
+        others.ShouldAllBe(score => score > BuildRecipe.CannotBuildScore);
     }
 
     // Versions uploaded by an earlier Squid have fewer facts, and the oldest no findings at all.
