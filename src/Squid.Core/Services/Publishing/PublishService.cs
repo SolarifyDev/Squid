@@ -67,7 +67,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await HoldVersionAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         await LoadProjectAsync(ct).ConfigureAwait(false);
-        ChooseParts();
+        await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
+        await ChoosePartsAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
@@ -169,7 +170,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var project = _ctx.Project;
         var projectGroupId = _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false);
         var willOwnIt = project == null && _ctx.Command.Variables is { Count: > 0 } && GivesNewAppToItsPublisher && await ownership.WillOwnAsync(_ctx.Package.SpaceId, projectGroupId, _ctx.Command.EnvironmentId, ct).ConfigureAwait(false);
-        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt) { Parts = PartNames(_ctx.Parts), NewParts = PartNames(_ctx.Parts).Except(PartNames(_ctx.PartsBefore)).ToList() };
+        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt) { Parts = PartNames(_ctx.Parts), PartsElsewhere = _ctx.ExistingRelease == null ? [] : PartNames(_ctx.PartsBefore), NewParts = PartNames(_ctx.Parts).Except(PartNames(_ctx.PartsBefore)).ToList() };
 
         _ctx.Variables = await appVariables.PlanAsync(project, _ctx.Package.SpaceId, target, _ctx.Command.Variables, ct).ConfigureAwait(false);
 
@@ -365,6 +366,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public int DeploymentId { get; set; }
         public int TaskId { get; set; }
         public Persistence.Entities.Deployments.Release ExistingRelease { get; set; }
+        public List<AppPart> ReleaseParts { get; set; }
+        public List<string> PartsLeftAloneOn { get; set; } = [];
         public ReleaseWithoutSettingsException ReleaseIsWithout { get; set; }
         public DeploymentPreviewResult ReleasePreview { get; set; }
         public string EnvironmentName { get; set; }

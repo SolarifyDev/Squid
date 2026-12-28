@@ -1,8 +1,13 @@
 using System.Linq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
+using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Commands.Publishing;
+using Squid.Message.Constants;
+using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Models.Publishing;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
@@ -79,40 +84,118 @@ public partial class PublishServiceTests
     private static List<AppPart> Parts(string names) => names?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(n => n == "api" ? Api : new AppPart { Name = n, Command = "work" }).ToList();
 
     [Theory]
-    [InlineData(false, false, "leave the parts out to publish it as one program")]
-    [InlineData(false, true, "choose the recipe with-parts, or leave the parts out")]
-    [InlineData(true, true, "choose the recipe with-parts")]
-    [InlineData(true, false, "what the recipe 'with-parts' needs")]
-    public async Task ARecipeThatCannotRunParts_RefusesThem_AndSaysWhatToDo(bool had, bool another, string help)
+    [InlineData(false, "choose the recipe dockerfile, or leave the parts out to publish it as one program")]
+    [InlineData(true, "choose the recipe dockerfile")]
+    public async Task ARecipeThatCannotRunParts_RefusesThem_AndSaysWhatToDo(bool had, string help)
     {
         GivenAnApp(had ? [Api, Worker] : null);
-        if (!another) _moreRecipes.Clear();
+        _moreRecipes.Clear();
 
-        var command = WithParts(had ? null : [Api, Worker], "dockerfile");
+        var command = WithParts(had ? null : [Api, Worker], StaticSiteRecipe.RecipeKind);
         var refused = await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(command, CancellationToken.None));
 
         refused.Input.ShouldBe("parts");
-        refused.Reason.ShouldContain(help);
+        refused.Reason.ShouldEndWith(help);
         (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PreviewAsync(command, CancellationToken.None))).Reason.ShouldBe(refused.Reason);
         _applications.ShouldBeEmpty();
     }
 
-    // Its release deploys the process it was made with.
-    [Theory]
-    [InlineData("api worker", null, true)]
-    [InlineData("api worker", "api worker", true)]
-    [InlineData("api worker", "api mailer", false)]
-    [InlineData("api worker", "", false)]
-    [InlineData(null, "api worker", false)]
-    public async Task AVersionWithARelease_KeepsItsParts(string had, string given, bool goes)
+    // The files alone would be a site; the parts were asked for in words.
+    [Fact]
+    public async Task WithParts_AndNoRecipeNamed_OneThatRunsThemIsChosen()
     {
-        GivenAnApp(Parts(had));
-        _releaseData.Setup(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3" });
+        StoredPackage(Facts((PackageFactKeys.MarkerIndexHtml, "true"), (PackageFactKeys.MarkerIndexHtmlDir, ".")));
+        PreviewsAsANewProject();
+
+        await Service().PublishAsync(WithParts([Api, Worker], null), CancellationToken.None);
+
+        _applications.Single().RecipeKind.ShouldBe("dockerfile");
+    }
+
+    private void GivenAReleaseWithParts(string parts)
+    {
+        var action = new DeploymentActionSnapshotDataDto { Properties = { [SpecialVariables.Action.ScriptBody] = $"{AppVariableNames.Prefix} {(parts == null ? "" : AppVariableNames.PartPrefix)}" } };
+
+        if (parts != null) action.Properties[PartsJson.Property] = PartsJson.Write(Parts(parts));
+
+        _releaseData.Setup(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3", ProjectDeploymentProcessSnapshotId = ProcessSnapshotId });
+        _snapshots.Setup(s => s.LoadProcessSnapshotAsync(ProcessSnapshotId, It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentProcessSnapshotDto { Data = new DeploymentProcessSnapshotDataDto { StepSnapshots = [new DeploymentStepSnapshotDataDto { ActionSnapshots = [action] }] } });
+    }
+
+    // given, those of the release (null: from before the parts), whether parts may run there → what it is prepared with, or null when it is refused. The app itself has api and worker.
+    [Theory]
+    [InlineData("api mailer", "api mailer", false, "api mailer")]
+    [InlineData("api worker", "api mailer", false, null)]
+    [InlineData("api worker", null, false, null)]
+    [InlineData("api worker", "", false, null)]
+    [InlineData("", "", false, "")]
+    [InlineData("", null, false, "")]
+    [InlineData("", null, true, null)]
+    [InlineData("", "api worker", false, null)]
+    [InlineData(null, "api mailer", false, "api mailer")]
+    [InlineData(null, "", false, "")]
+    [InlineData(null, null, false, "")]
+    [InlineData(null, null, true, null)]
+    public async Task AVersionWithARelease_IsTheAppItWas_OrIsRefused(string given, string released, bool partsRun, string published)
+    {
+        var recipe = GivenAnApp([Api, Worker]);
+        _previewed = new PlanApplicationPreview { ProjectId = 7, ChannelId = 70, ProjectName = "Acme Web", Process = PublishProcessChange.Keep, Plan = new DeploymentPlan() };
+        GivenAReleaseWithParts(released);
+        if (partsRun) _partsLeftAloneOn = ["web-01"];
 
         var refused = await Record.ExceptionAsync(() => Service().PublishAsync(WithParts(Parts(given)), CancellationToken.None));
+        var preview = await Record.ExceptionAsync(() => Service().PreviewAsync(WithParts(Parts(given)), CancellationToken.None));
+
+        preview?.Message.ShouldBe(refused?.Message);
+        (preview == null).ShouldBe(refused == null);
+
+        if (published != null)
+        {
+            refused.ShouldBeNull();
+            string.Join(' ', recipe.Rendered.Parts.Select(p => p.Name)).ShouldBe(published);
+        }
+        else
+        {
+            refused.ShouldBeOfType<ReleaseWithoutSettingsException>().ShouldSatisfyAllConditions(r => r.Missing.ShouldBe(ReleaseSettings.Parts), r => r.Input.ShouldBe("parts"), r => r.Reason.ShouldContain("as a new version"));
+            string.Join(' ', recipe.Rendered.Parts.Select(p => p.Name)).ShouldBe(given ?? "api worker", "a refused one is published as a new version, and was checked as that");
+            _deploymentCommands.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task AnAppThatNeverHadParts_HasNoneWhenItGoesBack()
+    {
+        var recipe = GivenAnApp(null);
+        GivenAReleaseWithParts(null);
+
+        await Service().PublishAsync(WithParts(null), CancellationToken.None);
+
+        recipe.Rendered.Parts.ShouldBeNull();
+    }
+
+    // The release has api and mailer, the app now api and worker. Prefixes: what is stored here for the app and the release's parts.
+    [Theory]
+    [InlineData("api mailer", "Env PartEnv", null, AppVariableChange.Keep, true)]
+    [InlineData("api mailer", "", "worker", AppVariableChange.Keep, true)]         // sent back as it is
+    [InlineData("api mailer", "", "worker", AppVariableChange.Remove, true)]
+    [InlineData("api mailer", "PartEnv", "worker", AppVariableChange.Set, false)]
+    [InlineData("api mailer", "PartEnv", "worker", AppVariableChange.Generate, false)]
+    [InlineData("api mailer", "PartEnv", "mailer", AppVariableChange.Set, true)]
+    [InlineData(null, "Env", null, AppVariableChange.Keep, true)]
+    [InlineData(null, "PartEnv", "worker", AppVariableChange.Set, false)]
+    [InlineData("old steps", "Env PartEnv", null, AppVariableChange.Keep, false)]   // its steps pass on only the app's
+    public async Task AVersionWithARelease_IsRefused_WhenItWouldLeaveOutAVariable(string released, string stored, string part, AppVariableChange change, bool goes)
+    {
+        GivenAnApp([Api, Worker]);
+        GivenAReleaseWithParts(released == "old steps" ? null : released);
+        _variables = new() { HasAny = stored != "", HasAnyInEnvironment = stored != "", PrefixesInEnvironment = stored.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(p => $"Squid.Publish.{p}.").ToList(), Variables = part == null ? [] : [new("KEY", change, true, "v") { Part = part }] };
+
+        var refused = await Record.ExceptionAsync(() => Service().PublishAsync(WithParts(null), CancellationToken.None));
 
         if (goes) refused.ShouldBeNull();
-        else refused.ShouldBeOfType<ReleaseWithoutSettingsException>().ShouldSatisfyAllConditions(r => r.Missing.ShouldBe(ReleaseSettings.Parts), r => r.Input.ShouldBe("parts"), r => r.Reason.ShouldContain("Upload the app again as a new version"));
+        else refused.ShouldBeOfType<ReleaseWithoutSettingsException>().Missing.ShouldBe(ReleaseSettings.Variables);
+
+        string.Join(' ', _variableTarget.PartsElsewhere).ShouldBe("api worker", "a variable for a part the app has now is no mistake");
     }
 
     [Fact]
@@ -120,7 +203,7 @@ public partial class PublishServiceTests
     {
         GivenAnApp([Api, Worker]);
         _previewed = new PlanApplicationPreview { ProjectId = 7, ChannelId = 70, ProjectName = "Acme Web", Process = PublishProcessChange.Rebuild, Plan = new DeploymentPlan() };
-        _releaseData.Setup(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3" });
+        GivenAReleaseWithParts("api worker");
 
         (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PreviewAsync(WithParts([]), CancellationToken.None))).Reason.ShouldContain("Upload the app again as a new version");
     }

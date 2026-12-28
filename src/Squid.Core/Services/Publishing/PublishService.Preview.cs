@@ -36,7 +36,8 @@ public sealed partial class PublishService
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         await LoadProjectAsync(ct).ConfigureAwait(false);
-        ChooseParts();
+        await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
+        await ChoosePartsAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
         await PlanVariablesAsync(ct).ConfigureAwait(false);

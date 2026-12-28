@@ -11,24 +11,13 @@ using Squid.Message.Models.Publishing;
 
 namespace Squid.IntegrationTests.Services.Publishing;
 
-/// <summary>The parts of an app on the real schema: kept with the project in the transaction that rebuilds its steps, and only there. The recipe that can run parts is the test's own, as the ones Squid has cannot yet.</summary>
+/// <summary>The parts of an app on the real schema: kept with the project in the transaction that rebuilds its steps, and only there.</summary>
 public partial class PublishPackageIntegrationTests
 {
     private static readonly AppPart Api = new() { Name = "api", Dockerfile = "Dockerfile", Port = 8080, Public = true };
     private static readonly AppPart Worker = new() { Name = "worker", Command = "work --all" };
 
-    private sealed class PartsRecipe : IDeployRecipe
-    {
-        public string Kind => "with-parts";
-
-        public RecipeDeclaration Declaration { get; } = new() { ActionTypes = new DockerfileRecipe().Declaration.ActionTypes, TargetKinds = new DockerfileRecipe().Declaration.TargetKinds, Inputs = new DockerfileRecipe().Declaration.Inputs, PassesVariables = true, RunsParts = true };
-
-        public RecipeMatch Match(PackageFacts facts) => new();
-
-        public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct) => new DockerfileRecipe().RenderAsync(context, ct);
-    }
-
-    private Task<PublishPackageResponseData> PublishPartsAsync(Space space, string version, List<AppPart> parts, string recipe = "with-parts", List<AppVariableModel> variables = null, Action<PublishPackageCommand> answer = null)
+    private Task<PublishPackageResponseData> PublishPartsAsync(Space space, string version, List<AppPart> parts, string recipe = DockerfileRecipe.RecipeKind, List<AppVariableModel> variables = null, Action<PublishPackageCommand> answer = null)
     {
         var command = PublishCommand(space);
         command.Version = version;
@@ -37,11 +26,7 @@ public partial class PublishPackageIntegrationTests
         command.Variables = variables;
         answer?.Invoke(command);
 
-        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None), b =>
-        {
-            b.RegisterType<PartsRecipe>().As<IDeployRecipe>();
-            b.RegisterInstance(Mock.Of<IPersonBehindCall>(p => p.IsThere)).As<IPersonBehindCall>();
-        });
+        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None), b => b.RegisterInstance(Mock.Of<IPersonBehindCall>(p => p.IsThere)).As<IPersonBehindCall>());
     }
 
     private Task<List<Variable>> StoredForPartsAsync() => QueryAsync(r => r.QueryNoTracking<Variable>(v => v.Name.EndsWith("TOKEN")).ToListAsync());
@@ -50,10 +35,10 @@ public partial class PublishPackageIntegrationTests
     {
         var command = PublishCommand(space);
         command.Version = version;
-        command.RecipeKind = "with-parts";
+        command.RecipeKind = DockerfileRecipe.RecipeKind;
         command.Parts = parts;
 
-        return Run<IPublishService, PublishPreviewDto>(p => p.PreviewAsync(command, CancellationToken.None), b => b.RegisterType<PartsRecipe>().As<IDeployRecipe>());
+        return Run<IPublishService, PublishPreviewDto>(p => p.PreviewAsync(command, CancellationToken.None));
     }
 
     private async Task<IReadOnlyList<AppPart>> StoredPartsAsync(int projectId) => PublishedProjectMarker.TryParse((await ProjectAsync(projectId)).Json).Parts;
@@ -118,12 +103,12 @@ public partial class PublishPackageIntegrationTests
     }
 
     [Fact]
-    public async Task NoRecipeOfSquid_TakesPartsYet_AndNothingIsStored()
+    public async Task ARecipeThatCannotRunParts_RefusesThem_AndNothingIsStored()
     {
         var space = await SetUpAsync();
-        await PushAsync(space.SpaceId, DockerfileApp(), "1.0.0");
+        await PushAsync(space.SpaceId, StaticSite(), "1.0.0");
 
-        (await Should.ThrowAsync<RecipeInputInvalidException>(() => PublishPartsAsync(space, "1.0.0", [Api, Worker], null))).Reason.ShouldContain("leave the parts out");
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => PublishPartsAsync(space, "1.0.0", [Api, Worker], "static-site"))).Reason.ShouldContain("leave the parts out");
 
         (await QueryAsync(r => r.QueryNoTracking<Project>(p => p.SpaceId == space.SpaceId).CountAsync())).ShouldBe(0);
     }
