@@ -285,7 +285,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         };
 
         // Publishing works out only the steps it owns (all selected above); a step a person added is left as it always was, never refused.
-        var created = await releases.CreateReleaseAsync(command, new ReleaseDraftOptions { OnlyActions = _ctx.Applied.PackageActionNames }, ct).ConfigureAwait(false);
+        var created = await releases.CreateReleaseAsync(command, new ReleaseDraftOptions { OnlyActions = _ctx.Applied.PackageActionNames, AskedPackageSha256 = _ctx.Package.Sha256 }, ct).ConfigureAwait(false);
 
         return created.Release.Id;
     }

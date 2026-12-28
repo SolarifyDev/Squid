@@ -16,6 +16,7 @@ using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Settings.Authentication;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Plans;
+using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Enums;
 using Squid.Message.Enums.AiAgents;
@@ -291,8 +292,10 @@ public partial class AppSetupIntegrationTests
         (await ConfirmationsAsync(), (await MadeAsync()).Releases).ShouldBe((1, 1));
     }
 
-    private Task<PlanDto> PreviewPlanAsync(World world, Person person, CallerOrigin entry, PublishPackageCommand publish) => AsAsync(person, async mediator =>
-        (await mediator.RequestAsync<CreatePlanRequest, CreatePlanResponse>(new CreatePlanRequest { SpaceId = world.SpaceId, Operations = [OperationOf(publish)] })).Data, http => http.Features.Set<IAiAgentEntryFeature>(new AiAgentEntryFeature(entry)));
+    private Task<PlanDto> PreviewPlanAsync(World world, Person person, CallerOrigin entry, PublishPackageCommand publish) => PreviewPlanAsync(world, person, entry, OperationOf(publish));
+
+    private Task<PlanDto> PreviewPlanAsync(World world, Person person, CallerOrigin entry, PlanOperationDto operation) => AsAsync(person, async mediator =>
+        (await mediator.RequestAsync<CreatePlanRequest, CreatePlanResponse>(new CreatePlanRequest { SpaceId = world.SpaceId, Operations = [operation] })).Data, http => http.Features.Set<IAiAgentEntryFeature>(new AiAgentEntryFeature(entry)));
 
     private Task<ApplyPlanResultDto> ApplyPlanAsync(World world, Person person, CallerOrigin entry, PlanDto plan, PublishPackageCommand publish, string confirmedPlanId = null) => AsAsync(person, async mediator =>
         (await mediator.SendAsync<ApplyPlanCommand, ApplyPlanResponse>(new ApplyPlanCommand { SpaceId = world.SpaceId, Token = plan.Token, Operations = [OperationOf(publish)], ConfirmedPlanId = confirmedPlanId, ConfirmationMethod = confirmedPlanId == null ? null : "elicitation" })).Data, http =>
@@ -303,6 +306,8 @@ public partial class AppSetupIntegrationTests
 
     private static PlanOperationDto OperationOf(PublishPackageCommand publish) => new() { Ref = "publish", OperationId = "BuiltInPackage_Publish", Body = JsonSerializer.SerializeToElement(publish, WebJson) };
 
+    private static PlanOperationDto OperationOf(CreateReleaseCommand release) => new() { Ref = "release", OperationId = "Release_Create", Body = JsonSerializer.SerializeToElement(release, WebJson) };
+
     // The API host, which knows the operations and the assistant's list of them, is not here.
     private static void RegisterPlans(ContainerBuilder builder)
     {
@@ -310,11 +315,13 @@ public partial class AppSetupIntegrationTests
 
         builder.RegisterInstance(new JwtSymmetricKeySetting(configuration)).AsSelf();
         builder.RegisterType<PublishBinder>().As<IOperationBinder>().SingleInstance();
-        builder.RegisterInstance(Squid.Core.Services.Assistant.Writes.AssistantWritePolicy.Allowing(["BuiltInPackage_Publish"])).As<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>();
+        builder.RegisterInstance(Squid.Core.Services.Assistant.Writes.AssistantWritePolicy.Allowing(["BuiltInPackage_Publish", "Release_Create"])).As<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>();
     }
 
     private sealed class PublishBinder : IOperationBinder
     {
-        public BoundOperation Bind(PlanOperationDto operation) => new(operation.Body!.Value.Deserialize<PublishPackageCommand>(WebJson), "POST", typeof(PublishPackageResponse), [], []);
+        public BoundOperation Bind(PlanOperationDto operation) => operation.OperationId == "Release_Create"
+            ? new(operation.Body!.Value.Deserialize<CreateReleaseCommand>(WebJson), "POST", typeof(CreateReleaseResponse), [], [])
+            : new(operation.Body!.Value.Deserialize<PublishPackageCommand>(WebJson), "POST", typeof(PublishPackageResponse), [], []);
     }
 }

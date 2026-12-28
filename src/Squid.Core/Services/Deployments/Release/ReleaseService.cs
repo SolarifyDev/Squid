@@ -10,6 +10,7 @@ using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Security;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Constants;
 using Squid.Message.Events.Deployments.Release;
@@ -64,6 +65,7 @@ public partial class ReleaseService : IReleaseService
     private readonly IReleaseDraftResolver _releaseDraftResolver;
     private readonly ICallerOriginAccessor _origin;
     private readonly IAgentCallContext _callContext;
+    private readonly IReleasePublicValues _publicValues;
 
     public ReleaseService(
         IMapper mapper,
@@ -82,10 +84,12 @@ public partial class ReleaseService : IReleaseService
         IResourceScopeFilter scopeFilter,
         IReleaseDraftResolver releaseDraftResolver,
         ICallerOriginAccessor origin,
-        IAgentCallContext callContext)
+        IAgentCallContext callContext,
+        IReleasePublicValues publicValues)
     {
         _origin = origin;
         _callContext = callContext;
+        _publicValues = publicValues;
         _scopeFilter = scopeFilter;
         _releaseDraftResolver = releaseDraftResolver;
         _mapper = mapper;
@@ -122,6 +126,8 @@ public partial class ReleaseService : IReleaseService
         await EnsureChannelRulesAsync(command, project, cancellationToken).ConfigureAwait(false);
         await EnsureVersionIsNewAsync(command, cancellationToken).ConfigureAwait(false);
 
+        await using var held = await _publicValues.HoldConfirmedAsync(project, command, options?.AskedPackageSha256, cancellationToken).ConfigureAwait(false);
+
         release.SpaceId = project.SpaceId;
         
         var deploymentProcessSnapshot = await AttachSnapshotsAsync(release, command, cancellationToken).ConfigureAwait(false);
@@ -142,6 +148,8 @@ public partial class ReleaseService : IReleaseService
         LogSelectedPackageActionNameComparison(release.Id, deploymentProcessSnapshot, command.SelectedPackages);
 
         await PersistSelectedPackagesAsync(release.Id, command.SelectedPackages, cancellationToken).ConfigureAwait(false);
+
+        if (held != null) await held.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return new ReleaseCreatedEvent
         {

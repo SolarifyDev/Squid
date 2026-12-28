@@ -24,6 +24,9 @@ public interface IPublicValueGuard : IScopedDependency
     /// <summary>Refuses as <see cref="Confirm"/> does, except that it does not ask who is calling: for a preview, which a person still has to approve or publish.</summary>
     void EnsureNamed(PublicValueReview review, IReadOnlyCollection<string> names);
 
+    /// <summary>Refuses as <see cref="EnsureNamed"/> does, where nobody can name any: only what was confirmed before counts.</summary>
+    void EnsureConfirmed(PublicValueReview review);
+
     /// <summary>
     /// The confirmations that are new with these names, to be stored in the transaction of what they are for. Throws when a value that looks private is neither confirmed nor named, or when it is named and no person is
     /// behind the call. Names that were not asked about are left out.
@@ -69,7 +72,11 @@ internal sealed class PublicValueGuard(IPublicValueConfirmations store, IUnitOfW
         return [.. await store.FindAsync(feedId, hashes, ct).ConfigureAwait(false)];
     }
 
-    public void EnsureNamed(PublicValueReview review, IReadOnlyCollection<string> names)
+    public void EnsureNamed(PublicValueReview review, IReadOnlyCollection<string> names) => Ensure(review, names, PublicValuesNotConfirmedException.ByName);
+
+    public void EnsureConfirmed(PublicValueReview review) => Ensure(review, [], PublicValuesNotConfirmedException.InApps);
+
+    private void Ensure(PublicValueReview review, IReadOnlyCollection<string> names, string what)
     {
         if (ProblemOf(review) is { } problem)
             throw new RecipeInputInvalidException(PackageField, problem);
@@ -77,7 +84,7 @@ internal sealed class PublicValueGuard(IPublicValueConfirmations store, IUnitOfW
         var open = Open(review).Where(v => names?.Contains(v.Name, StringComparer.Ordinal) != true).ToList();
 
         if (open.Count > 0)
-            throw Unconfirmed(review, open, PublicValuesNotConfirmedException.ByName);
+            throw Unconfirmed(review, open, what);
     }
 
     public IReadOnlyList<PublicValueConfirmation> Confirm(PublicValueReview review, IReadOnlyCollection<string> names)

@@ -22,4 +22,7 @@ public class RecipeDeclaration
 
     /// <summary>An app that is online never comes to this recipe, or leaves it, because a new version fits another one better: only when the request or <c>squid.yaml</c> names the recipe.</summary>
     public bool ChangesOnlyWhenNamed { get; init; }
+
+    /// <summary>Squid builds the project, which puts its public values into files everybody can read. So every release of such an app is asked about them.</summary>
+    public bool Builds { get; init; }
 }
