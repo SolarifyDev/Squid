@@ -108,6 +108,7 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
     [Theory]
     [InlineData("exec httpd -f -p 3000 -h /www", true)]
     [InlineData("httpd -p 9229 -h /www; exec httpd -f -p 3000 -h /www", false)]
+    [InlineData("httpd -p 127.0.0.1:9229 -h /www; exec httpd -f -p 3000 -h /www", false)]
     public async Task AnAppOnAnotherPort_SaysWhetherItIsTheOnlyOne(string command, bool isOnly)
     {
         if (!DockerHost.IsUsable()) return;
