@@ -7,6 +7,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Commands.Deployments.Deployment;
@@ -18,6 +19,7 @@ using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Models.Publishing;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
+using Squid.UnitTests.Services.Publishing.Recipes;
 
 namespace Squid.UnitTests.Services.Publishing;
 
@@ -54,7 +56,7 @@ public partial class PublishServiceTests
 
     private PublishService Service()
     {
-        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe()]);
+        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe(), new BuildRecipe()]);
 
         return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, Readers());
     }
@@ -270,6 +272,30 @@ public partial class PublishServiceTests
         (await Service().PublishAsync(Command("dockerfile"), CancellationToken.None)).RecipeKind.ShouldBe("dockerfile");
     }
 
+    // An app that is online keeps how it is made, unless somebody says otherwise. Between the recipes that were there before, the one that fits best is used as it always was.
+    [Theory]
+    [InlineData(null, "node", null, null, "build")]
+    [InlineData("static-site", "node", null, null, "static-site")]
+    [InlineData("static-site", "node", "build", null, "build")]
+    [InlineData("static-site", "node", null, "build", "build")]
+    [InlineData("build", "node", null, null, "build")]
+    [InlineData("build", "node dockerfile", null, null, "build")]
+    [InlineData("build", "node dockerfile", "dockerfile", null, "dockerfile")]
+    [InlineData("static-site", "page dockerfile", null, null, "dockerfile")]
+    [InlineData("gone", "node", null, null, "build")]
+    public async Task AnAppThatIsOnline_ComesToTheBuildRecipe_OrLeavesIt_OnlyWhenItIsNamed(string used, string package, string named, string inSquidYaml, string expected)
+    {
+        var facts = package.StartsWith("node", StringComparison.Ordinal) ? RecipeFacts.Node(site: false) : StaticOnly();
+
+        if (package.EndsWith("dockerfile", StringComparison.Ordinal)) (facts.Values[PackageFactKeys.MarkerDockerfile], facts.Values[PackageFactKeys.DockerfileExposePort]) = ("true", "8080");
+        if (inSquidYaml != null) facts.Values[PackageFactKeys.SquidRecipe] = inSquidYaml;
+
+        StoredPackage(facts);
+        if (used != null) _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, Json = new PublishedProjectMarker("Acme.Web", used, "").ToJson() });
+
+        (await Service().PublishAsync(Command(named), CancellationToken.None)).RecipeKind.ShouldBe(expected);
+    }
+
     [Fact]
     public async Task Publish_UnknownExplicitKind_ListsTheValidOnes()
     {
@@ -278,7 +304,7 @@ public partial class PublishServiceTests
         var ex = await Should.ThrowAsync<PublishRecipeUnknownException>(() => Service().PublishAsync(Command("node"), CancellationToken.None));
 
         ex.Requested.ShouldBe("node");
-        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
+        ex.ValidKinds.ShouldBe(["build", "dockerfile", "kubernetes-containers", "static-site"]);
         ex.Message.ShouldContain("static-site");
     }
 
@@ -302,7 +328,7 @@ public partial class PublishServiceTests
 
         var ex = await Should.ThrowAsync<PublishNoRecipeFitsException>(() => Service().PublishAsync(Command(), CancellationToken.None));
 
-        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
+        ex.ValidKinds.ShouldBe(["build", "dockerfile", "kubernetes-containers", "static-site"]);
         _applier.VerifyNoOtherCalls();
     }
 

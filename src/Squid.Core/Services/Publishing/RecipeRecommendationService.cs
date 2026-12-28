@@ -56,6 +56,7 @@ public sealed class RecipeRecommendationService(IBuiltInFeedLocator feeds, IBuil
             var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = packageId, Facts = facts }, ct).ConfigureAwait(false);
 
             candidate.Inputs = plan.Inputs;
+            candidate.Build = plan.Build;
         }
         catch (RecipeInputInvalidException ex)
         {

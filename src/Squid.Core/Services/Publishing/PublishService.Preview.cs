@@ -34,6 +34,7 @@ public sealed partial class PublishService
 
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
+        await LoadProjectAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
@@ -226,6 +227,7 @@ public sealed partial class PublishService
             Steps = _ctx.Steps,
             Inputs = ShownInputs(),
             Variables = _ctx.Variables.Variables.Select(v => new PublishPreviewVariableDto { Name = v.Name, Change = v.Change, IsSensitive = v.IsSensitive, AlsoOnVariablesPage = v.AlsoOnVariablesPage }).ToList(),
+            Build = _ctx.Plan.Build,
             Release = DescribeRelease(),
             Deployment = new PublishPreviewDeploymentDto { EnvironmentId = _ctx.Command.EnvironmentId, EnvironmentName = _ctx.EnvironmentName, TargetRoles = ProcessRoles(), Targets = _ctx.Targets.Select(m => m.Name).ToList() }
         };

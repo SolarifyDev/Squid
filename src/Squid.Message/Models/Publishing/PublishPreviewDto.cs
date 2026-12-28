@@ -26,6 +26,10 @@ public class PublishPreviewDto
     /// <summary>What happens to each of the app's own variables the request names, without their values.</summary>
     public List<PublishPreviewVariableDto> Variables { get; set; } = new();
 
+    /// <summary>How Squid builds the project, when the recipe writes the Dockerfile itself; left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildDescription Build { get; set; }
+
     public PublishPreviewReleaseDto Release { get; set; }
 
     public PublishPreviewDeploymentDto Deployment { get; set; }

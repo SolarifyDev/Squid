@@ -63,7 +63,7 @@ public static class BuildRecognition
 
     private static string ProblemOf(PackageFacts facts, PackageFinding start, bool isSite)
     {
-        if (!facts.Is(PackageFactKeys.NodePackageJson)) return "the project has no package.json at its top. Squid can build Node projects only so far; add a Dockerfile to the project, then it works";
+        if (!facts.Is(PackageFactKeys.NodePackageJson)) return Find(facts, PackageFindingKeys.Language, f => f.Value != Node) is { } language ? $"Squid cannot build a project in {language.Value} yet. Add a Dockerfile to the project, then it works" : "the project has no package.json at its top. Squid can build Node projects only so far; add a Dockerfile to the project, then it works";
 
         if (facts.Get(PackageFactKeys.NodeError) != null) return "package.json is not valid JSON";
 
@@ -104,5 +104,5 @@ public static class BuildRecognition
 
     private static string LockFileOf(PackageFacts facts) => facts.Get(PackageFactKeys.NodeLockFile) is { } file && file != NodeBuildInspector.NoLockFile ? file : null;
 
-    private static PackageFinding Find(PackageFacts facts, string key, Func<PackageFinding, bool> also = null) => facts.Findings.Find(f => f.Key == key && (also == null || also(f)));
+    private static PackageFinding Find(PackageFacts facts, string key, Func<PackageFinding, bool> also = null) => facts.Findings?.Find(f => f.Key == key && (also == null || also(f)));
 }

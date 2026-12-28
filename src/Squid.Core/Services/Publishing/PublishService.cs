@@ -63,6 +63,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await HoldVersionAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
+        await LoadProjectAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await PlanVariablesAsync(ct).ConfigureAwait(false);
@@ -101,6 +102,12 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         _ctx.Facts = PackageFactsJson.Deserialize(package.Facts) ?? throw new PublishFactsMissingException(package.PackageId, package.Version);
     }
 
+    // The app this package is already; null for a new one.
+    private async Task LoadProjectAsync(CancellationToken ct)
+    {
+        _ctx.Project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
+    }
+
     private void SelectRecipe()
     {
         var selection = registry.Select(_ctx.Facts);
@@ -115,9 +122,17 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (selection.UnknownRecipe != null)
             throw new PublishRecipeUnknownException(selection.UnknownRecipe, selection.ValidKinds);
 
-        var best = selection.Candidates.FirstOrDefault() ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
+        var best = registry.Find(selection.Candidates.FirstOrDefault()?.Kind);
 
-        _ctx.Recipe = registry.Find(best.Kind);
+        _ctx.Recipe = (selection.RequestedKind == null ? KeptRecipe(best) : null) ?? best ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
+    }
+
+    // The recipe the app runs with, when a change to the one that fits best, or away from its own, has to be asked for.
+    private IDeployRecipe KeptRecipe(IDeployRecipe best)
+    {
+        var used = registry.Find(PublishedProjectMarker.TryParse(_ctx.Project?.Json)?.Recipe);
+
+        return used?.Declaration.ChangesOnlyWhenNamed == true || best?.Declaration.ChangesOnlyWhenNamed == true ? used : null;
     }
 
     // A recipe whose steps run on none of the target kinds the publish deploys to could only fail when it runs: refused before anything is written, naming a
@@ -140,7 +155,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task PlanVariablesAsync(CancellationToken ct)
     {
-        var project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
+        var project = _ctx.Project;
         var projectGroupId = _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false);
         var willOwnIt = project == null && _ctx.Command.Variables is { Count: > 0 } && GivesNewAppToItsPublisher && await ownership.WillOwnAsync(_ctx.Package.SpaceId, projectGroupId, _ctx.Command.EnvironmentId, ct).ConfigureAwait(false);
         var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt);
@@ -314,6 +329,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public int FeedId { get; set; }
         public BuiltInPackage Package { get; set; }
         public PackageFacts Facts { get; set; }
+        public Project Project { get; set; }
 
         // Recipe
         public IDeployRecipe Recipe { get; set; }

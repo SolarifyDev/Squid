@@ -106,7 +106,8 @@ public class BuildRecognitionTests
     // === When it says no ===
 
     [Theory]
-    [InlineData("pyproject.toml=", "no package.json")]
+    [InlineData("pyproject.toml=", "a project in python yet")]
+    [InlineData("notes.txt=", "no package.json")]
     [InlineData("package.json={", "not valid JSON")]
     [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=", "with pnpm")]
     [InlineData("package.json=" + Starts + "\nyarn.lock=", "with yarn")]
