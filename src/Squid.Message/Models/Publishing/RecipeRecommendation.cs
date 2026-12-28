@@ -29,6 +29,10 @@ public class RecipeCandidate
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BuildDescription Build { get; set; }
 
+    /// <summary>True when an app published with this recipe gets the environment variables a publish gives; left out otherwise, as by a server that has no variables for apps.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PassesVariables { get; set; }
+
     /// <summary>The catalog action types of the steps the recipe renders (squid_describe_step_type describes each).</summary>
     public IReadOnlyList<string> ActionTypes { get; set; } = Array.Empty<string>();
 

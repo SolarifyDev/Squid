@@ -92,6 +92,34 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"{Setups}?openOnly=true")).Data!["totalCount"]!.GetValue<int>().ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task TheVariablesOfAnApp_AreListed_WithoutTheValueOfASecret(Credential credential)
+    {
+        const string secret = "postgres://app:hunter2@db/app";
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var app = await NewAppAsync(Program()) with { Variables = [new { Name = "DATABASE_URL", Value = secret }, new { Name = "LEVEL", Value = "info", IsSensitive = false }] };
+        var started = await _api.PostAsync(publisher, Setups, app);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        await AdvanceAsync(started);
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        var path = $"/api/v2/apps/{waiting.Data!["projectId"]}/variables";
+
+        var list = await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path);
+
+        list.Status.ShouldBe(HttpStatusCode.OK, list.Raw);
+        list.Raw.ShouldNotContain("hunter2");
+        list.Data!["canEdit"]!.GetValue<bool>().ShouldBeTrue("whoever publishes an app owns it");
+        list.Data["items"]!.AsArray().Select(v => (v!["name"]!.GetValue<string>(), v["value"]?.GetValue<string>(), v["isSensitive"]!.GetValue<bool>(), v["inUse"]!.GetValue<bool>())).ShouldBe([("DATABASE_URL", null, true, false), ("LEVEL", "info", false, false)]);
+
+        await EndDeploymentAsync(waiting, "Success");
+        (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path)).Data!["items"]!.AsArray().Select(v => v!["inUse"]!.GetValue<bool>()).ShouldBe([true, true]);
+
+        var stranger = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 2);
+        (await _api.SendAsync(stranger, credential, 2, HttpMethod.Get, path)).Status.ShouldBe(HttpStatusCode.NotFound);
+    }
+
     // Until approvals exist for it, an AI agent publishes through a plan, never by a run: it neither starts nor stops one, whatever its key may do.
     [Fact]
     public async Task AnAiAgent_StartsAndCancelsNoRun_ButMayReadIt()
