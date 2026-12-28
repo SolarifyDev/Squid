@@ -130,7 +130,7 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
     private async Task<List<PublishPreviewStoredVariableDto>> StoredForPartsAsync(Persistence.Entities.Deployments.Project project, int spaceId, PublishTarget target, IReadOnlyList<AppVariableModel> given, List<StoredAppVariable> stored, CancellationToken ct)
     {
         var unsaid = stored.Where(v => v.Part != null && v.AppliesIn(target.EnvironmentId) && !given.Any(g => IsFor(v, g)) && (target.NewParts.Contains(v.Part) || !target.Parts.Contains(v.Part)))
-            .GroupBy(v => (v.Part, v.Name)).Select(g => new PublishPreviewStoredVariableDto { Part = g.Key.Part, Name = g.Key.Name, IsSensitive = g.Any(v => v.IsSensitive), Used = target.Parts.Contains(g.Key.Part) }).ToList();
+            .GroupBy(v => AppVariableNames.Name(v.Name, v.Part), StringComparer.OrdinalIgnoreCase).Select(g => new PublishPreviewStoredVariableDto { Part = g.First().Part, Name = g.First().Name, IsSensitive = g.Any(v => v.IsSensitive), Used = target.Parts.Contains(g.First().Part) }).ToList();
 
         if (unsaid.Count == 0 || await MayAsync(Permission.VariableView, spaceId, ScopeOf(project, target), ct).ConfigureAwait(false)) return unsaid;
 

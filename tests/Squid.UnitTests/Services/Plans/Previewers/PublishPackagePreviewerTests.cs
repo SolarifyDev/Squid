@@ -6,6 +6,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Plans.Previewers.Publishing;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
@@ -91,13 +92,65 @@ public class PublishPackagePreviewerTests
     }
 
     [Fact]
-    public void TheDetails_SayWhatBecomesOfEachPart_AndWhatItIsStartedWith()
+    public void TheDetails_SayWhatBecomesOfEachPart()
+    {
+        LinesOf(new AppPart { Name = "api", Dockerfile = "api/Dockerfile", Port = 8080, Public = true }, new AppPart { Name = "api", Dockerfile = "api/Dockerfile", Port = 8080, Public = true }).ShouldBe("Keep the part api, dockerfile=api/Dockerfile, port=8080, public=yes");
+        LinesOf(null, new AppPart { Name = "worker", Command = "work\nmore" }).ShouldBe("Add the part worker, command=work\\u000Amore");
+        LinesOf(new AppPart { Name = "worker", Command = "work" }, new AppPart { Name = "worker", Command = "work --all", Stage = "jobs" }).ShouldBe("Change the part worker: stage from not set to \"jobs\"; command from \"work\" to \"work --all\"");
+        LinesOf(new AppPart { Name = "old", Command = "work" }, null).ShouldBe("Take away the part old");
+    }
+
+    public static TheoryData<string> PartSettings() => new(typeof(AppPart).GetProperties().Select(p => p.Name).Where(n => n != nameof(AppPart.Name)));
+
+    // Over all there are: a setting added later that whoever approves would not read fails here.
+    [Theory]
+    [MemberData(nameof(PartSettings))]
+    public void EverySettingOfAPart_IsRead_WhenItIsNewKeptOrChanged(string setting)
+    {
+        var name = System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(setting);
+        var (one, first) = PartWith(setting, 1);
+        var (two, second) = PartWith(setting, 2);
+
+        LinesOf(null, one).ShouldBe($"Add the part api, {name}={first}");
+        LinesOf(one, one with { }).ShouldBe($"Keep the part api, {name}={first}");
+        LinesOf(new AppPart { Name = "api" }, one).ShouldBe($"Change the part api: {name} from not set to \"{first}\"");
+        LinesOf(one, new AppPart { Name = "api" }).ShouldBe($"Change the part api: {name} from \"{first}\" to not set");
+
+        if (second != null) LinesOf(one, two).ShouldBe($"Change the part api: {name} from \"{first}\" to \"{second}\"");
+    }
+
+    // As long as each may be: its end must not be approved unseen.
+    [Theory]
+    [MemberData(nameof(PartSettings))]
+    public void NoSettingOfAPart_IsCutShort(string setting)
+    {
+        var property = typeof(AppPart).GetProperty(setting);
+        if (property.PropertyType != typeof(string)) return;
+
+        var part = new AppPart { Name = "api" };
+        property.SetValue(part, new string('x', 250) + "end");
+
+        LinesOf(null, part).ShouldEndWith("xend");
+        LinesOf(new AppPart { Name = "api" }, part).ShouldEndWith("xend\"");
+    }
+
+    private static (AppPart Part, string Shown) PartWith(string setting, int number)
+    {
+        var part = new AppPart { Name = "api" };
+        var property = typeof(AppPart).GetProperty(setting);
+        object value = property.PropertyType == typeof(string) ? $"value-{number}" : property.PropertyType == typeof(int?) ? 8000 + number : property.PropertyType == typeof(bool) ? true : throw new NotSupportedException($"Say how a person reads {setting}");
+
+        property.SetValue(part, value);
+
+        return (part, value is not true ? $"{value}" : number == 1 ? "yes" : null);
+    }
+
+    private static string LinesOf(AppPart before, AppPart now)
     {
         var publish = Sample();
+        publish.Parts = PartsOfApp.Changes(before == null ? [] : [before], now == null ? [] : [now]);
 
-        publish.Parts = [new() { Name = "api", Change = AppPartChange.Keep }, new() { Name = "worker", Change = AppPartChange.Add, Command = "work\nmore" }, new() { Name = "mailer", Change = AppPartChange.Change }, new() { Name = "old", Change = AppPartChange.Remove }];
-
-        PublishPackagePreviewer.DetailsOf(publish).Where(l => l.Contains(" the part ")).ShouldBe(["Keep the part api", "Add the part worker, started with: work\\u000Amore", "Change the part mailer", "Take away the part old"]);
+        return PublishPackagePreviewer.DetailsOf(publish).Single(l => l.Contains(" the part "));
     }
 
     [Fact]

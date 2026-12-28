@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Squid.Core.Services.Plans;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Inspectors.Parts;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
@@ -64,7 +65,7 @@ internal static class AppPartRules
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
 
-        var inside = path.Length > MaxPathLength || path.Any(char.IsControl) ? null : PackagePath.Join(string.Empty, path.Trim());
+        var inside = path.Length > MaxPathLength || PersonText.HasHiddenCharacters(path) ? null : PackagePath.Join(string.Empty, path.Trim());
 
         return inside ?? throw Refused(part, setting, "has to be a path inside the project, such as api/Dockerfile");
     }
@@ -80,7 +81,8 @@ internal static class AppPartRules
     {
         if (string.IsNullOrWhiteSpace(part.Command)) return null;
 
-        return StartCommand.CanBeShown(part.Command) ? part.Command.Trim() : throw Refused(part, "command", "is too long, has a line break, or has something in it that looks like a secret. Give a secret as a variable, and name the variable in the command");
+        // Whoever approves a plan has to read the whole command as it runs.
+        return StartCommand.CanBeShown(part.Command) && !PersonText.HasHiddenCharacters(part.Command) ? part.Command.Trim() : throw Refused(part, "command", "is too long, has a line break or an invisible character, or has something in it that looks like a secret. Give a secret as a variable, and name the variable in the command");
     }
 
     private static string HealthPath(AppPart part)
@@ -89,7 +91,7 @@ internal static class AppPartRules
 
         if (string.IsNullOrEmpty(path)) return null;
 
-        if (path.Length > MaxPathLength || path.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))) throw Refused(part, "healthPath", "has to be the path of a page, such as /healthz");
+        if (path.Length > MaxPathLength || path.Any(char.IsWhiteSpace) || PersonText.HasHiddenCharacters(path)) throw Refused(part, "healthPath", "has to be the path of a page, such as /healthz");
 
         return path.StartsWith('/') ? path : "/" + path;
     }

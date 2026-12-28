@@ -122,12 +122,27 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         yield return $"Deploy to {V(publish.Deployment.EnvironmentName)} (#{publish.Deployment.EnvironmentId}) on {Join(publish.Deployment.Targets)} (roles {Join(publish.Deployment.TargetRoles)})";
     }
 
-    // The command runs on the person's server, so whoever approves the plan reads it.
-    private static string PartLine(PublishPreviewPartDto part)
+    // Whoever approves the plan reads what is built, started and opened, and for a changed part what it was. A value is never cut short: its end would be approved unseen.
+    private static string PartLine(PublishPreviewPartDto part) => part.Change switch
     {
-        var action = part.Change switch { AppPartChange.Add => "Add", AppPartChange.Change => "Change", AppPartChange.Remove => "Take away", _ => "Keep" };
+        AppPartChange.Add => $"Add the part {V(part.Name)}{SettingsText(part.Now)}",
+        AppPartChange.Change => $"Change the part {V(part.Name)}: {string.Join("; ", ChangedSettings(part))}",
+        AppPartChange.Remove => $"Take away the part {V(part.Name)}",
+        _ => $"Keep the part {V(part.Name)}{SettingsText(part.Now)}"
+    };
 
-        return $"{action} the part {V(part.Name)}{(part.Command == null ? string.Empty : $", started with: {V(part.Command)}")}";
+    private static string SettingsText(AppPart part)
+    {
+        var set = PartsOfApp.SettingsOf(part).Where(s => s.Value != null).Select(s => $"{s.Name}={PersonText.LongValue(s.Value)}").ToList();
+
+        return set.Count == 0 ? string.Empty : $", {string.Join(", ", set)}";
+    }
+
+    private static IEnumerable<string> ChangedSettings(PublishPreviewPartDto part)
+    {
+        return PartsOfApp.SettingsOf(part.Before).Zip(PartsOfApp.SettingsOf(part.Now)).Where(s => s.First.Value != s.Second.Value).Select(s => $"{s.First.Name} from {Text(s.First.Value)} to {Text(s.Second.Value)}");
+
+        static string Text(string value) => value == null ? "not set" : $"\"{PersonText.LongValue(value)}\"";
     }
 
     private static string StoredVariableLine(PublishPreviewStoredVariableDto variable)

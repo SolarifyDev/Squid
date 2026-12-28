@@ -71,6 +71,7 @@ public class AppPartRulesTests
     [InlineData("https://example.com/Dockerfile")]
     [InlineData("$HOME/Dockerfile")]
     [InlineData("a\nb")]
+    [InlineData("a\u202Eb")]
     public void Paths_StayInsideTheProject(string path)
     {
         Refusal(Api(), Worker() with { Dockerfile = path }).ShouldContain("'dockerfile' of the part 'worker' has to be a path inside the project");
@@ -86,6 +87,7 @@ public class AppPartRulesTests
     [Theory]
     [InlineData("work --password hunter2")]
     [InlineData("work\nmore")]
+    [InlineData("work \u200B--all")]
     public void ACommand_HoldsNoSecret_AndOneLine(string command)
     {
         var refusal = Refusal(Api(), Worker() with { Command = command });
@@ -102,5 +104,6 @@ public class AppPartRulesTests
     [Theory]
     [InlineData("/a b")]
     [InlineData("/a\nb")]
+    [InlineData("/a\u200Bb")]
     public void AHealthPath_IsAPath(string path) => Refusal(Api() with { HealthPath = path }, Worker()).ShouldContain("such as /healthz");
 }

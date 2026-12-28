@@ -173,7 +173,7 @@ public partial class PublishServiceTests
     }
 
     [Fact]
-    public async Task ThePreview_SaysThatAPartChanged_AndWithWhichCommandItRuns()
+    public async Task ThePreview_ShowsAChangedPart_AsItWasAndAsItWillBe()
     {
         GivenAnApp([Api, Worker]);
 
@@ -181,6 +181,6 @@ public partial class PublishServiceTests
 
         var worker = preview.Parts.Single(p => p.Name == "worker");
 
-        (worker.Change, worker.Command).ShouldBe((AppPartChange.Change, "work --all"));
+        (worker.Change, worker.Before.Command, worker.Now.Command).ShouldBe((AppPartChange.Change, "work", "work --all"));
     }
 }

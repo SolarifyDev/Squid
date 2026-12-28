@@ -10,7 +10,7 @@ namespace Squid.Core.Services.Publishing.AppVariables;
 /// <summary>A stored variable of an app, its value as it is stored: encrypted when it is sensitive.</summary>
 public sealed record StoredAppVariable(int Id, string Name, bool IsSensitive, string StoredValue, int SortOrder, IReadOnlyList<(VariableScopeType Type, string Value)> Scopes)
 {
-    /// <summary>The part of the app it is for, or null for the whole app.</summary>
+    /// <summary>The part of the app it is for, as a part's name is written, or null for the whole app.</summary>
     public string Part { get; init; }
 
     /// <summary>Publishing keeps its variables for one environment each. One with any other scope was made by a person and is never changed here.</summary>
@@ -24,7 +24,7 @@ public sealed record StoredAppVariable(int Id, string Name, bool IsSensitive, st
     }
 
     /// <summary>The same name for another part is another variable.</summary>
-    public bool IsNamed(string name, string part) => string.Equals(Name, name, StringComparison.OrdinalIgnoreCase) && string.Equals(Part, part, StringComparison.OrdinalIgnoreCase);
+    public bool IsNamed(string name, string part) => string.Equals(Name, name, StringComparison.OrdinalIgnoreCase) && Part == part;
 
     private static string Text(int id) => id.ToString(CultureInfo.InvariantCulture);
 }

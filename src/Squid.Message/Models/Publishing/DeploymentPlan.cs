@@ -109,7 +109,7 @@ public static class AppVariableNames
 
     public static string Name(string variable, string part = null) => part == null ? Prefix + variable : $"{PartPrefix}{part}.{variable}";
 
-    /// <summary>What <see cref="Name"/> made the name from, or a null variable when it is no variable of an app.</summary>
+    /// <summary>What <see cref="Name"/> made the name from, or a null variable when it is no variable of an app. Case does not matter in a variable's name, so a part written <c>API</c> on the Variables page is the part <c>api</c>.</summary>
     public static (string Part, string Variable) Parse(string name)
     {
         if (After(name, Prefix) is { } variable) return (null, variable);
@@ -117,7 +117,7 @@ public static class AppVariableNames
         var rest = After(name, PartPrefix);
         var dot = rest?.IndexOf('.') ?? -1;
 
-        return dot > 0 && dot < rest.Length - 1 ? (rest[..dot], rest[(dot + 1)..]) : (null, null);
+        return dot > 0 && dot < rest.Length - 1 ? (rest[..dot].ToLowerInvariant(), rest[(dot + 1)..]) : (null, null);
     }
 
     private static string After(string name, string prefix) => name.Length > prefix.Length && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? name[prefix.Length..] : null;

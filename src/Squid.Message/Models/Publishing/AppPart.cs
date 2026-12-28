@@ -26,6 +26,7 @@ public record AppPart
     public string Stage { get; set; }
 
     [FieldHelp("What it is started with instead of the image's own command, in one line. Never write a secret here: use a variable.")]
+    [NotLogged]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Command { get; set; }
 
@@ -49,9 +50,13 @@ public class PublishPreviewPartDto
 
     public AppPartChange Change { get; set; }
 
-    /// <summary>What it is started with from now on, when that is not the image's own command.</summary>
+    /// <summary>The part as this publish makes it; left out for one that goes.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string Command { get; set; }
+    public AppPart Now { get; set; }
+
+    /// <summary>The part as the app has it; left out for a new one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppPart Before { get; set; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

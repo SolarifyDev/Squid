@@ -97,6 +97,18 @@ public partial class AppVariableServiceTests
         plan.ChangesAnything.ShouldBeFalse("it is only said");
     }
 
+    // Two rows whose names differ only by case, for different targets: one variable.
+    [Fact]
+    public async Task OneName_IsSaidOnce_HoweverItIsWritten()
+    {
+        StoredFor(Worker, "TOKEN", secret: false);
+        StoredFor(Worker, "token");
+
+        var said = await PlanForPartsAsync(["api", Worker], [Worker]);
+
+        (said.StoredForParts.Single().Name, said.StoredForParts.Single().IsSensitive).ShouldBe(("TOKEN", true));
+    }
+
     [Fact]
     public async Task OneTheRequestNames_IsNotSaidTwice()
     {
@@ -150,6 +162,7 @@ public partial class AppVariableServiceTests
     [InlineData("Squid.Publish.Env.A.B", null, "A.B")]
     [InlineData("squid.publish.partenv.worker.TOKEN", "worker", "TOKEN")]
     [InlineData("Squid.Publish.PartEnv.worker.A.B", "worker", "A.B")]
+    [InlineData("Squid.Publish.PartEnv.API.TOKEN", "api", "TOKEN")]
     [InlineData("Squid.Publish.PartEnv.worker", null, null)]
     [InlineData("Squid.Publish.PartEnv.worker.", null, null)]
     [InlineData("Squid.Publish.PartEnv..TOKEN", null, null)]
