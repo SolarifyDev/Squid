@@ -68,6 +68,17 @@ public class PublishHelpTests
         }
     }
 
+    // SquidWeb pins the same list in help.test.tsx. Whoever adds a code here writes its words there.
+    [Fact]
+    public void TheCodes_AreThoseThePageHasWordsFor()
+    {
+        new[] { typeof(PublishFailureCodes), typeof(AppProblemCodes), typeof(AppSetupResultCodes) }.SelectMany(Constants).Except([AppSetupResultCodes.Refused]).Order(StringComparer.Ordinal).ShouldBe(
+        [
+            "access_lost", "agent_too_old", "app_deleted", "build_failed", "build_too_long", "cancelled", "docker_unreachable", "error_status", "exited_at_start", "expired", "interrupted", "localhost_only", "no_answer", "no_docker", "out_of_memory", "package_scripts_not_run",
+            "port_mismatch", "port_taken", "public_values_not_confirmed", "release_without_settings", "restart_loop", "server_too_small", "server_unreachable", "source_unusable", "steps_changed_by_hand", "superseded", "timed_out", "unexpected_error", "unknown", "waiting"
+        ]);
+    }
+
     // Trying again is an answer only when it can be over by then, or when something is done on the server first. Whoever adds one here decides that on purpose.
     [Fact]
     public void TryingAgain_IsTheOnlyHelp_OnlyForThese()
