@@ -25,6 +25,7 @@ public static class AppProjection
         var marker = PublishedProjectMarker.TryParse(facts.Project.Json);
         var servers = ServersOf(facts);
         var problem = ProblemOf(facts, servers);
+        if (problem != null) problem.Help = PublishHelp.For(problem.Code);
 
         return new T
         {

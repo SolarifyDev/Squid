@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Squid.Message.Enums.Apps;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.Message.Models.Apps;
 
@@ -43,6 +44,10 @@ public class AppSetupDto
 
     /// <summary>The fact behind the code, in words or as the value the recipe reported.</summary>
     public string ResultDetail { get; set; }
+
+    /// <summary>What can be done now; left out for a run that did not fail, and once the app was published again after it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishHelpDto Help { get; set; }
 
     /// <summary>What has to happen for the app to be online, in order. A page shows these as they come and leaves out a code it does not know.</summary>
     public List<AppSetupItemDto> Items { get; set; } = [];
