@@ -28,6 +28,9 @@ public class PlanApplication
 
     public DeploymentPlan Plan { get; set; }
 
+    /// <summary>The app's parts, kept with the project (see <see cref="RecipeRenderContext.Parts"/>). A list that changed rebuilds the steps publishing owns.</summary>
+    public IReadOnlyList<AppPart> Parts { get; set; }
+
     /// <summary>The steps publishing owns are rebuilt although the plan did not change, because a person's edit took something out of them this publish has to have.</summary>
     public bool RebuildSteps { get; set; }
 

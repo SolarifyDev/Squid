@@ -6,6 +6,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
@@ -36,6 +37,7 @@ public sealed partial class PublishService
         await LoadPackageAsync(ct).ConfigureAwait(false);
         await LoadProjectAsync(ct).ConfigureAwait(false);
         SelectRecipe();
+        ChooseParts();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
@@ -46,6 +48,7 @@ public sealed partial class PublishService
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
+        EnsureReleaseHasTheParts(_ctx.ExistingRelease);
         if (_ctx.ExistingRelease != null) await EnsureReleasePassesVariablesAsync(_ctx.ExistingRelease, ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);
@@ -240,7 +243,9 @@ public sealed partial class PublishService
             Process = _ctx.Previewed.Process,
             Steps = _ctx.Steps,
             Inputs = ShownInputs(),
-            Variables = _ctx.Variables.Variables.Select(v => new PublishPreviewVariableDto { Name = v.Name, Change = v.Change, IsSensitive = v.IsSensitive, AlsoOnVariablesPage = v.AlsoOnVariablesPage }).ToList(),
+            Variables = _ctx.Variables.Variables.Select(v => new PublishPreviewVariableDto { Name = v.Name, Part = v.Part, Change = v.Change, IsSensitive = v.IsSensitive, AlsoOnVariablesPage = v.AlsoOnVariablesPage }).ToList(),
+            Parts = _ctx.Parts == null ? null : PartsOfApp.Changes(_ctx.PartsBefore, _ctx.Parts),
+            StoredPartVariables = _ctx.Variables.StoredForParts.Count == 0 ? null : _ctx.Variables.StoredForParts,
             Build = _ctx.Plan.Build,
             PackageScripts = _ctx.PackageScripts,
             Release = DescribeRelease(),

@@ -67,6 +67,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadPackageAsync(ct).ConfigureAwait(false);
         await LoadProjectAsync(ct).ConfigureAwait(false);
         SelectRecipe();
+        ChooseParts();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
@@ -163,7 +164,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var project = _ctx.Project;
         var projectGroupId = _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false);
         var willOwnIt = project == null && _ctx.Command.Variables is { Count: > 0 } && GivesNewAppToItsPublisher && await ownership.WillOwnAsync(_ctx.Package.SpaceId, projectGroupId, _ctx.Command.EnvironmentId, ct).ConfigureAwait(false);
-        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt);
+        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt) { Parts = PartNames(_ctx.Parts), NewParts = PartNames(_ctx.Parts).Except(PartNames(_ctx.PartsBefore)).ToList() };
 
         _ctx.Variables = await appVariables.PlanAsync(project, _ctx.Package.SpaceId, target, _ctx.Command.Variables, ct).ConfigureAwait(false);
 
@@ -178,7 +179,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny, Parts = _ctx.Parts };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
     }
@@ -229,6 +230,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             LifecycleId = _ctx.Command.LifecycleId,
             Plan = _ctx.Plan,
             RebuildSteps = _ctx.PackageScripts != null,
+            Parts = _ctx.Parts,
             InputValues = _ctx.InputValues
         };
     }
@@ -238,6 +240,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var applied = _ctx.Applied;
         var existing = await releaseData.GetReleaseByVersionAsync(applied.ProjectId, applied.ChannelId, _ctx.Package.Version, ct).ConfigureAwait(false);
 
+        EnsureReleaseHasTheParts(existing);
         if (existing != null) await EnsureReleasePassesVariablesAsync(existing, ct).ConfigureAwait(false);
 
         if (existing != null && RefreshesRelease(applied.InputsChanged || _ctx.VariablesChanged))
@@ -350,6 +353,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         // Recipe
         public IDeployRecipe Recipe { get; set; }
         public DeploymentPlan Plan { get; set; }
+        public IReadOnlyList<AppPart> PartsBefore { get; set; }
+        public List<AppPart> Parts { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
         public AppVariablePlan Variables { get; set; }
