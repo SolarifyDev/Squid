@@ -18,6 +18,7 @@ using Squid.Message.Events.Deployments.Deployment;
 using Squid.Message.Events.Deployments.Release;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Release;
+using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Models.Publishing;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Plans.Approvals;
@@ -53,6 +54,7 @@ public partial class PublishServiceTests
     {
         _feeds.Setup(f => f.GetAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new ExternalFeed { Id = FeedId });
         GivenStoredScripts();
+        _snapshots.Setup(s => s.CaptureProjectProcessAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentProcessSnapshotDataDto());
         _data.Setup(d => d.OwnedActionPropertyValuesAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _applier.Setup(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).Callback<PlanApplication, CancellationToken>((a, _) => _applications.Add(a)).ReturnsAsync(() => _applied);
         _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>())).Callback<CreateReleaseCommand, ReleaseDraftOptions, CancellationToken>((c, o, _) => { _releaseCommands.Add(c); _releaseOptions.Add(o); }).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
