@@ -138,5 +138,8 @@ public enum ReleasePreviewProblemKind
     ChannelRuleViolation = 5,
 
     /// <summary>Any other refusal; the message says why.</summary>
-    Rejected = 6
+    Rejected = 6,
+
+    /// <summary>Squid builds the app, and the version has values that look private and that no person has confirmed.</summary>
+    PublicValuesNotConfirmed = 7
 }

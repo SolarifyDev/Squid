@@ -45,6 +45,9 @@ public interface IPublishedProjectDataProvider : IScopedDependency
     /// <summary>One entry for every action of this type in the process's steps that publishing owns: the value it has for the property, null when it has none.</summary>
     Task<List<string>> OwnedActionPropertyValuesAsync(int processId, string actionType, string propertyName, CancellationToken ct);
 
+    /// <summary>The names of the enabled actions of this type in the enabled steps that publishing owns.</summary>
+    Task<List<string>> OwnedActionNamesAsync(int processId, string actionType, CancellationToken ct);
+
     /// <summary>The version of the project's newest deployment when that is newer than the given one; null otherwise.</summary>
     Task<string> FindVersionDeployedAfterAsync(int projectId, int deploymentId, CancellationToken ct);
 }
@@ -143,6 +146,16 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
                       join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
                       join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == actionType) on step.Id equals action.StepId
                       select values.Where(p => p.ActionId == action.Id).Select(p => p.PropertyValue).FirstOrDefault()).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public Task<List<string>> OwnedActionNamesAsync(int processId, string actionType, CancellationToken ct)
+    {
+        var names = from step in repository.QueryNoTracking<DeploymentStep>(s => s.ProcessId == processId && !s.IsDisabled)
+                    join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
+                    join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == actionType && !a.IsDisabled) on step.Id equals action.StepId
+                    select action.Name;
+
+        return names.ToListAsync(ct);
     }
 
     public Task<string> FindVersionDeployedAfterAsync(int projectId, int deploymentId, CancellationToken ct)
