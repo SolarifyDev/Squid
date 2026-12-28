@@ -330,18 +330,22 @@ public partial class AppSetupIntegrationTests
 
     // Published by hand while the repair waits, that deployment has whatever they gave it. Squid does not take it for its own, whatever port it has, unless its own publish was begun and it has the port Squid was changing to.
     [Theory]
-    [InlineData(null, false)]
-    [InlineData(null, true)]
-    [InlineData(4000, false)]
-    [InlineData(3000, false)]
-    public async Task TheirOwnPublishInBetween_IsNeverShownAsWhatSquidChanged(int? port, bool isLate)
+    [InlineData(null, "waiting")]
+    [InlineData(null, "an hour later")]
+    [InlineData(4000, "waiting")]
+    [InlineData(3000, "waiting")]
+    [InlineData(null, "begun by a server that stopped")]
+    [InlineData(4000, "begun by a server that stopped")]
+    public async Task TheirOwnPublishInBetween_IsNeverShownAsWhatSquidChanged(int? port, string when)
     {
         var (world, state) = await PublishedAppRunAsync();
 
         await FailAsync(state, ListensOn("3000"));
         await RunQueuedAsync();
+        if (when.StartsWith("begun")) await RunQueuedUntilTheServerStopsAsync("publish counted");
         await PublishAppVersionAsync(world, world.Owner, "1.0.0", state.Run.ProjectId, port);
-        if (isLate) await SqlAsync($"UPDATE app_setup_run SET approved_until = now() - interval '1 minute'");
+        if (when.StartsWith("begun")) await AnotherServerGoesOnAsync();
+        if (when == "an hour later") await SqlAsync($"UPDATE app_setup_run SET approved_until = now() - interval '1 minute'");
         await RunQueuedAsync();
 
         var after = await StateAsync(state.Run.Id);
