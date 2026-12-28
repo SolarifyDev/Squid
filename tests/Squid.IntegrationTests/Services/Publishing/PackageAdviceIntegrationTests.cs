@@ -291,8 +291,10 @@ public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIn
         (await AskAsync(await AddPersonAsync(WhatAPublisherHolds))).Status.ShouldBe(PackageAdviceStatus.Waiting);
 
         await SqlAsync($"UPDATE package_advice SET status = 'Failed', created_date = now() - interval '61 minutes'");
+        await SqlAsync($"UPDATE package_advice SET status = 'Waiting', package_sha256 = 'another file' WHERE id = (SELECT min(id) FROM package_advice)");
+        Setting.MaxPerPersonAndHour = 1;
 
-        (await AskAsync()).Status.ShouldBe(PackageAdviceStatus.Waiting);
+        (await AskAsync()).Status.ShouldBe(PackageAdviceStatus.Waiting, "neither a failed nor an open one of more than an hour ago counts");
     }
 
     [Fact]

@@ -120,7 +120,7 @@ internal sealed class AdviceConversation(IPackageTextReader reader, PackageAdvic
         var text = AdvicePrompt.File(file);
         var size = SizeOf(text);
 
-        if (size > room || size > _bytesLeft) return null;
+        if (size > room) return null;
 
         Take(text);
 

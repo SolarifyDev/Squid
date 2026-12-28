@@ -112,6 +112,20 @@ public class AdviceConversationTests
         Results(2).Single().ShouldSatisfyAllConditions(r => r.IsError.ShouldBeTrue(), r => r.Text.ShouldBe("There is no such tool."));
     }
 
+    [Fact]
+    public async Task ALongListOfNames_LeavesRoomForFiles()
+    {
+        _setting.MaxBytesAtStart = 4_000;
+        foreach (var i in Enumerable.Range(0, 500)) _files[$"src/customers/{i}.txt"] = "x";
+
+        var answer = await AskAsync((_, _) => Done);
+
+        var sent = _calls.Client.Requests.Single().Messages.Single().Text;
+        System.Text.Encoding.UTF8.GetByteCount(sent).ShouldBeLessThanOrEqualTo(4_000);
+        sent.ShouldContain("The project has 502 files.");
+        answer.Files.Select(f => f.Path).ShouldBe(["package.json"]);
+    }
+
     // A person who learns which files exist from the refusals would only need a model that asks.
     [Fact]
     public async Task EveryFileThatIsNotGiven_GetsTheSameAnswer()
