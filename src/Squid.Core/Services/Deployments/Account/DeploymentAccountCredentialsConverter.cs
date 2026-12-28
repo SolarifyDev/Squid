@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
 
@@ -35,7 +36,16 @@ public static class DeploymentAccountCredentialsConverter
 
         var type = GetCredentialsType(accountType);
 
-        return type == null ? null : CredentialFieldTrimming.Apply(json.Value.Deserialize(type, JsonOptions));
+        if (type == null) return null;
+
+        try
+        {
+            return CredentialFieldTrimming.Apply(json.Value.Deserialize(type, JsonOptions));
+        }
+        catch (JsonException ex)
+        {
+            throw new AccountCredentialsUnreadableException(accountType, ex);
+        }
     }
 
     public static Type GetCredentialsType(AccountType accountType)

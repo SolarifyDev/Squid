@@ -225,6 +225,20 @@ public sealed class FileSystemPackageBlobStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task OpenRead_OfAFileWithoutTheRightToReadIt_SaysSo_AndNamesNoFolder()
+    {
+        if (OperatingSystem.IsWindows() || System.Environment.IsPrivilegedProcess) return;     // root may read everything
+
+        await PutTextAsync("acme/web/1.0.zip", "x");
+        File.SetUnixFileMode(Path.Combine(_root, "acme", "web", "1.0.zip"), UnixFileMode.None);
+
+        var thrown = await Should.ThrowAsync<PackageBlobUnreadableException>(async () => await _store.OpenReadAsync("acme/web/1.0.zip", CancellationToken.None));
+
+        thrown.Message.ShouldNotContain(_root);
+        thrown.InnerException!.Message.ShouldContain(_root, customMessage: "the log has it");
+    }
+
+    [Fact]
     public async Task OpenRead_OfAKeyThatNamesAFolder_IsBlobNotFound()
     {
         await PutTextAsync("acme/web/1.0.zip", "x");

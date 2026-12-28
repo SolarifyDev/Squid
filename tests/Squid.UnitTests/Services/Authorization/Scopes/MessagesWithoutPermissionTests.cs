@@ -32,6 +32,7 @@ public class MessagesWithoutPermissionTests
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly Dictionary<string, Because> Pinned = new()
     {
+        ["AdvanceAppSetupCommand"] = Because.SentOnlyBySquid,
         ["ApplyPlanCommand"] = Because.ChecksInside,
         ["ApprovePlanCommand"] = Because.OnlyTheCallersOwn,
         ["CancelAssistantRunCommand"] = Because.OnlyTheCallersOwn,
@@ -46,6 +47,7 @@ public class MessagesWithoutPermissionTests
         ["DeleteApiKeyCommand"] = Because.OnlyTheCallersOwn,
         ["DeleteAssistantConversationCommand"] = Because.OnlyTheCallersOwn,
         ["DeleteAssistantRunnerCommand"] = Because.OnlyTheCallersOwn,
+        ["DeleteFinishedAppSetupsCommand"] = Because.SentOnlyBySquid,
         ["DescribeOperationRequest"] = Because.SaysNothingAboutTheInstallation,
         ["DisableSelfMfaCommand"] = Because.OnlyTheCallersOwn,
         ["EnforceBuiltInPackageRetentionCommand"] = Because.SentOnlyBySquid,
@@ -77,6 +79,7 @@ public class MessagesWithoutPermissionTests
         ["PurgeSecretSlotsCommand"] = Because.SentOnlyBySquid,
         ["ReapStaleServerTasksCommand"] = Because.SentOnlyBySquid,
         ["RecoverInterruptedOctopusImportConfirmationsCommand"] = Because.SentOnlyBySquid,
+        ["RecoverUndispatchedRunbooksCommand"] = Because.SentOnlyBySquid,
         ["RejectPlanCommand"] = Because.OnlyTheCallersOwn,
         ["RevealSecretSlotValueCommand"] = Because.OnlyTheCallersOwn,
         ["RotateMfaRecoveryCodesCommand"] = Because.OnlyTheCallersOwn,
@@ -85,6 +88,7 @@ public class MessagesWithoutPermissionTests
         ["SendAssistantMessageCommand"] = Because.OnlyTheCallersOwn,
         ["StartMfaEnrollmentCommand"] = Because.ChecksInside,
         ["StartSelfMfaEnrollmentCommand"] = Because.OnlyTheCallersOwn,
+        ["SweepAppSetupsCommand"] = Because.SentOnlyBySquid,
         ["SweepOrphanedDataStreamsCommand"] = Because.SentOnlyBySquid,
         ["VerifyMfaChallengeCommand"] = Because.ChecksInside,
         ["WaitPackageUploadRequest"] = Because.OnlyTheCallersOwn

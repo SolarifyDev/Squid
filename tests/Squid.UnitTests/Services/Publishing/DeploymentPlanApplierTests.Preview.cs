@@ -120,7 +120,7 @@ public partial class DeploymentPlanApplierTests
 
     private void NothingWasWritten()
     {
-        _projects.Verify(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _projects.Verify(p => p.CreatePublishedProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
         _projectData.Verify(d => d.UpdateProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         _steps.VerifyNoOtherCalls();
         _stepData.Verify(d => d.DeleteDeploymentStepsAsync(It.IsAny<List<DeploymentStep>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);

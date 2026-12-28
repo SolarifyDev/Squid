@@ -9,6 +9,7 @@ using Shouldly;
 using Squid.Api.Routing;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Services.Packages.Storage.Providers.FileSystem;
 using Squid.E2ETests.Infrastructure;
 using Xunit;
 
@@ -97,6 +98,36 @@ public class BuiltInPackageCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
         legacy.Metadata.GetMetadata<IRequestSizeLimitMetadata>()!.MaxRequestBodySize.ShouldBeNull();
         ActionOf(canonical).MethodInfo.ShouldBe(ActionOf(legacy).MethodInfo, "the same action method reads Request.Body as a stream");
         ActionOf(canonical).FilterDescriptors.Select(f => f.Filter.GetType()).ShouldBe(ActionOf(legacy).FilterDescriptors.Select(f => f.Filter.GetType()), "no filter (such as one that buffers the body) is added on the canonical route");
+    }
+
+    // A 401 would tell the caller to sign in again, and the page signs them out for it.
+    [Theory]
+    [InlineData($"{Base}/Acme.Denied/versions?fileName=x.zip&version=1.0.0")]
+    [InlineData("/api/builtin-feed/packages/push?packageId=Acme.Denied.Before&fileName=x.zip&version=1.0.0")]
+    public async Task Push_ToAStoreSquidMayNotWriteTo_IsAFaultOfTheServer_InItsOwnWords(string path)
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess) return;     // root may write everywhere
+
+        var staging = Directory.CreateDirectory(System.IO.Path.Combine(_store.Path, FileSystemBlobKey.StagingFolderName)).FullName;
+        var before = File.GetUnixFileMode(staging);
+        var file = PackageFiles.Zip($"denied {Guid.NewGuid():N}");
+
+        File.SetUnixFileMode(staging, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try
+        {
+            var refused = await PushAsync(Credential.Jwt, path, file);
+
+            refused.Code.ShouldBe(500, refused.Raw);
+            refused.Raw.ShouldContain("Squid could not keep it: it has no right to write to the folder the file goes to.");
+            refused.Raw.ShouldNotContain(System.IO.Path.GetFileName(_store.Path));
+        }
+        finally
+        {
+            File.SetUnixFileMode(staging, before);
+        }
+
+        (await PushAsync(Credential.Jwt, path, file)).Code.ShouldBe(200, "nothing was recorded, so the same version can be sent again");
     }
 
     [Theory]

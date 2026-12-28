@@ -10,6 +10,14 @@ log() { printf '%s\n' "$*"; }
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+# shown COMMAND [ARGUMENT ...]: runs it and shows what it prints, every line indented, and ends as it ended. The server acts on lines that begin with ##squid[, and what a build
+# or an app prints is its author's text. A carriage return ends a line for the server too, so what follows one becomes a line of its own here.
+shown() {
+  local line return=$'\r' next=$'\n  '
+
+  "$@" 2>&1 | while IFS= read -r line || [ -n "$line" ]; do printf '  %s\n' "${line//$return/$next}"; done
+}
+
 # report VERB KEY VALUE [KEY VALUE ...]: a line the server reads. Every value is Base64, so nothing in one can end or change the line.
 report() {
   local line="##squid[$1"
@@ -23,9 +31,9 @@ report() {
   printf '%s]\n' "$line"
 }
 
-# fail_because CODE DETAIL MESSAGE: fails, and tells the server which of the known reasons it was.
+# fail_because CODE DETAIL MESSAGE [KEY VALUE ...]: fails, and tells the server which of the known reasons it was and what more is known.
 fail_because() {
-  report publishFailure code "$1" detail "$2"
+  report publishFailure code "$1" detail "$2" "${@:4}"
   fail "$3"
 }
 

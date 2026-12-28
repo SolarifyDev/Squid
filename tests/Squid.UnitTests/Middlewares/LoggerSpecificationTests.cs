@@ -9,6 +9,7 @@ using Squid.Core.Middlewares.Logging;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Authentication;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.Certificate;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Commands.Plans;
@@ -103,6 +104,22 @@ public class LoggerSpecificationTests
         rendered.ShouldNotContain("Password", Case.Insensitive);
         rendered.ShouldNotContain("Content:", Case.Insensitive);
         rendered.ShouldContain("export.zip");
+    }
+
+    // The body is the package itself: logging it would read the upload before it is stored.
+    [Fact]
+    public async Task BeforeExecute_WhenUploadingAnAppVersion_LogsWhatItIs_AndLeavesTheFileAlone()
+    {
+        var content = new Mock<Stream>(MockBehavior.Strict);
+        var (sink, context, sut) = CreateHarness(new PushAppVersionCommand { SpaceId = 7, ProjectId = 12, Version = "1.2.0", FileName = "shop.zip", DeclaredSizeBytes = 3, Content = content.Object });
+
+        await sut.BeforeExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldContain("shop.zip");
+        rendered.ShouldContain("1.2.0");
+        rendered.ShouldNotContain("Content:", Case.Insensitive);
+        content.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -244,13 +261,16 @@ public class LoggerSpecificationTests
         rendered.ShouldContain("THUMB-SHOWN");
     }
 
-    [Fact]
-    public async Task AfterExecute_WhenAnUploadTicketIsIssued_LogsItsExpiry_NeverTheUrlOrTheCurl()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AfterExecute_WhenAnUploadTicketIsIssued_LogsItsExpiry_NeverTheUrlOrTheCurl(bool forAnApp)
     {
         const string ticket = "squ1.ticket-in-url.signature";
         var expiresAt = new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero);
         var (sink, context, sut) = CreateHarness(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketCommand());
-        context.SetupGet(c => c.Result).Returns(new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse { Data = new Squid.Message.Commands.BuiltInPackages.PackageUploadTicketDto { UploadUrl = $"https://squid/api/v2/package-uploads/{ticket}", PageUrl = $"https://squid/uploads/{ticket}", Method = "POST", Curl = $"curl '{ticket}'", ExpiresAt = expiresAt } });
+        var data = new Squid.Message.Commands.BuiltInPackages.PackageUploadTicketDto { UploadUrl = $"https://squid/api/v2/package-uploads/{ticket}", PageUrl = $"https://squid/uploads/{ticket}", Method = "POST", Curl = $"curl '{ticket}'", ExpiresAt = expiresAt };
+        context.SetupGet(c => c.Result).Returns(forAnApp ? new CreateAppUploadTicketResponse { Data = data } : new Squid.Message.Commands.BuiltInPackages.CreatePackageUploadTicketResponse { Data = data });
 
         await sut.AfterExecute(context.Object, CancellationToken.None);
 

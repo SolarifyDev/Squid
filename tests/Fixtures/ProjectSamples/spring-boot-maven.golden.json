@@ -1,0 +1,49 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "2"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "java",
+      "Source": {
+        "File": "pom.xml"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.java.version",
+      "Value": "21",
+      "Source": {
+        "File": "pom.xml",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "spring-boot",
+      "Source": {
+        "File": "pom.xml",
+        "Line": 7
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "pom.xml",
+        "Line": 11
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

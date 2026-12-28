@@ -38,9 +38,13 @@ public static class PublishOutcomeMessages
         return new PublishOutcome
         {
             FailureCode = code != null && PublishFailureCodes.All.Contains(code) ? code : PublishFailureCodes.Unknown,
-            FailureDetail = Number(message.GetAttribute("detail"), int.MaxValue)?.ToString(CultureInfo.InvariantCulture)
+            FailureDetail = Detail(code, message.GetAttribute("detail"))
         };
     }
+
+    private static string Detail(string code, string text) => code == PublishFailureCodes.ServerTooSmall ? Shortage(text) : Number(text, int.MaxValue)?.ToString(CultureInfo.InvariantCulture);
+
+    private static string Shortage(string text) => text is PublishShortages.Memory or PublishShortages.Disk ? text : null;
 
     private static int? Number(string text, int max) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number <= max ? number : null;
 

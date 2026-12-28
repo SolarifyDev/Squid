@@ -81,7 +81,7 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
     [InlineData("dockerfile")]
     public async Task AnApp_GoesOnline_IsReplaced_SurvivesABrokenVersion_AndGoesBack(string kind)
     {
-        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+        if (!DockerHost.IsUsable()) return;
 
         await SeedAsync();
         UseRealScripts();
@@ -148,7 +148,7 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
     [InlineData("dockerfile", "wrapped-by-macos.tgz")]
     public async Task EveryArchiveOfAProject_GoesOnline(string kind, string archive)
     {
-        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+        if (!DockerHost.IsUsable()) return;
 
         await SeedAsync();
         UseRealScripts();
@@ -168,7 +168,7 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
     [InlineData("slow to start", "FROM busybox\nRUN mkdir /www && echo built > /www/index.html\nEXPOSE 8080\nCMD [\"sh\",\"-c\",\"sleep 15; exec httpd -f -p 8080 -h /www\"]\n", null)]
     public async Task EveryShapeOfDockerfile_GoesOnline(string shape, string dockerfile, int? port)
     {
-        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+        if (!DockerHost.IsUsable()) return;
 
         await SeedAsync();
         UseRealScripts();
@@ -180,7 +180,7 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
     [Fact]
     public async Task TwoVersionsPublishedAtOnce_LeaveOneOfThemOnline_AndThePageSaysWhich()
     {
-        if (OperatingSystem.IsWindows() || !File.Exists("/bin/bash") || !DockerAnswers()) return;
+        if (!DockerHost.IsUsable()) return;
 
         await SeedAsync();
         UseRealScripts();
@@ -384,18 +384,6 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         });
 
         await _fixture.Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(_spaceId, CancellationToken.None));
-    }
-
-    // Its own short wait: a Docker that hangs is no Docker.
-    private static bool DockerAnswers()
-    {
-        using var probe = Process.Start(new ProcessStartInfo("/bin/bash", ["-c", "docker info >/dev/null 2>&1"]))!;
-
-        if (probe.WaitForExit(30_000)) return probe.ExitCode == 0;
-
-        probe.Kill(entireProcessTree: true);
-
-        return false;
     }
 
     private static string[] Lines((int ExitCode, string Output) run) => run.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

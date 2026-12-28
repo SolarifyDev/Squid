@@ -1,0 +1,29 @@
+namespace Squid.Core.Settings.Apps;
+
+/// <summary>Tunables of the runs that publish apps. Code defaults only.</summary>
+public class AppSetupSetting : IConfigurationSetting
+{
+    /// <summary>How long a server holds a run without renewing it. After that another one takes over.</summary>
+    public TimeSpan Lease { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>How often the holder renews. A holder that could not renew for three quarters of the lease stops by itself, before anybody else can take over.</summary>
+    public TimeSpan RenewEvery { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>How long after it was started a run may still begin to publish. Later it ends instead: nobody expects it any more.</summary>
+    public TimeSpan PublishWithin { get; set; } = TimeSpan.FromDays(1);
+
+    /// <summary>How often in a row a run may be left by a server that stopped or failed on it before it ends.</summary>
+    public int MaxFailures { get; set; } = 3;
+
+    /// <summary>How many runs that are not over one person may have in a space.</summary>
+    public int MaxOpenPerPerson { get; set; } = 10;
+
+    /// <summary>How many runs that are not over a space may have.</summary>
+    public int MaxOpenPerSpace { get; set; } = 100;
+
+    /// <summary>How long a run is kept after it ended, in a space that did not choose.</summary>
+    public TimeSpan KeepFinished { get; set; } = TimeSpan.FromDays(30);
+
+    /// <summary>How many old runs one statement deletes.</summary>
+    public int CleanUpBatch { get; set; } = 500;
+}

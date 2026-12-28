@@ -68,7 +68,7 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
         if (!string.IsNullOrEmpty(source.Reference) && !GitNames.IsCommit(source.Reference) && !GitNames.IsShortReference(source.Reference))
             throw new GitSourceException(GitSourceErrorKind.InvalidReference);
 
-        var options = await GitConnectionPolicy.PrepareAsync(url, setting, ct).ConfigureAwait(false);
+        var options = await GitConnectionPolicy.PrepareAsync(url, source.PublicOnly, setting, ct).ConfigureAwait(false);
 
         if (options.Resolve != null) await EnsureCanPinAsync(directory, ct).ConfigureAwait(false);
 

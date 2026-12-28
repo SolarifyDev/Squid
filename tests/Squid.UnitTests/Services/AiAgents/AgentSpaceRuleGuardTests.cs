@@ -20,6 +20,7 @@ public class AgentSpaceRuleGuardTests
     // tickets' status (bound to the space when issued; read only by the person they were issued to), and approving or rejecting a plan (bound to the person it was previewed under).
     private static readonly string[] ServerLevel =
     [
+        "AdvanceAppSetupCommand",
         "ApprovePlanCommand",
         "CancelAssistantRunCommand",
         "ChangePasswordCommand",
@@ -35,6 +36,7 @@ public class AgentSpaceRuleGuardTests
         "DeleteApiKeyCommand",
         "DeleteAssistantConversationCommand",
         "DeleteAssistantRunnerCommand",
+        "DeleteFinishedAppSetupsCommand",
         "DeletePackageStoreCommand",
         "DeleteUserApiKeyCommand",
         "DescribeOperationRequest",
@@ -85,6 +87,7 @@ public class AgentSpaceRuleGuardTests
         "PurgeSecretSlotsCommand",
         "ReapStaleServerTasksCommand",
         "RecoverInterruptedOctopusImportConfirmationsCommand",
+        "RecoverUndispatchedRunbooksCommand",
         "RejectPlanCommand",
         "ResetUserMfaCommand",
         "RevealSecretSlotValueCommand",
@@ -96,6 +99,7 @@ public class AgentSpaceRuleGuardTests
         "SetDefaultPackageStoreCommand",
         "StartMfaEnrollmentCommand",
         "StartSelfMfaEnrollmentCommand",
+        "SweepAppSetupsCommand",
         "SweepOrphanedDataStreamsCommand",
         "TestAssistantModelConnectionCommand",
         "TestPackageStoreCommand",

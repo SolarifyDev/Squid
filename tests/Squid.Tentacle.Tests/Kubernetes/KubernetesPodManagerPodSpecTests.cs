@@ -54,6 +54,67 @@ public class KubernetesPodManagerPodSpecTests
     }
 
     [Fact]
+    public void CreatePod_WithoutStopProofLedger_OmitsStopEvidenceFinalizer()
+    {
+        var pod = CaptureCreatedPod();
+
+        pod.Metadata.Finalizers.ShouldBeNull();
+    }
+
+    [Fact]
+    public void CreatePod_WithStopProofLedger_AttachesStopEvidenceFinalizer()
+    {
+        V1Pod captured = null;
+        var ops = new Mock<IKubernetesPodOperations>();
+        ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()))
+            .Callback<V1Pod, string>((pod, _) => captured = pod)
+            .Returns((V1Pod pod, string _) => pod);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"squid-pod-spec-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var ledger = new Squid.Tentacle.ScriptExecution.V2.ScriptTombstoneStore(tempDir);
+            var manager = new KubernetesPodManager(ops.Object, _settings);
+            manager.CreatePod(TicketId, targetNamespace: null, additionalLabels: null, ledger: ledger);
+
+            captured.ShouldNotBeNull();
+            captured.Metadata.Finalizers.ShouldNotBeNull();
+            captured.Metadata.Finalizers.ShouldContain(KubernetesPodManager.ScriptStopEvidenceFinalizer);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CreatePod_WhenStopEvidenceFinalizerDisabled_OmitsFinalizer()
+    {
+        V1Pod captured = null;
+        var ops = new Mock<IKubernetesPodOperations>();
+        ops.Setup(o => o.CreatePod(It.IsAny<V1Pod>(), It.IsAny<string>()))
+            .Callback<V1Pod, string>((pod, _) => captured = pod)
+            .Returns((V1Pod pod, string _) => pod);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"squid-pod-spec-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var ledger = new Squid.Tentacle.ScriptExecution.V2.ScriptTombstoneStore(tempDir);
+            var manager = new KubernetesPodManager(ops.Object, _settings, attachStopEvidenceFinalizer: false);
+            manager.CreatePod(TicketId, targetNamespace: null, additionalLabels: null, ledger: ledger);
+
+            captured.ShouldNotBeNull();
+            captured.Metadata.Finalizers.ShouldBeNull();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void CreatePod_SetsCorrectLabels()
     {
         var pod = CaptureCreatedPod();

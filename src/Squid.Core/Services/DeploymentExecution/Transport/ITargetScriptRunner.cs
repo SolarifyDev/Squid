@@ -64,6 +64,10 @@ public class TargetScriptRunner : ITargetScriptRunner
 
         result.LogLines = result.LogLines?.Select(masker.Mask).ToList();
         result.StderrLines = result.StderrLines?.Select(masker.Mask).ToList();
+        if (result.UnacknowledgedOutput != null)
+            result.UnacknowledgedOutput = result.UnacknowledgedOutput
+                .Select(line => new ScriptOutputLine(masker.Mask(line.Text), line.IsStdErr) { Committed = line.Committed })
+                .ToList();
 
         return result;
     }
