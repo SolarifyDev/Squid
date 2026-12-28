@@ -89,6 +89,18 @@ public static class PackageFindingKeys
     /// <summary>A Dockerfile that is not at the root of the package.</summary>
     public const string Dockerfile = "dockerfile";
 
+    /// <summary>A Dockerfile with a name of its own, such as <c>WebApiDockerfile</c> or <c>Dockerfile.worker</c>, wherever it is. It is not used unless somebody names it.</summary>
+    public const string DockerfileNamed = "dockerfile.named";
+
+    /// <summary>A Dockerfile that is not offered as a part, because it looks like it only makes an image that others start from. A guess: somebody may still choose it. The source is the line that uses it, when there is one.</summary>
+    public const string DockerfileBase = "dockerfile.base";
+
+    /// <summary>An image that one of the project's own Dockerfiles seems to make and another starts from; the value is its name. Building the other works only where that image can be pulled.</summary>
+    public const string BaseImage = "dockerfile.base-image";
+
+    /// <summary>The project has more parts than are kept; the value is how many it has.</summary>
+    public const string PartsTruncated = "parts.truncated";
+
     /// <summary>The project has no lock file, so a later build can get newer versions of its packages. The value is the language.</summary>
     public const string NoLockFile = "build.no-lock-file";
 

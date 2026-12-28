@@ -1,0 +1,145 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "4",
+    "marker.dockerfile": "true",
+    "marker.squid-yaml": "true"
+  },
+  "Findings": [
+    {
+      "Key": "process.web",
+      "Value": "node server.js",
+      "Source": {
+        "File": "Procfile",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "process.worker",
+      "Value": "node other.js",
+      "Source": {
+        "File": "Procfile",
+        "Line": 2
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "dockerfile.named",
+      "Value": "deploy/Dockerfile.worker",
+      "Source": {
+        "File": "deploy/Dockerfile.worker"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Parts": [
+    {
+      "Name": "api",
+      "Dockerfile": "Dockerfile",
+      "Port": 8080,
+      "Public": true,
+      "HealthPath": "/health",
+      "Variables": [
+        {
+          "Name": "ROLE",
+          "Kind": "Default",
+          "Secret": false,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Value": "Api",
+          "Source": {
+            "File": "squid.yaml",
+            "Line": 6
+          },
+          "Confidence": "High",
+          "NeedsPerson": false
+        }
+      ],
+      "Source": {
+        "File": "squid.yaml",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "worker",
+      "Dockerfile": "deploy/Dockerfile.worker",
+      "Folder": ".",
+      "Command": "node worker.js",
+      "Variables": [
+        {
+          "Name": "ROLE",
+          "Kind": "Default",
+          "Secret": false,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Value": "Worker",
+          "Source": {
+            "File": "squid.yaml",
+            "Line": 12
+          },
+          "Confidence": "High",
+          "NeedsPerson": false
+        },
+        {
+          "Name": "QUEUE_PASSWORD",
+          "Kind": "Person",
+          "Secret": true,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Source": {
+            "File": "squid.yaml",
+            "Line": 13
+          },
+          "Confidence": "High",
+          "NeedsPerson": true
+        }
+      ],
+      "Source": {
+        "File": "squid.yaml",
+        "Line": 8
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "dockerfile",
+      "Score": 80,
+      "Reasons": [
+        "The package has a Dockerfile"
+      ],
+      "Problem": "The input 'containerPort' is missing or invalid: the Dockerfile has no EXPOSE and squid.yaml has no run.port, so the port the app listens on is unknown. Give it as this input, or add 'run: { port: ... }' to squid.yaml or an EXPOSE to the Dockerfile"
+    },
+    {
+      "Kind": "kubernetes-containers",
+      "Score": 60,
+      "Reasons": [
+        "The package has a Dockerfile",
+        "Runs the image built from it on Kubernetes: build and push the image first, then give its reference as the image input"
+      ],
+      "Steps": [
+        "Deploy to Kubernetes"
+      ],
+      "Inputs": [
+        {
+          "Name": "image",
+          "Type": "ContainerImage",
+          "Optional": false
+        },
+        {
+          "Name": "namespace",
+          "Type": "KubernetesNamespace",
+          "Optional": true
+        }
+      ]
+    }
+  ]
+}

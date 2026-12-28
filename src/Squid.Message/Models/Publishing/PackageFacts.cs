@@ -17,4 +17,8 @@ public class PackageFacts
     /// <summary>The environment variables the project says it reads. Null, and left out of the JSON, when it names none.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<PackageVariable> Variables { get; set; }
+
+    /// <summary>The programs the project runs as, when its files show several or its author lists them. Null, and left out of the JSON, for a project that is one app, and in a package pushed before this was recorded.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PackagePart> Parts { get; set; }
 }
