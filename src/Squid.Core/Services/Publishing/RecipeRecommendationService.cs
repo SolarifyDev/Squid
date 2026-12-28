@@ -44,6 +44,7 @@ public sealed class RecipeRecommendationService(IBuiltInFeedLocator feeds, IBuil
 
         candidate.ActionTypes = recipe.Declaration.ActionTypes;
         candidate.TargetKinds = recipe.Declaration.TargetKinds;
+        candidate.PassesVariables = recipe.Declaration.PassesVariables ? true : null;
 
         await AddInputsAsync(candidate, recipe, packageId, facts, ct).ConfigureAwait(false);
 

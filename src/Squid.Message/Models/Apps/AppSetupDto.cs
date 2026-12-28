@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Squid.Message.Enums.Apps;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.Message.Models.Apps;
 
@@ -29,6 +30,10 @@ public class AppSetupDto
     /// <summary>The server asked for; null for a new version, which stays where the app runs.</summary>
     public int? MachineId { get; set; }
 
+    /// <summary>Whether variables were given, changed or taken away with it. Which ones is never said, and they are gone once it is over, so whoever publishes again has to give them again. Left out when that is not known.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? HadVariables { get; set; }
+
     public AppSetupStatus Status { get; set; }
 
     public AppSetupStep Step { get; set; }
@@ -43,6 +48,10 @@ public class AppSetupDto
 
     /// <summary>The fact behind the code, in words or as the value the recipe reported.</summary>
     public string ResultDetail { get; set; }
+
+    /// <summary>What helps now, for whoever may publish the app; left out for a run that did not fail, and once the app was published again after it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishHelpDto Help { get; set; }
 
     /// <summary>What has to happen for the app to be online, in order. A page shows these as they come and leaves out a code it does not know.</summary>
     public List<AppSetupItemDto> Items { get; set; } = [];

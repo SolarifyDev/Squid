@@ -28,6 +28,9 @@ public class AppSetupRun : IEntity<int>
     public string Steps { get; set; }
     public string StepsSha256 { get; set; }
 
+    // Known also once the variables themselves are gone. Null: from before this was recorded.
+    public bool? HadVariables { get; set; }
+
     // The version it was started with, once Version is a copy of it. A run makes one copy at most.
     public string CopiedFrom { get; set; }
 
@@ -51,6 +54,10 @@ public class AppSetupRun : IEntity<int>
     // Of the last publish while the run goes on after a repair; of the run once it is over.
     public string ResultCode { get; set; }
     public string ResultDetail { get; set; }
+
+    // Why publishing refused it, and the field of the request that was about. Null when it ended otherwise.
+    public string ResultReason { get; set; }
+    public string ResultField { get; set; }
 
     public DateTimeOffset CreatedDate { get; set; }
     public DateTimeOffset? FinishedDate { get; set; }

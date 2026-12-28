@@ -18,10 +18,10 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*), count(*) FILTER (WHERE user_id = $2 AND step = 'Fetch'), count(*) FILTER (WHERE step = 'Fetch'), (SELECT count(*) FROM app_setup_run WHERE step = 'Fetch' AND status IN ('Queued', 'Running', 'Waiting')) FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
 
     private const string InsertSql = """
-        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, source, package_sha256, max_publishes, approved_until, without_package_scripts, steps, steps_sha256)
+        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, source, package_sha256, max_publishes, approved_until, without_package_scripts, steps, steps_sha256, had_variables)
         SELECT $1, $2, $3::int, $4::int, $5::int, $6::text, $7::int, $8, $9::text, $10::int, $11::text, $12::text, 'Queued', CASE WHEN $16::text IS NULL THEN 'Prepare' ELSE 'Fetch' END, COALESCE((SELECT max(id) FROM project), 0), COALESCE((SELECT max(id) FROM deployment), 0),
             $16::text::jsonb,
-            COALESCE($13::text, (SELECT p.sha256 FROM builtin_package p JOIN external_feed f ON f.id = p.feed_id WHERE f.space_id = $1 AND f.feed_type = 'BuiltIn' AND lower(p.package_id) = lower($8) AND p.version = $9)), $14::int, $15::timestamptz, $17, $18::text, $19::text
+            COALESCE($13::text, (SELECT p.sha256 FROM builtin_package p JOIN external_feed f ON f.id = p.feed_id WHERE f.space_id = $1 AND f.feed_type = 'BuiltIn' AND lower(p.package_id) = lower($8) AND p.version = $9)), $14::int, $15::timestamptz, $17, $18::text, $19::text, $12::text IS NOT NULL
         RETURNING id
         """;
 
@@ -74,7 +74,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string AttemptDeploymentSql = "UPDATE app_setup_attempt SET deployment_id = $2, task_id = $3 WHERE run_id = $1 AND finished_date IS NULL";
 
-    private const string FinishSql = $"UPDATE app_setup_run SET status = $3, result_code = $4, result_detail = $5, finished_date = now(), protected_variables = NULL, waiting_for = NULL, lease_owner = NULL, lease_until = NULL WHERE {Held}";
+    private const string FinishSql = $"UPDATE app_setup_run SET status = $3, result_code = $4, result_detail = $5, result_reason = $6, result_field = $7, finished_date = now(), protected_variables = NULL, waiting_for = NULL, lease_owner = NULL, lease_until = NULL WHERE {Held}";
 
     private const string FinishAttemptSql = "UPDATE app_setup_attempt SET result_code = $2, result_detail = $3, finished_date = now() WHERE run_id = $1 AND finished_date IS NULL";
 
@@ -205,7 +205,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     public Task<bool> RepairAsync(int runId, int claim, AppSetupRepair repair, CancellationToken ct) =>
         WriteAsync(runId, claim, RepairSql, [repair.ContainerPort, repair.Code, repair.Detail], (NextAttemptSql, [repair.Code, repair.Detail, repair.Changed, repair.From, repair.To]), ct);
 
-    public Task FinishAsync(int runId, int claim, AppSetupOutcome outcome, CancellationToken ct) => WriteAsync(runId, claim, FinishSql, [outcome.Status.ToString(), outcome.Code, outcome.Detail], (FinishAttemptSql, [outcome.Code, outcome.Detail]), ct);
+    public Task FinishAsync(int runId, int claim, AppSetupOutcome outcome, CancellationToken ct) => WriteAsync(runId, claim, FinishSql, [outcome.Status.ToString(), outcome.Code, outcome.Detail, outcome.Refusal?.Reason, outcome.Refusal?.Field], (FinishAttemptSql, [outcome.Code, outcome.Detail]), ct);
 
     // The run's row and its attempt together, or neither. The run's row comes first: it is where the claim is checked, and it stays locked for the second write.
     private async Task<bool> WriteAsync(int runId, int claim, string runSql, object[] runValues, (string Sql, object[] Values) attempt, CancellationToken ct)

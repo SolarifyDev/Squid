@@ -1,6 +1,7 @@
 using System.Globalization;
 using Npgsql;
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
@@ -34,7 +35,12 @@ public sealed record AppSetupRepair(string Code, string Detail, int FromPort, in
 /// <summary>How a run ended.</summary>
 public sealed record AppSetupOutcome(AppSetupStatus Status, string Code = null, string Detail = null)
 {
+    /// <summary>Why publishing refused it; null when it ended otherwise.</summary>
+    public PublishRefusal Refusal { get; init; }
+
     public static AppSetupOutcome Failed(string code, string detail = null) => new(AppSetupStatus.Failed, code, detail);
+
+    public static AppSetupOutcome Refused(Exception exception, string answer) => Failed(AppSetupResultCodes.Refused, answer) with { Refusal = PublishRefusal.Of(exception) };
 }
 
 /// <summary>

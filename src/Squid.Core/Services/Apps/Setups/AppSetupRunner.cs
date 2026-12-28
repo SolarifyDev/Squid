@@ -86,7 +86,7 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         {
             Log.Warning("App setup: run {RunId} was not published because of its variables ({Error})", runId, ex.GetType().Name);
 
-            return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, reason);
+            return AppSetupOutcome.Refused(ex, reason);
         }
 
         if (ex is PublicValuesNotConfirmedException) return AppSetupOutcome.Failed(AppSetupResultCodes.PublicValuesNotConfirmed, ex.Message);
@@ -105,7 +105,7 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         {
             Log.Information(ex, "App setup: publishing run {RunId} was refused", runId);
 
-            return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, answer);
+            return AppSetupOutcome.Refused(ex, answer);
         }
 
         Log.Error(ex, "App setup: publishing run {RunId} ended in an unexpected error", runId);

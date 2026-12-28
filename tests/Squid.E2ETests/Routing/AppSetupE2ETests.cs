@@ -92,6 +92,34 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"{Setups}?openOnly=true")).Data!["totalCount"]!.GetValue<int>().ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task TheVariablesOfAnApp_AreListed_WithoutTheValueOfASecret(Credential credential)
+    {
+        const string secret = "postgres://app:hunter2@db/app";
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var app = await NewAppAsync(Program()) with { Variables = [new { Name = "DATABASE_URL", Value = secret }, new { Name = "LEVEL", Value = "info", IsSensitive = false }] };
+        var started = await _api.PostAsync(publisher, Setups, app);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        await AdvanceAsync(started);
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        var path = $"/api/v2/apps/{waiting.Data!["projectId"]}/variables";
+
+        var list = await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path);
+
+        list.Status.ShouldBe(HttpStatusCode.OK, list.Raw);
+        list.Raw.ShouldNotContain("hunter2");
+        list.Data!["canEdit"]!.GetValue<bool>().ShouldBeTrue("whoever publishes an app owns it");
+        list.Data["items"]!.AsArray().Select(v => (v!["name"]!.GetValue<string>(), v["value"]?.GetValue<string>(), v["isSensitive"]!.GetValue<bool>(), v["inUse"]!.GetValue<bool>())).ShouldBe([("DATABASE_URL", null, true, false), ("LEVEL", "info", false, false)]);
+
+        await EndDeploymentAsync(waiting, "Success");
+        (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path)).Data!["items"]!.AsArray().Select(v => v!["inUse"]!.GetValue<bool>()).ShouldBe([true, true]);
+
+        var stranger = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 2);
+        (await _api.SendAsync(stranger, credential, 2, HttpMethod.Get, path)).Status.ShouldBe(HttpStatusCode.NotFound);
+    }
+
     // Until approvals exist for it, an AI agent publishes through a plan, never by a run: it neither starts nor stops one, whatever its key may do.
     [Fact]
     public async Task AnAiAgent_StartsAndCancelsNoRun_ButMayReadIt()
@@ -133,9 +161,9 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
 
     // The run ends with the very sentence the same publish answers when it is sent directly.
     [Theory]
-    [InlineData("DELETE FROM project WHERE id = {0}")]
-    [InlineData("DELETE FROM builtin_package WHERE package_id = (SELECT package_id FROM app_setup_run WHERE project_id = {0} LIMIT 1) AND version = '1.0.1'")]
-    public async Task WhatPublishingRefuses_IsTheEndOfTheRun_InTheSameWords(string meanwhile)
+    [InlineData("DELETE FROM project WHERE id = {0}", "ask_admin", "administrator")]
+    [InlineData("DELETE FROM builtin_package WHERE package_id = (SELECT package_id FROM app_setup_run WHERE project_id = {0} LIMIT 1) AND version = '1.0.1'", "new_version", "publisher")]
+    public async Task WhatPublishingRefuses_IsTheEndOfTheRun_InTheSameWords_WithWhatHelps(string meanwhile, string action, string who)
     {
         var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
         var command = await NewAppAsync();
@@ -155,6 +183,33 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         AppSetupRun run = null;
         await fixture.Run<IRepository>(async r => run = await r.QueryNoTracking<AppSetupRun>(x => x.ProjectId == projectId).SingleAsync());
         (run.ResultCode, run.ResultDetail).ShouldBe(("refused", JsonNode.Parse(direct.Raw)!["msg"]!.GetValue<string>()));
+
+        var help = (await _api.GetAsync(publisher, $"{Setups}/{run.Id}")).Data!["help"]!;
+        (help["actions"]!.AsArray().Select(a => a!.GetValue<string>()).Single(), help["who"]!.GetValue<string>()).ShouldBe((action, who));
+    }
+
+    // Help is about the failure, not about the reader: whoever may only look reads the same, with who it is for, and may still do none of it.
+    [Fact]
+    public async Task WhoMayOnlyLook_ReadsWhatHelps_AndForWhom()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var viewer = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.ProjectViewer, 1);
+        var command = await NewAppAsync();
+        var app = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        app.Status.ShouldBe(HttpStatusCode.OK, app.Raw);
+        await PushAsync(command.PackageId, "1.0.1");
+        command = command with { ProjectId = app.Data!["projectId"]!.GetValue<int>(), Version = "1.0.1" };
+        var started = await _api.PostAsync(publisher, Setups, command);
+        var path = $"{Setups}/{started.Data!["id"]}";
+        (await _api.GetAsync(viewer, path)).Data!.AsObject().ContainsKey("help").ShouldBeFalse("nothing failed yet");
+
+        await fixture.Run<IRepository>(r => r.Database.ExecuteSqlRawAsync("DELETE FROM builtin_package WHERE package_id = {0} AND version = '1.0.1'", command.PackageId));
+        await AdvanceAsync(started);
+
+        var read = await _api.GetAsync(viewer, path);
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        read.Data!["help"]!.ToJsonString().ShouldBe("""{"actions":["new_version"],"who":"publisher"}""");
+        (await _api.PostAsync(viewer, Setups, command)).Status.ShouldBe(HttpStatusCode.Forbidden);
     }
 
     // The whole way of a person who changed a step in Deploy: the next version is refused with the names, the app says what may be lost, a key cannot agree to it, and the run a person starts replaces them.

@@ -1,6 +1,8 @@
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Apps.Setups;
 
@@ -18,17 +20,27 @@ public static class AppSetupProjection
         CopiedFrom = state.Run.CopiedFrom,
         Source = AppSetupSources.Read(state.Run.Source),
         MachineId = state.Run.MachineId,
+        HadVariables = state.Run.HadVariables,
         Status = state.Run.Status,
         Step = state.Run.Step,
         TaskId = state.Attempt?.TaskId,
         DeploymentId = state.Attempt?.DeploymentId,
         ResultCode = IsOver(state.Run.Status) ? state.Run.ResultCode : null,
         ResultDetail = IsOver(state.Run.Status) ? state.Run.ResultDetail : null,
+        Help = HelpOf(state),
         Items = AppSetupChecklist.Of(state),
         Repairs = RepairsOf(state),
         CreatedDate = state.Run.CreatedDate,
         FinishedDate = state.Run.FinishedDate
     };
+
+    // What helps with an older one would put an old version over what is there now.
+    private static PublishHelpDto HelpOf(AppSetupState state)
+    {
+        if (state.Run.Status != AppSetupStatus.Failed || state.IsOutdated) return null;
+
+        return state.Run.ResultCode == AppSetupResultCodes.Refused ? PublishHelp.ForRefusal(state.Run.ResultReason, state.Run.ResultField, isNewApp: state.Run.ProjectId == null) : PublishHelp.For(state.Run.ResultCode);
+    }
 
     // Each goes with the publish it was made for, and its reason with the one before. Of a run that is over only those that were published: the others changed nothing.
     private static List<AppSetupRepairDto> RepairsOf(AppSetupState state)
