@@ -54,6 +54,7 @@ public class PublishAppCommand : ICommand, ISpaceScoped
     public string PackageSha256 { get; set; }
 
     /// <summary>Optional, for a new version: the newest deployment the caller knows of. Refused when the app has a newer one, so nothing is published over what somebody else just did.</summary>
+    [ResourceScopeExempt("only compared with the ids of the scoped app's own deployments; nothing is read or changed by it")]
     public int? SeenDeploymentId { get; set; }
 }
 

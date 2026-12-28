@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Outcomes;
@@ -431,6 +432,40 @@ public partial class AppSetupIntegrationTests
     });
 
     private async Task<List<Event>> TracesAsync(int projectId) => (await ReadAsync(r => r.QueryNoTracking<Event>(e => e.DocumentId == projectId).ToListAsync())).Where(e => e.ReferencesJson.Contains("ChangedBySquidBecause")).ToList();
+
+    // The number is only compared with the app's own deployments, so it tells nobody anything of another app.
+    [Theory]
+    [InlineData("its own newest", true)]
+    [InlineData("another app's, newer", true)]
+    [InlineData("a huge one", true)]
+    [InlineData("another app's, older", false)]
+    [InlineData("zero", false)]
+    [InlineData("a negative one", false)]
+    public async Task TheDeploymentACallerKnowsOf_IsAnyNumber_HeldAgainstTheAppsOwn(string what, bool isPublished)
+    {
+        var world = await SetUpWithAppAsync();
+        foreach (var other in new[] { "Older", "Newer" }) await PushAsync(world.SpaceId, other, "7.7.7", Zip(("Dockerfile", $"FROM busybox\nEXPOSE 8080\nLABEL n={other}\n")));
+
+        var older = await PublishAsync("Older", "7.7.7");
+        var app = await PublishAsync(AppPackage, "1.0.0");
+        var newer = await PublishAsync("Newer", "7.7.7");
+        var seen = what switch { "its own newest" => app.DeploymentId, "another app's, newer" => newer.DeploymentId, "a huge one" => int.MaxValue, "another app's, older" => older.DeploymentId, "zero" => 0, _ => int.MinValue };
+        var before = await MadeAsync();
+
+        var refusal = await Record.ExceptionAsync(() => PublishAsync(AppPackage, "1.0.1", c => (c.ProjectId, c.Name, c.MachineId, c.SeenDeploymentId) = (app.ProjectId, null, null, seen)));
+
+        if (isPublished) refusal.ShouldBeNull();
+        else refusal.ShouldBeOfType<AppPublishedMeanwhileException>().Version.ShouldBe("1.0.0");
+        (await MadeAsync()).ShouldBe(isPublished ? before with { Releases = before.Releases + 1, Deployments = before.Deployments + 1, Tasks = before.Tasks + 1 } : before);
+
+        Task<PublishAppResponseData> PublishAsync(string package, string version, Action<PublishAppCommand> change = null)
+        {
+            var command = new PublishAppCommand { SpaceId = world.SpaceId, Name = package, MachineId = world.MachineId, PackageId = package, Version = version };
+            change?.Invoke(command);
+
+            return AsAsync(world.Owner, async mediator => (await mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command)).Data);
+        }
+    }
 
     private Task<PublishAppResponseData> PublishAppVersionAsync(World world, Person person, string version, int? projectId, int? port = null) =>
         AsAsync(person, async mediator => (await mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = world.SpaceId, ProjectId = projectId, Name = projectId == null ? "Shop" : null, MachineId = projectId == null ? world.MachineId : null, PackageId = AppPackage, Version = version, ContainerPort = port })).Data);
