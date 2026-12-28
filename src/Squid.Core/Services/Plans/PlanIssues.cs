@@ -115,6 +115,9 @@ public static class PlanIssueCodes
     /// <summary>A person changed the app's steps and this version would replace them; the publish says <c>steps</c> keep, or a person approves <c>replace</c>.</summary>
     public const string StepsChangedByHand = Publishing.Exceptions.StepsChangedByHandException.ErrorKind;
 
+    /// <summary>The version was published before without what is asked for now, and that stays as it is; the message says what is missing.</summary>
+    public const string ReleaseWithoutSettings = Publishing.Exceptions.ReleaseWithoutSettingsException.ErrorKind;
+
     public const string TargetRolesConflict = "TargetRolesConflict";
 
     /// <summary>The chosen publish recipe runs on no kind of target the publish would deploy to.</summary>

@@ -41,6 +41,7 @@ public sealed partial class PublishService
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
+        await LookForReleaseAsync(ct).ConfigureAwait(false);
         await DecideAboutStepsAsync(isPreview: true, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
         await ShowPublicValuesAsync(ct).ConfigureAwait(false);
@@ -49,8 +50,7 @@ public sealed partial class PublishService
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
-        EnsureReleaseHasTheParts(_ctx.ExistingRelease);
-        if (_ctx.ExistingRelease != null) await EnsureReleasePassesVariablesAsync(_ctx.ExistingRelease, ct).ConfigureAwait(false);
+        await EnsureReleaseHasWhatIsAskedAsync(ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);
         await DescribeStepsAsync(ct).ConfigureAwait(false);

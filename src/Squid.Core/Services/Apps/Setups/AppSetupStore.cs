@@ -41,6 +41,8 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string KeepFetchedSql = $"UPDATE app_setup_run SET step = 'Prepare', version = $3, package_sha256 = $4, source = $5::text::jsonb WHERE {Held}";
 
+    private const string UseCopySql = $"UPDATE app_setup_run SET copied_from = version, version = $3 WHERE {Held} AND copied_from IS NULL";
+
     /// <summary>
     /// The approval, for every publish after the first: of a file that is known, no more often and no later than approved, and never where environments are protected. The place is that of the run's last deployment, which
     /// is also where the next one goes. A run without an approval has null in these columns, and publishes once.
@@ -180,6 +182,8 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
         return true;
     }
+
+    public async Task<bool> UseCopyAsync(NpgsqlTransaction transaction, int runId, int claim, string version, CancellationToken ct) => await AssistantDb.ExecuteAsync(transaction.Connection, transaction, UseCopySql, runId, claim, version).ConfigureAwait(false) > 0;
 
     public Task<bool> BeginPublishAsync(int runId, int claim, CancellationToken ct) => WriteAsync(runId, claim, BeginPublishSql, [], (AddAttemptSql, []), ct);
 

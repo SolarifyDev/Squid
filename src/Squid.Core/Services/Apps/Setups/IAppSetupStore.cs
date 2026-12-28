@@ -1,4 +1,5 @@
 using System.Globalization;
+using Npgsql;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Enums.Apps;
@@ -64,6 +65,10 @@ public interface IAppSetupStore : ISingletonDependency
     /// <summary>What the run publishes is stored: its version, and what its source turned out to be. From here on it goes on like a run of an uploaded package.</summary>
     /// <returns>False when the claim no longer holds the run or it was cancelled.</returns>
     Task<bool> KeepFetchedAsync(int runId, int claim, AppSetupFetched fetched, CancellationToken ct);
+
+    /// <summary>In the caller's transaction, which stores the copy: the run publishes this copy of its version from here on. Once per run.</summary>
+    /// <returns>False when the claim no longer holds the run, or it has made its copy.</returns>
+    Task<bool> UseCopyAsync(NpgsqlTransaction transaction, int runId, int claim, string version, CancellationToken ct);
 
     /// <summary>
     /// Right before publishing: from here on the run can no longer simply be cancelled, and it has used one of its publishes. The same publish when it is begun again after an interruption. This is the one place that asks

@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Account;
@@ -460,6 +461,17 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             await server.ReachAsync("source kept", ct);
 
             return isKept;
+        }
+
+        public async Task<bool> UseCopyAsync(NpgsqlTransaction transaction, int runId, int claim, string version, CancellationToken ct)
+        {
+            await server.ReachAsync("before the copy", ct);
+
+            var isUsed = await inner.UseCopyAsync(transaction, runId, claim, version, ct);
+
+            await server.ReachAsync("copy not committed", ct);
+
+            return isUsed;
         }
 
         public async Task<bool> BeginPublishAsync(int runId, int claim, CancellationToken ct)

@@ -266,14 +266,128 @@ public partial class PublishServiceTests
         _applications.ShouldBeEmpty();
     }
 
+    private void GivenItsRelease(DeploymentProcessSnapshotDataDto madeWith)
+    {
+        _releaseData.Setup(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3", ProjectDeploymentProcessSnapshotId = 91 });
+        _snapshots.Setup(s => s.LoadProcessSnapshotAsync(91, It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentProcessSnapshotDto { Data = madeWith });
+    }
+
+    private static DeploymentProcessSnapshotDataDto Steps(bool changed)
+    {
+        var process = PublishedStepsSample.Read("dockerfile").Process();
+        if (changed) ByHand(process);
+        return process;
+    }
+
     [Fact]
     public async Task AVersionThatHasARelease_IsNoQuestionOfTheStepsThereAreNow()
     {
         GivenAnAppOf1917(ByHand);
-        _releaseData.Setup(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3" });
+        GivenItsRelease(Steps(changed: false));
 
-        (await ApplicationOf(Answer("replace", new string('a', 64)))).ShouldSatisfyAllConditions(a => a.ChangedSteps.ShouldBeNull(), a => a.KeepSteps.ShouldBeFalse(), a => a.RebuildSteps.ShouldBeFalse());
+        (await ApplicationOf(Answer(null))).ShouldSatisfyAllConditions(a => a.ChangedSteps.ShouldBeNull(), a => a.KeepSteps.ShouldBeFalse(), a => a.RebuildSteps.ShouldBeFalse(), a => a.PackageVersion.ShouldBe("1.2.3"));
         _snapshots.Verify(s => s.CaptureProjectProcessAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _snapshots.Verify(s => s.LoadProcessSnapshotAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // What the release holds decides, not what is asked: published a second time with the same answer, nothing is missing.
+    [Theory]
+    [InlineData("keep", true, false, true)]
+    [InlineData("keep", true, true, false)]
+    [InlineData("keep", false, false, false)]
+    [InlineData("keep", false, true, false)]
+    [InlineData("replace", true, true, true)]
+    [InlineData("replace", true, false, false)]
+    [InlineData("replace", false, false, false)]
+    [InlineData("replace", false, true, true)]
+    [InlineData(null, true, false, false)]
+    [InlineData(null, true, true, false)]
+    public async Task AVersionPublishedWithOtherSteps_IsRefused_WhenItIsSaidWhichOnesItShallHave(string answer, bool changedNow, bool publishedWithChanged, bool refused)
+    {
+        GivenAnAppOf1917(changedNow ? ByHand : null);
+        GivenItsRelease(Steps(publishedWithChanged));
+        _person.Setup(p => p.IsThere).Returns(true);
+        PreviewsAsANewProject();
+        _previewed = new PlanApplicationPreview { ProjectId = 7, ChannelId = 70, ProjectName = "Acme Web", Process = PublishProcessChange.Rebuild, Plan = new DeploymentPlan() };
+        var command = Answer(answer, OwnStepsComparison.Sha256(OwnStepsReader.Of(Steps(changed: true))));
+
+        foreach (var act in new Func<Task>[] { () => Service().PublishAsync(command, CancellationToken.None), () => Service().PreviewAsync(command, CancellationToken.None) })
+        {
+            var thrown = await Record.ExceptionAsync(act);
+
+            if (refused) thrown.ShouldBeOfType<ReleaseWithoutSettingsException>().ShouldSatisfyAllConditions(r => r.Missing.ShouldBe(ReleaseSettings.Steps), r => r.Input.ShouldBe("steps"), r => r.Reason.ShouldContain("1.2.3"));
+            else thrown.ShouldBeNull();
+        }
+
+        _deploymentCommands.Count.ShouldBe(refused ? 0 : 1);
+    }
+
+    // Made again, the steps can be what they were. The release has them then, and a repaired run must not be told that it has not.
+    [Fact]
+    public async Task StepsThatCameOutTheSame_WhenTheyWereReplaced_AreNotMissing()
+    {
+        GivenAnAppOf1917();
+        GivenItsRelease(Steps(changed: false));
+
+        await Should.NotThrowAsync(() => Service().PublishAsync(Answer("replace", OwnStepsComparison.Sha256(OwnStepsReader.Of(Steps(changed: false)))), CancellationToken.None));
+    }
+
+    // The same files are published as another version then, and that one is not to be the first to ask.
+    [Theory]
+    [InlineData(null, StepsQuestion.KeepOrReplace)]
+    [InlineData("replace", StepsQuestion.ChangedSince)]
+    public async Task WhatANewVersionWouldBeAsked_IsAskedBeforeItIsSaidWhatTheReleaseIsWithout(string answer, StepsQuestion question)
+    {
+        GivenAnAppOf1917(ByHand);
+        GivenItsRelease(Steps(changed: false));
+        _variables = OneSecret();
+        _applier.Setup(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).ReturnsAsync((PlanApplication a, CancellationToken _) => a is { PackageVersion: null, ChangedSteps: { } changed } ? throw new StepsChangedByHandException(changed) : _applied);
+
+        (await Should.ThrowAsync<StepsChangedByHandException>(() => Service().PublishAsync(Answer(answer, new string('a', 64)), CancellationToken.None))).Steps.Question.ShouldBe(question);
+    }
+
+    // Making a release by hand does not wait for a publish of the package.
+    [Fact]
+    public async Task AReleaseMadeMeanwhileByHand_IsLookedAtToo()
+    {
+        GivenAnAppOf1917();
+        GivenItsRelease(Steps(changed: false));
+        _releaseData.SetupSequence(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync((ReleaseEntity)null).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3", ProjectDeploymentProcessSnapshotId = 91 });
+        _variables = OneSecret();
+
+        (await Should.ThrowAsync<ReleaseWithoutSettingsException>(() => Service().PublishAsync(Answer(null), CancellationToken.None))).Missing.ShouldBe(ReleaseSettings.Variables);
+    }
+
+    // Kept steps give the app its variables in a way of their own.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ARelease_PassesVariables_WhereverItsStepsNameThem(bool isEnabled, bool refused)
+    {
+        GivenAnAppOf1917();
+        var released = Steps(changed: true);
+        released.StepSnapshots[1].ActionSnapshots[0].Properties["Mine"] = $"with {AppVariableNames.Prefix}";
+        released.StepSnapshots[1].IsDisabled = !isEnabled;
+        GivenItsRelease(released);
+        _variables = OneSecret();
+
+        var thrown = await Record.ExceptionAsync(() => Service().PublishAsync(Answer(null), CancellationToken.None));
+
+        if (refused) thrown.ShouldBeOfType<ReleaseWithoutSettingsException>().Missing.ShouldBe(ReleaseSettings.Variables);
+        else thrown.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(null, typeof(ReleaseWithoutSettingsException))]
+    [InlineData("1.2.4", typeof(Squid.Core.Services.Apps.Exceptions.AppPublishedMeanwhileException))]
+    public async Task WhoPublishedMeanwhile_IsSaidFirst(string newer, Type refusal)
+    {
+        GivenARelease(passesVariables: false);
+        StoredPackage(DockerfileOnly());
+        _variables = OneSecret();
+        _data.Setup(d => d.FindVersionDeployedAfterAsync(7, 40, It.IsAny<CancellationToken>())).ReturnsAsync(newer);
+
+        (await Record.ExceptionAsync(() => Service().PublishAsync(Command(), new PublishPlacement([1], 7, null, 40), CancellationToken.None))).ShouldBeOfType(refusal);
     }
 
     [Theory]

@@ -73,6 +73,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
+        await LookForReleaseAsync(ct).ConfigureAwait(false);
         await DecideAboutStepsAsync(isPreview: false, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
         await ConfirmPublicValuesAsync(ct).ConfigureAwait(false);
@@ -225,7 +226,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             FeedId = _ctx.FeedId,
             EnvironmentId = _ctx.Command.EnvironmentId,
             PackageId = _ctx.Package.PackageId,
-            PackageVersion = _ctx.Package.Version,
+            PackageVersion = _ctx.ReleaseIsWithout == null ? _ctx.Package.Version : null,
             RecipeKind = _ctx.Recipe.Kind,
             ProjectId = _ctx.Placement?.ProjectId,
             ProjectName = _ctx.Command.ProjectName,
@@ -245,8 +246,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var applied = _ctx.Applied;
         var existing = await releaseData.GetReleaseByVersionAsync(applied.ProjectId, applied.ChannelId, _ctx.Package.Version, ct).ConfigureAwait(false);
 
-        EnsureReleaseHasTheParts(existing);
-        if (existing != null) await EnsureReleasePassesVariablesAsync(existing, ct).ConfigureAwait(false);
+        if (existing != null && _ctx.ExistingRelease == null) await LookForReleaseMadeMeanwhileAsync(existing, ct).ConfigureAwait(false);
+
+        await EnsureReleaseHasWhatIsAskedAsync(ct).ConfigureAwait(false);
 
         if (existing != null && RefreshesRelease(applied.InputsChanged || _ctx.VariablesChanged))
             await releases.UpdateReleaseVariableAsync(new UpdateReleaseVariableCommand { SpaceId = _ctx.Package.SpaceId, ReleaseId = existing.Id }, ct).ConfigureAwait(false);
@@ -256,18 +258,6 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     // Also with nothing changed here: a value corrected on the Variables page is meant for the next publish, whichever version it is.
     private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment;
-
-    // It deploys the process it was made with, so one made before the app had variables would start the app without them.
-    private async Task EnsureReleasePassesVariablesAsync(Persistence.Entities.Deployments.Release release, CancellationToken ct)
-    {
-        if (!_ctx.Variables.HasAnyInEnvironment) return;
-
-        var process = await readers.Snapshots.LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, ct).ConfigureAwait(false);
-        var passes = process.Data.StepSnapshots.SelectMany(s => s.ActionSnapshots).Any(a => a.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptVariablesFilePrefix) == AppVariableNames.Prefix);
-
-        if (!passes)
-            throw new RecipeInputInvalidException(AppVariableService.Field, $"version {release.Version} was first published when the app had no variables, so it would start without them. Upload the app again as a new version");
-    }
 
     // The checks a deployment makes when it is created (the lifecycle lets this release go to the environment, the roles have targets), made before the commit so a refusal keeps nothing.
     private async Task EnsureDeployableAsync(CancellationToken ct)
@@ -374,6 +364,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public int DeploymentId { get; set; }
         public int TaskId { get; set; }
         public Persistence.Entities.Deployments.Release ExistingRelease { get; set; }
+        public ReleaseWithoutSettingsException ReleaseIsWithout { get; set; }
         public DeploymentPreviewResult ReleasePreview { get; set; }
         public string EnvironmentName { get; set; }
         public List<Persistence.Entities.Deployments.Machine> Targets { get; set; }
