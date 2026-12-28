@@ -63,6 +63,18 @@ public class PublicValueUploadTests
         FoundPublicValues.Of(scanner.Finish()).NotRead.ShouldBe([".env"]);
     }
 
+    // Whatever an inspector is given may end up in the facts, which are shown.
+    [Fact]
+    public void WhatAnEnvironmentFileHolds_IsGivenToNoInspector()
+    {
+        var scanner = new PackageArchiveScanner(new HashSet<string>(), new HashSet<string> { ".env", "package.json" }, PublicValues.Files);
+
+        foreach (var path in new[] { ".env", "package.json" })
+            if (scanner.Observe(path)) scanner.Captured(path, "text");
+
+        scanner.Finish().Texts.Keys.ShouldBe(["package.json"]);
+    }
+
     [Fact]
     public async Task ANameInAnotherCase_IsLookedThroughAsWell()
     {
