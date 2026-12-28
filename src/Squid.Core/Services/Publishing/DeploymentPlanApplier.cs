@@ -53,6 +53,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         await LoadOwnedStepsAsync(ct).ConfigureAwait(false);
         KeepTheRolesOtherEnvironmentsUse();
         await SyncProcessAsync(ct).ConfigureAwait(false);
+        await FindPackageActionsAsync(ct).ConfigureAwait(false);
         await ApplyInputsAsync(ct).ConfigureAwait(false);
 
         return BuildResult();
@@ -296,11 +297,21 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         _ctx.ChannelId = channel?.Id ?? throw new DeploymentEntityNotFoundException("Default channel of project", _ctx.Project.Id);
     }
 
+    // A release finds the version of a step's package by the name the action has, and a person may have given steps that were not rebuilt another one.
+    private async Task FindPackageActionsAsync(CancellationToken ct)
+    {
+        _ctx.PackageActionNames = _ctx.Plan.Steps.SelectMany(s => s.Actions).Where(a => a.Package != null).Select(a => a.Name).ToList();
+
+        if (_ctx.ProjectCreated || _ctx.ProcessUpdated || _ctx.PackageActionNames.Count == 0) return;
+
+        var stored = await publishedProjects.OwnedPackageActionNamesAsync(_ctx.Project.DeploymentProcessId, _ctx.Application.PackageId, ct).ConfigureAwait(false);
+
+        if (stored is { Count: > 0 }) _ctx.PackageActionNames = stored;
+    }
+
     private AppliedPlan BuildResult()
     {
-        var packageActions = _ctx.Plan.Steps.SelectMany(s => s.Actions).Where(a => a.Package != null).Select(a => a.Name).ToList();
-
-        return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, VariableSetId = _ctx.Project.VariableSetId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = packageActions };
+        return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, VariableSetId = _ctx.Project.VariableSetId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = _ctx.PackageActionNames };
     }
 
     private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash);
@@ -350,6 +361,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         public List<DeploymentStepProperty> StepProperties { get; set; } = new();
         public int KeptStepCount { get; set; }
         public int? FirstOwnedOrder { get; set; }
+        public List<string> PackageActionNames { get; set; } = new();
 
         // Project
         public ProjectEntity Project { get; set; }

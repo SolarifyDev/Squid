@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Variables;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 
 namespace Squid.Core.Services.Publishing;
@@ -47,6 +48,9 @@ public interface IPublishedProjectDataProvider : IScopedDependency
 
     /// <summary>The names of the enabled actions of this type in the enabled steps that publishing owns.</summary>
     Task<List<string>> OwnedActionNamesAsync(int processId, string actionType, CancellationToken ct);
+
+    /// <summary>The names, as they are now, of the enabled actions in the enabled steps publishing owns that deploy this package: a person may have renamed one.</summary>
+    Task<List<string>> OwnedPackageActionNamesAsync(int processId, string packageId, CancellationToken ct);
 
     /// <summary>The version of the project's newest deployment when that is newer than the given one; null otherwise.</summary>
     Task<string> FindVersionDeployedAfterAsync(int projectId, int deploymentId, CancellationToken ct);
@@ -153,6 +157,21 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
         var names = from step in repository.QueryNoTracking<DeploymentStep>(s => s.ProcessId == processId && !s.IsDisabled)
                     join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
                     join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == actionType && !a.IsDisabled) on step.Id equals action.StepId
+                    select action.Name;
+
+        return names.ToListAsync(ct);
+    }
+
+    public Task<List<string>> OwnedPackageActionNamesAsync(int processId, string packageId, CancellationToken ct)
+    {
+        var id = packageId.ToLowerInvariant();
+        var deploying = repository.QueryNoTracking<DeploymentActionProperty>(p => p.PropertyName == SpecialVariables.Action.PackageId && p.PropertyValue.ToLower() == id);
+
+        var names = from step in repository.QueryNoTracking<DeploymentStep>(s => s.ProcessId == processId && !s.IsDisabled)
+                    join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
+                    join action in repository.QueryNoTracking<DeploymentAction>(a => !a.IsDisabled) on step.Id equals action.StepId
+                    where deploying.Any(p => p.ActionId == action.Id)
+                    orderby step.StepOrder, action.ActionOrder
                     select action.Name;
 
         return names.ToListAsync(ct);

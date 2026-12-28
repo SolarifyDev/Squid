@@ -116,6 +116,18 @@ public partial class DeploymentPlanApplierTests
         applied.ShouldSatisfyAllConditions(a => a.ProjectId.ShouldBe(ProjectId), a => a.ChannelId.ShouldBe(ChannelId), a => a.ProjectCreated.ShouldBeTrue(), a => a.ProcessUpdated.ShouldBeFalse(), a => a.PackageActionNames.ShouldBe(["Deploy package"]));
     }
 
+    [Theory]
+    [InlineData(false, new[] { "Fetch the site" }, new[] { "Fetch the site" })]
+    [InlineData(false, new string[0], new[] { "Deploy package" })]
+    [InlineData(true, new[] { "Fetch the site" }, new[] { "Deploy package" })]
+    public async Task TheReleasesPackageActions_AreTheStoredOnes_UnlessTheStepsAreMadeAgain(bool planChanged, string[] stored, string[] expected)
+    {
+        ProjectExistsWithMarker(planChanged ? "another" : DeploymentPlanFingerprint.Of(Plan()));
+        _published.Setup(p => p.OwnedPackageActionNamesAsync(ProcessId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(stored.ToList());
+
+        (await Applier().ApplyAsync(Application(Plan()), CancellationToken.None)).PackageActionNames.ShouldBe(expected);
+    }
+
     [Fact]
     public async Task NewPackage_RecordsTheFingerprint_AfterTheStepsExist()
     {
