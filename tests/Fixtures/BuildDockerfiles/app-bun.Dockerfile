@@ -7,6 +7,7 @@ USER node
 WORKDIR /app
 COPY --chown=node:node . .
 RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; bun install --frozen-lockfile
+ARG SQUID_VERSION
 RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; bun run build
 RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; rm -f .env .env.local .env.production .env.production.local .npmrc bunfig.toml
 

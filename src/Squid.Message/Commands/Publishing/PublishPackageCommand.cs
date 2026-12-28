@@ -17,7 +17,7 @@ namespace Squid.Message.Commands.Publishing;
 [RequiresPermission(Permission.DeploymentCreate)]
 [MessageSummary("Publish a built-in package as an app: create its project and release, then deploy it.")]
 [ChangeRisk(ChangeRisk.High)]
-public class PublishPackageCommand : ICommand, ISpaceScoped
+public class PublishPackageCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
 {
     public int? SpaceId { get; set; }
 
@@ -56,6 +56,17 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     /// <summary>Optional: used only when the project is created; the space's first lifecycle that lists the environment when absent.</summary>
     [ResourceScope(ResourceKind.Lifecycle)]
     public int? LifecycleId { get; set; }
+
+    /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file.</summary>
+    public string PackageSha256 { get; set; }
+
+    /// <summary>
+    /// Optional: the names of values that look private and that the person says may be public (see <see cref="BuildPublicValue"/>). It counts only from a person who is signed in, or in a plan a person approved, and only together
+    /// with <see cref="PackageSha256"/>, the file they looked at. It is remembered for the package as long as the value stays the same.
+    /// </summary>
+    public List<string> ConfirmedPublicNames { get; set; } = new();
+
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf);
 }
 
 public class PublishPackageResponse : SquidResponse<PublishPackageResponseData>

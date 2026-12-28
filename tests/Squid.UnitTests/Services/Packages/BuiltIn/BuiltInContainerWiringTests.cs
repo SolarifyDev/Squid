@@ -41,11 +41,14 @@ public class BuiltInContainerWiringTests
         builder.RegisterInstance<IConfiguration>(new ConfigurationBuilder().Build());
         builder.RegisterInstance(new Squid.Core.Settings.Setup.DataDirectorySetting(new ConfigurationBuilder().Build()));
         builder.RegisterInstance(new Squid.Core.Settings.System.SquidConnectionString(new ConfigurationBuilder().Build()));
+        builder.RegisterInstance(new Squid.Core.Settings.Security.SecuritySetting(new ConfigurationBuilder().Build()));
         builder.RegisterInstance(new Mock<IRepository>().Object).As<IRepository>();
         builder.RegisterInstance(new Mock<IUnitOfWork>().Object).As<IUnitOfWork>();
         builder.RegisterInstance(new Mock<IAtRestSecretProtector>().Object).As<IAtRestSecretProtector>();
         builder.RegisterInstance(new Mock<ICurrentUser>().Object).As<ICurrentUser>();
         builder.RegisterInstance(new Mock<IHttpContextAccessor>().Object).As<IHttpContextAccessor>();
+        builder.RegisterInstance(new Mock<Squid.Core.Services.AiAgents.ICallerOriginAccessor>().Object).As<Squid.Core.Services.AiAgents.ICallerOriginAccessor>();
+        builder.RegisterInstance(new Mock<Squid.Core.Services.Events.IEventService>().Object).As<Squid.Core.Services.Events.IEventService>();
 
         return builder.Build();
     }
@@ -136,7 +139,7 @@ public class BuiltInContainerWiringTests
         using var container = Build();
         using var scope = container.BeginLifetimeScope();
 
-        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(["static-site", "dockerfile", "kubernetes-containers"], ignoreOrder: true);
+        scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(["static-site", "dockerfile", "kubernetes-containers", "build"], ignoreOrder: true);
         scope.Resolve<IEnumerable<IDeployRecipe>>().Select(r => r.Kind).ShouldBe(Squid.UnitTests.Services.Publishing.Recipes.RecipeCatalogGuardTests.Recipes().Select(r => r.Kind), ignoreOrder: true, "every recipe class in Squid.Core is registered");
 
         var registry = scope.Resolve<IDeployRecipeRegistry>();

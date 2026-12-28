@@ -24,7 +24,8 @@ public static class BuildPlan
         ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
         TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
         Inputs = ContainerAppPlan.Declaration.Inputs,
-        PassesVariables = true
+        PassesVariables = true,
+        ChangesOnlyWhenNamed = true
     };
 
     public static DeploymentPlan Render(RecipeRenderContext context, BuildChoices choices)

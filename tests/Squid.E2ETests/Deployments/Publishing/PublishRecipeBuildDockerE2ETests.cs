@@ -102,13 +102,13 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
         using var app = new PublishedApp();
 
-        // What is built differs each time, so a page that comes back unchanged was not built again.
-        const string build = "require('fs').writeFileSync('seen.txt', require('fs').readFileSync('version.txt') + ' built at ' + process.hrtime.bigint() + '\\n');";
-        (string, string)[] Files(string version) => [("package.json", Package()), ("build.js", build), ("server.js", Server), ("version.txt", version)];
+        // The files are the same each time and what is built from them is not, as with a site that fetches its content: a new version is built anew, one that comes back is not.
+        const string build = "require('fs').writeFileSync('seen.txt', 'built at ' + process.hrtime.bigint() + '\\n');";
+        (string, string)[] files = [("package.json", Package()), ("build.js", build), ("server.js", Server)];
         async Task<(ScriptRun Run, string Page, string Docker)> PublishAsync(string version)
         {
             var shim = app.NewShim(s => s.BuildKit = buildKit);
-            var run = await (await app.StartAsync(new ChosenBuild(App), Files(version), shim, version)).WaitForExitAsync();
+            var run = await (await app.StartAsync(new ChosenBuild(App), files, shim, version)).WaitForExitAsync();
 
             run.ExitCode.ShouldBe(0, run.Describe($"version {version}"));
 
@@ -119,7 +119,7 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         var second = await PublishAsync("2.0.0");
         var back = await PublishAsync("1.0.0");
 
-        second.Page.ShouldStartWith("2.0.0 ");
+        second.Page.ShouldNotBe(first.Page);
         back.Page.ShouldBe(first.Page);
         back.Docker.Split('\n').ShouldNotContain(l => l.StartsWith("build ", StringComparison.Ordinal));
 
@@ -128,6 +128,30 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
         app.ImageTags().Length.ShouldBe(2, "the running image and the one before");
         Leftovers(app).Length.ShouldBeLessThanOrEqualTo(1, "the newest build stage makes the next build fast; older ones must go");
+    }
+
+    // The project has a page of its own in public/, the template many builds start from.
+    [Theory]
+    [InlineData("mkdir elsewhere && echo BUILT > elsewhere/index.html", null)]
+    [InlineData("echo BUILT > public/index.html", "BUILT")]
+    [InlineData("cp -a public dist", "TEMPLATE")]
+    [InlineData("mkdir -p public/deeper && echo BUILT > public/deeper/index.html", "BUILT")]
+    public async Task OnlyAPageTheBuildMade_IsTheSite(string build, string content)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        var ended = await app.DeployAsync(new ChosenBuild(Site), [("package.json", Package(build)), ("public/index.html", "TEMPLATE")]);
+
+        if (content == null)
+        {
+            Outcome(ended).FailureCode.ShouldBe(PublishFailureCodes.BuildFailed, ended.Describe("a template must never be put online as the site"));
+            return;
+        }
+
+        ended.ExitCode.ShouldBe(0, ended.Describe("the build made a page"));
+        (await app.GetAsync("/")).Trim().ShouldBe(content);
     }
 
     // The files of an uploaded archive carry the same time in every version, and Docker sends a file again only when its size or time changed.

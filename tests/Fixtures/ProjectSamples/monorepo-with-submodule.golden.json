@@ -66,5 +66,14 @@
       "NeedsPerson": true
     }
   ],
-  "Plans": []
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 5,
+      "Reasons": [
+        "The package is a project without a Dockerfile, and Squid cannot build this one"
+      ],
+      "Problem": "The input 'package' is missing or invalid: 'packages/shared' is a git submodule and its files are missing: a zip from a Git host never holds them. Upload the project with that folder filled"
+    }
+  ]
 }

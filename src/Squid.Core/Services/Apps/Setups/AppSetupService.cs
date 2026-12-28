@@ -3,6 +3,7 @@ using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.ServerTask;
@@ -24,14 +25,17 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
         var run = BuildRun(command, people.Current(command.SpaceId.GetValueOrDefault()));
-        var id = await store.AddAsync(run, variables.Protect(command.Variables, run.SpaceId), new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace), ct).ConfigureAwait(false);
+        var confirmed = await publicValues.ConfirmAsync(command, ct).ConfigureAwait(false);
+        var id = await store.AddAsync(run, new AppSetupExtras(variables.Protect(command.Variables, run.SpaceId), confirmed), new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace), ct).ConfigureAwait(false);
 
         if (id == null) throw await InProgressAsync(run, ct).ConfigureAwait(false);
+
+        await guard.RecordAsync(confirmed, ct).ConfigureAwait(false);
 
         queue.Continue(id.Value);
 

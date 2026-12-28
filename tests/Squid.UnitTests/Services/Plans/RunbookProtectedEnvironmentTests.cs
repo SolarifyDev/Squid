@@ -237,7 +237,7 @@ public class RunbookProtectedEnvironmentTests
             Mock.Of<IPlanSecretResolver>(),
             Mock.Of<IAgentRiskGate>(),
             Mock.Of<IPlanApprovals>(),
-            Mock.Of<IPlanApprovalRequesters>(),
+            Mock.Of<IPlanApprovalRequesters>(), Mock.Of<IPersonBehindCall>(),
             Mock.Of<IAssistantRunAccessor>(),
             Mock.Of<Squid.Core.Services.Assistant.Writes.IAssistantWritePolicy>(),
             Mock.Of<Squid.Core.Services.Errors.IFaultReader>());

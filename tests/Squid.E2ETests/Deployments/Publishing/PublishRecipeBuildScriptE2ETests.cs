@@ -1,3 +1,4 @@
+using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Message.Models.Publishing;
 using Shouldly;
@@ -116,6 +117,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         File.CreateSymbolicLink(Path.Combine(_folder, "link"), "src/b.js");
         seen.Add(Checksum()).ShouldBeTrue("a link");
         seen.Add(Checksum(new BuildChoices { Node = NodeRelease.Node22 })).ShouldBeTrue("the Dockerfile");
+        seen.Add(Checksum(version: "2.0.0")).ShouldBeTrue("the version");
     }
 
     [Theory]
@@ -187,7 +189,25 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         return File.Exists(path) ? File.ReadAllText(path) : null;
     }
 
-    private string Checksum(BuildChoices choices = null) => Functions(choices ?? new BuildChoices(), $"BUILD_DIR='{_folder}'; printf 'SUM %s\\n' \"$(build_checksum)\"").Output.Split('\n').Single(l => l.StartsWith("SUM ", StringComparison.Ordinal))[4..].Trim();
+    // What a person is asked about is found by Squid, and what reaches the build is chosen by the script. A line only the script lets through would be public without anybody having been asked.
+    [Fact]
+    public void WhatTheScriptLetsThrough_IsWhatSquidLooksAt()
+    {
+        const string text = "VITE_A=1\r\nexport  VITE_B = 2\n\tPUBLIC_C=\"x\"\n\vVITE_D=4\n\fVITE_E=5\nexport\tVITE_F=6\n# VITE_G=7\nvite_h=8\nVITE_=9\nVITE_I-J=10\nSECRET=x\rVITE_K=11\nSECRET=y\0VITE_L=12\nVITE_M:13\nexportVITE_N=14\n\u00a0VITE_O=15\nVITE_P=a=b # c\nX=\"\nVITE_Q=17\n\"\nexport export VITE_R=18\n VITE_S =é\nEXPO_PUBLIC_T=20\nNEXT_PUBLIC_U";
+
+        foreach (var file in PublicValues.Files) Write(file, text);
+
+        Functions(new BuildChoices(), $"BUILD_DIR='{_folder}'; keep_only_what_may_be_built").ExitCode.ShouldBe(0);
+
+        var found = PublicValues.Read(".env", text).Select(v => v.Name).ToList();
+
+        found.Count.ShouldBe(12);
+
+        foreach (var file in PublicValues.Files)
+            File.ReadAllLines(Path.Combine(_folder, file)).Select(l => l.Split('=')[0].Replace("export", "").Trim()).ShouldBe(found, $"{file} holds other lines than the ones Squid judged");
+    }
+
+    private string Checksum(BuildChoices choices = null, string version = "1.0.0") => Functions(choices ?? new BuildChoices(), $"BUILD_DIR='{_folder}'; RELEASE_VERSION='{version}'; printf 'SUM %s\\n' \"$(build_checksum)\"").Output.Split('\n').Single(l => l.StartsWith("SUM ", StringComparison.Ordinal))[4..].Trim();
 
     private void Write(string path, string content)
     {

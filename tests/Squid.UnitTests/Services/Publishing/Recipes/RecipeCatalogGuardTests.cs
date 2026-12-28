@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.Kubernetes;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
@@ -31,6 +32,11 @@ public class RecipeCatalogGuardTests
         [
             RecipeFacts.Of(RecipeFacts.Static(), RecipeFacts.StaticDir(".")),
             RecipeFacts.Of(RecipeFacts.Static(), RecipeFacts.StaticDir("dist"), RecipeFacts.Root("site"), RecipeFacts.Dockerfile())
+        ],
+        [BuildRecipe.RecipeKind] =
+        [
+            RecipeFacts.Node(site: true),
+            RecipeFacts.Node(site: false, RecipeFacts.Root("app"), (PackageFactKeys.SquidHealthPath, "healthz"))
         ],
         [KubernetesContainersRecipe.RecipeKind] =
         [

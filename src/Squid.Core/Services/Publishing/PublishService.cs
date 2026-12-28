@@ -10,6 +10,7 @@ using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
@@ -40,7 +41,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -64,12 +65,14 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await HoldVersionAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
+        await LoadProjectAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
+        await ConfirmPublicValuesAsync(ct).ConfigureAwait(false);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await StoreVariablesAsync(ct).ConfigureAwait(false);
@@ -108,10 +111,16 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (package.BlobDeletedDate != null)
             throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
 
-        if (_ctx.Placement?.PackageSha256 is { } chosen && !string.Equals(chosen, package.Sha256, StringComparison.OrdinalIgnoreCase))
+        if ((_ctx.Placement?.PackageSha256 ?? _ctx.Command.PackageSha256) is { } chosen && !string.Equals(chosen, package.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new PublishPackageReplacedException(package.PackageId, package.Version);
 
         _ctx.Facts = PackageFactsJson.Deserialize(package.Facts) ?? throw new PublishFactsMissingException(package.PackageId, package.Version);
+    }
+
+    // The app this package is already; null for a new one.
+    private async Task LoadProjectAsync(CancellationToken ct)
+    {
+        _ctx.Project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
     }
 
     private void SelectRecipe()
@@ -128,9 +137,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (selection.UnknownRecipe != null)
             throw new PublishRecipeUnknownException(selection.UnknownRecipe, selection.ValidKinds);
 
-        var best = selection.Candidates.FirstOrDefault() ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
-
-        _ctx.Recipe = registry.Find(best.Kind);
+        _ctx.Recipe = RecipeOfApp.Choose(registry, _ctx.Facts, _ctx.Project) ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
     }
 
     // A recipe whose steps run on none of the target kinds the publish deploys to could only fail when it runs: refused before anything is written, naming a
@@ -153,7 +160,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task PlanVariablesAsync(CancellationToken ct)
     {
-        var project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
+        var project = _ctx.Project;
         var projectGroupId = _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false);
         var willOwnIt = project == null && _ctx.Command.Variables is { Count: > 0 } && GivesNewAppToItsPublisher && await ownership.WillOwnAsync(_ctx.Package.SpaceId, projectGroupId, _ctx.Command.EnvironmentId, ct).ConfigureAwait(false);
         var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt);
@@ -179,6 +186,16 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     private void ValidateInputs()
     {
         _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Command.Inputs);
+    }
+
+    // The version is held since before it was loaded, so what is looked at here is the file that is published.
+    private async Task ConfirmPublicValuesAsync(CancellationToken ct)
+    {
+        if (_ctx.Plan.Build == null) return;
+
+        var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
+
+        await publicValues.StoreAsync(publicValues.Confirm(review, _ctx.Command.ConfirmedPublicNames), ct).ConfigureAwait(false);
     }
 
     private async Task ApplyPlanAsync(CancellationToken ct)
@@ -328,6 +345,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public int FeedId { get; set; }
         public BuiltInPackage Package { get; set; }
         public PackageFacts Facts { get; set; }
+        public Project Project { get; set; }
 
         // Recipe
         public IDeployRecipe Recipe { get; set; }

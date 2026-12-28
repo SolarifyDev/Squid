@@ -7,6 +7,8 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.UnitTests.Services.Publishing.PublicValueChecks;
+using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Commands.Deployments.Deployment;
@@ -18,6 +20,7 @@ using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Models.Publishing;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
+using Squid.UnitTests.Services.Publishing.Recipes;
 
 namespace Squid.UnitTests.Services.Publishing;
 
@@ -35,6 +38,7 @@ public partial class PublishServiceTests
     private readonly Mock<IPublishedProjectDataProvider> _data = new();
     private readonly Mock<IPublisherOwnership> _ownership = new();
     private readonly Mock<IAppVariableService> _appVariables = new();
+    private readonly PublicValueTestSupport _publicValues = new();
     private readonly List<PlanApplication> _applications = new();
     private readonly List<CreateReleaseCommand> _releaseCommands = new();
     private readonly List<ReleaseDraftOptions> _releaseOptions = new();
@@ -56,14 +60,14 @@ public partial class PublishServiceTests
 
     private PublishService Service()
     {
-        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe()]);
+        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe(), new BuildRecipe()]);
 
-        return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, Readers());
+        return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, _publicValues.Guard, Readers());
     }
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")
     {
-        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Sha256 = "ab12", Facts = facts == null ? null : PackageFactsJson.Serialize(facts) };
+        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Sha256 = "ab12", Facts = facts == null ? null : PackageFactsJson.Serialize(facts), PublicValues = _publicValues.Package(packageId).PublicValues };
 
         _packages.Setup(p => p.GetAsync(FeedId, packageId, version, It.IsAny<CancellationToken>())).ReturnsAsync(package);
     }
@@ -272,6 +276,38 @@ public partial class PublishServiceTests
         (await Service().PublishAsync(Command("dockerfile"), CancellationToken.None)).RecipeKind.ShouldBe("dockerfile");
     }
 
+    // An app that is online keeps how it is made, unless somebody says otherwise. Between the recipes that were there before, the one that fits best is used as it always was.
+    [Theory]
+    [InlineData(null, "node", null, null, "build")]
+    [InlineData("static-site", "node", null, null, "static-site")]
+    [InlineData("static-site", "node", "build", null, "build")]
+    [InlineData("static-site", "node", null, "build", "build")]
+    [InlineData("build", "node", null, null, "build")]
+    [InlineData("build", "node dockerfile", null, null, "build")]
+    [InlineData("build", "node dockerfile", "dockerfile", null, "dockerfile")]
+    [InlineData("build", "pnpm dockerfile", null, null, "dockerfile")] // what the refusal of the version before said to do
+    [InlineData("build", "pnpm dockerfile", "build", null, null)]
+    [InlineData("build", "pnpm dockerfile", null, "build", null)]
+    [InlineData("build", "pnpm", null, null, null)]
+    [InlineData("static-site", "pnpm dockerfile", null, null, "dockerfile")]
+    [InlineData("static-site", "page dockerfile", null, null, "dockerfile")]
+    [InlineData("gone", "node", null, null, "build")]
+    public async Task AnAppThatIsOnline_ComesToTheBuildRecipe_OrLeavesIt_OnlyWhenItIsNamed(string used, string package, string named, string inSquidYaml, string expected)
+    {
+        var facts = package.StartsWith("page", StringComparison.Ordinal) ? StaticOnly() : RecipeFacts.Node(site: false);
+
+        if (package.StartsWith("pnpm", StringComparison.Ordinal)) facts.Values[PackageFactKeys.NodePackageManager] = "pnpm"; // which Squid cannot build with
+
+        if (package.EndsWith("dockerfile", StringComparison.Ordinal)) (facts.Values[PackageFactKeys.MarkerDockerfile], facts.Values[PackageFactKeys.DockerfileExposePort]) = ("true", "8080");
+        if (inSquidYaml != null) facts.Values[PackageFactKeys.SquidRecipe] = inSquidYaml;
+
+        StoredPackage(facts);
+        if (used != null) _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, Json = new PublishedProjectMarker("Acme.Web", used, "").ToJson() });
+
+        if (expected == null) (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Command(named), CancellationToken.None))).Message.ShouldContain("pnpm");
+        else (await Service().PublishAsync(Command(named), CancellationToken.None)).RecipeKind.ShouldBe(expected);
+    }
+
     [Fact]
     public async Task Publish_UnknownExplicitKind_ListsTheValidOnes()
     {
@@ -280,7 +316,7 @@ public partial class PublishServiceTests
         var ex = await Should.ThrowAsync<PublishRecipeUnknownException>(() => Service().PublishAsync(Command("node"), CancellationToken.None));
 
         ex.Requested.ShouldBe("node");
-        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
+        ex.ValidKinds.ShouldBe(["build", "dockerfile", "kubernetes-containers", "static-site"]);
         ex.Message.ShouldContain("static-site");
     }
 
@@ -304,7 +340,7 @@ public partial class PublishServiceTests
 
         var ex = await Should.ThrowAsync<PublishNoRecipeFitsException>(() => Service().PublishAsync(Command(), CancellationToken.None));
 
-        ex.ValidKinds.ShouldBe(["dockerfile", "kubernetes-containers", "static-site"]);
+        ex.ValidKinds.ShouldBe(["build", "dockerfile", "kubernetes-containers", "static-site"]);
         _applier.VerifyNoOtherCalls();
     }
 
@@ -334,6 +370,84 @@ public partial class PublishServiceTests
 
         (await Should.ThrowAsync<PublishPackageReplacedException>(publish)).ShouldSatisfyAllConditions(e => e.PackageId.ShouldBe("Acme.Web"), e => e.Version.ShouldBe("1.2.3"));
         _applier.VerifyNoOtherCalls();
+    }
+
+    // ── Values a build makes public ─────────────────────────────────────────
+
+    private void StoredNodeProject(string environmentFile = "VITE_KEY=sk_live_abc123def456", params (string, string)[] more)
+    {
+        _packages.Setup(p => p.GetAsync(FeedId, "Acme.Web", "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            var package = _publicValues.Package("Acme.Web", (".env", environmentFile));
+
+            (package.SpaceId, package.Version, package.Facts) = (SpaceId, "1.2.3", PackageFactsJson.Serialize(RecipeFacts.Node(site: true, more)));
+
+            return package;
+        });
+    }
+
+    private static PublishPackageCommand Confirming(params string[] names)
+    {
+        var command = Command();
+        (command.PackageSha256, command.ConfirmedPublicNames) = ("ab12", [.. names]);
+
+        return command;
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task ABuildThatWouldMakeAPrivateValuePublic_IsPublishedOnlyOnAPersonsWord(bool personIsThere, bool isNamed, bool isPublished)
+    {
+        StoredNodeProject();
+        _publicValues.PersonIsThere = personIsThere;
+
+        var publish = () => Service().PublishAsync(isNamed ? Confirming("VITE_KEY") : Command(), CancellationToken.None);
+
+        if (isPublished) await publish();
+        else await Should.ThrowAsync<PublicValuesNotConfirmedException>(publish);
+
+        (_applications.Count, _releaseCommands.Count, _publicValues.Stored.Rows.Count).ShouldBe(isPublished ? (1, 1, 1) : (0, 0, 0));
+    }
+
+    // Every other recipe takes the files as they are; what they hold is published as the person made it.
+    [Fact]
+    public async Task ARecipeThatBuildsNothing_AsksNothing()
+    {
+        StoredNodeProject(more: [RecipeFacts.Dockerfile(), (PackageFactKeys.DockerfileExposePort, "8080")]);
+
+        (await Service().PublishAsync(Command("dockerfile"), CancellationToken.None)).RecipeKind.ShouldBe("dockerfile");
+    }
+
+    [Fact]
+    public async Task NamesReadFromAnotherFile_DoNotCount()
+    {
+        StoredNodeProject();
+        _publicValues.PersonIsThere = true;
+
+        var command = Confirming("VITE_KEY");
+        command.PackageSha256 = "cd34";
+
+        await Should.ThrowAsync<PublishPackageReplacedException>(() => Service().PublishAsync(command, CancellationToken.None));
+        _publicValues.Stored.Rows.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task APreview_ShowsWhatBecomesPublic_AndConfirmsNothing()
+    {
+        StoredNodeProject("VITE_KEY=sk_live_abc123def456\nVITE_TITLE=Shop");
+        PreviewsAsANewProject();
+        _publicValues.PersonIsThere = true;
+
+        await Should.ThrowAsync<PublicValuesNotConfirmedException>(() => Service().PreviewAsync(Command(), CancellationToken.None));
+
+        var preview = await Service().PreviewAsync(Confirming("VITE_KEY"), CancellationToken.None);
+
+        preview.Build.PublicValues.Select(v => (v.Name, v.File, v.LooksPrivate, v.Confirmed)).ShouldBe([("VITE_KEY", ".env", true, false), ("VITE_TITLE", ".env", false, false)]);
+        System.Text.Json.JsonSerializer.Serialize(preview).ShouldNotContain("sk_live");
+        _publicValues.Stored.Rows.ShouldBeEmpty();
+        _publicValues.Events.ShouldBeEmpty();
     }
 
     [Fact]

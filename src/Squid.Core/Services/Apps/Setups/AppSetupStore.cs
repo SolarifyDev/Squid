@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.LiveEvents;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Models.Apps;
 
 namespace Squid.Core.Services.Apps.Setups;
@@ -111,7 +112,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
             SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY lower(package_id) ORDER BY id DESC) AS place FROM app_setup_run WHERE space_id = $1 AND finished_date IS NOT NULL) finished WHERE place > $2 LIMIT $3)
         """;
 
-    public async Task<int?> AddAsync(AppSetupRun run, string protectedVariables, AppSetupLimits limits, CancellationToken ct)
+    public async Task<int?> AddAsync(AppSetupRun run, AppSetupExtras extras, AppSetupLimits limits, CancellationToken ct)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -121,8 +122,10 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
         try
         {
-            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath, protectedVariables, run.PackageSha256, run.MaxPublishes, run.ApprovedUntil, run.WithoutPackageScripts];
+            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath, extras.ProtectedVariables, run.PackageSha256, run.MaxPublishes, run.ApprovedUntil, run.WithoutPackageScripts];
             var ids = await AssistantDb.QueryAsync(connection, transaction, InsertSql, values, r => r.GetInt32(0), ct).ConfigureAwait(false);
+
+            await PublicValueConfirmations.InsertAsync(transaction, extras.ConfirmedPublicValues, ct).ConfigureAwait(false);
 
             await transaction.CommitAsync(ct).ConfigureAwait(false);
 

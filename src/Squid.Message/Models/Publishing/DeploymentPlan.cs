@@ -11,6 +11,10 @@ public class DeploymentPlan
     public List<PlanStep> Steps { get; set; } = new();
 
     public List<PlanInput> Inputs { get; set; } = new();
+
+    /// <summary>How the project is built, when Squid does that with a Dockerfile of its own; null otherwise. Only to be shown: the steps hold everything that runs.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildDescription Build { get; set; }
 }
 
 public class PlanStep

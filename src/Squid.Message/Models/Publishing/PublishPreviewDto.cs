@@ -26,6 +26,10 @@ public class PublishPreviewDto
     /// <summary>What happens to each of the app's own variables the request names, without their values.</summary>
     public List<PublishPreviewVariableDto> Variables { get; set; } = new();
 
+    /// <summary>How Squid builds the project, when the recipe writes the Dockerfile itself; left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildDescription Build { get; set; }
+
     /// <summary>The package's scripts this publish is the first to leave out. Null when there is nothing to say: the package has none, the app was asked before, or the version has a release already.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishPreviewPackageScriptsDto PackageScripts { get; set; }

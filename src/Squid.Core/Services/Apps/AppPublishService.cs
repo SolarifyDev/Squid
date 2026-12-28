@@ -191,6 +191,7 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
             TargetRoles = _ctx.Roles,
             Inputs = _ctx.Inputs,
             Variables = _ctx.Command.Variables ?? [],
+            ConfirmedPublicNames = _ctx.Command.ConfirmedPublicNames ?? [],
             WithoutPackageScripts = _ctx.Command.WithoutPackageScripts
         };
     }

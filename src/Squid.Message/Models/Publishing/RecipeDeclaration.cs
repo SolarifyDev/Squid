@@ -19,4 +19,7 @@ public class RecipeDeclaration
 
     /// <summary>Whether the rendered steps hand the app its own variables. An app that has some is not published with a recipe that would leave them out.</summary>
     public bool PassesVariables { get; init; }
+
+    /// <summary>An app that is online never comes to this recipe, or leaves it, because a new version fits another one better: only when the request or <c>squid.yaml</c> names the recipe.</summary>
+    public bool ChangesOnlyWhenNamed { get; init; }
 }

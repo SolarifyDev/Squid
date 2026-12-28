@@ -21,6 +21,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.Storage;
+using Squid.Core.Services.Security;
 using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
@@ -82,6 +83,8 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         builder.RegisterType<EverythingIsARefusal>().As<IRefusalReader>().SingleInstance();
         builder.RegisterType<StoppableJobs>().AsSelf().As<ISquidBackgroundJobClient>().SingleInstance();
         builder.RegisterDecorator<StoppableStore, IAppSetupStore>();
+        builder.RegisterDecorator<RemovableKey, IMasterKeyProvider>();
+        RegisterPlans(builder);
         builder.RegisterDecorator<StoppableDeployments, IDeploymentService>();
         builder.RegisterInstance(new AppSetupSetting { RenewEvery = TimeSpan.FromMilliseconds(200) });
         builder.Register(c => new SquidDbContext(c.Resolve<DbContextOptions<SquidDbContext>>(), c.Resolve<ICurrentUser>(), c.Resolve<IAuditDocumentRegistry>(), c.Resolve<IRequestProvenanceAccessor>())).AsSelf().As<DbContext>().AsImplementedInterfaces().InstancePerLifetimeScope();
@@ -136,15 +139,18 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         return Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
     }
 
-    private static byte[] Zip((string Name, string Content) file)
+    private static byte[] Zip(params (string Name, string Content)[] files)
     {
         using var buffer = new MemoryStream();
 
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
-            using var writer = new StreamWriter(zip.CreateEntry(file.Name).Open());
+            foreach (var (name, content) in files)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
 
-            writer.Write(file.Content);
+                writer.Write(content);
+            }
         }
 
         return buffer.ToArray();
@@ -199,12 +205,12 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
     // ── People ────────────────────────────────────────────
 
     // A request of the person: the identity the authentication handlers build, on a flow and in a scope of its own.
-    private Task<T> AsAsync<T>(Person person, Func<IMediator, Task<T>> send) 
+    private Task<T> AsAsync<T>(Person person, Func<IMediator, Task<T>> send, Action<HttpContext> change = null)
     {
-        using (ExecutionContext.SuppressFlow()) return Task.Run(() => SendAsync(person, send));
+        using (ExecutionContext.SuppressFlow()) return Task.Run(() => SendAsync(person, send, change));
     }
 
-    private async Task<T> SendAsync<T>(Person person, Func<IMediator, Task<T>> send)
+    private async Task<T> SendAsync<T>(Person person, Func<IMediator, Task<T>> send, Action<HttpContext> change = null)
     {
         var accessor = CurrentScope.Resolve<IHttpContextAccessor>();
         var account = await ReadAsync(r => r.QueryNoTracking<UserAccount>(u => u.Id == person.UserId).SingleAsync());
@@ -214,6 +220,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             : new ClaimsIdentity(UserSessionClaims.Of(account), AuthenticationSchemeConstants.JwtSessionAuthenticationType);
 
         accessor.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        change?.Invoke(accessor.HttpContext);
 
         await using var scope = CurrentScope.BeginLifetimeScope();
 
@@ -311,6 +318,16 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
 
     public sealed class ServerStoppedException(string at) : Exception($"The server stopped: {at}");
 
+    /// <summary>The installation's encryption key, which many have not set.</summary>
+    private sealed class RemovableKey(IMasterKeyProvider inner, StoppableServer server) : IMasterKeyProvider
+    {
+        public MasterKeyEntry GetActiveKey() => server.HasNoKey ? null : inner.GetActiveKey();
+
+        public MasterKeyEntry GetKey(int keyId) => inner.GetKey(keyId);
+
+        public IReadOnlyList<MasterKeyEntry> GetAllKeys() => inner.GetAllKeys();
+    }
+
     /// <summary>Once it stopped it writes nothing more, not even that it lets go: as a process that was killed.</summary>
     public sealed class StoppableServer
     {
@@ -327,12 +344,15 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
         /// <summary>The database does not answer the renewals.</summary>
         public bool CannotRenew { get; set; }
 
+        public bool HasNoKey { get; set; }
+
         public void StartAgain()
         {
             StopAt = null;
             StoppedAt = null;
             Meanwhile = default;
             CannotRenew = false;
+            HasNoKey = false;
             _isDown = false;
         }
 
@@ -402,7 +422,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
 
     public sealed class StoppableStore(IAppSetupStore inner, StoppableServer server) : IAppSetupStore
     {
-        public Task<int?> AddAsync(AppSetupRun run, string protectedVariables, AppSetupLimits limits, CancellationToken ct) => inner.AddAsync(run, protectedVariables, limits, ct);
+        public Task<int?> AddAsync(AppSetupRun run, AppSetupExtras extras, AppSetupLimits limits, CancellationToken ct) => inner.AddAsync(run, extras, limits, ct);
 
         public Task<(bool IsHeld, string Value)> ReadVariablesAsync(int runId, int claim, CancellationToken ct) => inner.ReadVariablesAsync(runId, claim, ct);
 

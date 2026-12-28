@@ -77,6 +77,7 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
             return AppSetupOutcome.Failed(AppSetupResultCodes.Refused, reason);
         }
 
+        if (ex is PublicValuesNotConfirmedException) return AppSetupOutcome.Failed(AppSetupResultCodes.PublicValuesNotConfirmed, ex.Message);
         if (ex is PackageScriptsNotRunException scripts) return AppSetupOutcome.Failed(AppSetupResultCodes.PackageScriptsNotRun, scripts.FileNames);
 
         if (refusals.Read(ex) is { } answer)

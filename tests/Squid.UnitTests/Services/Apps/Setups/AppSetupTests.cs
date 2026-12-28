@@ -120,6 +120,7 @@ public class AppSetupTests
     [InlineData("stopped", null)]
     [InlineData("refused", AppSetupResultCodes.Refused)]
     [InlineData("app gone", AppSetupResultCodes.Refused)]
+    [InlineData("not confirmed", AppSetupResultCodes.PublicValuesNotConfirmed)]
     [InlineData("changed meanwhile", AppSetupResultCodes.Refused)]
     [InlineData("fault", AppSetupResultCodes.UnexpectedError)]
     [InlineData("scripts", AppSetupResultCodes.PackageScriptsNotRun)]
@@ -135,6 +136,7 @@ public class AppSetupTests
             "stopped" => new OperationCanceledException(),
             "permission" => new PermissionDeniedException(Permission.ReleaseCreate, "no"),
             "person" => new ActingPersonLostException("the account is disabled"),
+            "not confirmed" => new Squid.Core.Services.Publishing.Exceptions.PublicValuesNotConfirmedException([], Squid.Core.Services.Publishing.Exceptions.PublicValuesNotConfirmedException.OnlyAPerson),
             "app gone" => new DeploymentEntityNotFoundException("Project", 7),
             "changed meanwhile" => new LastProjectOwnerException(7),
             "scripts" => new PackageScriptsNotRunException(["PreDeploy.sh", "PostDeploy.ps1"]),

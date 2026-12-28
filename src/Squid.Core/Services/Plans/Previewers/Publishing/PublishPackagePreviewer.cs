@@ -71,7 +71,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     }
 
     /// <summary>The refusals publishing makes before it writes: anything else is a failure of the preview itself.</summary>
-    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PackageScriptsNotRunException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
+    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or PublishPackageReplacedException or PublicValuesNotConfirmedException or PackageScriptsNotRunException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
 
     public static PlanIssueDto BlockerOf(Exception exception) => exception switch
     {
@@ -80,6 +80,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         PublishRecipeUnknownException => Issue(PlanIssueCodes.RecipeUnknown, exception),
         PublishNoRecipeFitsException or PublishFactsMissingException => Issue(PlanIssueCodes.NoRecipeFits, exception),
         RecipeInputInvalidException invalid => Issue(PlanIssueCodes.InputInvalid, exception, FieldOf(invalid.Input)),
+        PublicValuesNotConfirmedException => Issue(PlanIssueCodes.PublicValuesNotConfirmed, exception, PublicValuesNotConfirmedException.Field),
+        PublishPackageReplacedException => Issue(PlanIssueCodes.Conflict, exception, "packageSha256"),
         PackageScriptsNotRunException => Issue(PlanIssueCodes.PackageScriptsNotRun, exception, PackageScriptsNotRunException.Field),
         PublishTargetRolesConflictException => Issue(PlanIssueCodes.TargetRolesConflict, exception, TargetRolesField),
         PublishRecipeTargetMismatchException => Issue(PlanIssueCodes.RecipeTargetMismatch, exception, nameof(PublishPackageCommand.RecipeKind)),
@@ -96,6 +98,9 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     public static IEnumerable<string> DetailsOf(PublishPreviewDto publish)
     {
         yield return $"Package {V(publish.PackageId)} {V(publish.Version)}, recipe {V(publish.RecipeKind)}";
+
+        if (publish.Build?.LeavesOwnDockerfile == true) yield return "The package's own Dockerfile is not used: Squid builds this app with the one it writes. To use the package's own, write \"recipe: dockerfile\" in squid.yaml";
+
         yield return publish.Project.IsNew ? $"Create project \"{V(publish.Project.Name)}\"" : $"Use project \"{V(publish.Project.Name)}\" (#{publish.Project.Id})";
         yield return ProcessLine(publish);
 

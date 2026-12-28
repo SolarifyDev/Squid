@@ -56,6 +56,18 @@ public class PublishPackagePreviewerTests
         details.ShouldContain("Refresh release 1.2.3's variable snapshot");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheDetails_SayWhenThePackagesOwnDockerfileIsNotUsed_AndHowToChangeThat(bool left)
+    {
+        var publish = Sample();
+
+        publish.Build = new BuildDescription { LeavesOwnDockerfile = left };
+
+        PublishPackagePreviewer.DetailsOf(publish).Count(l => l.Contains("own Dockerfile is not used") && l.Contains("\"recipe: dockerfile\" in squid.yaml")).ShouldBe(left ? 1 : 0);
+    }
+
     [Fact]
     public void TheDetails_NameEachOfTheAppsVariables_AndWhatHappensToIt()
     {
@@ -155,6 +167,8 @@ public class PublishPackagePreviewerTests
         [new PackageScriptsNotRunException(["PreDeploy.sh"]), "package_scripts_not_run", "withoutPackageScripts"],
         [new PublishTargetRolesConflictException(["web"], ["api"]), "TargetRolesConflict", "targetRoles"],
         [new PublishRecipeTargetMismatchException("dockerfile", [Squid.Message.Enums.Deployments.ActionTargetKind.Ssh], [Squid.Message.Enums.Deployments.ActionTargetKind.KubernetesAgent], 6, "kubernetes-containers"), "RecipeTargetMismatch", "RecipeKind"],
+        [new PublicValuesNotConfirmedException([new BuildPublicValue { Name = "VITE_KEY", File = ".env", LooksPrivate = true }], PublicValuesNotConfirmedException.ByName), "public_values_not_confirmed", "confirmedPublicNames"],
+        [new PublishPackageReplacedException("Acme.Web", "1.2.3"), "Conflict", "packageSha256"],
         [new BuiltInFeedNotFoundException(3), "BuiltInFeedNotFound", null],
         [new PublishProjectNameConflictException("Acme.Web"), "Conflict", null],
         [new PermissionDeniedException(Permission.ProcessEdit, "out of scope"), "PermissionDenied", null],
