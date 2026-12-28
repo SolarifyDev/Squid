@@ -71,6 +71,12 @@ public abstract class PublishRecipeDockerTest
 
         public bool WithoutVariablesFile { get; set; }
 
+        /// <summary>What happens in the extraction folder before the script runs, for things a zip written here cannot hold, such as a link.</summary>
+        public Action<string> AfterExtraction { get; set; }
+
+        /// <summary>Constants of the script a test cannot wait for or bring about, by name. The script has to have them.</summary>
+        public Dictionary<string, string> Constants { get; } = new();
+
         public string LastScript { get; private set; }
 
         public string VariablesFile => Path.Combine(_root, ScriptVariablesFile.FileName);
@@ -181,11 +187,14 @@ public abstract class PublishRecipeDockerTest
 
             WriteZip(archive, files);
             ZipFile.ExtractToDirectory(archive, installDir);
+            AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
             var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = Variables != null }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
+
+            foreach (var (name, value) in Constants) script = SetConstant(script, name, value);
 
             await File.WriteAllTextAsync(scriptPath, script);
             WriteVariablesFile(plan);
@@ -244,6 +253,15 @@ public abstract class PublishRecipeDockerTest
             script.ShouldContain(original, Case.Sensitive, "the script no longer has the health timeout assignment this test shortens");
 
             return script.Replace(original, $"HEALTH_TIMEOUT_SECONDS={seconds}", StringComparison.Ordinal);
+        }
+
+        private static string SetConstant(string script, string name, string value)
+        {
+            var assignment = new System.Text.RegularExpressions.Regex($"^{name}=.*$", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+            assignment.Count(script).ShouldBe(1, $"the script no longer sets {name} exactly once");
+
+            return assignment.Replace(script, $"{name}={value}");
         }
 
         private static void WriteZip(string path, IEnumerable<(string Path, string Content)> files)
@@ -516,7 +534,7 @@ public abstract class PublishRecipeDockerTest
         {
             if (!await Task.Run(() => _process.WaitForExit(300_000))) throw new TimeoutException($"The script did not end. Output:\n{Output}");
 
-            _process.WaitForExit();
+            WaitForTheRestOfTheOutput();
 
             return new ScriptRun(_process.ExitCode, Output);
         }
@@ -537,8 +555,18 @@ public abstract class PublishRecipeDockerTest
         /// <summary>SIGTERM to the script and to the paused command under it, as a stopping agent would; the script's trap then runs.</summary>
         public ScriptRun Terminate() => Signal("TERM", children: true);
 
+        /// <summary>SIGTERM to the script alone, as a stopped SSH deployment sends it: what the script started, it has to end itself.</summary>
+        public ScriptRun TerminateTheScriptAlone() => Signal("TERM", children: false);
+
         /// <summary>SIGKILL to the script and the paused command: nothing can trap it, so only the next run can put things right.</summary>
         public ScriptRun Kill() => Signal("KILL", children: true);
+
+        // The output ends when the last process that writes to it has ended; one that was left behind would keep this waiting for ever.
+        private void WaitForTheRestOfTheOutput()
+        {
+            if (!Task.Run(_process.WaitForExit).Wait(TimeSpan.FromSeconds(60)))
+                throw new TimeoutException($"The script ended, and after 60 seconds something it started still held its output open. Running now:\n{Run("/bin/ps", ["-eo", "pid,ppid,etime,args"], null, TimeSpan.FromSeconds(10)).Output}\nOutput of the script:\n{Output}");
+        }
 
         private ScriptRun Signal(string signal, bool children)
         {
@@ -550,7 +578,7 @@ public abstract class PublishRecipeDockerTest
 
             if (!_process.WaitForExit(120_000)) throw new TimeoutException($"The script did not end after SIG{signal}. Output:\n{Output}");
 
-            _process.WaitForExit();
+            WaitForTheRestOfTheOutput();
 
             return new ScriptRun(_process.ExitCode, Output);
         }

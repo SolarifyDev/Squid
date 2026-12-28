@@ -23,11 +23,25 @@ CANDIDATE_NAME="${CONTAINER_NAME}-candidate"
 PREVIOUS_NAME="${CONTAINER_NAME}-previous"
 PREVIOUS_IMAGE_TAG=""
 SWAP_ACTIVE=0
+WORK_PID=""
 START_ERROR=""
 HAS_ANSWERED=0
 FAILURE_CODE=unknown
 FAILURE_DETAIL=""
 FAILURE_ONLY=0
+
+# A Docker tag is at most 128 characters of [A-Za-z0-9_.-] and cannot start with '.' or '-'.
+docker_tag() {
+  local tag
+  tag="$(printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-128)"
+
+  case "$tag" in
+    [A-Za-z0-9_]*) ;;
+    *) tag="$(printf 'v%s' "$tag" | cut -c1-128)" ;;
+  esac
+
+  printf '%s' "$tag"
+}
 
 require_docker() {
   command -v docker >/dev/null 2>&1 || fail_because no_docker "" "Docker is required on this target but 'docker' was not found on the PATH. Install Docker on the target, then deploy again."
@@ -276,6 +290,11 @@ live_is_healthy() {
   container_running "$CONTAINER_NAME" && wait_healthy "$CONTAINER_NAME" 20
 }
 
+# Only what goes wrong is worth showing; on success docker prints the name.
+start_again() {
+  docker start "$CONTAINER_NAME" >/dev/null
+}
+
 # Puts the previous container back under the live name and starts it. Safe to call when nothing is in progress.
 restore_previous() {
   if container_exists "$PREVIOUS_NAME"; then
@@ -284,7 +303,7 @@ restore_previous() {
   fi
 
   if container_exists "$CONTAINER_NAME" && ! container_running "$CONTAINER_NAME"; then
-    docker start "$CONTAINER_NAME" >/dev/null || log "ERROR: the previous version could not be started again. Its container is '$CONTAINER_NAME'; start it by hand."
+    shown start_again || log "ERROR: the previous version could not be started again. Its container is '$CONTAINER_NAME'; start it by hand."
   fi
 }
 
@@ -296,10 +315,45 @@ rollback_swap() {
   restore_previous
 }
 
+# with_children PID: it and everything it started, the youngest first. The docker command can be a wrapper around the real one, which would go on without it.
+with_children() {
+  local child
+
+  for child in $({ ps -A -o pid= -o ppid= 2>/dev/null || ps -o pid,ppid 2>/dev/null; } | awk -v parent="$1" '$2 == parent { print $1 }' || true); do with_children "$child"; done
+
+  printf '%s\n' "$1"
+}
+
+# ended_within SECONDS PID...: whether all of them ended in that time.
+ended_within() {
+  local until=$((SECONDS + $1))
+  shift
+
+  while kill -0 "$@" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$until" ]; then return 1; fi
+    sleep 0.5
+  done
+}
+
+# A command the recipe part started in the background and names in WORK_PID must not go on when this script ends.
+stop_work() {
+  local pids
+
+  if [ -z "$WORK_PID" ]; then return 0; fi
+
+  pids="$(with_children "$WORK_PID")"
+  WORK_PID=""
+
+  # Not quoted: one id a word.
+  kill $pids 2>/dev/null || true
+  ended_within 10 $pids || kill -9 $pids 2>/dev/null || true
+}
+
 on_exit() {
   local code=$?
 
   trap - EXIT
+  stop_work
   rollback_swap
   exit "$code"
 }
@@ -325,7 +379,7 @@ recover_interrupted_swap() {
 
   if container_exists "$CONTAINER_NAME" && ! container_running "$CONTAINER_NAME"; then
     log "The running version was found stopped; starting it again."
-    docker start "$CONTAINER_NAME" >/dev/null || true
+    shown start_again || true
   fi
 }
 
@@ -367,6 +421,24 @@ record_previous_image_tag() {
   esac
 }
 
+# When Squid writes the Dockerfile, Docker's older builder leaves the image the project was built in without a name, which makes the next build fast. The newest stays; older ones go, only this app's, and
+# none that a container uses. Docker does not always remove the images below one with it; they are then without a name themselves, so it is asked again until nothing changes.
+remove_older_leftovers() {
+  local id older before=""
+
+  while older="$(docker images -q --filter dangling=true --filter "label=squid.app=$CONTAINER_NAME" 2>/dev/null | tail -n +2 || true)" && [ "$older" != "$before" ]; do
+    for id in $older; do docker rmi "$id" >/dev/null 2>&1 || true; done
+
+    before="$older"
+  done
+}
+
+# Docker sends a file of the build folder again only when its size or time changed. The files of an archive can carry the same fixed time in every version, so a
+# change that keeps a file's size would be missed and the old content built again. The layer cache compares contents, so it still works.
+renew_file_times() {
+  shown find "$BUILD_DIR" -type f -exec touch {} + || log "The files' times could not be updated."
+}
+
 # After a successful swap: the images of this app except the running one and the one it replaced (kept for a quick rollback).
 cleanup_images() {
   if [ -z "$IMAGE_REPO" ]; then return 0; fi
@@ -377,6 +449,8 @@ cleanup_images() {
 
     docker rmi "${IMAGE_REPO}:${tag}" >/dev/null 2>&1 || true
   done
+
+  remove_older_leftovers
 }
 
 swap_in() {

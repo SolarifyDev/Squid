@@ -288,7 +288,7 @@ public class ScriptVariableSafetyTests : IDisposable
         var plan = await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None);
         var script = ScriptOf(plan);
         var start = script.IndexOf("docker_tag() {", StringComparison.Ordinal);
-        var end = script.IndexOf("prepare_image() {", StringComparison.Ordinal);
+        var end = script.IndexOf("require_docker() {", StringComparison.Ordinal);
         var function = script[start..end];
 
         var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
@@ -313,7 +313,7 @@ public class ScriptVariableSafetyTests : IDisposable
 
         var plan = await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None);
         var script = ScriptOf(plan);
-        var function = script[script.IndexOf("docker_tag() {", StringComparison.Ordinal)..script.IndexOf("prepare_image() {", StringComparison.Ordinal)];
+        var function = script[script.IndexOf("docker_tag() {", StringComparison.Ordinal)..script.IndexOf("require_docker() {", StringComparison.Ordinal)];
 
         var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true };
 
@@ -388,6 +388,34 @@ public class ScriptVariableSafetyTests : IDisposable
 
         (await errors).Trim().ShouldBe("ERROR: the sentence");
         line.ShouldBe($"##squid[publishFailure code=\"{Encoded(code)}\" detail=\"{Encoded(detail)}\"{(only == null ? "" : $" only=\"{Encoded(only)}\"")}]");
+    }
+
+    // The names of the project's files and Docker's own words can hold a line that looks like a message; each place that lets a tool speak shows it as text.
+    [Theory]
+    [InlineData("restore_previous", "container_exists() { [ \"$1\" = name ]; }; container_running() { return 1; }", "start it by hand")]
+    [InlineData("recover_interrupted_swap", "container_exists() { [ \"$1\" = name ]; }; container_running() { return 1; }", "starting it again")]
+    [InlineData("prepare_image", "docker_tag() { echo 1; }; BUILD_SUB_PATH=''; RELEASE_VERSION=1; INSTALL_DIR=\"$(mktemp -d)\"; : > \"$INSTALL_DIR/Dockerfile\"", "could not be updated")]
+    public async Task WhatAToolSays_IsNoMessageToTheServer(string function, string setUp, string own)
+    {
+        if (!HasBash) return;
+
+        var script = ScriptOf(await new DockerfileRecipe().RenderAsync(Context(DockerFacts()), CancellationToken.None));
+        var functions = string.Concat(new[] { "shown", "log", "start_again", "renew_file_times", function }.Select(f => Function(script, f)));
+
+        var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
+
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add($"set -o pipefail; {functions}CONTAINER_NAME=name; PREVIOUS_NAME=name-previous; {setUp}\nsay() {{ printf 'a\\n##squid[publishResult port=\"OTk5OQ==\"]\\n' >&2; return 1; }}; docker() {{ say; }}; find() {{ say; }}; fail_because() {{ :; }}\n{function}");
+
+        using var process = Process.Start(info)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var lines = (await process.StandardOutput.ReadToEndAsync() + "\n" + await errors).Split('\n', '\r');
+
+        await process.WaitForExitAsync();
+
+        lines.ShouldContain(l => l.Contains(own));
+        lines.ShouldContain(l => l.StartsWith("  ##squid["));
+        lines.ShouldNotContain(l => l.StartsWith("##squid["));
     }
 
     // One function of the script: from its name to the first line that closes it.
