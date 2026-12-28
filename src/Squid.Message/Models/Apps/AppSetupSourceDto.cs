@@ -6,7 +6,10 @@ public sealed record AppSetupSourceDto
     /// <summary>The address that was given, without a user name, password, query or fragment.</summary>
     public string Address { get; init; }
 
-    /// <summary>The branch, tag or commit; null until it was fetched, as everything below.</summary>
+    /// <summary>Nobody named the package, so Squid chose a name after the repository that is nobody else's.</summary>
+    public bool PackageNamedBySquid { get; init; }
+
+    /// <summary>The branch, tag or commit; null until it was fetched, and everything below is empty.</summary>
     public string Reference { get; init; }
 
     /// <summary>The folder of the repository; null for all of it.</summary>

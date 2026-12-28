@@ -203,7 +203,159 @@ public partial class AppSetupIntegrationTests
         var waiting = (await StateAsync(agreed.Id)).Run;
         waiting.Status.ShouldBe(AppSetupStatus.Waiting, $"{waiting.ResultCode} {waiting.ResultDetail}");
         (await MadeAsync()).ShouldBe(new Made(1, 1, 1, 1));
+        (await VersionsAsync("shop")).ShouldHaveSingleItem("starting again makes no second version");
+        (await VersionsAsync("shop-2")).ShouldBeEmpty("and no second package");
     });
+
+    // ── A name nobody chose ───────────────────────────────
+
+    // A Deploy project that uses such a package could take the newest version of it for its next release.
+    [Theory]
+    [InlineData("an uploaded package")]
+    [InlineData("an app that was uploaded")]
+    [InlineData("a repository of the same name")]
+    [InlineData("another folder of the repository")]
+    [InlineData("an app without a version")]
+    public Task APackageOfSomethingElse_GetsNoVersion_WhenNobodyNamedOne(string there) => WithRepositoryAsync(async (server, repository) =>
+    {
+        var world = await SetUpAsync();
+        var person = await AddPersonAsync(world.SpaceId, WhoMayAlsoPush);
+
+        await TakeShopAsync(there, world, person, server, repository);
+
+        var before = await VersionsOfAnyCaseAsync("shop");
+        var run = await StartAsync(world, person, c => (c.Name, c.PackageId, c.Version, c.SourceAddress) = ("Second shop", null, null, PageOf(server)));
+        await RunQueuedAsync();
+
+        run.PackageId.ShouldBe("shop-2");
+        run.Source.PackageNamedBySquid.ShouldBeTrue();
+        var waiting = (await StateAsync(run.Id)).Run;
+        waiting.Status.ShouldBe(AppSetupStatus.Waiting, $"{waiting.ResultCode} {waiting.ResultDetail}");
+        (await VersionsAsync("shop-2")).Count.ShouldBe(1);
+        (await VersionsOfAnyCaseAsync("shop")).ShouldBe(before);
+    });
+
+    private async Task TakeShopAsync(string there, World world, Person person, GitHttpsServer server, TestRepository repository)
+    {
+        switch (there)
+        {
+            case "an uploaded package":
+                await PushAsync(world.SpaceId, "1.0.0", "Shop");
+                break;
+            case "an app that was uploaded":
+            case "an app without a version":
+                await PushAsync(world.SpaceId, "1.0.0", "Shop");
+                await StartAsync(world, person, c => c.PackageId = "Shop");
+                await RunQueuedAsync();
+                if (there == "an app without a version") await SqlAsync($"DELETE FROM builtin_package WHERE package_id = 'Shop'");
+                break;
+            case "a repository of the same name":
+                server.Create("other/shop", ("web/index.html", "other"));
+                await StartFromAsync(world, person, $"{server.Url}/other/shop/-/tree/main/web");
+                await RunQueuedAsync();
+                break;
+            default:
+                repository.Commit("api", ("api/index.html", "api"));
+                await StartFromAsync(world, person, PageOf(server, "api"));
+                await RunQueuedAsync();
+                break;
+        }
+    }
+
+    private Task<List<int>> VersionsOfAnyCaseAsync(string packageId) => ReadAsync(r => r.QueryNoTracking<BuiltInPackage>(p => p.PackageId.ToLower() == packageId).OrderBy(p => p.Id).Select(p => p.Id).ToListAsync());
+
+    [Fact]
+    public Task TheAppOfTheSameFolder_IsToldOf_AndNotMadeTwice() => WithRepositoryAsync(async (server, _) =>
+    {
+        var world = await SetUpAsync();
+        var person = await AddPersonAsync(world.SpaceId, WhoMayAlsoPush);
+        await StartFromAsync(world, person, PageOf(server));
+        await RunQueuedAsync();
+        await SqlAsync($"UPDATE app_setup_run SET status = 'Succeeded', finished_date = now()");
+
+        await Should.ThrowAsync<AppAlreadyExistsException>(() => StartFromAsync(world, person, PageOf(server)));
+    });
+
+    [Fact]
+    public Task APackageThePersonNamed_StaysTheirChoice() => WithRepositoryAsync(async (server, _) =>
+    {
+        var world = await SetUpAsync();
+        await PushAsync(world.SpaceId, "1.0.0", "shop");
+        var run = await StartFromAsync(world, await AddPersonAsync(world.SpaceId, WhoMayAlsoPush), PageOf(server), packageId: "shop");
+        await RunQueuedAsync();
+
+        (run.PackageId, run.Source.PackageNamedBySquid, (await VersionsAsync("shop")).Count).ShouldBe(("shop", false, 2));
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task TwoStartsAtTheSameMoment_ShareNoPackage(bool sameFolder) => WithRepositoryAsync(async (server, repository) =>
+    {
+        var world = await SetUpAsync();
+        var people = new[] { await AddPersonAsync(world.SpaceId, WhoMayAlsoPush), await AddPersonAsync(world.SpaceId, WhoMayAlsoPush) };
+        repository.Commit("api", ("api/index.html", "api"));
+
+        var refusals = await Task.WhenAll(people.Select(async (person, i) => await Record.ExceptionAsync(() => StartFromAsync(world, person, PageOf(server, sameFolder || i == 0 ? "web" : "api")))));
+        var packages = await ReadAsync(r => r.QueryNoTracking<AppSetupRun>().Select(x => x.PackageId).OrderBy(id => id).ToListAsync());
+
+        packages.ShouldBe(sameFolder ? ["shop"] : ["shop", "shop-2"]);
+        refusals.Where(ex => ex != null).Select(ex => ex.GetType()).ShouldBe(sameFolder ? [typeof(AppSetupInProgressException)] : []);
+    });
+
+    // The package was free when the run was started.
+    [Fact]
+    public Task ANameThatIsTakenWhileTheRepositoryIsRead_GetsNoVersion() => WithRepositoryAsync(async (server, _) =>
+    {
+        var world = await SetUpAsync();
+        var run = await StartFromAsync(world, await AddPersonAsync(world.SpaceId, WhoMayAlsoPush), PageOf(server));
+        await PushAsync(world.SpaceId, "1.0.0", "Shop");
+        await RunQueuedAsync();
+
+        var over = (await StateAsync(run.Id)).Run;
+        (over.Status, over.ResultCode).ShouldBe((AppSetupStatus.Failed, AppSetupResultCodes.Refused));
+        over.ResultDetail.ShouldContain("Start again");
+        (await VersionsOfAnyCaseAsync("shop")).Count.ShouldBe(1);
+    });
+
+    // Whoever may change the app but not the space's packages has no other way to remove a version that could not be published.
+    [Fact]
+    public Task AVersionFetchedForAnApp_CanBeTakenBack() => WithRepositoryAsync(async (server, _) =>
+    {
+        var world = await SetUpAsync();
+        var app = await PublishDirectlyAsync(world, world.Owner, "1.0.2");
+        var run = await StartFromAsync(world, world.Owner, PageOf(server), app.ProjectId);
+        Server.Meanwhile = ("source kept", _ => CancelAsync(world, run.Id));
+        await RunQueuedAsync();
+
+        var over = (await StateAsync(run.Id)).Run;
+        over.Status.ShouldBe(AppSetupStatus.Cancelled);
+        (await VersionsAsync(PackageId)).ShouldContain(v => v.Version == over.Version);
+
+        var deleted = await AsAsync(world.Owner, mediator => mediator.SendAsync<DeleteAppVersionCommand, DeleteAppVersionResponse>(new DeleteAppVersionCommand { SpaceId = world.SpaceId, ProjectId = app.ProjectId, Version = over.Version }));
+
+        deleted.Data.Deleted.ShouldBeTrue();
+        (await VersionsAsync(PackageId)).ShouldNotContain(v => v.Version == over.Version);
+    });
+
+    [Fact]
+    public async Task AllSpacesTogether_ReadNoMoreRepositoriesThanTheLimit()
+    {
+        var world = await SetUpAsync();
+        var spaces = new[] { world.SpaceId, await AddOtherSpaceAsync() };
+
+        await Run<IAppSetupStore>(async store =>
+        {
+            Task<int?> AddRunAsync(int spaceId, int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = spaceId, UserId = world.Owner.UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, null, new AppSetupLimits(100, 100, 100, 100, 2), CancellationToken.None);
+
+            const string source = """{"address":"https://github.com/acme/shop"}""";
+
+            (await AddRunAsync(spaces[0], 1, source)).ShouldNotBeNull();
+            (await AddRunAsync(spaces[1], 2, source)).ShouldNotBeNull();
+            (await Should.ThrowAsync<AppSetupFetchLimitReachedException>(() => AddRunAsync(spaces[0], 3, source))).Message.ShouldBe("Squid is already reading 2 repositories. Try again soon.");
+            (await AddRunAsync(spaces[0], 4, null)).ShouldNotBeNull("an uploaded package reads none");
+        });
+    }
 
     [Theory]
     [InlineData("missing", "The folder was not found in the repository.")]
@@ -270,7 +422,7 @@ public partial class AppSetupIntegrationTests
     public async Task ManyFetchesAtOnce_NeverPassTheirLimit_AndLeaveTheOtherRunsAlone(bool ofOnePerson)
     {
         var world = await SetUpAsync();
-        var limits = ofOnePerson ? new AppSetupLimits(100, 100, 2, 100) : new AppSetupLimits(100, 100, 100, 2);
+        var limits = ofOnePerson ? new AppSetupLimits(100, 100, 2, 100, 100) : new AppSetupLimits(100, 100, 100, 2, 100);
         var people = ofOnePerson ? [world.Owner] : new[] { world.Owner, await AddPersonAsync(world.SpaceId) };
 
         await Run<IAppSetupStore>(async store =>

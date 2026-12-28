@@ -14,7 +14,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string LockSpaceSql = "SELECT pg_advisory_xact_lock(hashtext('app_setup_run'), $1)";
 
-    private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*), count(*) FILTER (WHERE user_id = $2 AND step = 'Fetch'), count(*) FILTER (WHERE step = 'Fetch') FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
+    private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*), count(*) FILTER (WHERE user_id = $2 AND step = 'Fetch'), count(*) FILTER (WHERE step = 'Fetch'), (SELECT count(*) FROM app_setup_run WHERE step = 'Fetch' AND status IN ('Queued', 'Running', 'Waiting')) FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
 
     private const string InsertSql = """
         INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, source, package_sha256, max_publishes, approved_until, without_package_scripts)
@@ -139,15 +139,18 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private static async Task EnsureWithinLimitsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AppSetupRun run, AppSetupLimits limits, CancellationToken ct)
     {
-        var open = (await AssistantDb.QueryAsync(connection, transaction, CountOpenSql, [run.SpaceId, run.UserId], r => (Person: r.GetInt64(0), Space: r.GetInt64(1), PersonFetching: r.GetInt64(2), SpaceFetching: r.GetInt64(3)), ct).ConfigureAwait(false)).Single();
+        var open = (await AssistantDb.QueryAsync(connection, transaction, CountOpenSql, [run.SpaceId, run.UserId], r => (Person: r.GetInt64(0), Space: r.GetInt64(1), PersonFetching: r.GetInt64(2), SpaceFetching: r.GetInt64(3), Fetching: r.GetInt64(4)), ct).ConfigureAwait(false)).Single();
 
         if (open.Person >= limits.PerPerson) throw new AppSetupLimitReachedException(limits.PerPerson, true);
         if (open.Space >= limits.PerSpace) throw new AppSetupLimitReachedException(limits.PerSpace, false);
 
         if (run.Source == null) return;
 
-        if (open.PersonFetching >= limits.FetchingPerPerson) throw new AppSetupFetchLimitReachedException(limits.FetchingPerPerson, true);
-        if (open.SpaceFetching >= limits.FetchingPerSpace) throw new AppSetupFetchLimitReachedException(limits.FetchingPerSpace, false);
+        if (open.PersonFetching >= limits.FetchingPerPerson) throw new AppSetupFetchLimitReachedException(limits.FetchingPerPerson, $"You are already publishing {limits.FetchingPerPerson} apps whose repositories are still being read. Wait until one of them is read.");
+        if (open.SpaceFetching >= limits.FetchingPerSpace) throw new AppSetupFetchLimitReachedException(limits.FetchingPerSpace, $"{limits.FetchingPerSpace} repositories are already being read in this space. Wait until one of them is read.");
+
+        // The lock is the space's, so starts in several spaces at once may pass this one by a few.
+        if (open.Fetching >= limits.Fetching) throw new AppSetupFetchLimitReachedException(limits.Fetching, $"Squid is already reading {limits.Fetching} repositories. Try again soon.");
     }
 
     public async Task<int?> ClaimAsync(int runId, string owner, TimeSpan lease, int maxFailures, CancellationToken ct)

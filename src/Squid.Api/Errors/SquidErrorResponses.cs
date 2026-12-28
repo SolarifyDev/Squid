@@ -180,6 +180,7 @@ public static class SquidErrorResponses
         AppSetupInProgressException => HttpStatusCode.Conflict,
         AppSetupLimitReachedException => HttpStatusCode.Conflict,
         AppSetupFetchLimitReachedException => HttpStatusCode.Conflict,
+        AppSourcePackageTakenException => HttpStatusCode.Conflict,
         AppSetupBusyException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,

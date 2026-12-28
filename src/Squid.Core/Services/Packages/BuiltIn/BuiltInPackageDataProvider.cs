@@ -32,6 +32,17 @@ public class BuiltInPackageDataProvider(IRepository repository, IUnitOfWork unit
         return repository.QueryNoTracking<BuiltInPackage>(p => p.FeedId == feedId && p.PackageId.ToLower() == lowered).OrderByDescending(p => p.PublishedDate).ThenByDescending(p => p.Id).ToListAsync(ct);
     }
 
+    public Task<List<BuiltInPackage>> ListNewestAsync(int feedId, string packageId, CancellationToken ct)
+    {
+        var lowered = packageId.ToLowerInvariant();
+        var numbered = lowered + "-";
+
+        return repository.QueryNoTracking<BuiltInPackage>(p => p.FeedId == feedId && (p.PackageId.ToLower() == lowered || p.PackageId.ToLower().StartsWith(numbered)))
+            .GroupBy(p => p.PackageId.ToLower())
+            .Select(versions => versions.OrderByDescending(p => p.PublishedDate).ThenByDescending(p => p.Id).First())
+            .ToListAsync(ct);
+    }
+
     public async Task<List<BuiltInPackageDto>> ListPackagesAsync(int feedId, string filter, int take, CancellationToken ct)
     {
         var lowered = filter?.Trim().ToLowerInvariant() ?? string.Empty;

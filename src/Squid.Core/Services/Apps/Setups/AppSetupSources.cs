@@ -16,13 +16,13 @@ namespace Squid.Core.Services.Apps.Setups;
 public interface IAppSetupSources : IScopedDependency
 {
     /// <summary>
-    /// The package a run from <see cref="StartAppSetupCommand.SourceAddress"/> stores what it fetches in: the app's own, or for a new app the one that was named, else one named after the repository. Refuses here what
+    /// The package a run from <see cref="StartAppSetupCommand.SourceAddress"/> stores what it fetches in: the app's own, or for a new app the one that was named, else one of its own named after the repository (<see cref="IAppSourcePackages"/>). Refuses here what
     /// storing it would refuse later, so a person hears of it at once.
     /// </summary>
     Task<string> FindPackageAsync(StartAppSetupCommand command, ActingPerson person, CancellationToken ct);
 }
 
-public sealed partial class AppSetupSources(IAppPlacementDataProvider apps, IAppPackageGuard guard, IAuthorizationService authorization) : IAppSetupSources
+public sealed partial class AppSetupSources(IAppPlacementDataProvider apps, IAppPackageGuard guard, IAppSourcePackages packages, IAuthorizationService authorization) : IAppSetupSources
 {
     /// <summary>How many names of left-out files a run keeps.</summary>
     public const int MaxNames = 50;
@@ -40,12 +40,17 @@ public sealed partial class AppSetupSources(IAppPlacementDataProvider apps, IApp
 
         await authorization.EnsurePermissionAsync(new PermissionCheckRequest { UserId = person.UserId, Permission = Permission.FeedEdit, SpaceId = person.SpaceId }, ct).ConfigureAwait(false);
 
-        var packageId = string.IsNullOrWhiteSpace(command.PackageId) ? NameOf(command.SourceAddress) : BuiltInPackageIds.Resolve(command.PackageId, null);
+        if (IsNamedBySquid(command)) return await packages.FindAsync(person.SpaceId, NameOf(command.SourceAddress), command.SourceAddress, ct).ConfigureAwait(false);
+
+        var packageId = BuiltInPackageIds.Resolve(command.PackageId, null);
 
         await guard.EnsureIsNoAppAsync(person.SpaceId, packageId, ct).ConfigureAwait(false);
 
         return packageId;
     }
+
+    /// <summary>A new app from a repository, without a name for its package.</summary>
+    public static bool IsNamedBySquid(StartAppSetupCommand command) => command.SourceAddress != null && command.ProjectId == null && string.IsNullOrWhiteSpace(command.PackageId);
 
     /// <summary>The repository's name as a package id. Not the folder's: which part of a page address is the folder only the repository can tell.</summary>
     public static string NameOf(string sourceAddress)
@@ -64,7 +69,7 @@ public sealed partial class AppSetupSources(IAppPlacementDataProvider apps, IApp
     }
 
     /// <summary>What is stored with a run that was just started.</summary>
-    public static string Of(string sourceAddress) => sourceAddress == null ? null : JsonSerializer.Serialize(new AppSetupSourceDto { Address = GitAddress.Clean(sourceAddress) }, Json);
+    public static string Of(string sourceAddress, bool isNamedBySquid = false) => sourceAddress == null ? null : JsonSerializer.Serialize(new AppSetupSourceDto { Address = GitAddress.Clean(sourceAddress), PackageNamedBySquid = isNamedBySquid }, Json);
 
     /// <summary>What is stored once it was fetched.</summary>
     public static string Of(AppSetupSourceDto source, GitLocation location, GitSnapshot snapshot) => JsonSerializer.Serialize(source with

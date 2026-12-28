@@ -129,6 +129,8 @@ internal sealed class FakeBuiltInPackageDataProvider : IBuiltInPackageDataProvid
         return Task.FromResult(_rows.Where(r => r.FeedId == feedId && string.Equals(r.PackageId, packageId, StringComparison.OrdinalIgnoreCase)).OrderByDescending(r => r.PublishedDate).ToList());
     }
 
+    public Task<List<BuiltInPackage>> ListNewestAsync(int feedId, string packageId, CancellationToken ct) => throw new NotSupportedException("asked of a real database in the integration tests");
+
     public Task<List<BuiltInPackageDto>> ListPackagesAsync(int feedId, string filter, int take, CancellationToken ct)
     {
         var matching = _rows.Where(r => r.FeedId == feedId && r.PackageId.Contains(filter ?? string.Empty, StringComparison.OrdinalIgnoreCase));

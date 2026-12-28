@@ -27,6 +27,9 @@ public class StoreAppSourceCommand : ICommand, ISpaceScoped
     /// <summary>The package of a new app.</summary>
     public string PackageId { get; set; }
 
+    /// <summary>Nobody named that package: it takes the version only when its newest one came from the same folder of the same repository, or when it has none.</summary>
+    public bool PackageNamedBySquid { get; set; }
+
     public PackageOrigin Origin { get; set; }
 
     public long SizeBytes { get; set; }

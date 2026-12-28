@@ -14,10 +14,16 @@ public sealed class AppSetupLimitReachedException(int limit, bool ofThePerson) :
     public int Limit { get; } = limit;
 }
 
-/// <summary>The person, or the space, has as many runs reading a repository as they may.</summary>
-public sealed class AppSetupFetchLimitReachedException(int limit, bool ofThePerson) : InvalidOperationException(ofThePerson ? $"You are already publishing {limit} apps whose repositories are still being read. Wait until one of them is read." : $"{limit} repositories are already being read in this space. Wait until one of them is read.")
+/// <summary>The person, the space, or all of Squid has as many runs reading a repository as they may.</summary>
+public sealed class AppSetupFetchLimitReachedException(int limit, string message) : InvalidOperationException(message)
 {
     public int Limit { get; } = limit;
+}
+
+/// <summary>Between the start of a run and the end of its fetch, somebody else began to use the name Squid had chosen for the package.</summary>
+public sealed class AppSourcePackageTakenException(string packageId) : InvalidOperationException($"The package {packageId} is used for something else since this run was started, so nothing was stored in it. Start again, and Squid takes another name.")
+{
+    public string PackageId { get; } = packageId;
 }
 
 /// <summary>There is nothing to publish at the address: the folder holds no file, or only ones that were left out.</summary>

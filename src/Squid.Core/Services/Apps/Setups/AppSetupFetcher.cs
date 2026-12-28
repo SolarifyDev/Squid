@@ -37,7 +37,7 @@ public sealed class AppSetupFetcher(IGitSourceLocator locator, IGitSnapshotWrite
 
             EnsureNotEmpty(snapshot);
 
-            var stored = await StoreAsync(run, OriginOf(location, snapshot), zip, ct).ConfigureAwait(false);
+            var stored = await StoreAsync(run, source, OriginOf(location, snapshot), zip, ct).ConfigureAwait(false);
 
             return await store.KeepFetchedAsync(run.Id, claim, new AppSetupFetched(stored.Version, stored.Sha256, AppSetupSources.Of(source, location, snapshot)), ct).ConfigureAwait(false);
         }
@@ -61,11 +61,11 @@ public sealed class AppSetupFetcher(IGitSourceLocator locator, IGitSnapshotWrite
         Commit = snapshot.Revision.Commit
     };
 
-    private async Task<BuiltInPackageVersionDto> StoreAsync(AppSetupRun run, PackageOrigin origin, string zip, CancellationToken ct)
+    private async Task<BuiltInPackageVersionDto> StoreAsync(AppSetupRun run, AppSetupSourceDto source, PackageOrigin origin, string zip, CancellationToken ct)
     {
         await using var content = File.OpenRead(zip);
 
-        var command = new StoreAppSourceCommand { SpaceId = run.SpaceId, ProjectId = run.ProjectId, PackageId = run.PackageId, Origin = origin, Content = content, SizeBytes = content.Length };
+        var command = new StoreAppSourceCommand { SpaceId = run.SpaceId, ProjectId = run.ProjectId, PackageId = run.PackageId, PackageNamedBySquid = source.PackageNamedBySquid, Origin = origin, Content = content, SizeBytes = content.Length };
         var person = new ActingPerson(run.UserId, run.SpaceId, run.ApiKeyId, run.SignInVersion);
         var stored = await people.RunAsync(person, (mediator, token) => mediator.SendAsync<StoreAppSourceCommand, StoreAppSourceResponse>(command, token), ct).ConfigureAwait(false);
 

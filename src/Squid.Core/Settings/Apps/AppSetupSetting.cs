@@ -33,6 +33,9 @@ public class AppSetupSetting : IConfigurationSetting
     /// <summary>The same for a space.</summary>
     public int MaxFetchingPerSpace { get; set; } = 10;
 
+    /// <summary>The same for all spaces together: they share the workers of the servers with the deployments.</summary>
+    public int MaxFetching { get; set; } = 10;
+
     /// <summary>How long a run is kept after it ended, in a space that did not choose.</summary>
     public TimeSpan KeepFinished { get; set; } = TimeSpan.FromDays(30);
 
