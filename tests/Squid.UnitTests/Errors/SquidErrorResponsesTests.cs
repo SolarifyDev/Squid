@@ -23,6 +23,8 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
@@ -52,6 +54,11 @@ public class SquidErrorResponsesTests
     public static TheoryData<Type, HttpStatusCode> MappedStatuses => new()
     {
         { typeof(ValidationException), HttpStatusCode.BadRequest },
+        { typeof(RunbookNameConflictException), HttpStatusCode.Conflict },
+        { typeof(RunbookConflictException), HttpStatusCode.Conflict },
+        { typeof(RunbookValidationException), HttpStatusCode.BadRequest },
+        { typeof(RunbookEntityNotFoundException), HttpStatusCode.NotFound },
+        { typeof(ProcessContextMismatchException), HttpStatusCode.BadRequest },
         { typeof(UnauthorizedAccessException), HttpStatusCode.Unauthorized },
         { typeof(PermissionDeniedException), HttpStatusCode.Forbidden },
         { typeof(ResourceNotFoundException), HttpStatusCode.NotFound },
@@ -73,6 +80,7 @@ public class SquidErrorResponsesTests
         { typeof(OctopusImportSessionConcurrencyException), HttpStatusCode.Conflict },
         { typeof(OctopusImportSessionExpiredException), HttpStatusCode.Conflict },
         { typeof(ImportedServerTaskReadOnlyException), HttpStatusCode.Conflict },
+        { typeof(RunbookTaskOperationNotSupportedException), HttpStatusCode.Conflict },
         { typeof(VariableSetVersionConflictException), HttpStatusCode.Conflict },
         { typeof(OctopusRestException), HttpStatusCode.BadRequest },
         { typeof(OctopusImportSessionNotServerSourceException), HttpStatusCode.BadRequest },
@@ -113,6 +121,7 @@ public class SquidErrorResponsesTests
         { typeof(InvalidPackageIdException), HttpStatusCode.BadRequest },
         { typeof(PackageVersionAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(PackageVersionInUseException), HttpStatusCode.Conflict },
+        { typeof(PackageVersionBusyException), HttpStatusCode.Conflict },
         { typeof(BuiltInPackageNoLongerStoredException), HttpStatusCode.Conflict },
         { typeof(BuiltInFeedStoreInvalidException), HttpStatusCode.BadRequest },
         { typeof(BuiltInPackageTooLargeToDeployException), HttpStatusCode.Conflict },
@@ -125,6 +134,7 @@ public class SquidErrorResponsesTests
         { typeof(DeploymentValidationException), HttpStatusCode.BadRequest },
         { typeof(RecipeInputInvalidException), HttpStatusCode.BadRequest },
         { typeof(PublishFactsMissingException), HttpStatusCode.Conflict },
+        { typeof(PublishPackageReplacedException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeUnknownException), HttpStatusCode.BadRequest },
         { typeof(PublishNoRecipeFitsException), HttpStatusCode.BadRequest },
         { typeof(PublishDefaultsMissingException), HttpStatusCode.BadRequest },
@@ -134,6 +144,8 @@ public class SquidErrorResponsesTests
         { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
         { typeof(AppServerChangeException), HttpStatusCode.Conflict },
         { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
+        { typeof(AppUploadRefusedException), HttpStatusCode.Conflict },
+        { typeof(AppVersionNotDeletableException), HttpStatusCode.Conflict },
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
         { typeof(PackageBlobNotFoundException), HttpStatusCode.NotFound },
@@ -184,6 +196,9 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketRevokedException), HttpStatusCode.Forbidden },
         { typeof(Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupInProgressException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupBusyException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretRevealClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.RevealNeedsAPersonException), HttpStatusCode.Forbidden },
@@ -261,12 +276,56 @@ public class SquidErrorResponsesTests
         SquidErrorResponses.From(new InvalidOperationException("outer", new Exception("inner"))).Msg.ShouldBe("outer → inner");
     }
 
+    // 401 means that the caller has to sign in, and the page signs them out for it. That Squid may not use a folder is a fault of the server, and where the folder is stays in the log.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void From_AFolderSquidMayNotUse_IsAFaultOfTheServer_AndNamesNoFolder(bool isWrite)
+    {
+        var denied = new UnauthorizedAccessException("Access to the path '/secret-folder' is denied.");
+        Exception exception = isWrite ? new UploadedFileNotKeptException(denied) : new PackageBlobUnreadableException("a/b.zip", denied);
+
+        foreach (var response in new[] { SquidErrorResponses.From(exception), CanonicalErrorRule.From(exception) }) response.Code.ShouldBe(HttpStatusCode.InternalServerError);
+
+        SquidErrorResponses.From(exception).Msg.ShouldBe(exception.Message);
+        exception.Message.ShouldNotContain("secret-folder");
+    }
+
     [Fact]
     public void From_ValidationFailure_ListsEachFieldError()
     {
         var exception = new ValidationException(new[] { new ValidationFailure("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new ValidationFailure("ClusterUrl", "Enter the URL.") });
 
         SquidErrorResponses.From(exception).FieldErrors.ShouldBe(new[] { new SquidFieldError("ProviderConfig.ClusterName", "Enter the EKS cluster name."), new SquidFieldError("ClusterUrl", "Enter the URL.") });
+    }
+
+    [Fact]
+    public void From_RunbookValidationAndNameConflict_PopulatesErrorKindAndFieldErrors()
+    {
+        var validation = new RunbookValidationException("runbook.environment_not_allowed", "EnvironmentId", "Environment not allowed.");
+        var validationResponse = SquidErrorResponses.From(validation);
+        validationResponse.Code.ShouldBe(HttpStatusCode.BadRequest);
+        validationResponse.ErrorKind.ShouldBe("runbook.environment_not_allowed");
+        validationResponse.FieldErrors.ShouldBe([new SquidFieldError("EnvironmentId", "Environment not allowed.")]);
+
+        var conflict = new RunbookNameConflictException("Recovery");
+        var conflictResponse = SquidErrorResponses.From(conflict);
+        conflictResponse.Code.ShouldBe(HttpStatusCode.Conflict);
+        conflictResponse.ErrorKind.ShouldBe("runbook.name_conflict");
+        conflictResponse.FieldErrors.ShouldBe([new SquidFieldError("Name", conflict.Message)]);
+    }
+
+    [Fact]
+    public void From_RunbookEntityNotFound_MatchesResourceNotFoundEnvelopeToPreventCrossSpaceOracle()
+    {
+        var missingRun = SquidErrorResponses.From(new RunbookEntityNotFoundException("Runbook Run", 999999));
+        var missingRunbook = SquidErrorResponses.From(new RunbookEntityNotFoundException("Runbook", 42));
+        var crossSpace = SquidErrorResponses.From(new ResourceInUngrantedSpaceException(resourceSpaceId: 2, namedSpaceId: 1));
+
+        missingRun.Code.ShouldBe(HttpStatusCode.NotFound);
+        missingRun.Msg.ShouldBe(ResourceNotFoundException.PublicMessage);
+        Json(missingRun).ShouldBe(Json(crossSpace));
+        Json(missingRunbook).ShouldBe(Json(crossSpace));
     }
 
     [Fact]

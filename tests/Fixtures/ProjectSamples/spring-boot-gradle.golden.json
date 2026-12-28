@@ -1,0 +1,39 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "1"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "java",
+      "Source": {
+        "File": "build.gradle"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "spring-boot",
+      "Source": {
+        "File": "build.gradle",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "mysql",
+      "Source": {
+        "File": "build.gradle",
+        "Line": 7
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

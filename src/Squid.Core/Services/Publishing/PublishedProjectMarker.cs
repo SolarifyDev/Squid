@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -28,6 +29,51 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
         root[JsonKey] = new JsonObject { ["packageId"] = PackageId, ["recipe"] = Recipe, ["planHash"] = PlanHash };
 
         return root.ToJsonString();
+    }
+
+    /// <summary>
+    /// The Json somebody sent for a project, with the marker the project has: only publishing writes it, so a request neither adds, changes nor removes it. Everything else stays as sent,
+    /// and a Json whose marker is right already is not touched at all. No Json is not an empty one: it stays none, and the database refuses it as it always did, rather than losing the description.
+    /// </summary>
+    public static string Keep(string sentJson, string storedJson)
+    {
+        if (sentJson == null) return null;
+
+        var stored = RawMarkers(storedJson).LastOrDefault();
+
+        if (RawMarkers(sentJson).SequenceEqual(stored == null ? [] : [stored])) return sentJson;
+
+        return WithRawMarker(sentJson, stored);
+    }
+
+    private static List<string> RawMarkers(string json) => Read(json, root => root.EnumerateObject().Where(p => p.NameEquals(JsonKey)).Select(p => p.Value.GetRawText()).ToList()) ?? [];
+
+    private static string WithRawMarker(string json, string marker)
+    {
+        var parts = Read(json, root => root.EnumerateObject().Where(p => !p.NameEquals(JsonKey)).Select(p => $"{NameOf(p)}:{p.Value.GetRawText()}").ToList()) ?? [];
+
+        if (marker != null) parts.Add($"\"{JsonKey}\":{marker}");
+
+        return $"{{{string.Join(',', parts)}}}";
+    }
+
+    private static string NameOf(JsonProperty property) => $"\"{JsonEncodedText.Encode(property.Name, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\"";
+
+    // Null when the Json holds no object.
+    private static List<string> Read(string json, Func<JsonElement, List<string>> read)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+
+            return document.RootElement.ValueKind == JsonValueKind.Object ? read(document.RootElement) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static JsonObject ParseObject(string json)

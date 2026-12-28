@@ -2,6 +2,7 @@ using System.IO;
 using System.Linq;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Packages.BuiltIn.Uploads;
 
 namespace Squid.UnitTests.Services.Packages.BuiltIn;
 
@@ -34,6 +35,72 @@ public class UploadStagerTests
         {
             File.Delete(staged.Path);
         }
+    }
+
+    [Theory]
+    [InlineData(28, "no space is left on the disk")]
+    [InlineData(unchecked((int)0x80070070), "no space is left on the disk")]
+    [InlineData(5, "the disk could not be written")]
+    public void ADiskThatDoesNotTakeTheFile_IsToldInSquidsWords(int systemCode, string expected)
+    {
+        new UploadedFileNotKeptException(new IOException("/var/squid/secret-folder", systemCode)).Message.ShouldBe($"The file arrived, but Squid could not keep it: {expected}.");
+    }
+
+    // A real file that takes nothing. Pieces smaller than the copy's buffer too: with a buffer in the file itself they would fail only when it is closed, in the system's words.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8 * 1024)]
+    [InlineData(60 * 1024)]
+    [InlineData(200 * 1024)]
+    public async Task ADiskWithNoSpaceLeft_IsToldInSquidsWords_WhateverThePieces(int size)
+    {
+        if (!OperatingSystem.IsLinux()) return;     // only Linux has /dev/full, where every write finds the disk full
+
+        await ShouldBeToldAsync(size, "/dev/full", FileMode.Open, "no space is left on the disk");
+    }
+
+    // A disk with nothing free does not even open the file.
+    [Fact]
+    public async Task AFileThatCannotBeOpened_IsToldInSquidsWords()
+    {
+        await ShouldBeToldAsync(1, Path.Combine(Path.GetTempPath(), $"secret-folder-{Guid.NewGuid():N}", "x.upload"), FileMode.CreateNew, "the disk could not be written");
+    }
+
+    // A real folder this process may not write to.
+    [Fact]
+    public async Task AFolderWithoutTheRightToWrite_IsToldInSquidsWords()
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess) return;     // root may write everywhere
+
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"secret-folder-{Guid.NewGuid():N}"), UnixFileMode.UserRead | UnixFileMode.UserExecute).FullName;
+
+        try
+        {
+            await ShouldBeToldAsync(1, Path.Combine(folder, "x.upload"), FileMode.CreateNew, "it has no right to write to the folder the file goes to");
+        }
+        finally
+        {
+            Directory.Delete(folder);
+        }
+    }
+
+    private static async Task ShouldBeToldAsync(int size, string path, FileMode mode, string expected)
+    {
+        var thrown = await Should.ThrowAsync<UploadedFileNotKeptException>(() => UploadStager.CopyAsync(new MemoryStream(new byte[size]), path, mode, long.MaxValue, CancellationToken.None));
+
+        thrown.Message.ShouldBe($"The file arrived, but Squid could not keep it: {expected}.");
+        thrown.InnerException!.Message.ShouldContain(path, customMessage: "the log has it");
+        TicketedPackageUploader.FailureOf(thrown).ShouldBe(thrown.Message, "the upload ticket says it too, and not that the upload broke off");
+    }
+
+    // The client went away: that is the upload's end, not the disk's.
+    [Fact]
+    public async Task AnUploadThatBreaksOff_StaysWhatItWas()
+    {
+        var body = new Mock<Stream>();
+        body.Setup(b => b.ReadAsync(It.IsAny<Memory<byte>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("Unexpected end of request content."));
+
+        await Should.ThrowAsync<IOException>(() => UploadStager.StageAsync(body.Object, Limit, null, CancellationToken.None));
     }
 
     [Fact]

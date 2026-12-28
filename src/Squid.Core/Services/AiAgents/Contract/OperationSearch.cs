@@ -35,7 +35,8 @@ public static partial class OperationSearch
 
     private static bool IsOfKind(AgentOperationDto operation, string kind) => string.IsNullOrEmpty(kind) || kind == SearchOperationsRequest.AnyKind || operation.Kind == kind;
 
-    private static bool HoldsEnough(CatalogedOperation operation, IReadOnlySet<string> held) => operation.Permissions.All(p => p.UnlessSelf || p.UnlessNamed != null || held.Contains(p.Name));
+    private static bool HoldsEnough(CatalogedOperation operation, IReadOnlySet<string> held) =>
+        operation.Permissions.All(p => p.UnlessSelf || p.UnlessNamed != null || held.Contains(p.Name) || (p.InRunbookContext != null && held.Contains(p.InRunbookContext)));
 
     private static int ScoreOf(AgentOperationDto operation, IReadOnlyList<string> terms)
     {

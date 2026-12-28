@@ -10,6 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Squid.UnitTests" />
     <InternalsVisibleTo Include="Squid.Tentacle.Tests" />
+    <InternalsVisibleTo Include="Squid.E2ETests" />
   </ItemGroup>
 
   <ItemGroup>

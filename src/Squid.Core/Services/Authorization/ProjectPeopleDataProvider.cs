@@ -22,6 +22,12 @@ public interface IProjectPeopleDataProvider : IScopedDependency
 
     /// <summary>Why each of the people sees the project with the setting; no reason for whoever does not.</summary>
     Task<Dictionary<int, ProjectAccessReasons>> GetReasonsAsync(Project project, ProjectAccess access, IReadOnlyCollection<int> userIds, CancellationToken ct);
+
+    /// <summary>
+    /// One page of the accounts in use and the teams that a project of the space can be shared with: those of the space whose name contains the keyword, and whoever has it as their user name, who comes
+    /// first. Nothing tells that a user name belongs to an account that is not in use, or that only a part of one was given.
+    /// </summary>
+    Task<(List<ProjectAccessCandidateDto> Candidates, int TotalCount)> GetCandidatesPageAsync(int spaceId, string keyword, int skip, int take, CancellationToken ct);
 }
 
 /// <summary>The roles that count on a project for one person, and what being a member of its space adds to them.</summary>
@@ -58,6 +64,29 @@ public sealed class ProjectPeopleDataProvider(IRepository repository) : IProject
         var members = access == ProjectAccess.Open ? await MemberIds(project.SpaceId).Where(id => userIds.Contains(id)).ToListAsync(ct).ConfigureAwait(false) : [];
 
         return userIds.ToDictionary(id => id, id => new ProjectAccessReasons(roles[id].ToList(), members.Contains(id) ? OpenPermissions.Where(p => !roles[id].Any(role => role.AllEnvironments && Allows(role, p))).ToList() : []));
+    }
+
+    public async Task<(List<ProjectAccessCandidateDto> Candidates, int TotalCount)> GetCandidatesPageAsync(int spaceId, string keyword, int skip, int take, CancellationToken ct)
+    {
+        var text = (keyword ?? string.Empty).Trim();
+        var (part, userName) = (text.ToLowerInvariant(), text.ToUpperInvariant());
+        var members = MemberIds(spaceId);
+
+        // An account made without a name is called by its user name, often an e-mail address: neither shown nor to be guessed letter by letter.
+        var people = from u in Accounts()
+                     let at = u.DisplayName.IndexOf("@")
+                     let name = at > 0 && !u.DisplayName.Contains(" ") ? u.DisplayName.Substring(0, at) : u.DisplayName
+                     let inSpace = members.Contains(u.Id)
+                     where u.NormalizedUserName == userName || (inSpace && name.ToLower().Contains(part))
+                     select new { UserId = (int?)u.Id, TeamId = (int?)null, Name = name, u.IsService, InSpace = inSpace, ByUserName = u.NormalizedUserName == userName };
+
+        var teams = repository.QueryNoTracking<Team>(t => t.SpaceId == spaceId && t.Name.ToLower().Contains(part)).Select(t => new { UserId = (int?)null, TeamId = (int?)t.Id, t.Name, IsService = false, InSpace = true, ByUserName = false });
+        var found = people.Concat(teams);
+
+        var totalCount = await found.CountAsync(ct).ConfigureAwait(false);
+        var shown = await found.OrderByDescending(c => c.ByUserName).ThenBy(c => c.Name).ThenBy(c => c.TeamId).ThenBy(c => c.UserId).Skip(skip).Take(take).Select(c => new ProjectAccessCandidateDto { UserId = c.UserId, TeamId = c.TeamId, Name = c.Name, IsService = c.IsService, InSpace = c.InSpace }).ToListAsync(ct).ConfigureAwait(false);
+
+        return (shown, totalCount);
     }
 
     internal static bool Allows(ProjectAccessSourceDto role, string permission) => role.Permissions.Contains(permission) || role.Permissions.Contains(nameof(Permission.AdministerSystem));

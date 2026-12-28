@@ -104,7 +104,8 @@ public class ActionPropertyReadGuardTests(ITestOutputHelper output)
                 SpecialVariables.Action.ScriptBody,
                 SpecialVariables.Action.ScriptPath,
                 SpecialVariables.Action.ScriptFileName,
-                SpecialVariables.Action.ScriptSyntax
+                SpecialVariables.Action.ScriptSyntax,
+                SpecialVariables.Action.ScriptVariablesFilePrefix
             ],
             ignoreOrder: true);
         HandlerReads.Value[SpecialVariables.ActionTypes.Manual].ShouldBe([SpecialVariables.Action.ManualInstructions, SpecialVariables.Action.ManualResponsibleTeamIds], ignoreOrder: true);

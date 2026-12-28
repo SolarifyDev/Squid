@@ -36,6 +36,9 @@ public class BuiltInPackage : IEntity<int>
     /// <summary>The inspection result as JSON (jsonb). Null for a version pushed before inspection existed.</summary>
     public string Facts { get; set; }
 
+    /// <summary>Where the version came from as JSON (jsonb), see <c>PackageOrigins</c>. Null for a version pushed before it was kept.</summary>
+    public string Origin { get; set; }
+
     /// <summary>Pushed as an ephemeral upload: the stored file is removed once no deployment that uses it is still running. False for every other version.</summary>
     public bool DeleteAfterDeploy { get; set; }
 

@@ -34,7 +34,8 @@ public static class InFlightScriptMap
         [property: JsonPropertyName("s")] int StepId,
         [property: JsonPropertyName("a")] int ActionId,
         [property: JsonPropertyName("t")] string Ticket,
-        [property: JsonPropertyName("v"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Protocol = null);
+        [property: JsonPropertyName("v"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Protocol = null,
+        [property: JsonPropertyName("e"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScriptDispatchEndpoint? Endpoint = null);
 
     /// <summary>Record (or replace) the in-flight ticket for one dispatch slot (a V1 dispatch).</summary>
     public static string Add(string json, DispatchSlot slot, string scriptTicket)
@@ -45,12 +46,12 @@ public static class InFlightScriptMap
     /// with. A V1 entry omits the <c>"v"</c> field, so V1 records stay byte-identical to what servers
     /// without version negotiation wrote and read; only a non-V1 entry carries <c>"v"</c>.
     /// </summary>
-    public static string Add(string json, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol)
+    public static string Add(string json, DispatchSlot slot, string scriptTicket, ScriptProtocolVersion protocol, ScriptDispatchEndpoint? endpoint = null)
     {
         var entries = Parse(json);
 
         entries.RemoveAll(e => Matches(e, slot));
-        entries.Add(new Entry(slot.MachineId, slot.StepId, slot.ActionId, scriptTicket, protocol == ScriptProtocolVersion.V1 ? null : protocol.ToString()));
+        entries.Add(new Entry(slot.MachineId, slot.StepId, slot.ActionId, scriptTicket, protocol == ScriptProtocolVersion.V1 ? null : protocol.ToString(), endpoint));
 
         return Serialize(entries);
     }
@@ -89,7 +90,7 @@ public static class InFlightScriptMap
 
     /// <summary>Every recorded in-flight script with the protocol version it was dispatched with (V1 when the record has no version, null when unrecognised).</summary>
     public static IReadOnlyList<InFlightScript> List(string json)
-        => Parse(json).Select(e => new InFlightScript(new DispatchSlot(e.MachineId, e.StepId, e.ActionId), e.Ticket, ParseProtocol(e.Protocol))).ToList();
+        => Parse(json).Select(e => new InFlightScript(new DispatchSlot(e.MachineId, e.StepId, e.ActionId), e.Ticket, ParseProtocol(e.Protocol)) { Endpoint = e.Endpoint }).ToList();
 
     private static ScriptProtocolVersion? ParseProtocol(string? recorded)
     {

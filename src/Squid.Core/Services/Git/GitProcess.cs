@@ -140,6 +140,7 @@ internal static class GitProcess
         environment["GIT_ALLOW_PROTOCOL"] = "https";
         environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         environment["LC_ALL"] = "C";
+        environment["TZ"] = "UTC";   // a zip holds local times, and the same commit must give the same zip on every server
 
         SetConfiguration(environment, ConfigurationOf(options));
     }

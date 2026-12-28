@@ -33,7 +33,12 @@ internal static class TestArchives
         {
             foreach (var (name, content) in entries)
             {
-                using var writer = new StreamWriter(zip.CreateEntry(name).Open(), new UTF8Encoding(false));
+                // A fixed time: CreateEntry stamps "now" at 2 s granularity, so the same content would be different bytes across a boundary.
+                var entry = zip.CreateEntry(name);
+
+                entry.LastWriteTime = new DateTimeOffset(2024, 1, 2, 3, 4, 6, TimeSpan.Zero);
+
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
 
                 writer.Write(content);
             }

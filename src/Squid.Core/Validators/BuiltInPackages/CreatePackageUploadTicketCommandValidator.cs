@@ -15,11 +15,17 @@ public class CreatePackageUploadTicketCommandValidator : FluentMessageValidator<
     public CreatePackageUploadTicketCommandValidator()
     {
         RuleFor(c => c.PackageId).NotEmpty();
-        RuleFor(c => c.Mode).IsInEnum();
-        RuleFor(c => c.SizeBytes).NotNull().GreaterThan(0).When(NamesFile).WithMessage("Give the file's exact size in bytes");
-        RuleFor(c => c.Sha256).NotEmpty().Matches(Sha256Pattern).When(NamesFile).WithMessage("Give the file's SHA-256 as 64 hex characters (sha256sum or shasum -a 256 prints it)");
+
+        AddFileRules(this);
+    }
+
+    internal static void AddFileRules<T>(AbstractValidator<T> validator) where T : INamesUploadedFile
+    {
+        validator.RuleFor(c => c.Mode).IsInEnum();
+        validator.RuleFor(c => c.SizeBytes).NotNull().GreaterThan(0).When(c => NamesFile(c)).WithMessage("Give the file's exact size in bytes");
+        validator.RuleFor(c => c.Sha256).NotEmpty().Matches(Sha256Pattern).When(c => NamesFile(c)).WithMessage("Give the file's SHA-256 as 64 hex characters (sha256sum or shasum -a 256 prints it)");
     }
 
     // Curl always names its file; page mode does when either value is given.
-    private static bool NamesFile(CreatePackageUploadTicketCommand command) => command.Mode != PackageUploadMode.Page || command.SizeBytes != null || !string.IsNullOrWhiteSpace(command.Sha256);
+    private static bool NamesFile(INamesUploadedFile command) => command.Mode != PackageUploadMode.Page || command.SizeBytes != null || !string.IsNullOrWhiteSpace(command.Sha256);
 }

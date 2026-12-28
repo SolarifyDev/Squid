@@ -6,6 +6,7 @@ namespace Squid.UnitTests.Services.Packages.BuiltIn;
 /// A push that reuses a stored file must hold the file's lock from its existence check until its row is inserted, or a delete could remove the file in between. This is
 /// the seam test of that: it goes red when the push stops calling the lock, which the tests of the lock alone would never notice.
 /// </summary>
+[Collection("BuiltInStaging")]
 public class BuiltInPushBlobLockTests
 {
     private static readonly byte[] WebV1 = TestArchives.Zip(("index.html", "one"));

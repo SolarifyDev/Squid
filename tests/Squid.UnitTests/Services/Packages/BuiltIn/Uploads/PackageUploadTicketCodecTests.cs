@@ -34,6 +34,16 @@ public class PackageUploadTicketCodecTests
         json.ShouldBe($"{{\"v\":1,\"jti\":\"t-1\",\"sub\":7,\"key\":12,\"org\":2,\"sp\":3,\"pkg\":\"Acme.Web\",\"ver\":\"1.2.3\",\"size\":42,\"sha\":\"{Sha}\",\"exp\":1800000600}}", "re-pin only for a deliberate format change (new prefix and key info)");
     }
 
+    // Written last and only for an app, so every other ticket stays byte for byte what an earlier server writes and reads.
+    [Fact]
+    public void AnAppsTicket_CarriesTheApp_AfterEverythingElse()
+    {
+        var json = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(_codec.Issue(Payload(projectId: 12)).Split('.')[1]));
+
+        json.ShouldEndWith("\"exp\":1800000600,\"prj\":12}");
+        _codec.Read(_codec.Issue(Payload(projectId: 12)), Now).ShouldBeEquivalentTo(Payload(projectId: 12));
+    }
+
     [Fact]
     public void IssuedTicket_ReadsBack_AsTheSamePayload()
     {
@@ -42,6 +52,7 @@ public class PackageUploadTicketCodecTests
 
     [Theory]
     [InlineData("package")]
+    [InlineData("app")]
     [InlineData("space")]
     [InlineData("size")]
     [InlineData("digest")]
@@ -57,6 +68,7 @@ public class PackageUploadTicketCodecTests
         var segments = _codec.Issue(Payload()).Split('.');
         var tampered = part switch
         {
+            "app" => Rewrite(_codec.Issue(Payload(projectId: 12)).Split('.'), "\"prj\":12", "\"prj\":13"),
             "package" => Rewrite(segments, "\"pkg\":\"Acme.Web\"", "\"pkg\":\"Acme.Api\""),
             "space" => Rewrite(segments, "\"sp\":3", "\"sp\":4"),
             "size" => Rewrite(segments, "\"size\":42", "\"size\":43"),
@@ -115,21 +127,25 @@ public class PackageUploadTicketCodecTests
     public void ATicket_OneSecondBeforeItsExpiry_Reads() => _codec.Read(_codec.Issue(Payload()), DateTimeOffset.FromUnixTimeSeconds(Payload().ExpiresAt - 1)).Id.ShouldBe("t-1");
 
     [Theory]
-    [InlineData(7, 3, true)]
-    [InlineData(8, 3, false)]     // another user
-    [InlineData(null, 3, false)]  // no one
-    [InlineData(7, 4, false)]     // another space
-    public void Ticket_IsAcceptedOnlyFromWhomAndForTheSpaceItWasIssued(int? userId, int spaceId, bool accepted)
+    [InlineData(7, 3, 0, 0, true)]
+    [InlineData(8, 3, 0, 0, false)]     // another user
+    [InlineData(null, 3, 0, 0, false)]  // no one
+    [InlineData(7, 4, 0, 0, false)]     // another space
+    [InlineData(7, 3, 12, 12, true)]
+    [InlineData(7, 3, 12, 13, false)]   // another app
+    [InlineData(7, 3, 12, 0, false)]    // an app's ticket as one of the space's packages
+    [InlineData(7, 3, 0, 12, false)]    // and the other way round
+    public void Ticket_IsAcceptedOnlyFromWhomAndForWhatItWasIssued(int? userId, int spaceId, int issuedForProject, int projectId, bool accepted)
     {
-        var payload = _codec.Read(_codec.Issue(Payload()), Now);
+        var payload = _codec.Read(_codec.Issue(Payload(issuedForProject)), Now);
 
-        if (accepted) Should.NotThrow(() => PackageUploadTicketCodec.EnsureIssuedTo(payload, userId, spaceId));
-        else Should.Throw<PackageUploadTicketInvalidException>(() => PackageUploadTicketCodec.EnsureIssuedTo(payload, userId, spaceId));
+        if (accepted) Should.NotThrow(() => PackageUploadTicketCodec.EnsureIssuedTo(payload, userId, spaceId, projectId));
+        else Should.Throw<PackageUploadTicketInvalidException>(() => PackageUploadTicketCodec.EnsureIssuedTo(payload, userId, spaceId, projectId));
     }
 
     public static readonly string Sha = new('a', 64);
 
-    public static PackageUploadTicketPayload Payload() => new()
+    public static PackageUploadTicketPayload Payload(int projectId = 0) => new()
     {
         Id = "t-1",
         UserId = 7,
@@ -140,7 +156,8 @@ public class PackageUploadTicketCodecTests
         PackageVersion = "1.2.3",
         SizeBytes = 42,
         Sha256 = Sha,
-        ExpiresAt = Now.AddMinutes(10).ToUnixTimeSeconds()
+        ExpiresAt = Now.AddMinutes(10).ToUnixTimeSeconds(),
+        ProjectId = projectId
     };
 
     public static PackageUploadTicketCodec Codec(string jwtKey) => new(Setting(jwtKey));

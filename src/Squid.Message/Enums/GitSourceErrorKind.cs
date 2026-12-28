@@ -37,5 +37,10 @@ public enum GitSourceErrorKind
     GitUnavailable = 13,
 
     /// <summary>The host answers with a redirect; Squid does not follow one, since it could carry the credential elsewhere.</summary>
-    Redirected = 14
+    Redirected = 14,
+
+    /// <summary>Only public hosts may be read here, and this one has no public address. Said of an unknown name too, so that nobody learns which names exist inside the network.</summary>
+    HostNotPublic = 15,
+
+    FolderNotFound = 16
 }

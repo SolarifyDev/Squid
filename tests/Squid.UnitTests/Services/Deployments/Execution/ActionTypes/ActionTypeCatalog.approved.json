@@ -3953,6 +3953,11 @@
         "required": "When",
         "requiredWhen": "Squid.Action.Script.ScriptSource=Package",
         "help": "Set the path of the script file inside the package when the source is Package."
+      },
+      {
+        "key": "Squid.Action.Script.VariablesFilePrefix",
+        "type": "String",
+        "help": "Send the variables with this name prefix as the file squid-variables.txt beside the script: per line a name, a space and the value in Base64."
       }
     ],
     "example": {

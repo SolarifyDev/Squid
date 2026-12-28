@@ -124,6 +124,32 @@ public class RunOnServerEvaluatorTests
         RunOnServerEvaluator.IsEntireDeploymentServerOnly(steps, _ => ExecutionScope.TargetLevel).ShouldBeTrue();
     }
 
+    [Fact]
+    public void IsRunOnServer_ActionScriptExecutionLocationServer_IsIgnoredWithoutStepRunOnServer()
+    {
+        var step = MakeStep();
+        step.Actions =
+        [
+            new DeploymentActionDto
+            {
+                Id = 1,
+                Name = "Server Script",
+                ActionType = SpecialVariables.ActionTypes.Script,
+                Properties =
+                [
+                    new DeploymentActionPropertyDto
+                    {
+                        PropertyName = SpecialVariables.Action.ScriptExecutionLocation,
+                        PropertyValue = "Server"
+                    }
+                ]
+            }
+        ];
+
+        RunOnServerEvaluator.IsRunOnServer(step).ShouldBeFalse();
+        RunOnServerEvaluator.IsEntireDeploymentServerOnly([step], _ => ExecutionScope.TargetLevel).ShouldBeFalse();
+    }
+
     // ========== Helpers ==========
 
     private static DeploymentStepDto MakeStep(string runOnServer = null, bool isDisabled = false)

@@ -48,10 +48,10 @@ public sealed class PackageUploadTicketCodec(JwtSymmetricKeySetting jwtKey) : IS
         return payload;
     }
 
-    /// <summary>Refuses a ticket issued to another user or for another space than the upload is sent as and to. Its API key is bound by the signature and checked when the ticket authenticates.</summary>
-    public static void EnsureIssuedTo(PackageUploadTicketPayload payload, int? userId, int spaceId)
+    /// <summary>Refuses a ticket issued to another user, for another space or for another app (0 for the space's packages) than the upload is sent as and to. Its API key is bound by the signature and checked when the ticket authenticates.</summary>
+    public static void EnsureIssuedTo(PackageUploadTicketPayload payload, int? userId, int spaceId, int projectId)
     {
-        if (payload.UserId != userId || payload.SpaceId != spaceId)
+        if (payload.UserId != userId || payload.SpaceId != spaceId || payload.ProjectId != projectId)
             throw new PackageUploadTicketInvalidException();
     }
 }

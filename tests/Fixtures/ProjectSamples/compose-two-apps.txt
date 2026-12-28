@@ -1,0 +1,15 @@
+-- compose.yaml --
+services:
+  api:
+    build:
+      context: ./api
+    environment:
+      - JWT_SECRET
+      - LOG_LEVEL=debug
+  web:
+    build: { context: ./web, dockerfile: Dockerfile }
+-- api/Dockerfile --
+FROM python:3.13-slim
+EXPOSE 8000
+-- web/Dockerfile --
+FROM nginx:alpine

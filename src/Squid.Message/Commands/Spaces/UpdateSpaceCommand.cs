@@ -1,5 +1,6 @@
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
+using Squid.Message.Models.Deployments.Runbook;
 using Squid.Message.Models.Spaces;
 using Squid.Message.Response;
 
@@ -18,6 +19,7 @@ public class UpdateSpaceCommand : ICommand
     public string Description { get; set; }
     public bool TaskQueueStopped { get; set; }
     public bool IsPrivate { get; set; }
+    public RunbookRunRetentionPolicy DefaultRunbookRunRetentionPolicy { get; set; }
     public List<int> OwnerTeamIds { get; set; } = new();
     public List<int> OwnerUserIds { get; set; } = new();
 }

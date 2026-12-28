@@ -62,6 +62,21 @@ public sealed class LocalProcessRunnerLiveOutputTests
     }
 
     [Fact]
+    public async Task FailedStream_PreservesTheCommitStateForBulkRecovery()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var result = await RunAsync("echo one; echo two", (lines, _) =>
+        {
+            if (lines[0].Text == "one") lines[0].Committed = true;
+            throw new InvalidOperationException("lost acknowledgement");
+        });
+
+        result.OutputStreamed.ShouldBeFalse();
+        result.UnacknowledgedOutput.Where(l => !l.Committed).Select(l => l.Text).ShouldBe(["two"]);
+    }
+
+    [Fact]
     public async Task AnErrorLine_IsShownAsOne()
     {
         if (OperatingSystem.IsWindows()) return;

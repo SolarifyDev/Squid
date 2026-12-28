@@ -1,0 +1,49 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "2"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "go",
+      "Source": {
+        "File": "go.mod"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.go.version",
+      "Value": "1.23.4",
+      "Source": {
+        "File": "go.mod",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "gin",
+      "Source": {
+        "File": "go.mod",
+        "Line": 6
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "go.mod",
+        "Line": 7
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

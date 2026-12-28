@@ -1,9 +1,9 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
 using Squid.Api.Errors;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.DryRun;
+using Squid.Message.Response;
 
 namespace Squid.Api.Filters;
 
@@ -22,9 +22,7 @@ public class GlobalExceptionFilter : IExceptionFilter
 
         LogException(context);
 
-        var response = SquidErrorResponses.From(context.Exception);
-
-        response.Code = StatusForRoute(context, response.Code);
+        var response = ResponseFor(context);
 
         WriteRetryAfter(context);
 
@@ -45,13 +43,10 @@ public class GlobalExceptionFilter : IExceptionFilter
         context.ExceptionHandled = true;
     }
 
-    // Canonical routes answer marked not-found / conflict exceptions with 404 / 409 and a space the caller is no member of with 403; legacy routes keep the shared mapping.
-    private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped)
+    // Legacy routes keep the shared mapping as it is.
+    private static SquidResponse ResponseFor(ExceptionContext context)
     {
-        mapped = NotFoundRule.ForException(context.HttpContext, context.Exception, mapped);
-        mapped = ConflictRule.ForException(context.HttpContext, context.Exception, mapped);
-
-        return SpaceRefusalRule.ForException(context.HttpContext, context.Exception, mapped);
+        return CanonicalRouteMetadata.IsCanonical(context.HttpContext) ? CanonicalErrorRule.From(context.Exception) : SquidErrorResponses.From(context.Exception);
     }
 
     private static void WriteRetryAfter(ExceptionContext context)

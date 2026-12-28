@@ -104,12 +104,12 @@ public class ScriptRecoveryService
         }
     }
 
-    // A Secret can outlive its queued ticket (the agent stopped before deleting it): a ticket whose pod RecoverScripts re-attached is running, not lost.
+    // A Secret can outlive its queued ticket (the agent stopped before deleting it): a ticket whose pod RecoverScripts re-attached or scheduled for verified stop is not lost.
     private static void InjectFailureUnlessReattached(string ticketId, ScriptPodService service)
     {
-        if (service.ActiveScripts.ContainsKey(ticketId))
+        if (service.ActiveScripts.ContainsKey(ticketId) || service.HasPendingPodStop(ticketId))
         {
-            Log.Information("Pending script Secret for {TicketId} is stale: its pod was re-attached, keeping it running", ticketId);
+            Log.Information("Pending script Secret for {TicketId} is stale: its pod was re-attached or pending verified stop, skipping failure injection", ticketId);
             return;
         }
 
@@ -120,6 +120,21 @@ public class ScriptRecoveryService
 
     private static void RecoverScript(ScriptStateFile state, string workDir, ScriptPodService service, KubernetesPodManager podManager, ScriptIsolationMutex mutex)
     {
+        if (service.HasInterruptedLaunch(state))
+        {
+            service.RecoverInterruptedLaunch(state.TicketId, TryReacquireMutex(state, mutex));
+            return;
+        }
+
+        var timeout = service.ReadPendingPodTimeout(state.TicketId);
+        // A strict pod may have a synthetic Failed phase after losing its node. Reattach
+        // and reacquire isolation until the normal status/stop path verifies its exit.
+        if (timeout != null || state.RequireProcessTreeStop)
+        {
+            RestoreScriptContext(state, workDir, service, mutex, timeout);
+            return;
+        }
+
         var phase = podManager.GetPodPhase(state.PodName);
 
         if (phase is KubernetesPodManager.PhaseNotFound)
@@ -159,9 +174,12 @@ public class ScriptRecoveryService
         RestoreScriptContext(state, workDir, service, mutex);
     }
 
-    private static void RestoreScriptContext(ScriptStateFile state, string workDir, ScriptPodService service, ScriptIsolationMutex mutex)
+    private static void RestoreScriptContext(ScriptStateFile state, string workDir, ScriptPodService service, ScriptIsolationMutex mutex,
+        PendingPodTimeout? timeout = null)
     {
         var ctx = new ScriptPodContext(state.TicketId, state.PodName, workDir, state.EosMarkerToken);
+        ctx.RequireProcessTreeStop = state.RequireProcessTreeStop;
+        ctx.PendingTimeout = timeout;
         ctx.LastLogTimestamp = state.LastLogTimestamp;
         ctx.SensitiveValues = service.RecoverSensitiveValues(workDir, state.TicketId, state.PodName);
 

@@ -1,3 +1,4 @@
+using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing;
@@ -32,6 +33,8 @@ public sealed class PackageInspectionContext
         Set(PackageFactKeys.FilesCount, scan.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         if (scan.Count > scan.Names.Count) SetTrue(PackageFactKeys.FilesTruncated);
+
+        if (scan.PatternFilesNotRead.Count > 0) AddFinding(NotRead(scan.PatternFilesNotRead));
     }
 
     public PackageFacts Facts { get; }
@@ -55,6 +58,12 @@ public sealed class PackageInspectionContext
 
     public void SetTrue(string key) => Facts.Values[key] = PackageFactKeys.True;
 
+    /// <summary>Records something found together with where it was found.</summary>
+    public void AddFinding(PackageFinding finding) => (Facts.Findings ??= []).Add(finding);
+
+    /// <summary>Records an environment variable the project says it reads.</summary>
+    public void AddVariable(PackageVariable variable) => (Facts.Variables ??= []).Add(variable);
+
     /// <summary>The file's text, or null when it is absent or too big to read.</summary>
     public async Task<string> TryReadTextAsync(string relativePath, CancellationToken ct)
     {
@@ -69,11 +78,32 @@ public sealed class PackageInspectionContext
         return await _readFile(path, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The files read during the scan for one entry of <see cref="IPackageInspector.FilesToRead"/>, in the order of their paths: one at most for a path, several for a pattern such as <c>*.csproj</c>. A named file too big to read is recorded, as for <see cref="TryReadTextAsync"/>.</summary>
+    public IEnumerable<PackageTextFile> TextsOf(string wanted)
+    {
+        if (PackageFilePattern.IsPattern(wanted)) return _scan.Texts.Keys.Where(p => PackageFilePattern.Matches(wanted, p) && p.StartsWith(RootPrefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal).Select(TextFile);
+
+        var path = RootPrefix + wanted;
+
+        if (_scan.Oversized.Contains(path)) RecordOversized(path);
+
+        return _scan.Texts.ContainsKey(path) ? [TextFile(path)] : [];
+    }
+
+    private PackageTextFile TextFile(string path) => new(path[RootPrefix.Length..], _scan.Texts[path]);
+
     internal static string Cap(string value)
     {
         if (value == null) return string.Empty;
 
         return value.Length <= MaxValueLength ? value : value[..(MaxValueLength - TruncationMarker.Length)] + TruncationMarker;
+    }
+
+    private PackageFinding NotRead(IReadOnlyCollection<string> paths)
+    {
+        var first = paths.Min(StringComparer.Ordinal)[RootPrefix.Length..];
+
+        return new PackageFinding { Key = PackageFindingKeys.FilesNotRead, Value = paths.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), Source = new PackageFindingSource { File = Cap(first) }, Confidence = FindingConfidence.High };
     }
 
     private string RecordOversized(string path)
@@ -85,3 +115,6 @@ public sealed class PackageInspectionContext
         return null;
     }
 }
+
+/// <summary>A file of the package that was read, by its path relative to the effective root.</summary>
+public sealed record PackageTextFile(string Path, string Text);

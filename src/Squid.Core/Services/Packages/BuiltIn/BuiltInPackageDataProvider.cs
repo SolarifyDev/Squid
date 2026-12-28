@@ -59,20 +59,35 @@ public class BuiltInPackageDataProvider(IRepository repository, IUnitOfWork unit
     }
 
     // The release check is part of the UPDATE itself, so a release that selected this version while the (possibly long) file write was going on still stops the
-    // overwrite, which a check made before the write cannot do. The predicate is the one of IBuiltInPackageUsage: both take it from ReleaseSelectionSql.
+    // overwrite, which a check made before the write cannot do. The row is taken first, so a release being created right now does too. The predicate is the one of IBuiltInPackageUsage: both take it from ReleaseSelectionSql.
     public async Task ReplaceContentAsync(int id, BuiltInPackage content, CancellationToken ct)
     {
         var notSelected = $"NOT {ReleaseSelectionSql.Selects("builtin_package.feed_id", "builtin_package.package_id", "builtin_package.version")}";
 
-        var updated = await repository.Database.ExecuteSqlRawAsync($$"""
-            UPDATE builtin_package SET file_extension = {0}, size_bytes = {1}, sha256 = {2}, content_fingerprint = {3},
-                store_id = {4}, blob_key = {5}, published_date = {6}, published_by = {7}, source = {8},
-                facts = {9}::jsonb, delete_after_deploy = {10}, blob_deleted_date = NULL
-            WHERE id = {11} AND {{notSelected}}
-            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, id], ct).ConfigureAwait(false);
+        var sql = $$"""
+            {{BuiltInPackageVersionLock.TakeRowSql}}
+            UPDATE builtin_package SET file_extension = {1}, size_bytes = {2}, sha256 = {3}, content_fingerprint = {4},
+                store_id = {5}, blob_key = {6}, published_date = {7}, published_by = {8}, source = {9},
+                facts = {10}::jsonb, delete_after_deploy = {11}, origin = {12}::jsonb, blob_deleted_date = NULL
+            WHERE id = {0} AND {{notSelected}}
+            """;
+
+        var updated = await WaitForReleasesAsync(content, () => repository.Database.ExecuteSqlRawAsync(sql, [id, content.FileExtension, content.SizeBytes, content.Sha256, content.ContentFingerprint, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, content.Origin], ct)).ConfigureAwait(false);
 
         if (updated == 0)
             throw new PackageVersionInUseException(content.PackageId, content.Version);
+    }
+
+    private static async Task<int> WaitForReleasesAsync(BuiltInPackage content, Func<Task<int>> replace)
+    {
+        try
+        {
+            return await replace().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (BuiltInPackageVersionLock.IsHeld(ex))
+        {
+            throw new PackageVersionBusyException(content.PackageId, content.Version);
+        }
     }
 
     // The fingerprint check is part of the UPDATE, so two pushes of different content racing to restore one version can never both win, and a restore never gives a
@@ -81,9 +96,9 @@ public class BuiltInPackageDataProvider(IRepository repository, IUnitOfWork unit
     {
         var updated = await repository.Database.ExecuteSqlRawAsync("""
             UPDATE builtin_package SET file_extension = {0}, size_bytes = {1}, sha256 = {2}, store_id = {3}, blob_key = {4},
-                published_date = {5}, published_by = {6}, source = {7}, facts = {8}::jsonb, delete_after_deploy = {9}, blob_deleted_date = NULL
+                published_date = {5}, published_by = {6}, source = {7}, facts = {8}::jsonb, delete_after_deploy = {9}, origin = {12}::jsonb, blob_deleted_date = NULL
             WHERE id = {10} AND blob_deleted_date IS NOT NULL AND content_fingerprint = {11}
-            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, id, content.ContentFingerprint], ct).ConfigureAwait(false);
+            """, [content.FileExtension, content.SizeBytes, content.Sha256, content.StoreId, content.BlobKey, content.PublishedDate, content.PublishedBy, content.Source, content.Facts, content.DeleteAfterDeploy, id, content.ContentFingerprint, content.Origin], ct).ConfigureAwait(false);
 
         if (updated == 0)
             throw new PackageVersionAlreadyExistsException(content.PackageId, content.Version);

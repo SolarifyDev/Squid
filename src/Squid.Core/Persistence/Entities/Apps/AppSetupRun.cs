@@ -1,0 +1,45 @@
+using Squid.Message.Enums.Apps;
+
+namespace Squid.Core.Persistence.Entities.Apps;
+
+/// <summary>A publish of an app that goes on without the page that started it. Read with EF; every write goes through <c>IAppSetupStore</c>, because it depends on who holds the run.</summary>
+public class AppSetupRun : IEntity<int>
+{
+    public int Id { get; set; }
+
+    public int SpaceId { get; set; }
+
+    // Who started it, and with what: the run acts as them, for as long as it stands.
+    public int UserId { get; set; }
+    public int? ApiKeyId { get; set; }
+    public int? SignInVersion { get; set; }
+
+    // What to publish
+    public int? ProjectId { get; set; }
+    public string Name { get; set; }
+    public int? MachineId { get; set; }
+    public string PackageId { get; set; }
+    public string Version { get; set; }
+    public string PackageSha256 { get; set; }
+    public int? ContainerPort { get; set; }
+    public string HealthPath { get; set; }
+
+    // The newest project and deployment when the person started it: what is newer was made by this run or by somebody else meanwhile.
+    public int SeenProjectId { get; set; }
+    public int SeenDeploymentId { get; set; }
+
+    public AppSetupStatus Status { get; set; }
+    public AppSetupStep Step { get; set; }
+    public string WaitingFor { get; set; }
+
+    public int Claim { get; set; }
+    public int Failures { get; set; }
+    public string LeaseOwner { get; set; }
+    public DateTimeOffset? LeaseUntil { get; set; }
+
+    public string ResultCode { get; set; }
+    public string ResultDetail { get; set; }
+
+    public DateTimeOffset CreatedDate { get; set; }
+    public DateTimeOffset? FinishedDate { get; set; }
+}

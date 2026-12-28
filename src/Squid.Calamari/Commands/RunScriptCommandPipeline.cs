@@ -91,7 +91,7 @@ internal sealed class WriteBootstrappedScriptStep : ExecutionStep<RunScriptComma
         {
             ScriptSyntax.PowerShell => PowerShellVariableBootstrapper.GeneratePreamble(context.Variables),
             ScriptSyntax.Python => PythonVariableBootstrapper.GeneratePreamble(context.Variables),
-            _ => VariableBootstrapper.GeneratePreamble(context.Variables)
+            _ => VariableBootstrapper.GenerateScriptPreamble(context.Variables)
         };
         var bootstrappedScript = preamble + originalScript;
 

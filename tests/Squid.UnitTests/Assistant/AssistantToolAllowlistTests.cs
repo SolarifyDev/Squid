@@ -24,6 +24,7 @@ public class AssistantToolAllowlistTests
 
     [Theory]
     [InlineData(McpTools.PreparePackageUpload)]
+    [InlineData(McpTools.PrepareAppUpload)]
     public void ATool_ThatChangesState_IsNeverAllowed(string name)
     {
         AssistantToolAllowlist.Allows(McpTools.Find(name)).ShouldBeFalse();

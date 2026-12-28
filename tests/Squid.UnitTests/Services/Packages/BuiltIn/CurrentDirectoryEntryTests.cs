@@ -8,6 +8,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 namespace Squid.UnitTests.Services.Packages.BuiltIn;
 
 /// <summary>Archives made with <c>tar czf pkg.tgz .</c> name every entry <c>./x</c>: that resolves inside the extraction root, so it is accepted and read as <c>x</c>, while real escapes stay refused.</summary>
+[Collection("BuiltInStaging")]
 public class CurrentDirectoryEntryTests : IDisposable
 {
     private readonly List<string> _files = new();

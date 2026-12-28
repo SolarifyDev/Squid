@@ -39,7 +39,8 @@ public sealed class RunScriptActionTypeDescriptor : IActionTypeDescriptor
             PathKey(SpecialVariables.Action.ScriptPath, "Set the path of the script file inside the repository.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.GitRepository),
             IntKey(SpecialVariables.Action.PackageFeedId, "Set the id of the feed that holds the package when the source is Package.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.Package),
             StringKey(SpecialVariables.Action.PackageId, "Set the package id when the source is Package.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.Package),
-            StringKey(SpecialVariables.Action.ScriptFileName, "Set the path of the script file inside the package when the source is Package.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.Package)
+            StringKey(SpecialVariables.Action.ScriptFileName, "Set the path of the script file inside the package when the source is Package.").RequiredWhen(SpecialVariables.Action.ScriptSource, SpecialVariables.ScriptSources.Package),
+            StringKey(SpecialVariables.Action.ScriptVariablesFilePrefix, $"Send the variables with this name prefix as the file {ScriptVariablesFile.FileName} beside the script: per line a name, a space and the value in Base64.")
         ],
         Example = new Dictionary<string, string> { [SpecialVariables.Action.ScriptSource] = SpecialVariables.ScriptSources.Inline, [SpecialVariables.Action.ScriptBody] = "echo \"Hello from Squid\"", [SpecialVariables.Action.ScriptSyntax] = SpecialVariables.ScriptSyntax.Bash },
         Status = ActionTypeStatus.Supported

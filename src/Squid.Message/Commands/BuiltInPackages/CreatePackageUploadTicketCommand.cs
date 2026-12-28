@@ -5,6 +5,16 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Commands.BuiltInPackages;
 
+/// <summary>What a request for a one-time upload URL says about the file: its size and SHA-256, both or, in page mode, neither.</summary>
+public interface INamesUploadedFile
+{
+    long? SizeBytes { get; }
+
+    string Sha256 { get; }
+
+    PackageUploadMode Mode { get; }
+}
+
 /// <summary>
 /// Issues a one-time upload URL for one file: the package id, version, size and SHA-256 named here, uploaded by the caller (or a shell it runs)
 /// to Squid's own origin without an API key. The ticket in the URL is signed, bound to the caller, the space and every value named here, lives
@@ -18,7 +28,7 @@ namespace Squid.Message.Commands.BuiltInPackages;
 [MessageSummary("Get a one-time URL to upload one package file of a given size and SHA-256 to the built-in feed.")]
 [NotPlannable("its answer is a one-time upload URL, which only a direct call hands back")]
 [ChangeRisk(ChangeRisk.Low)]
-public class CreatePackageUploadTicketCommand : ICommand, ISpaceScoped
+public class CreatePackageUploadTicketCommand : ICommand, ISpaceScoped, INamesUploadedFile
 {
     public int SpaceId { get; set; }
     int? ISpaceScoped.SpaceId => SpaceId;

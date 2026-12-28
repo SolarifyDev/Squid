@@ -601,7 +601,17 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
     // A list of environment ids (a step action's Environments and ExcludedEnvironments) is a reference too.
     private static bool NamesAnEnvironment(PropertyInfo property) => property.GetCustomAttributes<ResourceScopeAttribute>().Any(a => a.Kind == ResourceKind.Environment) || property.Name.Contains("EnvironmentId", StringComparison.Ordinal) || (property.PropertyType == typeof(List<int>) && property.Name.EndsWith("Environments", StringComparison.Ordinal));
 
-    private static void SetId(PropertyInfo property, object target, int id) => property.SetValue(target, property.PropertyType == typeof(int) || property.PropertyType == typeof(int?) ? id : new List<int> { id });
+    private static void SetId(PropertyInfo property, object target, int id)
+    {
+        if (!property.CanWrite && property.Name == "OwnerEnvironmentId")
+        {
+            target.GetType().GetProperty("OwnerType")!.SetValue(target, VariableSetOwnerType.Environment);
+            target.GetType().GetProperty("OwnerId")!.SetValue(target, id);
+            return;
+        }
+
+        property.SetValue(target, property.PropertyType == typeof(int) || property.PropertyType == typeof(int?) ? id : new List<int> { id });
+    }
 
     // Seeds the base command's own model (or the first element of its list) when it has one, so the rest of it stays valid.
     private static object Seeded(Type model, Action<object, int> seed, int id, object existing)
@@ -780,10 +790,12 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
             await db.SaveChangesAsync();
             db.Set<LifecyclePhaseEnvironment>().Add(new LifecyclePhaseEnvironment { PhaseId = phase.Id, EnvironmentId = environment.Id, TargetType = LifecyclePhaseEnvironmentTargetType.Optional });
 
+            process.ProjectId = project.Id;
             release.ProjectDeploymentProcessSnapshotId = (await snapshots.SnapshotProcessFromIdAsync(process.Id)).Id;
             foreign.SpaceId = 2;
             foreignGroup.SpaceId = 2;
             foreignLifecycle.SpaceId = 2;
+            db.Update(process);
             db.Update(release);
             db.Update(foreign);
             db.Update(foreignGroup);
