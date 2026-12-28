@@ -483,6 +483,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>What happens before Docker answers with its events, as a line of bash.</summary>
         public string BeforeEvents { get; set; }
 
+        /// <summary>Nobody reads the script's output any more once it is paused, as after a lost connection.</summary>
+        public bool LosesItsReader { get; set; }
+
         /// <summary>Which builder <c>docker build</c> uses: false is the older one, which prints what a build prints as it is.</summary>
         public bool BuildKit { get; set; } = true;
 
@@ -518,6 +521,8 @@ public abstract class PublishRecipeDockerTest
         private readonly StringBuilder _output = new();
         private readonly DockerShim _shim;
 
+        private const string ReadUntilPaused = "exec /bin/bash \"$0\" > >(cat <&0 >/dev/null & cat=$!; while [ ! -e \"$1\" ] && kill -0 $cat 2>/dev/null; do sleep 0.1; done; kill $cat 2>/dev/null) 2>&1";
+
         private RunningScript(Process process, DockerShim shim)
         {
             _process = process;
@@ -536,7 +541,9 @@ public abstract class PublishRecipeDockerTest
         {
             var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = workingDirectory };
 
-            info.ArgumentList.Add(scriptPath);
+            // The script takes the place of this shell, so signals reach it all the same.
+            if (shim.LosesItsReader) foreach (var argument in new[] { "-c", ReadUntilPaused, scriptPath, shim.PausedMarker }) info.ArgumentList.Add(argument);
+            else info.ArgumentList.Add(scriptPath);
 
             foreach (var (key, value) in shim.Environment) info.Environment[key] = value;
 

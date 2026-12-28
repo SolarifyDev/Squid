@@ -232,11 +232,12 @@ fail_unhealthy() {
   fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1"
 }
 
-# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained.
+# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained. In a subshell: a script that is stopped here goes back with its output where this one's is,
+# and what it says of that belongs in the log.
 start_new() {
   local status=0 errors
   errors="$(mktemp)"
-  start_container "$1" "$2" 2>"$errors" >/dev/null || status=$?
+  (start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
   START_ERROR="$(cat "$errors")"
   rm -f "$errors"
 
@@ -368,7 +369,13 @@ on_exit() {
 
   trap - EXIT
   stop_work
+  # Going back is finished whether or not anybody still reads the output: after a lost connection, writing to it would end the script. It is not itself in a pipe, or it would go on
+  # beside the next deployment when this script is killed.
+  exec > >({ cat || cat >/dev/null; } 2>/dev/null) 2>&1
   rollback_swap
+  # What it said is out before the script ends; a bash that cannot wait for that just goes on.
+  exec >/dev/null 2>&1
+  wait "${!:-}" || true
   exit "$code"
 }
 
