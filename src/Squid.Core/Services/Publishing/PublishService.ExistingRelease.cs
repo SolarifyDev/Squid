@@ -49,7 +49,7 @@ public sealed partial class PublishService
             return new ReleaseWithoutSettingsException(AppPartRules.Field, ReleaseSettings.Parts, $"version {release.Version} was published with the parts the app had then, and stays as it is. Upload the app again as a new version to change them");
 
         if (await LeavesOutVariablesAsync(release, ct).ConfigureAwait(false))
-            return new ReleaseWithoutSettingsException(AppVariableService.Field, ReleaseSettings.Variables, $"version {release.Version} was first published when the app did not have all of the variables it has now, so it would start without them. Upload the app again as a new version");
+            return new ReleaseWithoutSettingsException(AppVariableService.Field, ReleaseSettings.Variables, $"version {release.Version} was first published when the app {await VariablesItHadAsync(release, ct).ConfigureAwait(false)}, so it would start without them. Upload the app again as a new version");
 
         if (await HasOtherStepsAsync(release, ct).ConfigureAwait(false))
             return new ReleaseWithoutSettingsException(StepsChangedByHandException.Field, ReleaseSettings.Steps, $"version {release.Version} was published with other steps and stays as it is. Publish a new version to have it with the ones you chose");
@@ -67,6 +67,8 @@ public sealed partial class PublishService
 
         return _ctx.Variables.PrefixesInEnvironment.Any(prefix => !OwnStepsReview.Mention(steps, prefix));
     }
+
+    private async Task<string> VariablesItHadAsync(ReleaseEntity release, CancellationToken ct) => OwnStepsReview.Mention(await StepsOfAsync(release, ct).ConfigureAwait(false), AppVariableNames.Prefix) ? "did not have all of the variables it has now" : "had no variables";
 
     // Seen from the release, not from the answer: a version published a second time, after it was published with that very answer, has what was asked for.
     private async Task<bool> HasOtherStepsAsync(ReleaseEntity release, CancellationToken ct)
