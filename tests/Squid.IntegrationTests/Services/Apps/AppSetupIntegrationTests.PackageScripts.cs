@@ -3,11 +3,13 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.IntegrationTests.Services.Apps;
 
@@ -16,15 +18,15 @@ public partial class AppSetupIntegrationTests
 {
     private const string ScriptedPackage = "Acme.Scripted";
 
-    private static byte[] SiteWithScripts(string content)
+    private static byte[] WithScripts(string name, string content)
     {
         using var buffer = new MemoryStream();
 
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
-            foreach (var (name, text) in new[] { ("index.html", content), ("PreDeploy.sh", "echo pre"), ("postdeploy.ps1", "echo post") })
+            foreach (var (entry, text) in new[] { (name, content), ("PreDeploy.sh", "echo pre"), ("postdeploy.ps1", "echo post") })
             {
-                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                using var writer = new StreamWriter(zip.CreateEntry(entry).Open());
                 writer.Write(text);
             }
         }
@@ -36,7 +38,7 @@ public partial class AppSetupIntegrationTests
     {
         var world = await SetUpAsync();
 
-        foreach (var version in new[] { "1.0.0", "1.0.1" }) await PushAsync(world.SpaceId, ScriptedPackage, version, SiteWithScripts(version));
+        foreach (var version in new[] { "1.0.0", "1.0.1" }) await PushAsync(world.SpaceId, ScriptedPackage, version, WithScripts("index.html", version));
 
         return world;
     }
@@ -76,6 +78,27 @@ public partial class AppSetupIntegrationTests
 
         next.Status.ShouldBe(AppSetupStatus.Waiting, next.ResultDetail);
         next.WithoutPackageScripts.ShouldBeFalse("it was not said again");
+    }
+
+    // The person is gone by then, so the run's second publish has to know their answer as the first did.
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("the step runs them again")]
+    [InlineData("the step runs them again and the release is gone")]
+    public async Task APortRepair_KeepsTheAnswer_AndIsNotRefusedHalfway(string changedInBetween)
+    {
+        var world = await SetUpAsync();
+        await PushAsync(world.SpaceId, AppPackage, "1.0.0", WithScripts("Dockerfile", "FROM busybox\nEXPOSE 8080\n"));
+        var (_, first) = await PublishedAppRunAsync(c => c.WithoutPackageScripts = true, world);
+
+        await FailAsync(first, ListensOn("3000"));
+        if (changedInBetween != "nothing") await Run<IRepository>(r => r.ExecuteUpdateAsync<DeploymentActionProperty>(p => p.PropertyName == SpecialVariables.Action.PackageRunScripts, x => x.SetProperty(p => p.PropertyValue, "True"), CancellationToken.None));
+        if (changedInBetween.EndsWith("gone")) await Run<IRepository>(r => r.ExecuteUpdateAsync<Release>(_ => true, x => x.SetProperty(p => p.Version, "0.0.1"), CancellationToken.None));
+        await GoOnAsync();
+
+        var second = await StateAsync(first.Run.Id);
+        (second.Run.Status, second.Attempt.Number, second.Run.WithoutPackageScripts).ShouldBe((AppSetupStatus.Waiting, 2, true), $"{second.Run.ResultCode} {second.Run.ResultDetail}");
+        (await InputAsync(second, PlanInputNames.ContainerPort)).ShouldBe("3000");
     }
 
     [Theory]
