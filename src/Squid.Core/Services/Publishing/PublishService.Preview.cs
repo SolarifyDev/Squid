@@ -36,8 +36,9 @@ public sealed partial class PublishService
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
         await LoadProjectAsync(ct).ConfigureAwait(false);
-        SelectRecipe();
         ChooseParts();
+        SelectRecipe();
+        EnsureRecipeRunsParts();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);

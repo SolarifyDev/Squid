@@ -74,6 +74,14 @@ public abstract class PublishRecipeDockerTest
 
         public bool WithoutVariablesFile { get; set; }
 
+        /// <summary>The parts it runs as; null for an app that never had any.</summary>
+        public List<AppPart> Parts { get; set; }
+
+        /// <summary>The variables of single parts.</summary>
+        public Dictionary<(string Part, string Name), string> PartVariables { get; set; }
+
+        public string PartContainer(string part) => $"{ContainerName}.{part}";
+
         /// <summary>What happens in the extraction folder before the script runs, for things a zip written here cannot hold, such as a link.</summary>
         public Action<string> AfterExtraction { get; set; }
 
@@ -98,12 +106,15 @@ public abstract class PublishRecipeDockerTest
 
         public string[] FilesHolding(string text) => Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Where(f => File.ReadAllText(f).Contains(text, StringComparison.Ordinal)).ToArray();
 
+        private bool HasVariables => Variables != null || PartVariables != null;
+
         private void WriteVariablesFile(DeploymentPlan plan)
         {
-            if (Variables == null || WithoutVariablesFile) return;
+            if (!HasVariables || WithoutVariablesFile) return;
 
             var prefix = plan.Steps[1].Actions[0].Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix];
-            var variables = Variables.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = AppVariableNames.Name(v.Key), Value = v.Value }).ToList();
+            var named = (Variables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key), v.Value)).Concat((PartVariables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key.Name, v.Key.Part), v.Value)));
+            var variables = named.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = v.Name, Value = v.Value }).ToList();
 
             File.WriteAllBytes(VariablesFile, ScriptVariablesFile.Build(prefix, variables).Content);
         }
@@ -193,7 +204,7 @@ public abstract class PublishRecipeDockerTest
             AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = Variables != null }, CancellationToken.None);
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
@@ -227,6 +238,7 @@ public abstract class PublishRecipeDockerTest
             {
                 variables.Set(Squid.Message.Constants.SpecialVariables.Project.Id, ProjectId.ToString());
                 variables.Set(Squid.Message.Constants.SpecialVariables.Environment.Id, EnvironmentId.ToString());
+                variables.Set(Squid.Message.Constants.SpecialVariables.Deployment.Id, $"Deployments-{_deployments}");
             }
 
             var expanded = VariableExpander.ExpandString(script, variables);
@@ -370,8 +382,13 @@ public abstract class PublishRecipeDockerTest
 
         public void Dispose()
         {
-            foreach (var name in new[] { ContainerName, ContainerName + "-candidate", ContainerName + "-previous" })
+            foreach (var name in ContainersOf().Concat([ContainerName, ContainerName + "-candidate", ContainerName + "-previous"]).Distinct())
                 Run("docker", ["rm", "-f", name], null, TimeSpan.FromSeconds(60));
+
+            Run("docker", ["network", "rm", ContainerName], null, TimeSpan.FromSeconds(60));
+
+            foreach (var image in Run("docker", ["images", "--filter", $"reference={ContainerName}.*", "--format", "{{.Repository}}:{{.Tag}}"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                Run("docker", ["rmi", "-f", image], null, TimeSpan.FromSeconds(60));
 
             // By name, not by id: another test may have an image with the same content.
             foreach (var tag in ImageTags())

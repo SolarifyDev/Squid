@@ -21,4 +21,8 @@ public class PackageFacts
     /// <summary>The programs the project runs as, when its files show several or its author lists them. Null, and left out of the JSON, for a project that is one app, and in a package pushed before this was recorded.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<PackagePart> Parts { get; set; }
+
+    /// <summary>Every file of the project with "Dockerfile" in its name, relative to the project. Null, and left out of the JSON, when there is none or not all of them are known, and in a package pushed before this was recorded.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string> Dockerfiles { get; set; }
 }
