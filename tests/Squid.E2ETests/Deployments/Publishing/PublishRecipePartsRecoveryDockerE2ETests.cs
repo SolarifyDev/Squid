@@ -95,7 +95,9 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
         }
         else
         {
-            running.Terminate().Output.ShouldContain("the previous version cannot be put back: the containers of its parts are gone (api ");
+            var ended = running.Terminate();
+
+            ended.Output.ShouldContain("the previous version cannot be put back: the containers of its parts are gone (api)", Case.Sensitive, ended.Describe("the log says what is missing"));
             app.ContainersOf().ShouldContain(app.PartContainer("worker") + ".previous", "nothing is taken away");
             await FailingAsync(app);
         }
@@ -159,8 +161,11 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
         var running = await StartAsync(app, "2.0.0", s => { s.PauseAfter = command; s.PauseNth = nth; });
 
         await running.WaitUntilPausedAsync();
-        running.Terminate().ExitCode.ShouldBe(143);
 
+        var ended = running.Terminate();
+
+        ended.ExitCode.ShouldBe(143);
+        ended.Output.ShouldContain("everything goes back to how it was", Case.Sensitive, ended.Describe("the log says it, wherever the script was"));
         ShouldBeOnline(app, "1.0.0", "api", "worker");
         (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("1.0.0");
     }
