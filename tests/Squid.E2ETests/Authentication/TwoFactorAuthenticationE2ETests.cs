@@ -748,11 +748,20 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
             .Status.ShouldBe(HttpStatusCode.OK);
 
         AdvanceTimestep();
-        var resetBob = await SendJwtAsync(adminMfaJwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/mfa/reset", new
+        // Only the route identifies the target, even when the query and body name other users.
+        var resetBob = await SendJwtAsync(adminMfaJwt, HttpMethod.Post, $"/api/v2/users/{_bob.Id}/mfa/reset?userId={_admin.Id}", new
         {
+            userId = _alice.Id,
             operatorVerificationCode = ComputeTotp(adminSecret)
         });
         resetBob.Status.ShouldBe(HttpStatusCode.OK, resetBob.Raw);
+
+        var resetAudit = await _fixture.Run<IRepository, Event>(r => r
+            .QueryNoTracking<Event>(e => e.Category == EventCategory.UserTwoFactorReset && e.UserId == _admin.Id)
+            .SingleAsync());
+        resetAudit.DocumentId.ShouldBe(_bob.Id);
+        (await SendJwtAsync(aliceRestoredJwt, HttpMethod.Get, "/api/v2/users/me"))
+            .Status.ShouldBe(HttpStatusCode.OK);
 
         // Bob's existing MFA JWT is IMMEDIATELY rejected with SessionRevoked.
         var revokedBob = await SendJwtAsync(bobMfaJwt, HttpMethod.Get, "/api/v2/users/me");

@@ -27,6 +27,7 @@ public sealed class MfaAccountManagementService(
     IAuthorizationService authorizationService,
     IEventService eventService,
     TwoFactorAuthenticationSetting setting,
+    IRoleGivingTransaction roleGivingTransaction,
     TimeProvider time = null) : IMfaAccountManagementService
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -158,6 +159,11 @@ public sealed class MfaAccountManagementService(
 
         await factorVerification.ExecuteWithVerifiedActiveFactorAsync(operatorUserId, command.OperatorVerificationCode, [target.Id], async token =>
         {
+            // Role membership changes use the same transaction-level lock. Acquire it
+            // before the protected permission recheck so a target cannot be promoted
+            // between that decision and the reset commit.
+            await roleGivingTransaction.AcquireLockAsync(token).ConfigureAwait(false);
+
             // Target roles may change while the operator enters a valid code. Recheck inside the
             // locked transaction so a UserEdit-only operator cannot reset a newly promoted admin.
             await EnsureResetPermissionBoundaryAsync(target.Id, operatorUserId, token).ConfigureAwait(false);
