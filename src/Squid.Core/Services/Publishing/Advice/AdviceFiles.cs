@@ -26,7 +26,7 @@ internal static class AdviceFiles
         .. Anywhere("nginx.conf", "default.conf", "Caddyfile", "entrypoint.sh", "docker-entrypoint.sh", "start.sh", "run.sh", "Makefile", "fly.toml", "render.yaml", "app.json", "vercel.json", "netlify.toml")
     ];
 
-    public static bool MayAskFor(string path) => ToStartWith.Concat(ToAskFor).Any(wanted => PackageFilePattern.IsPattern(wanted) ? PackageFilePattern.Matches(wanted, path) : wanted == path);
+    public static bool MayAskFor(string path) => !PackageFilePattern.IsPattern(path) && ToStartWith.Concat(ToAskFor).Any(wanted => PackageFilePattern.IsPattern(wanted) ? PackageFilePattern.Matches(wanted, path) : wanted == path);
 
     private static IEnumerable<string> Anywhere(params string[] names) => names.SelectMany(name => new[] { name, $"*/{name}" });
 }

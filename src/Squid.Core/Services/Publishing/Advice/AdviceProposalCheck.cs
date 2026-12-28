@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Publishing.Inspectors.Parts;
 using Squid.Core.Services.Publishing.Inspectors.Variables;
+using Squid.Core.Services.Security.Redaction;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing.Advice;
@@ -110,7 +111,7 @@ internal static class AdviceProposalCheck
     {
         var isFile = said.Kind == PackageProposalKinds.Dockerfile;
         var isVariable = said.Kind == PackageProposalKinds.Variable;
-        var isSecret = isVariable && (said.IsSecret || VariableClassifier.NamesSecret(said.Name, said.Value));
+        var isSecret = isVariable && (said.IsSecret || said.Quote.Contains(SecretRedactor.Marker, StringComparison.Ordinal) || VariableClassifier.NamesSecret(said.Name, said.Value));
 
         return new PackageProposal
         {

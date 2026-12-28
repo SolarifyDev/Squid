@@ -122,6 +122,14 @@ public class AdviceProposalCheckTests
         => Accepted(Variable("LOG_LEVEL", "env.LOG_LEVEL || 'info'", 3, "info") with { IsSecret = true }).ShouldSatisfyAllConditions(p => p.IsSecret.ShouldBeTrue(), p => p.Value.ShouldBeNull());
 
     [Fact]
+    public void AVariableWhoseValueWasHidden_IsASecret()
+    {
+        _evidence.Sent(new PackageTextContent("a.env", "GREETING=[hidden]", 1));
+
+        Accepted(Variable("GREETING", "GREETING=[hidden]", 1, "[hidden]", "a.env")).ShouldSatisfyAllConditions(p => p.IsSecret.ShouldBeTrue(), p => p.Value.ShouldBeNull());
+    }
+
+    [Fact]
     public void ANameOfSeveralParts_IsProvedByEveryPart() => Accepted(Variable("Redis__Host", "\"Host\": \"cache\"", 3, "cache", Settings)).Value.ShouldBe("cache");
 
     [Theory]
@@ -188,6 +196,8 @@ public class AdviceProposalCheckTests
     [InlineData("node_modules/x/package.json", false)]
     [InlineData("../package.json.txt", false)]
     [InlineData("*", false)]
+    [InlineData("*.csproj", false)]
+    [InlineData("*/package.json", false)]
     [InlineData("*/x", false)]
     [InlineData("", false)]
     public void OnlyFilesOfOurOwnList_MayBeAskedFor(string path, bool may) => AdviceFiles.MayAskFor(path).ShouldBe(may);
