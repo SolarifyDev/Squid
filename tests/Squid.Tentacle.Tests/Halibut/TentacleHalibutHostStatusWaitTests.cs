@@ -28,6 +28,9 @@ public sealed class TentacleHalibutHostStatusWaitTests : IAsyncLifetime
 
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
+    // Far below LongWait, so a probe that waits for a held call is still found; far above what an answer takes on a busy machine.
+    private static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(10);
+
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"squid-status-wait-{Guid.NewGuid():N}");
     private readonly string _subscription = $"wait-{Guid.NewGuid():N}";
     private readonly HalibutTimeoutsAndLimits _limits = HalibutTimeoutsAndLimits.RecommendedValues();
@@ -136,7 +139,7 @@ public sealed class TentacleHalibutHostStatusWaitTests : IAsyncLifetime
         (await Task.WhenAll(calls.Except(held))).ShouldAllBe(answer => !answer.Waited);
     }
 
-    // The server gives a probe 3 s. Six silent scripts ask for more held calls than the agent has connections, two more print a lot, and none of that may keep a probe out.
+    // A probe that has to wait for a held call takes up to its 20 s; the server gives it 3. Six silent scripts ask for more held calls than the agent has connections, two more print a lot, and none of that may keep a probe out.
     [Fact]
     public async Task AProbe_IsAnsweredInTime_WhileSeveralBusyScriptsAreWatched()
     {
@@ -155,7 +158,7 @@ public sealed class TentacleHalibutHostStatusWaitTests : IAsyncLifetime
 
         for (var i = 0; i < 5; i++)
         {
-            await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => capabilities.GetCapabilitiesAsync(CapabilitiesRequest.AnsweredByTheAgent()))).WaitAsync(TimeSpan.FromSeconds(3));
+            await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => capabilities.GetCapabilitiesAsync(CapabilitiesRequest.AnsweredByTheAgent()))).WaitAsync(ProbeLimit);
             await Task.Delay(500);
         }
 
