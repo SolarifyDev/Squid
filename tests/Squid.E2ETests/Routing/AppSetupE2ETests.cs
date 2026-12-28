@@ -1,6 +1,4 @@
-using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -21,7 +19,6 @@ using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Constants;
 using Squid.Message.Models.LiveEvents;
-using Squid.Message.Models.Publishing;
 using Xunit;
 
 namespace Squid.E2ETests.Routing;
@@ -102,8 +99,7 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
     {
         const string secret = "postgres://app:hunter2@db/app";
         var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
-        var app = await NewAppAsync() with { Version = "1.0.1", Variables = [new() { Name = "DATABASE_URL", Value = secret }, new() { Name = "LEVEL", Value = "info", IsSensitive = false }] };
-        await PushAsync(app.PackageId, app.Version, ProjectWithDockerfile());
+        var app = await NewAppAsync(Program()) with { Variables = [new { Name = "DATABASE_URL", Value = secret }, new { Name = "LEVEL", Value = "info", IsSensitive = false }] };
         var started = await _api.PostAsync(publisher, Setups, app);
         started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
         await AdvanceAsync(started);
@@ -225,6 +221,45 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         await AdvanceAsync(started);
     }
 
+    // An app that is online gets its first variable. Its version was published without any, so publishing that one directly is refused; the run a person starts publishes the same files as a version of their own.
+    [Fact]
+    public async Task TheFirstVariable_OfAVersionThatIsPublished_NeedsNoOtherUpload()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 1);
+        var command = await NewAppAsync(Program());
+        var app = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        app.Status.ShouldBe(HttpStatusCode.OK, app.Raw);
+        var again = command with { ProjectId = app.Data!["projectId"]!.GetValue<int>(), Variables = [new { name = "GREETING", value = "hello" }] };
+
+        var refused = await _api.PostAsync(publisher, "/api/v2/apps/publish", again);
+        refused.Status.ShouldBe(HttpStatusCode.BadRequest, refused.Raw);
+        JsonNode.Parse(refused.Raw)!["errorKind"]!.GetValue<string>().ShouldBe("release_without_settings");
+        var started = await _api.PostAsync(publisher, Setups, again);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        started.Data!.AsObject().ContainsKey("copiedFrom").ShouldBeFalse();
+        await AdvanceAsync(started);
+
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        StatusOf(waiting).ShouldBe("Waiting", waiting.Raw);
+        (waiting.Data!["version"]!.GetValue<string>(), waiting.Data["copiedFrom"]!.GetValue<string>()).ShouldBe(($"{command.Version}.1", command.Version));
+
+        await EndDeploymentAsync(waiting, "Success");
+        await AdvanceAsync(started);
+        StatusOf(await _api.GetAsync(publisher, $"{Setups}/{started.Data["id"]}")).ShouldBe("Succeeded");
+    }
+
+    // A site has no use for variables.
+    private static byte[] Program()
+    {
+        using var buffer = new MemoryStream();
+
+        using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        using (var writer = new StreamWriter(zip.CreateEntry("Dockerfile").Open()))
+            writer.Write("FROM busybox\nEXPOSE 8080\n");
+
+        return buffer.ToArray();
+    }
+
     private Task ChangeScriptOfOlderPlanAsync(int projectId) => fixture.Run<IRepository>(async repository =>
     {
         await repository.Database.ExecuteSqlAsync($"UPDATE project SET json = replace(json, substring(json from '\"planHash\":\"([0-9a-f]+)\"'), 'older') WHERE id = {projectId}");
@@ -273,34 +308,22 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         return fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, state), CancellationToken.None));
     }
 
-    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null, string Steps = null, string StepsSha256 = null, List<AppVariableModel> Variables = null);
+    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null, string Steps = null, string StepsSha256 = null, object[] Variables = null);
 
-    private async Task<AppBody> NewAppAsync()
+    private async Task<AppBody> NewAppAsync(byte[] files = null)
     {
         var packageId = $"Setup-{Guid.NewGuid():N}"[..20];
         var machineId = 0;
 
-        await PushAsync(packageId, "1.0.0");
+        await PushAsync(packageId, "1.0.0", files);
         await fixture.Run<IRepository>(async repository => machineId = await repository.QueryNoTracking<Machine>(m => m.Name == "web").Select(m => m.Id).SingleAsync());
 
         return new AppBody(packageId, machineId, packageId, "1.0.0");
     }
 
-    // The one kind of app here that takes variables.
-    private static byte[] ProjectWithDockerfile()
+    private Task PushAsync(string packageId, string version, byte[] files = null)
     {
-        using var stream = new MemoryStream();
-
-        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-        using (var writer = new StreamWriter(archive.CreateEntry("Dockerfile").Open()))
-            writer.Write("FROM scratch\nEXPOSE 8080\n");
-
-        return stream.ToArray();
-    }
-
-    private Task PushAsync(string packageId, string version, byte[] bytes = null)
-    {
-        bytes ??= PackageFiles.Zip($"shop {version}");
+        var bytes = files ?? PackageFiles.Zip($"shop {version}");
 
         return fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
     }

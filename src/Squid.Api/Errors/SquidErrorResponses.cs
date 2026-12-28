@@ -73,6 +73,8 @@ public static class SquidErrorResponses
             response.FieldErrors = [new SquidFieldError(PackageScriptsNotRunException.Field, scripts.FileNames)];
         else if (exception is StepsChangedByHandException { Steps: not null } steps)
             response.FieldErrors = [new SquidFieldError(StepsChangedByHandException.Field, steps.Names), new SquidFieldError(StepsChangedByHandException.Sha256Field, steps.Steps.Sha256)];
+        else if (exception is ReleaseWithoutSettingsException without)
+            response.FieldErrors = [new SquidFieldError(without.Input, without.Missing)];
 
         return response;
     }
@@ -280,6 +282,7 @@ public static class SquidErrorResponses
         PublicValuesNotConfirmedException => PublicValuesNotConfirmedException.ErrorKind,
         PackageScriptsNotRunException => PackageScriptsNotRunException.ErrorKind,
         StepsChangedByHandException => StepsChangedByHandException.ErrorKind,
+        ReleaseWithoutSettingsException => ReleaseWithoutSettingsException.ErrorKind,
         _ => null
     };
 

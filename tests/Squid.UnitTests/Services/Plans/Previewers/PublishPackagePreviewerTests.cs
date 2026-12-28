@@ -270,6 +270,17 @@ public class PublishPackagePreviewerTests
     ];
 
     [Fact]
+    public async Task ARelease_WithoutWhatIsAskedFor_IsABlockerOfItsOwn()
+    {
+        var preview = new PlanOperationPreviewDto();
+
+        _publishing.Setup(p => p.PreviewAsync(It.IsAny<PublishPackageCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ReleaseWithoutSettingsException("variables", "variables", "why"));
+        await new PublishPackagePreviewer(_publishing.Object).PreviewAsync(new PublishPackageCommand(), preview, CancellationToken.None);
+
+        preview.Blockers.ShouldHaveSingleItem().ShouldSatisfyAllConditions(b => b.Code.ShouldBe("release_without_settings"), b => b.Field.ShouldBe("variables"));
+    }
+
+    [Fact]
     public async Task ChangedSteps_AreABlocker_ThatGivesWhatTheAnswerHasToName()
     {
         var preview = new PlanOperationPreviewDto();

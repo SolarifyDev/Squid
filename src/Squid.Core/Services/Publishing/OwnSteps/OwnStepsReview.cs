@@ -24,7 +24,10 @@ public sealed class OwnStepsReview(PublishedProjectMarker marker, DeploymentProc
     public bool AreKept => Marker.KeepsSteps && AreChanged;
 
     /// <summary>Whether a step that runs, publishing's or a person's, has this text in one of its settings.</summary>
-    public bool Mention(string text) => ActionsThatRun(process.StepSnapshots).SelectMany(a => a.Properties.Values).Any(v => v?.Contains(text, StringComparison.OrdinalIgnoreCase) == true);
+    public bool Mention(string text) => Mention(process, text);
+
+    /// <summary>As the other, of the steps of a release.</summary>
+    public static bool Mention(DeploymentProcessSnapshotDataDto steps, string text) => ActionsThatRun(steps.StepSnapshots).SelectMany(a => a.Properties.Values).Any(v => v?.Contains(text, StringComparison.OrdinalIgnoreCase) == true);
 
     /// <summary>Whether one of publishing's steps still deploys the app's package.</summary>
     public bool DeployThePackage => ActionsThatRun(Steps).Any(a => string.Equals(a.Properties.GetValueOrDefault(SpecialVariables.Action.PackageId), Marker.PackageId, StringComparison.OrdinalIgnoreCase));

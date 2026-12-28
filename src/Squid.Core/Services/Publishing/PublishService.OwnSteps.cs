@@ -12,7 +12,7 @@ public sealed partial class PublishService
     // A version that has a release deploys the steps it was made with, so nothing is decided about the ones there are now.
     private async Task DecideAboutStepsAsync(bool isPreview, CancellationToken ct)
     {
-        if (_ctx.Project == null || await HasReleaseOfThisVersionAsync(_ctx.Project, ct).ConfigureAwait(false)) return;
+        if (_ctx.Project == null || DeploysItsRelease) return;
 
         _ctx.OwnSteps = await ownSteps.ReviewAsync(_ctx.Project, _ctx.FeedId, _ctx.TargetRoles, ct).ConfigureAwait(false);
         _ctx.StepsDecision = await ownSteps.DecideAsync(_ctx.OwnSteps, new OwnStepsAnswer(_ctx.Project.Id, _ctx.Recipe.Kind, _ctx.Command.Steps, _ctx.Command.StepsSha256, isPreview), ct).ConfigureAwait(false);

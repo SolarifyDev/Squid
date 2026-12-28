@@ -29,6 +29,7 @@ public partial class PublishServiceTests
 
         if (passesVariables) action.Properties[SpecialVariables.Action.ScriptVariablesFilePrefix] = AppVariableNames.Prefix;
 
+        GivenTheApp();
         _releaseData.Setup(r => r.GetReleaseByVersionAsync(7, 70, "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseEntity { Id = 555, Version = "1.2.3", ProjectDeploymentProcessSnapshotId = ProcessSnapshotId });
         _snapshots.Setup(s => s.LoadProcessSnapshotAsync(ProcessSnapshotId, It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentProcessSnapshotDto { Data = new DeploymentProcessSnapshotDataDto { StepSnapshots = [new DeploymentStepSnapshotDataDto { ActionSnapshots = [action] }] } });
     }

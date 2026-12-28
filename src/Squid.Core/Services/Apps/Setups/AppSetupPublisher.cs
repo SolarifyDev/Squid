@@ -4,7 +4,9 @@ using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.Identity.Acting;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Enums.Apps;
@@ -25,6 +27,8 @@ public interface IAppSetupPublisher : IScopedDependency
 
 public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, IAppSetupVariables variables, IAppSetupRepairer repairer, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
 {
+    private const int MaxNames = 5;
+
     public async Task<AppSetupOutcome> PublishAsync(AppSetupState state, int claim, CancellationToken ct)
     {
         var run = state.Run;
@@ -49,9 +53,9 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
 
         try
         {
-            var published = await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command, token), ct).ConfigureAwait(false);
+            if (await SendAsync(run, claim, command, ct).ConfigureAwait(false) is not { } published) return null;
 
-            await WaitAsync(state, claim, new AppSetupDeployment(published.Data.ProjectId, published.Data.DeploymentId, published.Data.TaskId), ct).ConfigureAwait(false);
+            await WaitAsync(state, claim, new AppSetupDeployment(published.ProjectId, published.DeploymentId, published.TaskId), ct).ConfigureAwait(false);
         }
         catch (AppPublishedMeanwhileException) when (projectId != null)
         {
@@ -61,6 +65,46 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         }
 
         return null;
+    }
+
+    // What was published as this version stays as it is. When that leaves out what was asked for, the same files are published as a version of their own. Nothing was kept of the first try, and the copy has no release yet, so
+    // it is made once. Null when the run is no longer this server's.
+    private async Task<PublishAppResponseData> SendAsync(AppSetupRun run, int claim, PublishAppCommand command, CancellationToken ct)
+    {
+        try
+        {
+            return await PublishAsPersonAsync(run, command, ct).ConfigureAwait(false);
+        }
+        catch (ReleaseWithoutSettingsException without) when (command.ProjectId != null && run.CopiedFrom == null)
+        {
+            Log.Information("App setup: run {RunId} publishes the files of version {Version} again, whose release is without its {Missing}", run.Id, run.Version, without.Missing);
+        }
+
+        if (await CopyVersionAsync(run, claim, command.ProjectId.Value, ct).ConfigureAwait(false) is not { } copy) return null;
+
+        (run.CopiedFrom, run.Version, command.Version) = (run.Version, copy, copy);
+
+        return await PublishAsPersonAsync(run, command, ct).ConfigureAwait(false);
+    }
+
+    private async Task<PublishAppResponseData> PublishAsPersonAsync(AppSetupRun run, PublishAppCommand command, CancellationToken ct) =>
+        (await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command, token), ct).ConfigureAwait(false)).Data;
+
+    // Somebody who takes the name at the same moment gets it, and the copy the next one.
+    private async Task<string> CopyVersionAsync(AppSetupRun run, int claim, int projectId, CancellationToken ct)
+    {
+        var command = new CopyAppVersionCommand { SpaceId = run.SpaceId, ProjectId = projectId, Version = run.Version, PackageSha256 = run.PackageSha256, RunId = run.Id, Claim = claim };
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return (await people.RunAsync(PersonOf(run), (mediator, token) => mediator.SendAsync<CopyAppVersionCommand, CopyAppVersionResponse>(command, token), ct).ConfigureAwait(false)).Data.Version;
+            }
+            catch (PackageVersionAlreadyExistsException) when (attempt < MaxNames)
+            {
+            }
+        }
     }
 
     // Another server that lost the run may have been about to store its deployment.
