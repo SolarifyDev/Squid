@@ -19,14 +19,15 @@ public sealed partial class SecretRedactor
 
     private static readonly Regex SignInHeader = Pattern(@"\b(?:Bearer|Basic|Digest)[ \t]+(?<value>[^\s""'`]{6,})", RegexOptions.IgnoreCase);
 
-    // app:x@tcp(db:3306), app:x@host. Not npm:left-pad@latest, me:3000/@vite or an image with its hash.
-    private static readonly Regex UserAndPassword = Pattern(@"(?<![\w/@:.\-])(?!(?:npm|mailto|file|link|portal|patch|workspace|docker-image|git|github|https?):)[\w.\-+%]{1,64}:(?!//|\d{1,5}/)(?<value>[^\s""'`<>]{1,200})(?=@(?!sha\d+:)(?:[A-Za-z\[(]|\d{1,3}(?:\.\d{1,3}){3}))");
+    // app:x@tcp(db:3306), app:x@host, app:x@/shop. Not npm:left-pad@latest, me:3000/@vite or an image with its hash.
+    private static readonly Regex UserAndPassword = Pattern(@"(?<![\w/@:.\-])(?!(?:npm|mailto|file|link|portal|patch|workspace|docker-image|git|github|https?):)[\w.\-+%]{1,64}:(?!//|\d{1,5}/)(?<value>[^\s""'`<>]{1,200})(?=@(?!sha\d+:)(?:[A-Za-z\[(]|\d{1,3}(?:\.\d{1,3}){3}|/[\w\-]*(?:[?\s""'`]|\z)))");
 
     private static readonly Regex HookAddress = Pattern(@"(?<=hooks\.slack\.com/|discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot)[^\s""'`<>]+", RegexOptions.IgnoreCase);
 
     private static readonly Regex Uuid = Pattern(@"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])");
 
-    private static readonly Regex Candidate = Pattern(@"(?<![A-Za-z0-9+/_=\-])(?>[A-Za-z0-9+/_=\-]+)");
+    // An equals sign only ends one: in HealthCheckPort=8080 the name and the value are each looked at alone.
+    private static readonly Regex Candidate = Pattern(@"(?<![A-Za-z0-9+/_\-])(?>[A-Za-z0-9+/_\-]+)(?:={1,2}(?![A-Za-z0-9+/_=\-]))?");
 
     private static readonly Regex RestOfWrapped = Pattern(@"\G[ \t]*\\?\r?\n[ \t]*(?<value>[A-Za-z0-9+/=_\-]+)[ \t]*\\?(?=\r?\n|\z)");
 
