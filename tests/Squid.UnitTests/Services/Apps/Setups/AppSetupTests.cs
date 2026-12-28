@@ -61,9 +61,11 @@ public class AppSetupTests
         Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).ShouldHaveSingleItem().ShouldStartWith(nameof(StartAppSetupCommand.SourceAddress));
     }
 
-    // Every list and the live stream load the whole run: what it keeps for the app must not come along.
-    [Fact]
-    public void TheVariablesOfARun_AreNoPropertyOfIt() => new[] { typeof(AppSetupRun), typeof(AppSetupDto) }.SelectMany(t => t.GetProperties()).ShouldNotContain(p => p.Name.Contains("Variable"));
+    // Every list and the live stream load the whole run: what it keeps for the app must not come along. Only whether there were some is told, which is a yes or no.
+    [Theory]
+    [InlineData(typeof(AppSetupRun))]
+    [InlineData(typeof(AppSetupDto))]
+    public void TheVariablesOfARun_AreNoPropertyOfIt(Type run) => run.GetProperties().Where(p => p.Name.Contains("Variable")).Select(p => (p.Name, p.PropertyType)).ShouldBe([("HadVariables", typeof(bool?))]);
 
     private static string[] Permissions(Type message) => message.GetCustomAttributes<RequiresPermissionAttribute>().Select(a => $"{a.Permission} unless {a.UnlessNamed}").ToArray();
 

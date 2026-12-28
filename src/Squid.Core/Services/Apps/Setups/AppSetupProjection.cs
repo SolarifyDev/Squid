@@ -20,6 +20,7 @@ public static class AppSetupProjection
         CopiedFrom = state.Run.CopiedFrom,
         Source = AppSetupSources.Read(state.Run.Source),
         MachineId = state.Run.MachineId,
+        HadVariables = state.Run.HadVariables,
         Status = state.Run.Status,
         Step = state.Run.Step,
         TaskId = state.Attempt?.TaskId,
