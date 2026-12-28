@@ -39,9 +39,12 @@ public static class PublishFailureCodes
     /// <summary>The build was given up because it took longer than its limit; the detail is the limit in minutes. Whatever ran before still runs.</summary>
     public const string BuildTooLong = "build_too_long";
 
+    /// <summary>The package has scripts that are not to be run, and the agent on the target is too old to leave them out: nothing was unpacked, and whatever ran before still runs.</summary>
+    public const string AgentTooOld = "agent_too_old";
+
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, AgentTooOld, Unknown };
 }
 
 /// <summary>What <see cref="PublishFailureCodes.ServerTooSmall"/> is about: the only words a script can give as a detail, every other detail is a number.</summary>

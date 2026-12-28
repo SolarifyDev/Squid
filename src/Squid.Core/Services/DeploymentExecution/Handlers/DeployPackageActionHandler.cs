@@ -88,6 +88,7 @@ public class DeployPackageActionHandler : IActionHandler
             InstallationDirectoryMode = normalizedMode,
             CustomInstallationDirectory = customDir,
             PathSegments = segments,
+            RunPackageScripts = !IsFalse(action.GetProperty(SpecialVariables.Action.PackageRunScripts)),
             ScriptSyntax = ScriptSyntax.Bash,
             Packages = new[] { package },
             RequiredCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -96,4 +97,6 @@ public class DeployPackageActionHandler : IActionHandler
             }
         });
     }
+
+    private static bool IsFalse(string value) => bool.TryParse(value, out var flag) && !flag;
 }

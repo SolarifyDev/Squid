@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -12,15 +13,19 @@ using Squid.Core.Services.DeploymentExecution.Intents;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Rendering;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.DeploymentExecution.Ssh.Rendering;
 using Squid.Core.Services.DeploymentExecution.Tentacle.Rendering;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.DeploymentExecution.Variables;
+using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
+using Squid.Message.Models.Publishing;
+using Environment = System.Environment;
 using Squid.Message.Models.Deployments.Release;
 
 namespace Squid.UnitTests.Services.DeploymentExecution.Packages;
@@ -28,6 +33,8 @@ namespace Squid.UnitTests.Services.DeploymentExecution.Packages;
 /// <summary>What is sent to a target for a "Deploy a Package" step, from the step's own properties through the real handler, renderers and payload builder.</summary>
 public sealed class PackageScriptsDispatchTests : IDisposable
 {
+    private const string RunPackageScripts = SpecialVariables.Action.PackageRunScripts;
+
     private readonly string _folder = Directory.CreateTempSubdirectory("squid-package-scripts-").FullName;
 
     // Recorded before a step could leave the package's scripts out. An ordinary Deploy project has to send exactly this, also with a package that has such scripts.
@@ -43,6 +50,117 @@ public sealed class PackageScriptsDispatchTests : IDisposable
 
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sent.Script))).ToLowerInvariant().ShouldBe(sha256);
         sent.Request.Variables.ShouldNotContain(v => v.Name.Contains("RunPackageScripts"));
+    }
+
+    [Theory]
+    [InlineData("ssh")]
+    [InlineData("listening")]
+    [InlineData("listening on Windows")]
+    public async Task AStepThatSaysTrue_IsAnOrdinaryStep(string target)
+    {
+        var archive = Archive("web.nupkg", "PreDeploy.sh");
+        var ordinary = await SendAsync(target, archive);
+        var said = await SendAsync(target, archive, (RunPackageScripts, "True"));
+
+        said.Script.ShouldBe(ordinary.Script);
+        said.Request.Variables.Select(v => (v.Name, v.Value)).ShouldBe(ordinary.Request.Variables.Select(v => (v.Name, v.Value)));
+    }
+
+    [Theory]
+    [InlineData("False")]
+    [InlineData("false")]
+    public async Task OverSsh_LeavingThemOut_TakesOutTheirCallsAndNothingElse(string value)
+    {
+        var archive = Archive("web.nupkg", "PreDeploy.sh", "PostDeploy.sh");
+        var ordinary = (await SendAsync("ssh", archive)).Script;
+        var start = ordinary.IndexOf("if [ -f \"PreDeploy.sh\" ]", StringComparison.Ordinal);
+        var end = ordinary.IndexOf("write_installed_marker\n", start, StringComparison.Ordinal);
+
+        (await SendAsync("ssh", archive, (RunPackageScripts, value))).Script.ShouldBe(ordinary[..start] + "\n" + ordinary[end..]);
+    }
+
+    // Asked in one case only: the step leaves scripts out, and there may be some. Everything else is sent as it always was.
+    [Theory]
+    [InlineData("web.nupkg", "PreDeploy.sh", "False", "Versioned", true)]
+    [InlineData("web.zip", "./postdeploy.PS1", "False", "Versioned", true)]
+    [InlineData("web.nupkg", "app/PreDeploy.sh", "False", "Versioned", false)]
+    [InlineData("web.nupkg", "PreDeploy.sh/readme.txt", "False", "Versioned", false)]
+    [InlineData("web.nupkg", "app.js", "False", "Versioned", false)]
+    [InlineData("web.nupkg", "app.js", "False", "Custom", true)]
+    [InlineData("web.nupkg", "PreDeploy.sh", "True", "Custom", false)]
+    [InlineData("web.nupkg", "PreDeploy.sh", null, "Custom", false)]
+    [InlineData("web.tar", "app.js", "False", "Versioned", true)]
+    [InlineData("web.tar.gz", "app.js", "False", "Versioned", true)]
+    public async Task TheAgent_IsAskedOnlyWhenItCouldRunSomething(string archive, string entry, string says, string mode, bool asked)
+    {
+        foreach (var target in new[] { "listening", "polling", "listening on Windows" })
+        {
+            List<(string, string)> properties = [(SpecialVariables.Action.InstallationDirectoryMode, mode), (SpecialVariables.Action.CustomInstallationDirectory, target.EndsWith("Windows") ? "C:\\web" : "/srv/web")];
+
+            if (says != null) properties.Add((RunPackageScripts, says));
+
+            var sent = await SendAsync(target, Archive(archive, entry), properties.ToArray());
+            var template = UtilService.GetEmbeddedScriptContent(target.EndsWith("Windows") ? "DeployPackageByCalamari.ps1" : "DeployPackageByCalamari.sh");
+
+            sent.Script.ShouldEndWith(template);
+            sent.Script.Contains("deploy-package --help").ShouldBe(asked);
+            if (!asked) sent.Script.ShouldBe(template);
+            sent.Request.Variables.Where(v => v.Name == RunPackageScripts).Select(v => v.Value).ShouldBe(says == "False" ? ["False"] : []);
+        }
+    }
+
+    // The script as the agent runs it, by the machine's own bash, with a squid-calamari that only writes down what it was asked.
+    [Theory]
+    [InlineData("echo 'usage: deploy-package'", false)]
+    [InlineData("true", false)]
+    [InlineData("exit 3", false)]
+    [InlineData("echo 'Unknown option --help' >&2; exit 1", false)]
+    [InlineData("echo Squid.Action.Package.RunPackageScript", false)]
+    [InlineData("echo 'run conventions (not with Squid.Action.Package.RunPackageScripts=False).'", true)]
+    [InlineData("echo 'not with Squid.Action.Package.RunPackageScripts=False'; exit 1", true)]
+    public async Task AnAgentThatCannotLeaveThemOut_StopsBeforeUnpacking(string help, bool deploys)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var sent = await SendAsync("listening", Archive("web.nupkg", "PreDeploy.sh"), (RunPackageScripts, "False"));
+        var (exitCode, output, errors) = RunWithCalamari(sent.Script, help);
+        var calls = await File.ReadAllLinesAsync(Path.Combine(_folder, "calls.txt"));
+
+        exitCode.ShouldBe(deploys ? 0 : 1, output + errors);
+        calls.Length.ShouldBe(deploys ? 2 : 1);
+        calls[0].ShouldBe("deploy-package --help");
+        PublishOutcomeMessages.Read(new ServiceMessageParser(), output.Split('\n'))?.FailureCode.ShouldBe(PublishFailureCodes.AgentTooOld);
+        output.Contains("publishFailure").ShouldBe(!deploys);
+        errors.Contains("Nothing was unpacked. Update the agent").ShouldBe(!deploys);
+    }
+
+    // The name goes through three programs; squid-calamari's own tests hold it to the same text, in its help too.
+    [Fact]
+    public void TheNameOnTheWire_IsTheSameEverywhere()
+    {
+        RunPackageScripts.ShouldBe("Squid.Action.Package.RunPackageScripts");
+        UtilService.GetEmbeddedScriptContent("AskCalamariToLeavePackageScriptsOut.sh").ShouldContain($"!= *\"{RunPackageScripts}\"*");
+        UtilService.GetEmbeddedScriptContent("AskCalamariToLeavePackageScriptsOut.ps1").ShouldContain($".Contains('{RunPackageScripts}')");
+    }
+
+    private (int ExitCode, string Output, string Errors) RunWithCalamari(string script, string help)
+    {
+        var calamari = Path.Combine(_folder, "squid-calamari");
+        var path = Path.Combine(_folder, "deploy.sh");
+
+        File.WriteAllText(calamari, $"#!/usr/bin/env bash\necho \"$*\" >> '{_folder}/calls.txt'\nif [ \"$2\" = --help ]; then\n{help}\nfi\n");
+        File.SetUnixFileMode(calamari, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        File.WriteAllText(path, script);
+
+        var start = new ProcessStartInfo("bash", [path]) { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.Environment["PATH"] = $"{_folder}:{Environment.GetEnvironmentVariable("PATH")}";
+
+        using var process = Process.Start(start)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+
+        return (process.ExitCode, output, errors.Result);
     }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
@@ -94,6 +212,8 @@ public sealed class PackageScriptsDispatchTests : IDisposable
     private string Archive(string fileName, params string[] entries)
     {
         var path = Path.Combine(_folder, fileName);
+
+        File.Delete(path);
 
         using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
 

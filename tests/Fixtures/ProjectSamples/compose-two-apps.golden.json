@@ -3,7 +3,8 @@
     "archive.wrapped": "false",
     "archive.root": "",
     "files.count": "3",
-    "marker.compose": "true"
+    "marker.compose": "true",
+    "package.scripts": "none"
   },
   "Findings": [
     {

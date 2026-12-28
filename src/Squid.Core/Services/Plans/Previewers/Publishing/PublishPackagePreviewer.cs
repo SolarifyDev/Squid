@@ -71,7 +71,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     }
 
     /// <summary>The refusals publishing makes before it writes: anything else is a failure of the preview itself.</summary>
-    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
+    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PackageScriptsNotRunException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
 
     public static PlanIssueDto BlockerOf(Exception exception) => exception switch
     {
@@ -80,6 +80,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         PublishRecipeUnknownException => Issue(PlanIssueCodes.RecipeUnknown, exception),
         PublishNoRecipeFitsException or PublishFactsMissingException => Issue(PlanIssueCodes.NoRecipeFits, exception),
         RecipeInputInvalidException invalid => Issue(PlanIssueCodes.InputInvalid, exception, FieldOf(invalid.Input)),
+        PackageScriptsNotRunException => Issue(PlanIssueCodes.PackageScriptsNotRun, exception, PackageScriptsNotRunException.Field),
         PublishTargetRolesConflictException => Issue(PlanIssueCodes.TargetRolesConflict, exception, TargetRolesField),
         PublishRecipeTargetMismatchException => Issue(PlanIssueCodes.RecipeTargetMismatch, exception, nameof(PublishPackageCommand.RecipeKind)),
         DeploymentEntityNotFoundException { EntityType: "Environment" } => Issue(PlanIssueCodes.EnvironmentNotFound, exception, nameof(PublishPackageCommand.EnvironmentId)),
@@ -97,6 +98,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         yield return $"Package {V(publish.PackageId)} {V(publish.Version)}, recipe {V(publish.RecipeKind)}";
         yield return publish.Project.IsNew ? $"Create project \"{V(publish.Project.Name)}\"" : $"Use project \"{V(publish.Project.Name)}\" (#{publish.Project.Id})";
         yield return ProcessLine(publish);
+
+        foreach (var file in publish.PackageScripts?.Files ?? []) yield return $"{V(file)} is in the package. Squid {(publish.PackageScripts.RanBefore ? "no longer runs" : "does not run")} it on the target";
 
         for (var index = 0; index < publish.Steps.Count; index++) yield return StepLine(index + 1, publish.Steps[index]);
 

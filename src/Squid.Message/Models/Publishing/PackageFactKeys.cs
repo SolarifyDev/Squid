@@ -45,4 +45,8 @@ public static class PackageFactKeys
 
     // An inspector that threw: this prefix followed by the inspector's type name, valued with the error message.
     public const string InspectorFailedPrefix = "inspector.failed.";
+
+    /// <summary>The PreDeploy and PostDeploy scripts at the top of the package, separated by ", ", or <see cref="NoPackageScripts"/>. Absent for a version stored before Squid looked for them.</summary>
+    public const string PackageScripts = "package.scripts";
+    public const string NoPackageScripts = "none";
 }

@@ -90,6 +90,27 @@ public class DeployPackageListeningPipelineE2ETests
     }
 
 
+    /// <summary>Tier: high fidelity (the server's pipeline, a listening agent, the real squid-calamari and bash). The scripts of a package run unless the step says they do not.</summary>
+    [Theory]
+    [Trait("Category", DeployPackageE2ECategories.Smoke)]
+    [InlineData(null, true)]
+    [InlineData("False", false)]
+    public async Task DeployPackage_Listening_LeavesThePackagesScriptsOut_WhenTheStepSaysSo(string says, bool run)
+    {
+        await using var feed = LocalHttpPackageFeed.Start(PackageId, PackageVersion, CreatePackageArchive((MarkerFileName, MarkerContent), ("PreDeploy.sh", "echo ran > pre.txt\n"), ("PostDeploy.sh", "echo ran > post.txt\n")));
+
+        var installDir = Path.Combine(_workRoot, $"scripts-{run}");
+        Directory.CreateDirectory(installDir);
+
+        var serverTaskId = await SeedDeploymentAsync(feed, installDir, extraActionProperties: says == null ? null : [(SpecialVariables.Action.PackageRunScripts, says)]).ConfigureAwait(false);
+        await ExecutePipelineAsync(serverTaskId).ConfigureAwait(false);
+        await AssertTaskStateAsync(serverTaskId, TaskState.Success).ConfigureAwait(false);
+
+        File.Exists(Path.Combine(installDir, MarkerFileName)).ShouldBeTrue();
+        File.Exists(Path.Combine(installDir, "pre.txt")).ShouldBe(run, "PreDeploy.sh of the package");
+        File.Exists(Path.Combine(installDir, "post.txt")).ShouldBe(run, "PostDeploy.sh of the package");
+    }
+
 
 
 

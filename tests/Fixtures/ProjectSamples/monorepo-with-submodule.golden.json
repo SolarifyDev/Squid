@@ -5,7 +5,8 @@
     "files.count": "8",
     "node.package-json": "true",
     "node.package-manager": "pnpm",
-    "node.lock-file": "pnpm-lock.yaml"
+    "node.lock-file": "pnpm-lock.yaml",
+    "package.scripts": "none"
   },
   "Findings": [
     {

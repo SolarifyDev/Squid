@@ -68,6 +68,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
+        await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await StoreVariablesAsync(ct).ConfigureAwait(false);
@@ -198,6 +199,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             ProjectGroupId = _ctx.Command.ProjectGroupId,
             LifecycleId = _ctx.Command.LifecycleId,
             Plan = _ctx.Plan,
+            RebuildSteps = _ctx.PackageScripts != null,
             InputValues = _ctx.InputValues
         };
     }
@@ -319,6 +321,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public IDeployRecipe Recipe { get; set; }
         public DeploymentPlan Plan { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
+        public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
         public AppVariablePlan Variables { get; set; }
         public bool VariablesChanged { get; set; }
         public AppliedPlan Applied { get; set; }
