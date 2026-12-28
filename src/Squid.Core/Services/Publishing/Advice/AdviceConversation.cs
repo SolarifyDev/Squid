@@ -3,6 +3,7 @@ using Squid.Core.Services.Assistant.Models.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Reading;
 using Squid.Core.Services.Packages.Reading.Exceptions;
+using Squid.Core.Services.Plans;
 using Squid.Core.Services.Publishing.Advice.Exceptions;
 using Squid.Core.Services.Security.Redaction.Exceptions;
 using Squid.Core.Settings.BuiltInFeed;
@@ -112,7 +113,13 @@ internal sealed class AdviceConversation(IPackageTextReader reader, PackageAdvic
         foreach (var variable in facts.Variables ?? []) yield return AdviceEvidence.KeyOf(PackageProposalKinds.Variable, variable.Name);
     }
 
-    private Task<PackageTexts> ReadAsync(IReadOnlyList<string> files, CancellationToken ct) => reader.ReadAsync(new PackageTextRequest(question.FeedId, question.PackageId, question.Version, question.Sha256, files), ct);
+    // Of a file whose path holds something nobody sees, nothing is sent or proposed. The database would refuse some of these characters, and the answer with them.
+    private async Task<PackageTexts> ReadAsync(IReadOnlyList<string> files, CancellationToken ct)
+    {
+        var texts = await reader.ReadAsync(new PackageTextRequest(question.FeedId, question.PackageId, question.Version, question.Sha256, files), ct).ConfigureAwait(false);
+
+        return texts with { Names = texts.Names.Where(n => !PersonText.HasHiddenCharacters(n)).ToList(), Files = texts.Files.Where(f => !PersonText.HasHiddenCharacters(f.Path)).ToList() };
+    }
 
     /// <summary>The file as the model gets it, or null when there is no room for all of it. Only what was shown can prove anything.</summary>
     private string Show(PackageTextContent file, int room)

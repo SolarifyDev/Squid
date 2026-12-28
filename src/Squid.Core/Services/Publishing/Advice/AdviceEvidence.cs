@@ -12,14 +12,14 @@ internal sealed class AdviceEvidence(IReadOnlyCollection<string> names, IEnumera
 
     public static string KeyOf(string kind, string name) => kind == PackageProposalKinds.Variable ? $"{kind}:{name}" : kind;
 
-    public void Sent(PackageTextContent file) => _lines[file.Path] = file.Text.Split('\n');
+    public void Sent(PackageTextContent file) => _lines[file.Path] = AdvicePrompt.LinesOf(file.Text);
 
     public bool HasFile(string path) => _names.Contains(path);
 
     public bool WasSent(string path) => _lines.ContainsKey(path);
 
     /// <summary>The line, from 1; null when the file does not have it.</summary>
-    public string LineOf(string path, int number) => _lines.TryGetValue(path, out var lines) && number >= 1 && number <= lines.Length ? lines[number - 1].TrimEnd('\r') : null;
+    public string LineOf(string path, int number) => _lines.TryGetValue(path, out var lines) && number >= 1 && number <= lines.Length ? lines[number - 1] : null;
 
     public bool Anywhere(string path, Func<string, bool> holds) => _lines.TryGetValue(path, out var lines) && lines.Any(holds);
 

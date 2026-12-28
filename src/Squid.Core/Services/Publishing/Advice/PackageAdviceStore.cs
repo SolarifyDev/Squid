@@ -41,7 +41,8 @@ internal interface IPackageAdviceStore : IScopedDependency
 
 internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPackageAdviceStore
 {
-    private const string LockSpaceSql = "SELECT pg_advisory_xact_lock(hashtext('package_advice'), $1)";
+    /// <summary>One for all spaces, since one limit is for all of them. It is held for a few statements, once per click.</summary>
+    private const string LockSql = "SELECT pg_advisory_xact_lock(hashtext('package_advice'), 0)";
 
     private const string FindReusableSql = """
         SELECT id FROM package_advice WHERE builtin_package_id = $1 AND package_sha256 = $2
@@ -50,7 +51,8 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
         """;
 
     private const string CountSql = """
-        SELECT count(*) FILTER (WHERE created_date > now() - interval '1 hour' AND user_id = $2), count(*) FILTER (WHERE created_date > now() - interval '1 hour'), count(*) FILTER (WHERE status IN ('Waiting', 'Running'))
+        SELECT count(*) FILTER (WHERE created_date > now() - interval '1 hour' AND user_id = $2), count(*) FILTER (WHERE created_date > now() - interval '1 hour'), count(*) FILTER (WHERE status IN ('Waiting', 'Running')),
+          (SELECT count(*) FROM package_advice WHERE status IN ('Waiting', 'Running'))
         FROM package_advice WHERE space_id = $1 AND (created_date > now() - interval '1 hour' OR status IN ('Waiting', 'Running'))
         """;
 
@@ -93,7 +95,7 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        await AssistantDb.ExecuteAsync(connection, transaction, LockSpaceSql, advice.SpaceId).ConfigureAwait(false);
+        await AssistantDb.ExecuteAsync(connection, transaction, LockSql).ConfigureAwait(false);
 
         var there = await AssistantDb.QueryAsync(connection, transaction, FindReusableSql, [advice.BuiltinPackageId, advice.PackageSha256, advice.Provider, advice.Model, advice.PromptVersion], r => r.GetInt32(0), ct).ConfigureAwait(false);
 
@@ -111,11 +113,12 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
 
     private static async Task EnsureWithinLimitsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, PackageAdvice advice, PackageAdviceSetting limits, CancellationToken ct)
     {
-        var asked = (await AssistantDb.QueryAsync(connection, transaction, CountSql, [advice.SpaceId, advice.UserId], r => (Person: r.GetInt64(0), Space: r.GetInt64(1), Open: r.GetInt64(2)), ct).ConfigureAwait(false)).Single();
+        var asked = (await AssistantDb.QueryAsync(connection, transaction, CountSql, [advice.SpaceId, advice.UserId], r => (Person: r.GetInt64(0), Space: r.GetInt64(1), Open: r.GetInt64(2), OpenEverywhere: r.GetInt64(3)), ct).ConfigureAwait(false)).Single();
 
         if (asked.Person >= limits.MaxPerPersonAndHour) throw PackageAdviceLimitReachedException.OfThePerson(limits.MaxPerPersonAndHour);
         if (asked.Space >= limits.MaxPerSpaceAndHour) throw PackageAdviceLimitReachedException.OfTheSpace(limits.MaxPerSpaceAndHour);
         if (asked.Open >= limits.MaxOpenPerSpace) throw PackageAdviceLimitReachedException.Open(limits.MaxOpenPerSpace);
+        if (asked.OpenEverywhere >= limits.MaxOpen) throw PackageAdviceLimitReachedException.OpenEverywhere(limits.MaxOpen);
     }
 
     public async Task<int?> ClaimAsync(int id, string owner, PackageAdviceSetting setting, CancellationToken ct)

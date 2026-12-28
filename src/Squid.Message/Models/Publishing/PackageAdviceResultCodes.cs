@@ -26,6 +26,6 @@ public static class PackageAdviceResultCodes
     /// <summary>A person cancelled it.</summary>
     public const string Cancelled = "cancelled";
 
-    /// <summary>Several servers in a row stopped or failed while they worked on it.</summary>
+    /// <summary>Squid failed on it in a way that asking again does not help, or several servers in a row stopped while they worked on it.</summary>
     public const string Stopped = "stopped";
 }

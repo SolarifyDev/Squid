@@ -1,3 +1,4 @@
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Publishing;
 using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.Packages.Reading;
@@ -29,13 +30,19 @@ internal sealed class PackageAdviceRunner(IPackageAdviceStore store, IPackageAdv
         {
             var answer = await AskAsync(adviceId, claim, hold.Token).ConfigureAwait(false);
 
-            await store.CompleteAsync(adviceId, claim, answer, hold.Token).ConfigureAwait(false);
+            await KeepAsync(adviceId, claim, answer).ConfigureAwait(false);
         }
         catch (AdviceFailedException ex) when (!hold.Token.IsCancellationRequested)
         {
             Log.Information(ex, "Package advice: question {AdviceId} ended without an answer ({Code})", adviceId, ex.Code);
 
             await store.FailAsync(adviceId, claim, ex.Code, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!hold.Token.IsCancellationRequested && !MayPass(ex))
+        {
+            Log.Error(ex, "Package advice: question {AdviceId} failed in a way that asking again does not help", adviceId);
+
+            await store.FailAsync(adviceId, claim, PackageAdviceResultCodes.Stopped, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -52,6 +59,34 @@ internal sealed class PackageAdviceRunner(IPackageAdviceStore store, IPackageAdv
 
         return await new AdviceConversation(reader, setting, reading, question, new Calls(store, gate, setting, advice, claim)).AskAsync(ct).ConfigureAwait(false);
     }
+
+    // The model was paid for its answer, so whatever happens here it is not asked again. That is also why a server that stops does not break this off; one that lost the question changes nothing, since the store asks whose it is.
+    private async Task KeepAsync(int adviceId, int claim, AdviceAnswer answer)
+    {
+        for (var time = 1; ; time++)
+        {
+            try
+            {
+                await store.CompleteAsync(adviceId, claim, answer, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (time < setting.MaxTimesStored && MayPass(ex))
+            {
+                Log.Warning(ex, "Package advice: the answer to question {AdviceId} could not be stored and is stored again", adviceId);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Package advice: the answer to question {AdviceId} could not be stored and is lost", adviceId);
+
+                await store.FailAsync(adviceId, claim, PackageAdviceResultCodes.Stopped, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
+            await Task.Delay(setting.StoreAgainAfter, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private static bool MayPass(Exception ex) => PostgresTransientFailureClassifier.IsTransient(ex) || ex is IOException or HttpRequestException;
 
     private async Task LetGoAsync(int adviceId, int claim, AppSetupHold hold, Exception ex, CancellationToken ct)
     {

@@ -12,4 +12,7 @@ public sealed class PackageAdviceLimitReachedException(string message) : Invalid
     public static PackageAdviceLimitReachedException OfTheSpace(int limit) => new($"This space asked {limit} times within an hour. Try again later.");
 
     public static PackageAdviceLimitReachedException Open(int limit) => new($"{limit} packages of this space are being looked at now. Try again when one is done.");
+
+    /// <summary>Says nothing of who else asks.</summary>
+    public static PackageAdviceLimitReachedException OpenEverywhere(int limit) => new($"Squid is already looking at {limit} packages. Try again soon.");
 }

@@ -63,6 +63,7 @@ public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIn
         Jobs.EnqueuedJobs.Clear();
         Setting.Lease = new PackageAdviceSetting().Lease;
         Setting.MaxPerPersonAndHour = 5;
+        Setting.MaxOpen = new PackageAdviceSetting().MaxOpen;
     }
 
     void IDisposable.Dispose()
@@ -82,7 +83,7 @@ public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIn
     {
         builder.RegisterType<PlayedModel>().AsSelf().As<IModelClient>().SingleInstance();
         builder.RegisterType<MockSquidBackgroundJobClient>().AsSelf().As<ISquidBackgroundJobClient>().SingleInstance();
-        builder.RegisterInstance(new PackageAdviceSetting { RenewEvery = TimeSpan.FromMilliseconds(100) });
+        builder.RegisterInstance(new PackageAdviceSetting { RenewEvery = TimeSpan.FromMilliseconds(100), StoreAgainAfter = TimeSpan.FromMilliseconds(50) });
     }
 
     // === one question ===
@@ -310,6 +311,27 @@ public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIn
         results.Count(r => r == null).ShouldBe(2);
     }
 
+    [Fact]
+    public async Task AllSpacesTogether_HaveNoMoreOpenQuestionsThanTheLimit_AlsoWhenTheyComeTogether()
+    {
+        await SetUpAsync();
+        Setting.MaxOpen = 3;
+
+        var spaces = new List<(int Space, int Person)> { (_spaceId, _ownerId) };
+
+        for (var i = 0; i < 5; i++) spaces.Add(await AddSpaceAsync());
+
+        var results = await Task.WhenAll(spaces.Select(async s => await Record.ExceptionAsync(() => AskAsync(s.Person, spaceId: s.Space))));
+
+        results.Count(r => r == null).ShouldBe(3);
+        results.OfType<PackageAdviceLimitReachedException>().Count().ShouldBe(3);
+        results.OfType<PackageAdviceLimitReachedException>().ShouldAllBe(r => r.Message == "Squid is already looking at 3 packages. Try again soon.");
+
+        await SqlAsync($"UPDATE package_advice SET status = 'Failed'");
+
+        (await AskAsync()).Status.ShouldBe(PackageAdviceStatus.Waiting, "one that is over takes no place");
+    }
+
     // === between the click and the call ===
 
     public static TheoryData<string, string> WhatCanChange => new()
@@ -469,6 +491,75 @@ public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIn
         Model.Requests.Count.ShouldBe(1);
     }
 
+    // === an answer that is there, and cannot be kept ===
+
+    [Theory]
+    [InlineData("40001", 2, PackageAdviceStatus.Done, null)]
+    [InlineData("40001", 3, PackageAdviceStatus.Failed, PackageAdviceResultCodes.Stopped)]
+    [InlineData("22P05", 99, PackageAdviceStatus.Failed, PackageAdviceResultCodes.Stopped)]
+    public async Task AnAnswerThatCannotBeKept_IsNotAskedForAgain(string error, int times, PackageAdviceStatus status, string code)
+    {
+        await SetUpAsync();
+        await AskAsync();
+        await RefuseAnswersAsync(error, times);
+
+        try
+        {
+            await RunQueuedAsync();
+            await SweepAsync();
+            await RunQueuedAsync();
+        }
+        finally
+        {
+            await SqlAsync($"DROP FUNCTION refuse_answer CASCADE");
+            await SqlAsync($"DROP SEQUENCE refused_answers");
+        }
+
+        (await RowAsync()).ShouldSatisfyAllConditions(r => r.Status.ShouldBe(status), r => r.ResultCode.ShouldBe(code), r => r.LeaseOwner.ShouldBeNull());
+        Model.Requests.Count.ShouldBe(3, "the three calls of one question");
+    }
+
+    [Theory]
+    [InlineData(false, 1, PackageAdviceStatus.Failed)]
+    [InlineData(true, 2, PackageAdviceStatus.Waiting)]
+    public async Task AFailureThatWouldBeTheSameAgain_EndsTheQuestion_AndOnlyAPassingOneIsTriedAgain(bool passes, int calls, PackageAdviceStatus status)
+    {
+        await SetUpAsync();
+        await AskAsync();
+        Model.Play = (_, _) => throw (passes ? new IOException("gone for a moment") : new InvalidOperationException("always"));
+        await RunQueuedAsync();
+
+        (await RowAsync()).Status.ShouldBe(status);
+
+        await SweepAsync();
+        await RunQueuedAsync();
+
+        Model.Requests.Count.ShouldBe(calls);
+    }
+
+    [Fact]
+    public async Task AFileWhoseNameTheDatabaseRefuses_CostsNothingTwice()
+    {
+        await SetUpAsync();
+        await PushAsync(("package.json", "{}"), ("a\0/README.md", "hidden one"), ("src/server.js", "const port = env.PORT || 3000;"));
+        await AskAsync();
+        await RunQueuedAsync();
+
+        (await RowAsync()).Status.ShouldBe(PackageAdviceStatus.Done);
+        Model.Requests.Count.ShouldBe(3);
+        Model.Requests[0].Messages.Single().Text.ShouldNotContain("hidden one");
+    }
+
+    // A sequence keeps counting when the statement it is used in is refused.
+    private async Task RefuseAnswersAsync(string error, int times)
+    {
+        await Run<SquidDbContext>(db => db.Database.ExecuteSqlRawAsync($"""
+            CREATE SEQUENCE refused_answers;
+            CREATE FUNCTION refuse_answer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('refused_answers') <= {times} THEN RAISE EXCEPTION 'no' USING ERRCODE = '{error}'; END IF; RETURN NEW; END $$;
+            CREATE TRIGGER refuse_answer BEFORE UPDATE ON package_advice FOR EACH ROW WHEN (NEW.status = 'Done') EXECUTE FUNCTION refuse_answer();
+            """));
+    }
+
     // === what is left ===
 
     [Fact]
@@ -505,6 +596,22 @@ public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIn
         await SetModelAsync();
 
         _ownerId = await AddPersonAsync(WhatAPublisherHolds);
+    }
+
+    private async Task<(int Space, int Person)> AddSpaceAsync()
+    {
+        var first = (_spaceId, _ownerId);
+
+        _spaceId = (await AddAsync(new SpaceEntity { Name = $"s{Guid.NewGuid():N}"[..12], Slug = $"s{Guid.NewGuid():N}"[..12], Json = "{}" })).Id;
+
+        await Run<IBuiltInFeedProvisioner>(p => p.EnsureAsync(_spaceId, CancellationToken.None));
+        await PushAsync(("server.js", "x"));
+
+        var added = (_spaceId, await AddPersonAsync(WhatAPublisherHolds));
+
+        (_spaceId, _ownerId) = first;
+
+        return added;
     }
 
     private Task PushAsync(params (string Name, string Content)[] files) => PushAsync(files, PackageId);
@@ -581,10 +688,10 @@ public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIn
 
     // ── What people and servers send ──────────────────────
 
-    private async Task<PackageAdviceDto> AskAsync(int? userId = null, string packageId = PackageId, Action<RequestPackageAdviceCommand> change = null)
+    private async Task<PackageAdviceDto> AskAsync(int? userId = null, string packageId = PackageId, Action<RequestPackageAdviceCommand> change = null, int? spaceId = null)
     {
-        var sha = await Run<IRepository, string>(r => r.QueryNoTracking<BuiltInPackage>(p => p.PackageId == packageId).Select(p => p.Sha256).SingleAsync());
-        var command = new RequestPackageAdviceCommand { SpaceId = _spaceId, PackageId = packageId, Version = Version, PackageSha256 = sha, Provider = Provider, Model = "m1" };
+        var sha = await Run<IRepository, string>(r => r.QueryNoTracking<BuiltInPackage>(p => p.PackageId == packageId && p.SpaceId == (spaceId ?? _spaceId)).Select(p => p.Sha256).SingleAsync());
+        var command = new RequestPackageAdviceCommand { SpaceId = spaceId ?? _spaceId, PackageId = packageId, Version = Version, PackageSha256 = sha, Provider = Provider, Model = "m1" };
 
         change?.Invoke(command);
 

@@ -33,6 +33,9 @@ public class PackageAdviceSetting : IConfigurationSetting
     /// <summary>How many questions of a space may be open at once.</summary>
     public int MaxOpenPerSpace { get; set; } = 2;
 
+    /// <summary>The same for all spaces together, on all servers: they share the workers with the deployments.</summary>
+    public int MaxOpen { get; set; } = 10;
+
     /// <summary>How long a server holds a question without renewing it. After that another one takes over, and asks from the beginning.</summary>
     public TimeSpan Lease { get; set; } = TimeSpan.FromSeconds(60);
 
@@ -40,6 +43,11 @@ public class PackageAdviceSetting : IConfigurationSetting
 
     /// <summary>How often a question may be left by a server that stopped or failed on it before it ends. Each time may cost as much as the first.</summary>
     public int MaxFailures { get; set; } = 3;
+
+    /// <summary>How often an answer is stored that the database could not take just then. It was paid for, so the model is not asked again.</summary>
+    public int MaxTimesStored { get; set; } = 3;
+
+    public TimeSpan StoreAgainAfter { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>How long a failed question is kept. An answered one goes with its version.</summary>
     public TimeSpan KeepFailed { get; set; } = TimeSpan.FromDays(7);

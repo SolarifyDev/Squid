@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Squid.Core.Services.Packages.Reading;
@@ -52,10 +53,13 @@ internal static class AdvicePrompt
         var text = new StringBuilder().Append("File ").Append(Quoted(file.Path)).Append(":\n");
         var number = 0;
 
-        foreach (var line in file.Text.Split('\n')) text.Append(++number).Append("| ").Append(line.TrimEnd('\r').Replace('\r', ' ')).Append('\n');
+        foreach (var line in LinesOf(file.Text)) text.Append(++number).Append("| ").Append(line).Append('\n');
 
         return text.ToString();
     }
+
+    /// <summary>The lines as a model gets them, so a quote is compared with the same text.</summary>
+    public static string[] LinesOf(string text) => text.Split('\n').Select(line => OneLine(line.TrimEnd('\r'))).ToArray();
 
     public static string Names(IEnumerable<string> names, int total, int maxBytes)
     {
@@ -95,7 +99,10 @@ internal static class AdvicePrompt
         return "Known already, do not suggest it again:\n" + Numbered(known.Split('\n', StringSplitOptions.RemoveEmptyEntries), maxBytes).Text;
     }
 
-    private static string OneLine(string text) => text.Replace('\n', ' ').Replace('\r', ' ');
+    private static string OneLine(string text) => new(text.Select(c => LooksLikeLineEnd(c) ? ' ' : c).ToArray());
+
+    // Not only a line break: a form feed, U+0085 or U+2028 begins a new line for many who read it.
+    private static bool LooksLikeLineEnd(char c) => c != '\t' && char.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
     // A name can hold a line break or worse; written this way it cannot.
     private static string Quoted(string text) => JsonSerializer.Serialize(text);
