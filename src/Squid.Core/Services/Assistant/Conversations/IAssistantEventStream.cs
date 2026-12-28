@@ -7,7 +7,7 @@ public interface IAssistantEventStream : IScopedDependency
 {
     /// <summary>
     /// The run's events after <paramref name="after"/>, as they are written, ending after the run's last event (<c>run.finished</c>) or when <paramref name="ct"/> is cancelled (the client left).
-    /// Throws <c>AssistantConversationNotFoundException</c> or <c>AssistantRunNotFoundException</c> when the run is not in the caller's conversation.
+    /// Who may read the run is for the caller to ask, before and while it reads.
     /// </summary>
     IAsyncEnumerable<AssistantEventDto> StreamAsync(Guid conversationId, Guid runId, long after, CancellationToken ct);
 }

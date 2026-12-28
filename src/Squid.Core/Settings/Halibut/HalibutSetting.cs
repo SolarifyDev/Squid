@@ -167,6 +167,12 @@ public class ObserverSettings
     /// <summary>Multiplier applied per poll for backoff.</summary>
     public double PollBackoffFactor { get; set; } = 1.5;
 
+    /// <summary>How long an agent that can may hold a status call until the script has something new.</summary>
+    public int StatusWaitMs { get; set; } = 15_000;
+
+    /// <summary>Pause between two such calls, so a script that prints without end is asked a few times a second at most.</summary>
+    public int StatusWaitGapMs { get; set; } = 250;
+
     /// <summary>Hard cap on in-memory log buffer (script-level) before truncation.</summary>
     public int MaxLogEntries { get; set; } = 100_000;
 }
@@ -179,8 +185,8 @@ public class LivenessSettings
     /// <summary>Per-probe timeout. Should be well under ProbeIntervalSeconds.</summary>
     public int ProbeTimeoutSeconds { get; set; } = 3;
 
-    /// <summary>Consecutive failed probes that mark an agent unreachable.</summary>
-    public int FailureThreshold { get; set; } = 2;
+    /// <summary>Consecutive failed probes that mark an agent unreachable; one answer starts the count again. By default that is about 80 s without an answer (a probe of an agent that has gone lasts its whole timeout), so that a restart or a short break of the network does not pause a deployment. A status call then under way may have to end first.</summary>
+    public int FailureThreshold { get; set; } = 10;
 }
 
 public class CircuitBreakerSettings

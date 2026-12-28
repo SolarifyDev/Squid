@@ -30,6 +30,8 @@ public static class RuntimeCapabilitiesInspector
     /// </summary>
     public const string MetaInstalledRoles = "installedRoles";
 
+    private const int ProbeTimeoutMilliseconds = 2_000;
+
     public static Dictionary<string, string> Inspect()
     {
         var metadata = new Dictionary<string, string>
@@ -138,28 +140,15 @@ public static class RuntimeCapabilitiesInspector
     /// exit code 4 (NotFound) means "not installed". Other exit codes
     /// → conservative "not installed".
     /// </summary>
-    private static bool IsSystemdUnitInstalled(string unitName)
+    internal static bool IsSystemdUnitInstalled(string unitName)
     {
         if (!OperatingSystem.IsLinux()) return false;
 
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "/bin/sh",
-                Arguments = $"-c 'systemctl status {unitName}.service > /dev/null 2>&1; echo $?'",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var proc = Process.Start(psi);
-            if (proc == null) return false;
-            proc.WaitForExit(2_000);
-            var output = proc.StandardOutput.ReadToEnd().Trim();
             // systemctl status: 0 = active, 3 = inactive/dead, 4 = not-found
             // Treat 0 and 3 as "installed", 4 as "not installed".
-            return output == "0" || output == "3";
+            return ExitCodeInShell($"systemctl status {unitName}.service > /dev/null 2>&1") is 0 or 3;
         }
         catch (Exception ex)
         {
@@ -216,13 +205,12 @@ public static class RuntimeCapabilitiesInspector
     {
         try
         {
-            var args = OperatingSystem.IsWindows() ? $"/c where {name}" : $"-c 'command -v {name}'";
-            var fileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            if (!OperatingSystem.IsWindows()) return ExitCodeInShell($"command -v {name}") == 0;
 
             var psi = new ProcessStartInfo
             {
-                FileName = fileName,
-                Arguments = args,
+                FileName = "cmd.exe",
+                Arguments = $"/c where {name}",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -238,5 +226,19 @@ public static class RuntimeCapabilitiesInspector
             Log.Debug(ex, "Failed to probe for executable {Name}", name);
             return false;
         }
+    }
+
+    /// <summary>
+    /// What a Unix shell command answers. The command is one argument of its own: .NET takes single quotes in <see cref="ProcessStartInfo.Arguments"/> for part of the text, and the shell then looks for a program of that name.
+    /// </summary>
+    internal static int ExitCodeInShell(string command)
+    {
+        using var proc = Process.Start(new ProcessStartInfo { FileName = "/bin/sh", ArgumentList = { "-c", command }, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true });
+
+        if (proc.WaitForExit(ProbeTimeoutMilliseconds)) return proc.ExitCode;
+
+        proc.Kill(entireProcessTree: true);
+
+        throw new TimeoutException($"'{command}' did not answer within {ProbeTimeoutMilliseconds} ms");
     }
 }

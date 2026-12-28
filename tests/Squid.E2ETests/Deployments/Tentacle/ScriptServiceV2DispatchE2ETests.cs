@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Halibut;
 using Halibut.Diagnostics;
 using NSubstitute;
 using Shouldly;
+using Squid.Core.Halibut.Resilience;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Common;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
@@ -14,6 +17,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle.Dispatchers;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Settings.Halibut;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Contracts.Tentacle.V2;
 using Squid.Message.Models.Deployments.Execution;
@@ -169,16 +173,95 @@ public sealed class ScriptServiceV2DispatchE2ETests : IAsyncLifetime
         run.RecordedTickets.Distinct().Count().ShouldBe(1, "the same ticket is used before and after the pause");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALine_ReachesTheServerAsItIsPrinted_FromAnAgentThatCanWait_AndByPollingFromOneThatCannot(bool canWait)
+    {
+        var agent = await StartAgentAsync(v2: true, canWait: canWait);
+        var run = await NewRunAsync(agent);
+        var arrived = new ConcurrentQueue<(string Text, long At)>();
+        var request = Request(run, "sleep 2; echo first; sleep 2; echo second; sleep 1");
+        request.OutputSink = (lines, _) => { foreach (var line in lines) arrived.Enqueue((line.Text, Stopwatch.GetTimestamp())); return Task.CompletedTask; };
+
+        // Three seconds between polls: an agent that waits is not polled, so its lines are two seconds apart here as well.
+        var result = await run.Strategy(new ObserverSettings { InitialPollIntervalMs = 3000, MaxPollIntervalMs = 3000 }).ExecuteScriptAsync(request, CancellationToken.None).WaitAsync(Wait);
+
+        result.Success.ShouldBeTrue();
+        arrived.Select(l => l.Text).ShouldBe(new[] { "first", "second" });
+        var apart = Stopwatch.GetElapsedTime(arrived.First().At, arrived.Last().At);
+        (Math.Abs(apart.TotalSeconds - 2) < 0.7).ShouldBe(canWait, $"the lines were printed 2 s apart and arrived {apart.TotalSeconds:F2} s apart");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StoppingASilentScript_DoesNotSitOutTheHeldCall(bool cancelRemote)
+    {
+        var agent = await StartAgentAsync(v2: true, canWait: true);
+        var run = await NewRunAsync(agent);
+        using var stop = new CancellationTokenSource();
+        var request = Request(run, "sleep 30");
+        request.ShouldCancelRemoteScript = () => cancelRemote;
+
+        var running = run.Strategy().ExecuteScriptAsync(request, stop.Token);
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        var stopped = Stopwatch.GetTimestamp();
+        stop.Cancel();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => running).WaitAsync(Wait);
+
+        Stopwatch.GetElapsedTime(stopped).ShouldBeLessThan(TimeSpan.FromSeconds(8), "the held call would have kept the server for 15 s");
+        var state = await _factory.Inner.CreateScriptServiceV2Client(agent.Endpoint).GetStatusAsync(new ScriptStatusRequestV2(new ScriptTicket(run.LastTicket), 0)).WaitAsync(Wait);
+        state.State.ShouldBe(cancelRemote ? ScriptStateV2.Completed : ScriptStateV2.Running, "a stop cancels the script, a pause leaves it running");
+    }
+
+    [Fact]
+    public async Task ASilentScript_IsStoppedAtItsTimeLimit_NotWhenTheHeldCallEnds()
+    {
+        var agent = await StartAgentAsync(v2: true, canWait: true);
+        var run = await NewRunAsync(agent);
+        var request = Request(run, "sleep 30");
+        request.Timeout = TimeSpan.FromSeconds(3);
+        var started = Stopwatch.GetTimestamp();
+
+        var result = await run.Strategy().ExecuteScriptAsync(request, CancellationToken.None).WaitAsync(Wait);
+
+        result.ExitCode.ShouldBe(ScriptExitCodes.Timeout);
+        Stopwatch.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromSeconds(9), "the held call would have let the script run for 15 s");
+    }
+
+    // What the wait is kept short for: Halibut applies its receive limit to a held call too.
+    [Fact]
+    public async Task AHeldCall_LongerThanTheReceiveLimit_FailsAlthoughTheAgentIsThere()
+    {
+        var limit = TimeSpan.FromSeconds(3);
+        _limits.TcpClientReceiveResponseTimeout = limit;
+        var agent = await StartAgentAsync(v2: true, canWait: true);
+        var client = _factory.Inner.CreateScriptServiceV2Client(agent.Endpoint);
+        var ticket = new ScriptTicket(Guid.NewGuid().ToString("N"));
+        await client.StartScriptAsync(new StartScriptCommandV2 { ScriptTicket = ticket, ScriptBody = "sleep 30", ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1) }).WaitAsync(Wait);
+
+        var kept = HalibutMachineExecutionStrategy.StatusWaitWithin(TimeSpan.FromSeconds(15), limit);
+        var answer = await client.GetStatusAsync(new ScriptStatusRequestV2(ticket, 0) { WaitMilliseconds = (int)kept.TotalMilliseconds }).WaitAsync(Wait);
+        var failure = await Should.ThrowAsync<HalibutClientException>(() => client.GetStatusAsync(new ScriptStatusRequestV2(ticket, 0) { WaitMilliseconds = 15_000 })).WaitAsync(Wait);
+        await client.CancelScriptAsync(new CancelScriptCommandV2(ticket, 0)).WaitAsync(Wait);
+
+        answer.State.ShouldBe(ScriptStateV2.Running);
+        answer.Waited.ShouldBeTrue("the agent held the call for as long as it was asked to");
+        TransientFailureClassifier.IsTransient(failure).ShouldBeTrue($"this is what pauses a deployment: {failure.Message}");
+    }
+
     // ── harness ──────────────────────────────────────────────────────────────
 
-    private async Task<Agent> StartAgentAsync(bool v2, bool rewriteExit255ToMinusOne = false)
+    private async Task<Agent> StartAgentAsync(bool v2, bool rewriteExit255ToMinusOne = false, bool canWait = false)
     {
         var cert = NewCert("CN=v2-e2e-agent");
         var local = new LocalScriptService(new ScriptStateStoreFactory());
         var instrumented = new InstrumentedV2(local, rewriteExit255ToMinusOne);
         IScriptService scriptService = v2 ? new BackendScriptServiceV2Adapter(local, instrumented) : new BackendScriptServiceAdapter(local);
 
-        var caps = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: scriptService is IScriptServiceV2);
+        var caps = new CapabilitiesService(metadata: null, advertiseScriptServiceV2: scriptService is IScriptServiceV2) { AdvertiseStatusWait = canWait };
         var host = new TentacleHalibutHost(cert, scriptService, new TentacleSettings(), caps);
         host.StartListening(0, _serverCert.Thumbprint);
         _disposables.Add(host);
@@ -264,12 +347,12 @@ public sealed class ScriptServiceV2DispatchE2ETests : IAsyncLifetime
         public List<string> RecordedTickets => Store.AllRecordedTickets;
         public string LastTicket => Store.AllRecordedTickets.Last();
 
-        public HalibutMachineExecutionStrategy Strategy()
+        public HalibutMachineExecutionStrategy Strategy(ObserverSettings observing = null)
         {
-            var observer = new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 });
+            var observer = new HalibutScriptObserver(observing ?? new ObserverSettings { InitialPollIntervalMs = 100, MaxPollIntervalMs = 500 });
             var selector = new ScriptDispatcherSelector(new IScriptDispatcher[] { new V1ScriptDispatcher(_factory), new V2ScriptDispatcher(_factory) }, _cache);
 
-            return new HalibutMachineExecutionStrategy(_factory, new CalamariPayloadBuilder(Substitute.For<IYamlNuGetPacker>()), observer, new HalibutSetting(), inFlightStore: Store, dispatcherSelector: selector);
+            return new HalibutMachineExecutionStrategy(_factory, new CalamariPayloadBuilder(Substitute.For<IYamlNuGetPacker>()), observer, new HalibutSetting(), capabilitiesCache: _cache, inFlightStore: Store, dispatcherSelector: selector);
         }
     }
 

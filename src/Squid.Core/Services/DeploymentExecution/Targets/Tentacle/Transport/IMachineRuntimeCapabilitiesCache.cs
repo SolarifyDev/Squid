@@ -92,6 +92,10 @@ public sealed class MachineRuntimeCapabilities
     public bool SupportsScriptServiceV2 =>
         SupportedServices.Any(s => string.Equals(s, ScriptServiceCapabilities.V2, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>True when the agent can hold a status call until the script has something new. Cold cache or an older agent: false, and the server polls as before.</summary>
+    public bool SupportsStatusWait =>
+        SupportedServices.Any(s => string.Equals(s, ScriptServiceCapabilities.StatusWait, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// explicit-claim OS predicates the upgrade-strategy
     /// resolvers + version registry use INSTEAD of inline string comparisons.
@@ -120,8 +124,11 @@ public sealed class MachineRuntimeCapabilities
     /// </summary>
     public bool IsWindows => WindowsOsStringHelper.IsWindows(Os);
 
-    /// <summary>True when agent reported Linux OS (any distro) via Capabilities probe.</summary>
-    public bool IsLinux => string.Equals(Os, AgentOperatingSystems.Linux, StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// True when agent reported Linux OS (any distro) via Capabilities probe. Every agent so far says "Unix 5.15.49.0" there (the raw OS version its flavor
+    /// writes over the detected name), not "Linux". An agent on macOS says the same with its own numbers; none is published, so "Unix" is taken as Linux.
+    /// </summary>
+    public bool IsLinux => string.Equals(Os, AgentOperatingSystems.Linux, StringComparison.OrdinalIgnoreCase) || Os?.StartsWith("Unix ", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>True when agent reported macOS via Capabilities probe. No upgrade strategy claims this today; a future <c>MacOSTentacleUpgradeStrategy</c> would plug in without modifying the Linux strategy.</summary>
     public bool IsMacOS => string.Equals(Os, AgentOperatingSystems.MacOS, StringComparison.OrdinalIgnoreCase);

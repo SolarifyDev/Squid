@@ -22,13 +22,13 @@ public partial class UserRoleService
     private static int EffectiveSpaceOf(LocatedResource team) => team.SpaceId ?? 0;
 
     // A scope of an assignment at system level narrows it in every space, so only a scope of an assignment in a space is held to that space.
-    private async Task EnsureScopeInAssignmentSpaceAsync(ScopedUserRole assignment, UpdateRoleScopeCommand command, CancellationToken ct)
+    private async Task EnsureScopeInAssignmentSpaceAsync(int? assignmentSpaceId, IRoleScope scope, CancellationToken ct)
     {
-        if (assignment.SpaceId is not { } spaceId) return;
+        if (assignmentSpaceId is not { } spaceId) return;
 
-        await EnsureInSpaceAsync(ResourceKind.Project, command.ProjectIds, spaceId, ct).ConfigureAwait(false);
-        await EnsureInSpaceAsync(ResourceKind.Environment, command.EnvironmentIds, spaceId, ct).ConfigureAwait(false);
-        await EnsureInSpaceAsync(ResourceKind.ProjectGroup, command.ProjectGroupIds, spaceId, ct).ConfigureAwait(false);
+        await EnsureInSpaceAsync(ResourceKind.Project, scope.ProjectIds, spaceId, ct).ConfigureAwait(false);
+        await EnsureInSpaceAsync(ResourceKind.Environment, scope.EnvironmentIds, spaceId, ct).ConfigureAwait(false);
+        await EnsureInSpaceAsync(ResourceKind.ProjectGroup, scope.ProjectGroupIds, spaceId, ct).ConfigureAwait(false);
     }
 
     // Ids that match nothing are kept as before: they narrow the role to nothing and refer to no other space.

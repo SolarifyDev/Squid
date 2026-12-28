@@ -17,7 +17,7 @@ using Squid.Tentacle.Security.Admission;
 
 namespace Squid.Tentacle.ScriptExecution;
 
-public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITentacleScriptBackend, IGracefulShutdownAware, IRunningScriptReporter
+public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITentacleScriptBackend, IGracefulShutdownAware, IRunningScriptReporter, IScriptNews
 {
     // In the direction a ticket moves (in flight -> tracked): a script being started is running too, its workspace is being written.
     public bool IsRunningScript(string ticketId)
@@ -1903,10 +1903,10 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     /// the (logs, cursor) pair is verified there: empty file, mid-stream cursor,
     /// past-end cursor, two-phase reads with no gap.</para>
     /// </summary>
-    internal static (List<ProcessOutput> Logs, long NextSequence) ReadLogsAndCursor(string logFilePath, long afterSequence)
+    internal static (List<ProcessOutput> Logs, long NextSequence) ReadLogsAndCursor(string logFilePath, long afterSequence, long position = 0)
     {
         var reader = new SequencedLogReader(logFilePath);
-        var entries = reader.ReadFrom(afterSequence);
+        var entries = reader.ReadFrom(afterSequence, position);
         var logs = entries.Select(e => e.ToProcessOutput()).ToList();
 
         // Cursor = max(returned sequence) + 1. If nothing was returned, cursor
@@ -1922,7 +1922,7 @@ public partial class LocalScriptService : IScriptService, IScriptServiceV2, ITen
     private static (List<ProcessOutput> Logs, long NextSequence) ReadLogsAndCursor(RunningScript running, long afterSequence)
     {
         if (running.LogWriter == null) return (new List<ProcessOutput>(), afterSequence + 1);
-        return ReadLogsAndCursor(running.LogFilePath, afterSequence);
+        return ReadLogsAndCursor(running.LogFilePath, afterSequence, running.LogWriter.PositionBefore(afterSequence + 1));
     }
 
     private static List<ProcessOutput> ReadLogs(RunningScript running, long afterSequence)

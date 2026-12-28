@@ -3,9 +3,9 @@ using System.Collections.Concurrent;
 namespace Squid.Core.Services.Machines.Upgrade;
 
 /// <summary>
-/// Process-local dedup gate that lets the durable upgrade-trace persister write
-/// a terminal outcome <b>exactly once</b> per concluded upgrade, instead of on
-/// every Capabilities probe.
+/// Process-local dedup gate that lets the upgrade-trace persister write what an
+/// agent reports only when it <b>changed</b>, instead of on every Capabilities
+/// probe.
 ///
 /// <para><b>Why it's needed</b>: once an upgrade concludes, the agent keeps
 /// reporting the SAME terminal status (e.g. <c>SUCCESS</c>) on every subsequent
@@ -26,8 +26,7 @@ public interface IUpgradeTracePersistenceGate
     /// <summary>
     /// True when a snapshot with <paramref name="signature"/> has already been
     /// persisted for <paramref name="machineId"/> (so the caller should skip the
-    /// DB write). A different signature — i.e. a NEW terminal outcome — returns
-    /// false.
+    /// DB write). A different signature — i.e. something new — returns false.
     /// </summary>
     bool AlreadyPersisted(int machineId, string signature);
 

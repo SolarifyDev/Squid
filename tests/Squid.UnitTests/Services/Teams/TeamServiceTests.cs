@@ -6,6 +6,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Teams;
 using Squid.Message.Models.Teams;
+using Squid.UnitTests.Services.Authorization;
 
 namespace Squid.UnitTests.Services.Teams;
 
@@ -15,11 +16,12 @@ public class TeamServiceTests
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
     private readonly Mock<IRepository> _repository = new();
     private readonly Mock<IScopedUserRoleDataProvider> _scopedUserRoleDataProvider = new();
+    private readonly Mock<IRoleGivingGuard> _roleGiving = new();
     private readonly TeamService _sut;
 
     public TeamServiceTests()
     {
-        _sut = new TeamService(_mapper.Object, _teamDataProvider.Object, _repository.Object, _scopedUserRoleDataProvider.Object);
+        _sut = new TeamService(_mapper.Object, _teamDataProvider.Object, _repository.Object, _scopedUserRoleDataProvider.Object, _roleGiving.Object, new ImmediateRoleGiving());
     }
 
     [Fact]

@@ -75,9 +75,36 @@ public class BuiltInRoleSeederTests
     }
 
     [Fact]
+    public void ProjectOwner_HoldsEverythingOfAProject_AndOnlySeesWhatItUses()
+    {
+        Permission[] ofTheProject = [Permission.ProjectView, Permission.ProjectEdit, Permission.ProjectDelete, Permission.ProjectAccessEdit, Permission.ProcessView, Permission.ProcessEdit, Permission.VariableView, Permission.VariableEdit, Permission.ChannelView, Permission.ChannelCreate, Permission.ChannelEdit, Permission.ChannelDelete, Permission.ReleaseView, Permission.ReleaseCreate, Permission.ReleaseEdit, Permission.ReleaseDelete, Permission.DeploymentView, Permission.DeploymentCreate, Permission.DeploymentDelete, Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel, Permission.InterruptionView, Permission.InterruptionSubmit];
+        Permission[] usedByIt = [Permission.EnvironmentView, Permission.MachineView, Permission.FeedView, Permission.LifecycleView];
+
+        BuiltInRoles.ProjectOwner.Permissions.ShouldBe([.. ofTheProject, .. usedByIt], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void ProjectPublisher_IsProjectDeployerWithoutAccounts_AndSomethingAProjectOwnerMayGive()
+    {
+        Permission[] expected = [Permission.ProjectView, Permission.ProcessView, Permission.ReleaseView, Permission.DeploymentView, Permission.DeploymentCreate, Permission.EnvironmentView, Permission.MachineView, Permission.VariableView, Permission.FeedView, Permission.LifecycleView, Permission.ChannelView, Permission.TaskView, Permission.TaskCreate, Permission.TaskCancel, Permission.InterruptionView, Permission.InterruptionSubmit];
+
+        BuiltInRoles.ProjectPublisher.Permissions.ShouldBe(expected, ignoreOrder: true);
+        BuiltInRoles.ProjectDeployer.Permissions.ShouldBe([.. expected, Permission.AccountView], ignoreOrder: true);
+        expected.ShouldBeSubsetOf(BuiltInRoles.ProjectOwner.Permissions, "nobody gives more than they hold");
+        BuiltInRoles.ProjectPublisher.Description.ShouldContain("deploy releases that exist");
+    }
+
+    [Fact]
+    public void DecidingWhoGetsIntoAProject_IsForSpaceOwnersAndProjectOwners()
+    {
+        Permission.ProjectAccessEdit.GetScope().ShouldBe(PermissionScope.SpaceOnly);
+        BuiltInRoles.All.Where(r => r.Permissions.Contains(Permission.ProjectAccessEdit)).Select(r => r.Name).ShouldBe(["Space Owner", "Project Owner"]);
+    }
+
+    [Fact]
     public void BuiltInRoles_ArePinnedByName()
     {
-        BuiltInRoles.All.Select(r => r.Name).ShouldBe(["System Administrator", "Space Owner", "Project Deployer", "Project Contributor", "Project Viewer", "Environment Manager", "System Service Account", "Agent Publisher"], customMessage: "every name here is seeded on every installation and offered in 403 hints");
+        BuiltInRoles.All.Select(r => r.Name).ShouldBe(["System Administrator", "Space Owner", "Project Deployer", "Project Contributor", "Project Viewer", "Environment Manager", "System Service Account", "Agent Publisher", "Project Owner", "Project Publisher"], customMessage: "every name here is seeded on every installation and offered in 403 hints");
     }
 
     // ─── SystemServiceAccount ──────────────────────────────────────────────

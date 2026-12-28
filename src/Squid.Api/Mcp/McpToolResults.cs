@@ -79,7 +79,13 @@ public static class McpToolResults
 
     private static bool IsTruncated(CallToolResult result) => result.StructuredContent!.Value.TryGetProperty(TruncatedProperty, out var truncated) && truncated.GetBoolean();
 
-    public static CallToolResult Error(Exception exception, string nextStep = null) => Failure(SquidErrorResponses.From(exception), exception, nextStep);
+    public static CallToolResult Error(Exception exception, string nextStep = null)
+    {
+        var response = SquidErrorResponses.From(exception);
+        response.Code = SpaceRefusalRule.ForCanonical(exception, response.Code);
+
+        return Failure(response, exception, nextStep);
+    }
 
     /// <summary>The result of applying a plan: its data as <see cref="Success"/>, plus <c>nextStep</c> (what to follow, or how to resume one that did not apply in full).</summary>
     public static CallToolResult Applied(SquidResponse response, int maxResultChars)

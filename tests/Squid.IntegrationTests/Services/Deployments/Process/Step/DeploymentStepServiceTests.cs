@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process.Step;
@@ -6,6 +7,7 @@ using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Constants;
 using Squid.Message.Events.Deployments.Step;
 using Squid.Message.Models.Deployments.Process;
+using Squid.Message.Requests.Deployments.Process.Step;
 using Squid.Message.Response;
 
 namespace Squid.IntegrationTests.Services.Deployments.Process.Step;
@@ -643,6 +645,82 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
             steps[2].StepOrder.ShouldBe(3);
         }).ConfigureAwait(false);
     }
+
+    // ── Reading the steps of a process ──
+
+    [Fact]
+    public async Task ListSteps_GivesEveryStepAndActionItsOwnRelatedData()
+    {
+        var processId = await SeedProcessAsync();
+        var (environments, channels) = await SeedEnvironmentsAndChannelsAsync().ConfigureAwait(false);
+
+        await CreateStepAsync(processId, "web", [Role("web-server")], [RelatedAction("deploy", "a", environments[..2], environments[2..3], channels[..1]), RelatedAction("verify", "b", [], [], [])]).ConfigureAwait(false);
+        await CreateStepAsync(processId, "database", [Role("db-server")], [RelatedAction("migrate", "c", environments[3..], [], channels[1..])]).ConfigureAwait(false);
+        await CreateStepAsync(processId, "empty").ConfigureAwait(false);
+
+        var steps = await ListStepsAsync(processId).ConfigureAwait(false);
+
+        steps.Select(s => (s.Name, string.Join(",", s.Properties.Select(p => p.PropertyValue)))).ShouldBe([("web", "web-server"), ("database", "db-server"), ("empty", "")]);
+        steps.SelectMany(s => s.Actions, (step, action) => $"{step.Name}/{action.Name} body={action.Properties.Single().PropertyValue} in={string.Join(",", action.Environments)} not={string.Join(",", action.ExcludedEnvironments)} channels={string.Join(",", action.Channels)}").ShouldBe(
+        [
+            $"web/deploy body=a in={environments[0]},{environments[1]} not={environments[2]} channels={channels[0]}",
+            "web/verify body=b in= not= channels=",
+            $"database/migrate body=c in={environments[3]} not= channels={channels[1]},{channels[2]}"
+        ]);
+    }
+
+    // The number of the process, the steps, and one per related table. It used to grow with every step and every action.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    public async Task ListSteps_CostsTheSameQueries_HoweverManyStepsThereAre(int stepCount)
+    {
+        var processId = await SeedProcessAsync();
+        var (environments, channels) = await SeedEnvironmentsAndChannelsAsync().ConfigureAwait(false);
+        var connectionString = await Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString())).ConfigureAwait(false);
+        var capture = new SqlCapture();
+
+        for (var i = 0; i < stepCount; i++)
+            await CreateStepAsync(processId, $"step-{i}", [Role("web-server")], [RelatedAction("one", "a", environments[..1], environments[1..], channels), RelatedAction("two", "b", environments[..1], environments[1..], channels)]).ConfigureAwait(false);
+
+        var steps = await ListStepsAsync(processId, capture.Registration(connectionString)).ConfigureAwait(false);
+
+        steps.Count.ShouldBe(stepCount);
+        capture.Commands.Count.ShouldBe(8, string.Join("\n---\n", capture.Commands));
+    }
+
+    private async Task<List<DeploymentStepDto>> ListStepsAsync(int processId, Action<ContainerBuilder> registration = null)
+    {
+        var response = default(ListDeploymentStepsResponse);
+
+        await Run<IDeploymentStepService>(async service => response = await service.ListDeploymentStepsAsync(new ListDeploymentStepsRequest { ProcessId = processId, Skip = 0, Take = 100 }, CancellationToken.None).ConfigureAwait(false), registration).ConfigureAwait(false);
+
+        return response.Data.Items;
+    }
+
+    private async Task<(List<int> Environments, List<int> Channels)> SeedEnvironmentsAndChannelsAsync()
+    {
+        var environments = new List<int>();
+        var channels = new List<int>();
+
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var lifecycle = await builder.CreateLifecycleAsync().ConfigureAwait(false);
+            var group = await builder.CreateProjectGroupAsync().ConfigureAwait(false);
+            var variables = await builder.CreateVariableSetAsync().ConfigureAwait(false);
+            var project = await builder.CreateProjectAsync(variables.Id, 0, group.Id, lifecycle.Id).ConfigureAwait(false);
+
+            for (var i = 0; i < 4; i++) environments.Add((await builder.CreateEnvironmentAsync($"Environment {i}").ConfigureAwait(false)).Id);
+            for (var i = 0; i < 3; i++) channels.Add((await builder.CreateChannelAsync(project.Id, lifecycle.Id, $"Channel {i}").ConfigureAwait(false)).Id);
+        }).ConfigureAwait(false);
+
+        return (environments, channels);
+    }
+
+    private static StepPropertyModel Role(string role) => new() { PropertyName = "Squid.Step.TargetRoles", PropertyValue = role };
+
+    private static CreateOrUpdateDeploymentActionModel RelatedAction(string name, string body, List<int> environments, List<int> excludedEnvironments, List<int> channels) => new() { Name = name, ActionType = SpecialVariables.ActionTypes.Script, Properties = [new ActionPropertyModel { PropertyName = SpecialVariables.Action.ScriptBody, PropertyValue = body }], Environments = environments, ExcludedEnvironments = excludedEnvironments, Channels = channels };
 
     // ── Spec warnings (a caller that is not an AI agent: no HTTP request, as for the import and publishing) ──
 

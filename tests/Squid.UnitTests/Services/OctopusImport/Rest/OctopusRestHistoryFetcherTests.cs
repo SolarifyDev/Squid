@@ -721,7 +721,7 @@ public sealed class OctopusRestHistoryFetcherTests : IDisposable
     public async Task ItemHeldPastTheDeadlineByServerRequestedPauses_NeverCountedOrSkipped()
     {
         var server = new FakeOctopusServer { WaitsOutDelays = true }.Deployment("Projects-1", 1).Deployment("Projects-1", 2);
-        server.Override = request => Uri.UnescapeDataString(request.RequestUri!.PathAndQuery).Contains("/events?regarding=Deployments-1", StringComparison.Ordinal) ? Throttled(TimeSpan.FromSeconds(1)) : null;
+        server.Override = request => Uri.UnescapeDataString(request.RequestUri!.PathAndQuery).Contains("/events?regarding=Deployments-1", StringComparison.Ordinal) ? Throttled(TimeSpan.FromSeconds(30)) : null; // far longer than the overrun: a busy computer notices the deadline late
         var cursor = new OctopusImportHistoryFetchDto { ProjectIds = ["Projects-1"], Phase = OctopusHistoryFetchPhase.Deployments, InstallationId = "inst-1", OctopusSpaceId = "Spaces-1" };
         var fetcher = new OctopusRestHistoryFetcher(server.Factory, TestSessionFiles.Writer(), _detailsStore, TestSessionFiles.Store, new OctopusRestOptions { ChunkDuration = TimeSpan.Zero, ChunkOverrun = TimeSpan.FromMilliseconds(1500) });
 

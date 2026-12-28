@@ -69,8 +69,8 @@ public sealed class SensitiveVariableDispatchSeamTests
         string password = null;
         var runner = new Mock<ILocalProcessRunner>();
 
-        runner.Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, args, dir, _, _, _, env) =>
+        runner.Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<ScriptOutputSink>()))
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>, ScriptOutputSink>((_, args, dir, _, _, _, env, _) =>
             {
                 cipher = File.ReadAllBytes(Path.Combine(dir, "sensitiveVariables.json"));
                 // A server-local run delivers the password in the environment, never in the script or argv.

@@ -312,18 +312,27 @@ public class IntegrationServerTaskLog : ServerTaskFixtureBase
         await Run<IServerTaskLogDataProvider>(async provider =>
         {
             var taskId = await CreateServerTaskAsync().ConfigureAwait(false);
+            var otherTaskId = await CreateServerTaskAsync().ConfigureAwait(false);
 
             await provider.AddLogsAsync(new List<ServerTaskLog>
             {
                 new() { ServerTaskId = taskId, ActivityNodeId = 99, Category = ServerTaskLogCategory.Info, MessageText = "N1", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 1 },
                 new() { ServerTaskId = taskId, ActivityNodeId = null, Category = ServerTaskLogCategory.Warning, MessageText = "U1", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 2 },
                 new() { ServerTaskId = taskId, ActivityNodeId = 99, Category = ServerTaskLogCategory.Info, MessageText = "N2", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 3 },
-                new() { ServerTaskId = taskId, ActivityNodeId = null, Category = ServerTaskLogCategory.Error, MessageText = "U2", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 4 }
+                new() { ServerTaskId = taskId, ActivityNodeId = null, Category = ServerTaskLogCategory.Error, MessageText = "U2", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 4 },
+                new() { ServerTaskId = taskId, ActivityNodeId = 98, Category = ServerTaskLogCategory.Info, MessageText = "O1", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 5 },
+                new() { ServerTaskId = taskId, ActivityNodeId = 98, Category = ServerTaskLogCategory.Info, MessageText = "O2", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 6 },
+                new() { ServerTaskId = taskId, ActivityNodeId = 98, Category = ServerTaskLogCategory.Info, MessageText = "O3", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 7 },
+                new() { ServerTaskId = otherTaskId, ActivityNodeId = 99, Category = ServerTaskLogCategory.Info, MessageText = "other task", Source = "M", OccurredAt = DateTimeOffset.UtcNow, SequenceNumber = 8 }
             }).ConfigureAwait(false);
 
-            var latestNode = await provider.GetLatestLogsByTaskAndNodeAsync(taskId, 99, 1).ConfigureAwait(false);
-            latestNode.Count.ShouldBe(1);
-            latestNode[0].MessageText.ShouldBe("N2");
+            var latestOfOne = await provider.GetLatestLogsPerNodeAsync(taskId, [99], 1).ConfigureAwait(false);
+            latestOfOne.Select(l => l.MessageText).ShouldBe(["N2"]);
+
+            var latestOfEach = await provider.GetLatestLogsPerNodeAsync(taskId, [99, 98, 97], 2).ConfigureAwait(false);
+            latestOfEach.Select(l => l.MessageText).ShouldBe(["N1", "N2", "O2", "O3"]);
+
+            (await provider.GetLatestLogsPerNodeAsync(taskId, [], 2).ConfigureAwait(false)).ShouldBeEmpty();
 
             var latestUnscoped = await provider.GetLatestUnscopedLogsByTaskAsync(taskId, 2).ConfigureAwait(false);
             latestUnscoped.Count.ShouldBe(2);

@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Models.Deployments.ServerTask;
 using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 using ServerTaskLogEntity = Squid.Core.Persistence.Entities.Deployments.ServerTaskLog;
@@ -35,7 +36,7 @@ public interface IServerTaskLeaseDataProvider : IScopedDependency
     Task<int> CountLogsFromSourceAsync(int taskId, string source, CancellationToken ct = default);
 }
 
-public class ServerTaskLeaseDataProvider(IRepository repository) : IServerTaskLeaseDataProvider
+public class ServerTaskLeaseDataProvider(IRepository repository, ILiveSignal live = null) : IServerTaskLeaseDataProvider
 {
     // DateTimeOffset.UtcNow inside a query is translated to the database's now(), never sent as this server's time, so every pod and the reaper share one clock.
     public Task<int> AcquireAsync(int taskId, string owner, TimeSpan staleAfter, CancellationToken ct = default)
@@ -67,7 +68,7 @@ public class ServerTaskLeaseDataProvider(IRepository repository) : IServerTaskLe
         return stale.Select(t => new StaleServerTask(t.Id, t.State, t.LeaseOwner)).ToList();
     }
 
-    public Task<int> RecoverAsync(StaleServerTask task, string toState, TimeSpan staleAfter, CancellationToken ct = default)
+    public async Task<int> RecoverAsync(StaleServerTask task, string toState, TimeSpan staleAfter, CancellationToken ct = default)
     {
         TaskState.EnsureValidTransition(task.State, toState);
 
@@ -75,7 +76,11 @@ public class ServerTaskLeaseDataProvider(IRepository repository) : IServerTaskLe
         var dataVersion = Guid.NewGuid().ToByteArray();
         var unchanged = StillStale(task, staleAfter);
 
-        return TaskState.IsTerminal(toState) ? RecoverToTerminalAsync(unchanged, toState, now, dataVersion, ct) : RecoverToActiveAsync(unchanged, toState, now, dataVersion, ct);
+        var rows = await (TaskState.IsTerminal(toState) ? RecoverToTerminalAsync(unchanged, toState, now, dataVersion, ct) : RecoverToActiveAsync(unchanged, toState, now, dataVersion, ct)).ConfigureAwait(false);
+
+        if (rows > 0) live?.Changed(LiveTopic.ServerTask(task.Id));
+
+        return rows;
     }
 
     public async Task<long> GetMaxLogSequenceAsync(int taskId, CancellationToken ct = default)

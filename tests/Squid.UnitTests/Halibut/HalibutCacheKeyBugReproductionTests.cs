@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Halibut;
@@ -189,6 +191,25 @@ public sealed class HalibutCacheKeyBugReproductionTests : IDisposable
         var deserialized = Newtonsoft.Json.JsonConvert.DeserializeObject<CapabilitiesRequest>("{}");
         deserialized.ShouldNotBeNull(
             customMessage: "old wire shape '{}' MUST round-trip cleanly to a CapabilitiesRequest instance");
+    }
+
+    [Fact]
+    public void ARequestAnsweredByTheAgent_HasACacheKeyOfItsOwn_AndLooksTheSameOnTheWire()
+    {
+        var plain = new[] { new CapabilitiesRequest(), new CapabilitiesRequest() };
+        var fresh = new[] { CapabilitiesRequest.AnsweredByTheAgent(), CapabilitiesRequest.AnsweredByTheAgent() };
+
+        plain.Select(CacheKeyOf).Distinct().ShouldHaveSingleItem("health checks share the answer of a moment ago");
+        plain.Concat(fresh).Select(CacheKeyOf).Distinct().Count().ShouldBe(3);
+        fresh.ShouldAllBe(request => Newtonsoft.Json.JsonConvert.SerializeObject(request) == "{}");
+    }
+
+    /// <summary>The part of the key Halibut itself takes from an argument.</summary>
+    private static string CacheKeyOf(CapabilitiesRequest request)
+    {
+        var generator = typeof(HalibutRuntime).Assembly.GetType("Halibut.Transport.Caching.ParameterCacheKeys", throwOnError: true)!;
+
+        return (string)generator.GetMethod("GenerateCacheKey", BindingFlags.NonPublic | BindingFlags.Static, [typeof(object)])!.Invoke(null, [request])!;
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

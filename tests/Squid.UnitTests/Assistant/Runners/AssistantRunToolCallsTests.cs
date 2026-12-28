@@ -55,7 +55,7 @@ public class AssistantRunToolCallsTests
     {
         _answer = _ => new AssistantToolResult("context text", false, "{\"data\":{\"x\":1}}");
 
-        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{\"operationId\":\"x\",\"spaceId\":99}"), CancellationToken.None);
+        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{\"operationId\":\"x\",\"spaceId\":99}"), null, CancellationToken.None);
 
         _calls.Single().UserId.ShouldBe(42);
         _calls.Single().SpaceId.ShouldBe(7, "the space is the run's; the executor replaces any spaceId the harness wrote");
@@ -72,9 +72,19 @@ public class AssistantRunToolCallsTests
     }
 
     [Fact]
+    public async Task ACallThatWaitsForATask_SaysWhichWhenItStarts()
+    {
+        _answer = _ => new AssistantToolResult("still running", false, null);
+
+        await Calls().CallAsync(_run, "squid_wait_task", Args("{\"taskId\":42}"), null, CancellationToken.None);
+
+        JsonDocument.Parse(_recordedStart.PayloadJson).RootElement.GetProperty("taskId").GetInt32().ShouldBe(42);
+    }
+
+    [Fact]
     public async Task ACallFromAHarness_IsMarkedHttpBound_SoAWaitInsideAToolIsCappedLikeAnyMcpClients()
     {
-        await Calls().CallAsync(_run, "squid_call_read", Args("{}"), CancellationToken.None);
+        await Calls().CallAsync(_run, "squid_call_read", Args("{}"), null, CancellationToken.None);
 
         _calls.Single().HttpBound.ShouldBeTrue();
     }
@@ -84,7 +94,7 @@ public class AssistantRunToolCallsTests
     {
         _answer = _ => new AssistantToolResult("Nothing changed. The person was asked to approve", true, RefusedJson);
 
-        var result = await Calls().CallAsync(_run, "squid_apply_plan", Args(ApplyArguments), CancellationToken.None);
+        var result = await Calls().CallAsync(_run, "squid_apply_plan", Args(ApplyArguments), null, CancellationToken.None);
 
         _recordedPlan.ShouldBe("plan-1");
         TextOf(result).ShouldContain("The person was asked", Case.Sensitive, "the harness is told what the server said");
@@ -97,7 +107,7 @@ public class AssistantRunToolCallsTests
         _answer = _ => new AssistantToolResult("x", true, RefusedJson);
         _approvals.Setup(a => a.GetAsync("plan-1", 42, It.IsAny<CancellationToken>())).ReturnsAsync(new PlanApprovalDto { PlanId = "plan-1", Status = PlanApprovalStatus.Pending, RunId = Guid.NewGuid() });
 
-        await Calls().CallAsync(_run, "squid_apply_plan", Args(ApplyArguments), CancellationToken.None);
+        await Calls().CallAsync(_run, "squid_apply_plan", Args(ApplyArguments), null, CancellationToken.None);
 
         _recordedPlan.ShouldBeNull();
     }
@@ -107,7 +117,7 @@ public class AssistantRunToolCallsTests
     {
         _alreadyWaiting = true;
 
-        var result = await Calls().CallAsync(_run, "squid_apply_plan", Args(ApplyArguments), CancellationToken.None);
+        var result = await Calls().CallAsync(_run, "squid_apply_plan", Args(ApplyArguments), null, CancellationToken.None);
 
         _calls.ShouldBeEmpty("the executor was never asked");
         TextOf(result).ShouldBe(AssistantRunToolCalls.ApplyAlreadyWaitingText);
@@ -120,7 +130,7 @@ public class AssistantRunToolCallsTests
     {
         _alreadyWaiting = true;
 
-        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{}"), CancellationToken.None);
+        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{}"), null, CancellationToken.None);
 
         TextOf(result).ShouldBe("ok");
         _calls.Count.ShouldBe(1);
@@ -131,7 +141,7 @@ public class AssistantRunToolCallsTests
     {
         _held = false;
 
-        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{}"), CancellationToken.None);
+        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{}"), null, CancellationToken.None);
 
         _calls.ShouldBeEmpty();
         TextOf(result).ShouldBe(AssistantRunToolCalls.RunNoLongerHeldText);
@@ -143,7 +153,7 @@ public class AssistantRunToolCallsTests
     {
         _local.Setup(l => l.FinishToolCallAsync(_run.RunId, 2, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<RunEvent>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
-        TextOf(await Calls().CallAsync(_run, "squid_call_read", Args("{}"), CancellationToken.None)).ShouldBe(AssistantRunToolCalls.RunNoLongerHeldText);
+        TextOf(await Calls().CallAsync(_run, "squid_call_read", Args("{}"), null, CancellationToken.None)).ShouldBe(AssistantRunToolCalls.RunNoLongerHeldText);
     }
 
     [Theory]
@@ -153,7 +163,7 @@ public class AssistantRunToolCallsTests
     {
         _answer = _ => throw (Exception)(exception == typeof(AssistantToolUnknownException) ? new AssistantToolUnknownException("nope") : new AssistantToolArgumentsInvalidException("squid_call_read", "bad"));
 
-        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{}"), CancellationToken.None);
+        var result = await Calls().CallAsync(_run, "squid_call_read", Args("{}"), null, CancellationToken.None);
 
         result.IsError.ShouldBe(true);
         TextOf(result).ShouldNotBeNullOrWhiteSpace();
@@ -164,7 +174,7 @@ public class AssistantRunToolCallsTests
     {
         _answer = _ => throw new AssistantToolNotAllowedException("squid_wipe_everything");
 
-        var result = await Calls().CallAsync(_run, "squid_wipe_everything", Args("{}"), CancellationToken.None);
+        var result = await Calls().CallAsync(_run, "squid_wipe_everything", Args("{}"), null, CancellationToken.None);
 
         TextOf(result).ShouldBe(AssistantRunToolCalls.ToolNotAvailableText);
         result.IsError.ShouldBe(true);

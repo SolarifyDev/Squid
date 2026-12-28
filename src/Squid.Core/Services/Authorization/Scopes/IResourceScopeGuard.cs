@@ -10,11 +10,11 @@ namespace Squid.Core.Services.Authorization.Scopes;
 /// </summary>
 public interface IResourceScopeGuard : IScopedDependency
 {
-    void Ensure(IReadOnlyCollection<ResourceScopeTarget> targets);
+    Task EnsureAsync(IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct);
 
     /// <summary>
-    /// As <see cref="Ensure(IReadOnlyCollection{ResourceScopeTarget})"/> for targets that belong to <paramref name="spaceId"/>: a target in a
+    /// As <see cref="EnsureAsync(IReadOnlyCollection{ResourceScopeTarget}, CancellationToken)"/> for targets that belong to <paramref name="spaceId"/>: a target in a
     /// space other than the one the message was authorized in is refused as not found.
     /// </summary>
-    void Ensure(int spaceId, IReadOnlyCollection<ResourceScopeTarget> targets);
+    Task EnsureAsync(int spaceId, IReadOnlyCollection<ResourceScopeTarget> targets, CancellationToken ct);
 }

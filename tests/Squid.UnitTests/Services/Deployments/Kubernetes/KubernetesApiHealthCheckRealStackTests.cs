@@ -170,14 +170,14 @@ public class KubernetesApiHealthCheckRealStackTests : IDisposable
     {
         private readonly LocalProcessRunner _inner = new();
 
-        public Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
+        public Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null, ScriptOutputSink outputSink = null)
         {
             var env = new Dictionary<string, string>(environmentVariables ?? new Dictionary<string, string>());
 
             foreach (var (key, value) in stubs.StubEnvironment)
                 env[key] = value;
 
-            return _inner.RunAsync(executable, arguments, workDir, ct, timeout, masker, env);
+            return _inner.RunAsync(executable, arguments, workDir, ct, timeout, masker, env, outputSink);
         }
     }
 

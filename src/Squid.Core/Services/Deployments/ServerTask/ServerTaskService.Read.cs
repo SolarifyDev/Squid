@@ -35,17 +35,12 @@ public partial class ServerTaskService
         
         if (task == null) return null;
 
+        // Before the logs: whoever follows the task from this number gets every line written while they were read.
+        var lastSequenceNumber = await _serverTaskLeaseDataProvider.GetMaxLogSequenceAsync(taskId, ct).ConfigureAwait(false);
+
         var tailPerNode = NormalizeTail(tail);
         var flatNodes = await _activityLogDataProvider.GetTreeByTaskIdAsync(taskId, ct).ConfigureAwait(false);
-        var logs = new List<Persistence.Entities.Deployments.ServerTaskLog>();
-
-        foreach (var node in flatNodes)
-        {
-            var nodeLogs = await _serverTaskLogDataProvider
-                .GetLatestLogsByTaskAndNodeAsync(taskId, node.Id, tailPerNode, ct).ConfigureAwait(false);
-            
-            logs.AddRange(nodeLogs);
-        }
+        var logs = await _serverTaskLogDataProvider.GetLatestLogsPerNodeAsync(taskId, flatNodes.Select(node => node.Id).ToList(), tailPerNode, ct).ConfigureAwait(false);
 
         var unscopedLogs = await _serverTaskLogDataProvider
             .GetLatestUnscopedLogsByTaskAsync(taskId, tailPerNode, ct).ConfigureAwait(false);
@@ -57,7 +52,8 @@ public partial class ServerTaskService
             Task = await MapTaskWithImportFlagAsync(task, ct).ConfigureAwait(false),
             ActivityLogs = BuildTree(flatNodes, logs, tailPerNode),
             PhysicalLogSize = await _serverTaskLogDataProvider.GetLogCountByTaskIdAsync(taskId, ct).ConfigureAwait(false),
-            Progress = BuildProgress(task, flatNodes)
+            Progress = BuildProgress(task, flatNodes),
+            LastSequenceNumber = lastSequenceNumber == 0 ? null : lastSequenceNumber
         };
     }
 

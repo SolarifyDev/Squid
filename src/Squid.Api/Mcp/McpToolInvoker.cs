@@ -4,6 +4,7 @@ using ModelContextProtocol.Protocol;
 using Squid.Api.Errors;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Api.OpenApi;
+using Squid.Api.Routing;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Identity;
@@ -163,7 +164,7 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
     {
         var tool = _ctx?.Tool.Definition.Name;
 
-        if ((int)SquidErrorResponses.StatusFor(exception) >= 500) Log.Error(exception, "MCP tool {Tool} failed", tool);
+        if ((int)SpaceRefusalRule.ForCanonical(exception, SquidErrorResponses.StatusFor(exception)) >= 500) Log.Error(exception, "MCP tool {Tool} failed", tool);
         else Log.Warning("MCP tool {Tool} refused: {Message}", tool, exception.Message);
     }
 

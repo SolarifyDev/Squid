@@ -5,7 +5,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Deployments.Release;
 
-[RequiresPermission(Permission.ReleaseView)]
+[RequiresPermission(Permission.ReleaseView, ThroughRoleOnly = true)]
 [MessageSummary("Get the variable snapshot of a release.")]
 public class GetReleaseVariableSnapshotRequest : IRequest, ISpaceScoped
 {

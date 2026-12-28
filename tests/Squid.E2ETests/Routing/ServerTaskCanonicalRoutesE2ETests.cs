@@ -3,6 +3,7 @@ using System.Net.Http;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using Squid.Core.Persistence;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.E2ETests.Infrastructure;
 using Squid.Message.Requests;
@@ -81,6 +82,17 @@ public class ServerTaskCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture
 
         legacy.ShouldBeGreaterThan(0, "the counter must see the legacy read's queries, or the comparison proves nothing");
         canonical.ShouldBe(legacy, "the UI polls this read every second; the canonical route must not add a query");
+    }
+
+    [Fact]
+    public async Task CountedCommands_LeaveOutWhatTheHostReadsOnItsOwn()
+    {
+        var database = await _fixture.Run<SquidDbContext, string>(db => Task.FromResult(db.Database.GetDbConnection().Database));
+        using var counter = new SqlCommandCounter(database);
+
+        await _fixture.Run<SquidDbContext>(db => db.Set<ServerTask>().AnyAsync());
+
+        counter.Count.ShouldBe(0, "a read outside a request fell into the count of the reads above now and then");
     }
 
     [Fact]

@@ -133,7 +133,14 @@ public class TicketedPackageUploaderTests
     }
 
     [Fact]
-    public async Task ATamperedTicket_IsInvalid() => await Should.ThrowAsync<PackageUploadTicketInvalidException>(() => Uploader().UploadAsync(Upload(Ticket()[..^2] + "AA", _file), CancellationToken.None));
+    public async Task ATamperedTicket_IsInvalid() => await Should.ThrowAsync<PackageUploadTicketInvalidException>(() => Uploader().UploadAsync(Upload(Tampered(Ticket()), _file), CancellationToken.None));
+
+    private static string Tampered(string ticket)
+    {
+        var middle = ticket.Length / 2;
+
+        return ticket[..middle] + (ticket[middle] == 'A' ? 'B' : 'A') + ticket[(middle + 1)..];
+    }
 
     // Removing the release in the pipeline must turn this red: a failed upload would otherwise use up its ticket.
     [Fact]

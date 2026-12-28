@@ -14,6 +14,7 @@ using Squid.Core.Services.Spaces;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Spaces;
 using Squid.Message.Models.Spaces;
+using Squid.UnitTests.Services.Authorization;
 
 namespace Squid.UnitTests.Services.Spaces;
 
@@ -25,6 +26,7 @@ public class SpaceServiceTests
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
     private readonly Mock<IScopedUserRoleDataProvider> _scopedUserRoleDataProvider = new();
     private readonly Mock<IUserRoleDataProvider> _userRoleDataProvider = new();
+    private readonly Mock<IRoleGivingGuard> _roleGiving = new();
     private readonly Mock<IBuiltInFeedProvisioner> _builtInFeeds = new();
     private readonly Mock<IDefaultMachinePolicyProvisioner> _defaultMachinePolicies = new();
     private readonly Mock<IAssistantConversationStore> _assistantConversations = new();
@@ -34,7 +36,7 @@ public class SpaceServiceTests
 
     public SpaceServiceTests()
     {
-        _sut = new SpaceService(_mapper.Object, _spaceDataProvider.Object, _repository.Object, _teamDataProvider.Object, _scopedUserRoleDataProvider.Object, _userRoleDataProvider.Object, _builtInFeeds.Object, _defaultMachinePolicies.Object, _assistantConversations.Object);
+        _sut = new SpaceService(_mapper.Object, _spaceDataProvider.Object, _repository.Object, _teamDataProvider.Object, _scopedUserRoleDataProvider.Object, _userRoleDataProvider.Object, _roleGiving.Object, new ImmediateRoleGiving(), _builtInFeeds.Object, _defaultMachinePolicies.Object, _assistantConversations.Object);
         _userRoleDataProvider.Setup(p => p.GetByNameAsync("Space Owner", It.IsAny<CancellationToken>())).ReturnsAsync(_spaceOwnerRole);
     }
 

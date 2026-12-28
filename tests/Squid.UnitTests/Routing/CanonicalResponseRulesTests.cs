@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using Squid.Api.Routing;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Deployments.Environments.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -97,6 +98,7 @@ public class CanonicalResponseRulesTests
         nameof(DeploymentEntityNotFoundException) => new DeploymentEntityNotFoundException("Project", 1),
         nameof(EnvironmentNotFoundException) => new EnvironmentNotFoundException(1),
         nameof(PackageStoreNameConflictException) => new PackageStoreNameConflictException("x"),
+        nameof(CrossSpaceAccessDeniedException) => new CrossSpaceAccessDeniedException(1, 2),
         nameof(UnmappedConflict) => new UnmappedConflict(),
         nameof(OctopusImportSessionStateTransitionException) => new OctopusImportSessionStateTransitionException(OctopusImportSessionState.Uploaded, OctopusImportSessionState.Uploaded),
         _ => new InvalidOperationException("x")
@@ -144,6 +146,8 @@ public class CanonicalResponseRulesTests
     [InlineData(false, typeof(DeploymentEntityNotFoundException), HttpStatusCode.InternalServerError)]   // legacy: the table's mapping (none → 500)
     [InlineData(false, typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]              // legacy: the table's mapping (409)
     [InlineData(false, typeof(EnvironmentNotFoundException), HttpStatusCode.InternalServerError)]
+    [InlineData(true, typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden)]
+    [InlineData(false, typeof(CrossSpaceAccessDeniedException), HttpStatusCode.InternalServerError)]     // legacy: as it always answered
     public void GlobalExceptionFilter_AppliesTheMarkerRules_OnlyOnCanonicalRoutes(bool canonical, Type exceptionType, HttpStatusCode expected)
     {
         var httpContext = new DefaultHttpContext();

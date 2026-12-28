@@ -18,6 +18,9 @@ public class UserAccountConfiguration : IEntityTypeConfiguration<UserAccount>
         builder.Property(x => x.CreatedDate).IsRequired();
         builder.Property(x => x.LastModifiedDate).IsRequired();
 
+        // An update writes the whole row. One made from an account read before a password change must fail: it would bring the old password back, or give two changes the same version.
+        builder.Property(x => x.SignInVersion).IsConcurrencyToken();
+
         builder.HasIndex(x => x.NormalizedUserName).IsUnique();
     }
 }

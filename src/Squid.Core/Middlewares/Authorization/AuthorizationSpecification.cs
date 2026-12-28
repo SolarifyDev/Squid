@@ -71,15 +71,21 @@ public class AuthorizationSpecification<TContext> : IPipeSpecification<TContext>
 
         EnsureSpaceContext(required, spaceId);
 
-        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, required.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct)) { ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct), ChangesResources = message is ICommand };
+        var request = new MessageAuthorizationRequest(_currentUser.Id.Value, spaceId, required.Select(a => a.Permission).ToList(), ct => _targetResolver.ResolveAsync(message, ct)) { ResolveSpaces = ct => _targetResolver.ResolveSpacesAsync(message, ct), ChangesResources = message is ICommand, ThroughRolesOnly = required.Any(a => a.ThroughRoleOnly), ActsOnEveryProject = message.GetType().GetCustomAttribute<SpaceLevelResourceAttribute>(true)?.ActsOnEveryProject == true, NamesMissing = ct => _targetResolver.NamesMissingAsync(message, ct), ResolveTargetsWithout = (projectIds, ct) => _targetResolver.ResolveWithoutAsync(message, projectIds, ct) };
 
         var grants = await _authorizationService.AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
 
         return new ResourceScopeFrame(grants);
     }
 
-    // A message about the caller's own resources needs none of its UnlessSelf permissions, so they are left out of the one authorization request; with nothing left it narrows nothing.
-    private static List<RequiresPermissionAttribute> RequiredPermissions(List<RequiresPermissionAttribute> attributes, object message, int callerId) => attributes.Where(a => !IsWaivedForSelf(a, message, callerId)).ToList();
+    // Permissions that are waived for this message are left out of the one authorization request; with nothing left it narrows nothing.
+    private static List<RequiresPermissionAttribute> RequiredPermissions(List<RequiresPermissionAttribute> attributes, object message, int callerId) => attributes.Where(a => !IsWaived(a, message, callerId)).ToList();
+
+    /// <summary>Whether this message of this caller does not need the permission after all.</summary>
+    public static bool IsWaived(RequiresPermissionAttribute attribute, object message, int callerId) => IsWaivedForSelf(attribute, message, callerId) || IsWaivedForNamed(attribute, message);
+
+    /// <summary>"Changes the one it names, or may make one": a permission declared <c>UnlessNamed</c> is waived when that property holds an id. A name that is no property, null, zero and less need the permission.</summary>
+    public static bool IsWaivedForNamed(RequiresPermissionAttribute attribute, object message) => attribute.UnlessNamed != null && message.GetType().GetProperty(attribute.UnlessNamed)?.GetValue(message) is int id && ResourceScopeRules.IsBound(id);
 
     /// <summary>"Acts on their own resource, or holds the permission": a permission declared <c>UnlessSelf</c> is waived when the <see cref="IUserScoped"/> message names the caller (or no one, which means the caller). Anything else needs the permission.</summary>
     public static bool IsWaivedForSelf(RequiresPermissionAttribute attribute, object message, int callerId) => attribute.UnlessSelf && message is IUserScoped scoped && (scoped.UserId ?? callerId) == callerId;

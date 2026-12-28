@@ -22,8 +22,9 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
     }
 
     public async Task<ScriptExecutionResult> RunAsync(
-        string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
+        string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null, ScriptOutputSink outputSink = null)
     {
+        using var live = new LiveScriptOutput(outputSink, ct);
         var logLines = new List<string>();
         var stderrLines = new List<string>();
         var logLock = new object();
@@ -49,6 +50,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             if (e.Data == null) return;
 
             lock (logLock) { logLines.Add(e.Data); }
+            live.Add(e.Data, isStdErr: false);
             Log.Information("[Deploy:stdout] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
 
@@ -61,6 +63,8 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
                 logLines.Add(e.Data);
                 stderrLines.Add(e.Data);
             }
+
+            live.Add(e.Data, isStdErr: true);
 
             Log.Warning("[Deploy:stderr] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
@@ -88,7 +92,8 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
                 Success = false,
                 LogLines = logLines,
                 StderrLines = stderrLines,
-                ExitCode = ScriptExitCodes.Timeout
+                ExitCode = ScriptExitCodes.Timeout,
+                OutputStreamed = await live.EndAsync().ConfigureAwait(false)
             };
         }
         catch (OperationCanceledException)
@@ -100,7 +105,10 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         var exitCode = process.ExitCode;
 
         if (RunnerPermissionHint.Applies(ranAsRunner, exitCode, logLines))
+        {
             logLines.Add(RunnerPermissionHint.Message);
+            live.Add(RunnerPermissionHint.Message, isStdErr: false);
+        }
 
         Log.Information("[Deploy] Local process exited with code {ExitCode}", exitCode);
 
@@ -109,7 +117,8 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
             Success = exitCode == 0,
             LogLines = logLines,
             StderrLines = stderrLines,
-            ExitCode = exitCode
+            ExitCode = exitCode,
+            OutputStreamed = await live.EndAsync().ConfigureAwait(false)
         };
     }
 

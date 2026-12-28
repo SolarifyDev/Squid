@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.E2ETests.Routing.Feeds;
 
@@ -25,30 +25,13 @@ public sealed class RecordingFeedServer : IDisposable
               created: "2026-01-01T00:00:00Z"
         """;
 
+    private readonly HttpListener _listener;
     private readonly ConcurrentQueue<string> _requests = new();
-    private HttpListener _listener = new();
 
     public RecordingFeedServer()
     {
-        // Probing for a port and binding it later races other test classes (and the previous instance's TIME_WAIT socket):
-        // another listener can take the port between the probe releasing it and HttpListener binding it. Retry with a fresh
-        // port until a bind sticks instead of failing the test with "Address already in use".
-        for (var attempt = 1; ; attempt++)
-        {
-            BaseUri = $"http://127.0.0.1:{FreePort()}/";
-            _listener = new HttpListener();
-            _listener.Prefixes.Add(BaseUri);
-
-            try
-            {
-                _listener.Start();
-                break;
-            }
-            catch (HttpListenerException) when (attempt < 20)
-            {
-                _listener.Close();
-            }
-        }
+        _listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
+        BaseUri = $"http://127.0.0.1:{port}/";
 
         _ = Task.Run(ServeAsync);
     }
@@ -100,18 +83,5 @@ public sealed class RecordingFeedServer : IDisposable
         context.Response.StatusCode = found ? 200 : 404;
         context.Response.OutputStream.Write(body);
         context.Response.Close();
-    }
-
-    private static int FreePort()
-    {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-
-        probe.Start();
-
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-
-        probe.Stop();
-
-        return port;
     }
 }

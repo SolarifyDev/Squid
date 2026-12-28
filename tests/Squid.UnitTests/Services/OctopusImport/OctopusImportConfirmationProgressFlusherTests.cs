@@ -1,5 +1,6 @@
 using System.Linq;
 using Autofac;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Message.Enums.OctopusImport;
@@ -12,6 +13,7 @@ public class OctopusImportConfirmationProgressFlusherTests
     private static readonly OctopusImportConfirmationResilienceOptions Options = new() { ProgressInterval = TimeSpan.FromMilliseconds(500) };
 
     private readonly Mock<IOctopusImportSessionDataProvider> _dataProvider = new();
+    private readonly Mock<ILiveSignal> _live = new();
     private readonly SemaphoreSlim _written = new(0);
     private readonly List<string> _writes = [];
     private readonly ManualTimers _time = new();
@@ -49,6 +51,7 @@ public class OctopusImportConfirmationProgressFlusherTests
         _time.Periods.ShouldContain(Options.ProgressInterval);
         _dataProvider.Verify(p => p.WriteConfirmationProgressAsync(_sessionId, _attemptId, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
         _writes.Last().ShouldContain("\"itemsDone\":1");
+        _live.Verify(l => l.Changed(LiveTopic.OctopusImport(_sessionId)), Times.Exactly(3), "each write, and the end of the attempt");
     }
 
     [Fact]
@@ -62,6 +65,22 @@ public class OctopusImportConfirmationProgressFlusherTests
         await run.DisposeAsync();
 
         _writes.ShouldHaveSingleItem().ShouldContain("\"stage\":\"Succeeded\"");
+    }
+
+    // The settle is committed when the run is disposed: who waits must hear of it even when the last progress cannot be written.
+    [Fact]
+    public async Task Dispose_TellsThatTheAttemptEnded_AlsoWhenTheLastWriteFails()
+    {
+        _dataProvider.Setup(p => p.WriteConfirmationProgressAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("db down"));
+        var tracker = Tracker();
+        await using var container = Container();
+        var run = Start(container, tracker);
+        tracker.Finish(OctopusImportConfirmationStage.Succeeded);
+        _live.VerifyNoOtherCalls();
+
+        await run.DisposeAsync();
+
+        _live.Verify(l => l.Changed(LiveTopic.OctopusImport(_sessionId)), Times.Once);
     }
 
     [Fact]
@@ -120,7 +139,7 @@ public class OctopusImportConfirmationProgressFlusherTests
 
     private OctopusImportConfirmationProgressTracker Tracker() => new(_attemptId, [_release], new Dictionary<string, string>(), _time);
 
-    private IOctopusImportConfirmationProgressRun Start(IContainer container, OctopusImportConfirmationProgressTracker tracker) => new OctopusImportConfirmationProgress(container, _time, Options).Start(_sessionId, tracker);
+    private IOctopusImportConfirmationProgressRun Start(IContainer container, OctopusImportConfirmationProgressTracker tracker) => new OctopusImportConfirmationProgress(container, _time, Options, _live.Object).Start(_sessionId, tracker);
 
     private void Record(string json)
     {

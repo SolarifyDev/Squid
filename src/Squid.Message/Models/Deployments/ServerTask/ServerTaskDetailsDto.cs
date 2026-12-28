@@ -104,4 +104,10 @@ public class ServerTaskDetailsDto
     public long PhysicalLogSize { get; set; }
 
     public ServerTaskProgressDto Progress { get; set; } = new();
+
+    /// <summary>
+    /// The number of the task's last log line, read before the rest: to go on from this answer without missing a line, follow <c>GET /api/v2/tasks/{taskId}/events</c> with it as <c>after</c>. Absent until the task has logged a line.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? LastSequenceNumber { get; set; }
 }

@@ -6,11 +6,12 @@ namespace Squid.Message.Commands.Apps;
 
 /// <summary>
 /// Publishes a built-in package as an app on one server the person chose, without naming an environment, a role or a port: they are worked out from the server and, for a new
-/// version of an app, from where it runs now. It asks for the permissions publishing a package asks for, and for seeing the server.
+/// version of an app, from where it runs now. It asks for the permissions publishing a package asks for, and for seeing the server;
+/// a new version makes no project, so it does not ask for making one.
 /// </summary>
 [RequiresPermission(Permission.FeedView)]
 [RequiresPermission(Permission.MachineView)]
-[RequiresPermission(Permission.ProjectCreate)]
+[RequiresPermission(Permission.ProjectCreate, UnlessNamed = nameof(ProjectId))]
 [RequiresPermission(Permission.ProcessEdit)]
 [RequiresPermission(Permission.ReleaseCreate)]
 [RequiresPermission(Permission.ReleaseEdit)]

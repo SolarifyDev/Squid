@@ -25,12 +25,11 @@ public sealed class CuttableTcpProxy : IDisposable
     {
         _targetHost = targetHost;
         _targetPort = targetPort;
-        Port = FreePort();
 
         Listen();
     }
 
-    public int Port { get; }
+    public int Port { get; private set; }
 
     /// <summary>The connection string to hand to a client in place of the real target.</summary>
     public string Address => $"127.0.0.1:{Port}";
@@ -77,19 +76,6 @@ public sealed class CuttableTcpProxy : IDisposable
         Sever();
     }
 
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-
-        listener.Start();
-
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-        listener.Stop();
-
-        return port;
-    }
-
     private void Listen()
     {
         TcpListener listener;
@@ -98,6 +84,7 @@ public sealed class CuttableTcpProxy : IDisposable
         {
             listener = new TcpListener(IPAddress.Loopback, Port);
             listener.Start();
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port;
             _listener = listener;
         }
 

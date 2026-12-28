@@ -85,6 +85,11 @@ public sealed class MachineRuntimeCapabilitiesOsConstantsTests
     [InlineData("Linux", true)]
     [InlineData("linux", true)]
     [InlineData("LINUX", true)]
+    // What every Tentacle agent on Linux really reports: Environment.OSVersion of its flavor, over the detected "Linux".
+    [InlineData("Unix 5.15.49.0", true)]
+    [InlineData("unix 6.8.0.31", true)]
+    [InlineData("UnixWare", false)]
+    [InlineData(null, false)]
     [InlineData("Windows", false)]
     [InlineData("macOS", false)]
     [InlineData("Unknown", false)]

@@ -407,7 +407,7 @@ public class MachineHealthSweepIntegrationTests : IntegrationTestBase<MachineHea
 
         public int ProbesFor(int machineId) => _probes.TryGetValue(machineId, out var n) ? n : 0;
 
-        public Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null)
+        public Task<HealthCheckResult> CheckHealthAsync(Machine machine, MachineConnectivityPolicyDto connectivityPolicy, CancellationToken ct, MachineHealthCheckPolicyDto healthCheckPolicy = null, bool askAgent = false)
         {
             _probes.AddOrUpdate(machine.Id, 1, (_, n) => n + 1);
 

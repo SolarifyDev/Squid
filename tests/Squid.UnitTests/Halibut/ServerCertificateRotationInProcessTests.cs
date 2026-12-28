@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -240,14 +241,16 @@ public sealed class ServerCertificateRotationInProcessTests : IAsyncLifetime
 
     private sealed class InProcessServer : IAsyncDisposable
     {
+        private static readonly TimeSpan PortReleaseLimit = TimeSpan.FromSeconds(10);
+
         private readonly int _port;
         private readonly string _agentThumbprint;
 
         public InProcessServer(X509Certificate2 cert, string agentThumbprint)
         {
             _agentThumbprint = agentThumbprint;
-            _port = FreePort();
             Runtime = Build(cert);
+            _port = Runtime.Listen(new IPEndPoint(IPAddress.Loopback, 0));
         }
 
         public HalibutRuntime Runtime { get; private set; }
@@ -259,6 +262,7 @@ public sealed class ServerCertificateRotationInProcessTests : IAsyncLifetime
             await Runtime.DisposeAsync();
 
             Runtime = Build(cert);
+            await ListenAgainAsync(Runtime, _port);
         }
 
         private HalibutRuntime Build(X509Certificate2 cert)
@@ -270,24 +274,30 @@ public sealed class ServerCertificateRotationInProcessTests : IAsyncLifetime
             var runtime = new HalibutRuntimeBuilder().WithServiceFactory(new DelegateServiceFactory()).WithServerCertificate(cert).WithHalibutTimeoutsAndLimits(limits).Build();
 
             runtime.Trust(_agentThumbprint);
-            runtime.Listen(new IPEndPoint(IPAddress.Loopback, _port));
 
             return runtime;
         }
 
         public async ValueTask DisposeAsync() => await Runtime.DisposeAsync();
 
-        private static int FreePort()
+        // A process that a parallel test starts holds a copy of every open socket until it runs its own program, so the port of a listener just closed can stay taken for a moment.
+        private static async Task ListenAgainAsync(HalibutRuntime runtime, int port)
         {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
+            var clock = Stopwatch.StartNew();
 
-            listener.Start();
+            while (true)
+            {
+                try
+                {
+                    runtime.Listen(new IPEndPoint(IPAddress.Loopback, port));
 
-            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-            listener.Stop();
-
-            return port;
+                    return;
+                }
+                catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressAlreadyInUse && clock.Elapsed < PortReleaseLimit)
+                {
+                    await Task.Delay(10);
+                }
+            }
         }
     }
 

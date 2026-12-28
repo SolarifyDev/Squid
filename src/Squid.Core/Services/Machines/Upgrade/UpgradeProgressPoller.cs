@@ -1,10 +1,11 @@
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Models.Machines;
 
 namespace Squid.Core.Services.Machines.Upgrade;
 
 /// <summary>
-/// Keeps the server-side upgrade timeline (<see cref="IUpgradeEventTimelineStore"/>) fresh while an upgrade runs, so the
+/// Keeps the server-side upgrade timeline (<see cref="IUpgradeTracePersistence"/>) fresh while an upgrade runs, so the
 /// UI sees progress and the final outcome without waiting for the next scheduled health check. Each poll is one Hangfire
 /// job: it re-probes the agent (a manual health check re-reads its upgrade events, status and Phase B log) and, unless
 /// this run has reported its terminal status or a ceiling is reached, schedules the next poll. Polling therefore lasts as
@@ -31,14 +32,16 @@ public sealed class UpgradeProgressPoller : IUpgradeProgressPoller
     internal static readonly TimeSpan ReconnectCushion = TimeSpan.FromSeconds(40);
 
     private readonly IMachineHealthCheckService _healthCheck;
-    private readonly IUpgradeEventTimelineStore _store;
+    private readonly IUpgradeTracePersistence _traces;
     private readonly ISquidBackgroundJobClient _jobs;
+    private readonly ILiveSignal _live;
 
-    public UpgradeProgressPoller(IMachineHealthCheckService healthCheck, IUpgradeEventTimelineStore store, ISquidBackgroundJobClient jobs)
+    public UpgradeProgressPoller(IMachineHealthCheckService healthCheck, IUpgradeTracePersistence traces, ISquidBackgroundJobClient jobs, ILiveSignal live)
     {
         _healthCheck = healthCheck;
-        _store = store;
+        _traces = traces;
         _jobs = jobs;
+        _live = live;
     }
 
     /// <summary>How long polling may last once the run is seen in flight, for an upgrade dispatched by <paramref name="strategy"/>.</summary>
@@ -59,7 +62,9 @@ public sealed class UpgradeProgressPoller : IUpgradeProgressPoller
     {
         await RefreshAsync(poll.MachineId, ct).ConfigureAwait(false);
 
-        var status = _store.GetStatus(poll.MachineId);
+        _live.Changed(LiveTopic.MachineUpgrade(poll.MachineId));
+
+        var status = await ReadStatusAsync(poll.MachineId, ct).ConfigureAwait(false);
 
         if (IsFinished(status, poll))
         {
@@ -111,6 +116,24 @@ public sealed class UpgradeProgressPoller : IUpgradeProgressPoller
         catch (Exception ex)
         {
             Log.Warning(ex, "[UpgradeAudit] Upgrade progress probe failed for machine {MachineId}; polling continues", machineId);
+        }
+    }
+
+    /// <summary>
+    /// From the database and not from this server's memory: any server may run this poll, and one whose probe failed may still remember an earlier run's outcome. Never throws, for the same
+    /// reason as <see cref="TrySchedule"/>.
+    /// </summary>
+    private async Task<UpgradeStatusPayload> ReadStatusAsync(int machineId, CancellationToken ct)
+    {
+        try
+        {
+            return (await _traces.LoadAsync(machineId, null, ct).ConfigureAwait(false))?.Snapshot.Status;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[UpgradeAudit] Upgrade status of machine {MachineId} could not be read; polling continues", machineId);
+
+            return null;
         }
     }
 

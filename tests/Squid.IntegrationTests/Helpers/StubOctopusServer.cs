@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Web;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.IntegrationTests.Helpers;
 
@@ -104,11 +104,7 @@ public sealed class StubOctopusServer : IAsyncDisposable
 
     public static StubOctopusServer Start(string apiKey)
     {
-        var port = FreePort();
-        var listener = new HttpListener();
-
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        var listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
 
         return new StubOctopusServer(listener, port, apiKey);
     }
@@ -363,15 +359,6 @@ public sealed class StubOctopusServer : IAsyncDisposable
         context.Response.ContentLength64 = bytes.Length;
         context.Response.OutputStream.Write(bytes);
         context.Response.Close();
-    }
-
-    private static int FreePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-
-        listener.Start();
-
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
     // The shape of a 2026.1 users/{id}/permissions answer: every permission the import reads, granted in Spaces-1.

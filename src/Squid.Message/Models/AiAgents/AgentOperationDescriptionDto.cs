@@ -49,7 +49,7 @@ public class AgentRouteParameterDto
     public JsonElement Schema { get; set; }
 }
 
-/// <summary>A permission the operation's message needs, with its scope; <see cref="UnlessSelf"/> when it is waived for the caller's own resources.</summary>
+/// <summary>A permission the operation's message needs, with its scope; <see cref="UnlessSelf"/> when it is waived for the caller's own resources, <see cref="UnlessNamed"/> when it is waived for a request that sets that field.</summary>
 public class AgentPermissionDto
 {
     public string Name { get; set; }
@@ -57,6 +57,9 @@ public class AgentPermissionDto
     public string Scope { get; set; }
 
     public bool UnlessSelf { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string UnlessNamed { get; set; }
 }
 
 /// <summary>Whether the operation works inside a space, named in the <see cref="Header"/> header (or a <c>spaceId</c> in the body), and whether one is required.</summary>

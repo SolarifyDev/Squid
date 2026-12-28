@@ -1,6 +1,10 @@
 using Squid.Api.Authentication.EnrollmentTicket;
+using Squid.Api.LiveEvents;
 using Squid.Api.Routing;
+using Squid.Core.Services.LiveEvents;
+using Squid.Core.Services.Machines.Upgrade;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Models.Machines;
 using Squid.Message.Requests.Machines;
 using Microsoft.AspNetCore.Authorization;
 
@@ -13,10 +17,14 @@ namespace Squid.Api.Controllers;
 public class MachineController : ControllerBase
 {
     private readonly IMediator _mediator;
+    private readonly ILiveStreams _live;
+    private readonly IMachineUpgradeFeed _upgrades;
 
-    public MachineController(IMediator mediator)
+    public MachineController(IMediator mediator, ILiveStreams live, IMachineUpgradeFeed upgrades)
     {
         _mediator = mediator;
+        _live = live;
+        _upgrades = upgrades;
     }
 
     [HttpPost("register/kubernetes-agent")]
@@ -317,6 +325,27 @@ public class MachineController : ControllerBase
         var request = new GetUpgradeEventTimelineRequest { MachineId = machineId };
 
         var response = await _mediator.RequestAsync<GetUpgradeEventTimelineRequest, GetUpgradeEventTimelineResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// The machine's latest agent upgrade as it happens, as server-sent events: a <c>snapshot</c> with its steps and log, now and each time they changed. The stream stays open until you leave it: an upgrade
+    /// is over when its last step says so. An <c>ended</c> event says why a stream closed before that. For whoever may read the machine.
+    /// </summary>
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-progress")]
+    [Produces(ServerSentEvents.ContentType)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(MachineUpgradeLiveDto))]
+    public Task GetUpgradeProgressAsync([FromRoute] int machineId) => _live.AnswerAsync(HttpContext, LiveTopic.MachineUpgrade(machineId), (mediator, ct) => ReadUpgradeAsync(mediator, machineId, ct), ct => _upgrades.FollowAsync(machineId, ct));
+
+    private static Task ReadUpgradeAsync(IMediator mediator, int machineId, CancellationToken ct) => mediator.RequestAsync<GetUpgradeEventTimelineRequest, GetUpgradeEventTimelineResponse>(new GetUpgradeEventTimelineRequest { MachineId = machineId }, ct);
+
+    // A bounded long poll (at most 25 seconds): answers once the upgrade ended; the request's abort ends the wait.
+    [CanonicalRoute("GET", "{machineId:int}/upgrade-wait")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(WaitMachineUpgradeResponse))]
+    public async Task<IActionResult> WaitUpgradeAsync([FromQuery] WaitMachineUpgradeRequest request, CancellationToken ct)
+    {
+        var response = await _mediator.RequestAsync<WaitMachineUpgradeRequest, WaitMachineUpgradeResponse>(request, ct).ConfigureAwait(false);
 
         return Ok(response);
     }

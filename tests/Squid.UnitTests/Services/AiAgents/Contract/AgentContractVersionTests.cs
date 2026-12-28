@@ -13,7 +13,7 @@ public class AgentContractVersionTests
     [Fact]
     public void TheCurrentVersion_IsTheNewestInTheChangelog()
     {
-        AgentContextDto.CurrentContractVersion.ShouldBe(5);
+        AgentContextDto.CurrentContractVersion.ShouldBe(6);
         AgentContextDto.ContractChanges.Keys.Max().ShouldBe(AgentContextDto.CurrentContractVersion);
         AgentContextDto.ContractChanges.Keys.Order().ShouldBe(Enumerable.Range(1, AgentContextDto.CurrentContractVersion));
     }
@@ -48,9 +48,16 @@ public class AgentContractVersionTests
     }
 
     [Fact]
-    public void Version5_AddsTheTriggerListAndCreationPreview()
+    public void Version5_AddsTheWaitsForLongWork()
     {
-        AgentContextDto.ContractChanges[5].ShouldBe(["squid_list_triggers", "squid_plan_create_trigger"]);
+        AgentContextDto.ContractChanges[5].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_wait_upgrade", "squid_wait_import"]);
+        AgentContextDto.ContractChanges[5].ShouldContain(e => e.StartsWith("previousStartedAt on an upgrade", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Version6_AddsTheTriggerListAndCreationPreview()
+    {
+        AgentContextDto.ContractChanges[6].ShouldBe(["squid_list_triggers", "squid_plan_create_trigger"]);
     }
 
     [Fact]

@@ -26,7 +26,6 @@ public class ResourceScopeColumnMapTests
     [InlineData(typeof(ServerTask), "PE")]
     [InlineData(typeof(Event), "PE")]
     [InlineData(typeof(VariableSet), "PE")]
-    [InlineData(typeof(ResourceScopeTarget), "PGE")]
     public void Entity_IsNarrowedByExactlyThesePinnedDimensions(Type entity, string dimensions)
     {
         Dimensions(entity).ShouldBe(dimensions);
@@ -35,7 +34,7 @@ public class ResourceScopeColumnMapTests
     [Fact]
     public void EveryRegisteredEntity_IsPinned()
     {
-        ResourceScopeColumnMap.ColumnTypes.Select(t => t.Name).OrderBy(n => n).ShouldBe(new[] { "Channel", "Deployment", "DeploymentProcess", "Environment", "Event", "Project", "ProjectGroup", "Release", "ResourceScopeTarget", "ServerTask", "VariableSet" }.OrderBy(n => n));
+        ResourceScopeColumnMap.ColumnTypes.Select(t => t.Name).OrderBy(n => n).ShouldBe(new[] { "Channel", "Deployment", "DeploymentProcess", "Environment", "Event", "Project", "ProjectGroup", "Release", "ServerTask", "VariableSet" }.OrderBy(n => n));
         ResourceScopeColumnMap.PlacementTypes.ShouldBe([typeof(Machine)], customMessage: "machines are narrowed in memory: every environment they belong to must be in scope");
     }
 

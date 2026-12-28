@@ -95,6 +95,13 @@ public sealed class SelfOrPermissionMessage : IRequest, IUserScoped
     public int? UserId { get; set; }
 }
 
+[RequiresPermission(Permission.ProjectCreate, UnlessNamed = nameof(ProjectId))]
+[RequiresPermission(Permission.ReleaseCreate)]
+public sealed class UnlessNamedMessage : ICommand
+{
+    public int? ProjectId { get; set; }
+}
+
 [RequiresPermission(Permission.UserView, UnlessSelf = true)]
 public sealed class UnlessSelfWithoutUserScopeMessage : IRequest
 {

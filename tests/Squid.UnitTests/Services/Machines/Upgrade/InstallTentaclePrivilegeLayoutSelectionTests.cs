@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Squid.Api.Controllers;
 using Squid.Message.Models.Setup;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.UnitTests.Services.Machines.Upgrade;
 
@@ -241,7 +242,7 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
 
     private sealed class FakeServer : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly Task _loop;
 
         public string Url { get; }
@@ -250,10 +251,8 @@ public sealed class InstallTentaclePrivilegeLayoutSelectionTests
 
         public FakeServer((int Status, string Body) answer)
         {
-            var port = FreePort();
+            _listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
             Url = $"http://127.0.0.1:{port}";
-            _listener.Prefixes.Add(Url + "/");
-            _listener.Start();
             _loop = Task.Run(async () =>
             {
                 while (_listener.IsListening)

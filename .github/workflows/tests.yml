@@ -3,6 +3,8 @@ name: Tests
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '0 9 * * *'    # daily, with the access rule compared over random worlds of that day
 
 permissions:
   contents: read
@@ -165,4 +167,9 @@ jobs:
           docker exec ${{ job.services.postgres.id }} psql -U postgres -tAc "SHOW max_connections"
 
       - name: Run Squid.IntegrationTests
-        run: dotnet test tests/Squid.IntegrationTests/Squid.IntegrationTests.csproj --configuration Release --no-build --verbosity normal
+        run: |
+          FILTER="--filter Category!=AccessLongRun"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            FILTER=""
+          fi
+          dotnet test tests/Squid.IntegrationTests/Squid.IntegrationTests.csproj --configuration Release --no-build --verbosity normal $FILTER

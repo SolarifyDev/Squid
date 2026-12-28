@@ -344,12 +344,12 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExternalFeedTrigger_CanBeDiscovered_Planned_ConfirmedAndReadOverMcp(bool helm)
+    [InlineData(false, "web")]
+    [InlineData(false, "")]
+    [InlineData(true, "web")]
+    public async Task ExternalFeedTrigger_CanBeDiscovered_Planned_ConfirmedAndReadOverMcp(bool helm, string packageReferenceName)
     {
         const string actionName = "Deploy";
-        const string packageReferenceName = "web";
         var (projectId, channelId) = (_world.ProjectId, _world.ChannelId);
         var feedName = $"mcp-trigger-{Guid.NewGuid():N}";
 
@@ -386,6 +386,7 @@ public class McpPlanToolsE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpPl
         var plan = await PreviewAsync(client, McpTools.PlanCreateTrigger, TriggerArguments(packageReferenceName));
         Data(plan.Result)["requiresConfirmation"]!.GetValue<bool>().ShouldBeTrue();
         Text(plan.Result).ShouldContain("The first poll establishes a baseline");
+        Text(plan.Result).ShouldContain(packageReferenceName.Length == 0 ? "Watch primary package" : "Watch package reference");
         var unconfirmed = await CallAsync(client, McpTools.ApplyPlan, ApplyWith(plan), expectError: true);
         var planId = Data(unconfirmed)["planId"]!.GetValue<string>();
         var before = Data(await CallAsync(client, McpTools.ListTriggers, new { projectId }));

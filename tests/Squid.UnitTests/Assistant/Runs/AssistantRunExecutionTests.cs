@@ -128,6 +128,16 @@ public class AssistantRunExecutionTests
     }
 
     [Fact]
+    public async Task ACallThatWaitsForATask_SaysWhichWhenItStarts()
+    {
+        _model = new ScriptedModel((n, _) => n == 1 ? ScriptedModel.ToolCalls(null, new ModelToolCall("c1", "squid_wait_task", "{\"taskId\":42}")) : ScriptedModel.Text("done"));
+
+        await RunAsync();
+
+        JsonDocument.Parse(_store.Events.Single(e => e.Kind == AssistantEventKinds.ToolStarted).PayloadJson).RootElement.GetProperty("taskId").GetInt32().ShouldBe(42);
+    }
+
+    [Fact]
     public async Task ABigToolResult_IsCappedBeforeItIsSavedOrSentToTheModel()
     {
         _toolAnswer = new AssistantToolResult(new string('r', 50_000), false, null);

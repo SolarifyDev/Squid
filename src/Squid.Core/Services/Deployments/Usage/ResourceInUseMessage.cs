@@ -12,5 +12,5 @@ public static class ResourceInUseMessage
         return $"Cannot delete: {string.Join("; ", lines)}. Remove or change those references first.";
     }
 
-    private static string Describe(ResourceUsage usage) => $"{usage.UsedByKind} '{usage.UsedByName}' (ID {usage.UsedById})";
+    private static string Describe(ResourceUsage usage) => usage.IsHidden ? "something you cannot see" : $"{usage.UsedByKind} '{usage.UsedByName}' (ID {usage.UsedById})";
 }

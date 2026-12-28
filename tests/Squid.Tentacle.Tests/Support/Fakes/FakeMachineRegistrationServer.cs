@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Squid.Tentacle.Tests.Support.Environment;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.Tentacle.Tests.Support.Fakes;
 
@@ -15,15 +16,13 @@ public sealed class FakeMachineRegistrationServer : IAsyncDisposable
     private string _lastRequestBody = string.Empty;
     private string _lastAuthorizationHeader = string.Empty;
 
-    private FakeMachineRegistrationServer(int port)
+    private FakeMachineRegistrationServer()
     {
+        _listener = LoopbackHttpListener.Start("*", out var port);
         Port = port;
         BaseAddress = new Uri($"http://127.0.0.1:{port}/");
         ContainerReachableBaseAddress = new Uri($"http://host.docker.internal:{port}/");
 
-        _listener = new HttpListener();
-        _listener.Prefixes.Add($"http://*:{port}/");
-        _listener.Start();
         _listenTask = ListenAsync(_cts.Token);
     }
 
@@ -34,8 +33,8 @@ public sealed class FakeMachineRegistrationServer : IAsyncDisposable
     public string LastRequestBody => Volatile.Read(ref _lastRequestBody);
     public string LastAuthorizationHeader => Volatile.Read(ref _lastAuthorizationHeader);
 
-    public static FakeMachineRegistrationServer Start(int? port = null)
-        => new(port ?? TcpPortAllocator.GetEphemeralPort());
+    public static FakeMachineRegistrationServer Start()
+        => new();
 
     public async Task<string> WaitForFirstRegistrationAsync(CancellationToken ct)
     {

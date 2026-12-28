@@ -34,7 +34,12 @@ internal sealed class RetryingScriptAgentClient : IScriptAgentClient, IStopRetry
         _ct = ct;
     }
 
-    public void BindStopRetrying(CancellationToken stopRetrying) => _stopRetrying = stopRetrying;
+    public void BindStopRetrying(CancellationToken stopRetrying)
+    {
+        _stopRetrying = stopRetrying;
+
+        if (_inner is IStopRetryingAware aware) aware.BindStopRetrying(stopRetrying);
+    }
 
     public async Task<AgentScriptStatus> GetStatusAsync(ScriptTicket ticket, long lastLogSequence)
     {

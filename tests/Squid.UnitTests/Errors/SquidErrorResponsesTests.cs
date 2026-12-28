@@ -13,8 +13,8 @@ using Squid.Api.Errors;
 using Squid.Api.Filters;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Middlewares.DryRun;
-using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
+using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
@@ -45,7 +45,8 @@ namespace Squid.UnitTests.Errors;
 
 /// <summary>
 /// The shared exception → envelope mapping. REST (<see cref="GlobalExceptionFilter"/>) and every other entry point answer failures through
-/// <see cref="SquidErrorResponses.From"/>. These tests pin the shared mapping and the legacy REST compatibility exception.
+/// <see cref="SquidErrorResponses.From"/>; these tests pin the mapping and prove the filter adds nothing to it on legacy routes, so a second
+/// surface built on the mapper answers byte-for-byte what REST answers.
 /// </summary>
 public class SquidErrorResponsesTests
 {
@@ -54,11 +55,11 @@ public class SquidErrorResponsesTests
         { typeof(ValidationException), HttpStatusCode.BadRequest },
         { typeof(UnauthorizedAccessException), HttpStatusCode.Unauthorized },
         { typeof(PermissionDeniedException), HttpStatusCode.Forbidden },
-        { typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden },
         { typeof(ResourceNotFoundException), HttpStatusCode.NotFound },
         { typeof(RoleAssignmentInAnotherSpaceException), HttpStatusCode.BadRequest },
         { typeof(SystemRoleAssignmentToSpaceTeamException), HttpStatusCode.BadRequest },
         { typeof(RoleScopeInAnotherSpaceException), HttpStatusCode.BadRequest },
+        { typeof(RoleNotForProjectsException), HttpStatusCode.BadRequest },
         { typeof(MachineNotFoundException), HttpStatusCode.NotFound },
         { typeof(PackageVersionFeedNotFoundException), HttpStatusCode.NotFound },
         { typeof(PackageVersionTemplateException), HttpStatusCode.BadRequest },
@@ -139,6 +140,7 @@ public class SquidErrorResponsesTests
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
         { typeof(PackageBlobNotFoundException), HttpStatusCode.NotFound },
+        { typeof(UserAccountConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(ApiKeyNotFoundException), HttpStatusCode.NotFound },
         { typeof(ApiKeyOwnerNotFoundException), HttpStatusCode.NotFound },
         { typeof(ApiKeyForAnotherPersonException), HttpStatusCode.Forbidden },
@@ -221,8 +223,7 @@ public class SquidErrorResponsesTests
         SquidErrorResponses.From(Instance(exceptionType)).Code.ShouldBe(HttpStatusCode.InternalServerError);
     }
 
-    public static IEnumerable<object[]> EveryExceptionType() => AllExceptionTypes()
-        .Where(t => t != typeof(CrossSpaceAccessDeniedException)).Select(t => new object[] { t });
+    public static IEnumerable<object[]> EveryExceptionType() => AllExceptionTypes().Select(t => new object[] { t });
 
     // Drift guard: on a legacy route the filter answers exactly the shared envelope (same type, same JSON) and adds only the Retry-After it names.
     [Theory]
@@ -237,15 +238,6 @@ public class SquidErrorResponsesTests
         filtered.GetType().ShouldBe(shared.GetType());
         Json(filtered).ShouldBe(Json(shared));
         retryAfter.ShouldBe(SquidErrorResponses.RetryAfterSeconds(exception)?.ToString());
-    }
-
-    [Fact]
-    public void CrossSpaceDenial_UsesForbiddenInSharedMapping_AndKeepsLegacyEnvelopeCode()
-    {
-        var exception = new CrossSpaceAccessDeniedException(3, 2);
-
-        SquidErrorResponses.From(exception).Code.ShouldBe(HttpStatusCode.Forbidden);
-        Filter(exception).Response.Code.ShouldBe(HttpStatusCode.InternalServerError);
     }
 
     [Fact]

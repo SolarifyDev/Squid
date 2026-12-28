@@ -3,11 +3,24 @@ using Squid.Api.OpenApi;
 using Squid.Api.Plans;
 using Squid.Core.Services.AiAgents.Contract;
 using Squid.Core.Services.Plans;
+using Squid.Core.Settings.Swagger;
 
 namespace Squid.Api.Extensions;
 
 public static class SwaggerExtensions
 {
+    public static IApplicationBuilder UseCustomSwagger(this IApplicationBuilder app, IConfiguration configuration)
+    {
+        var swagger = new SwaggerSetting(configuration);
+
+        if (!swagger.Enabled) return app;
+
+        app.UseSwagger(c => c.PreSerializeFilters.Add((document, _) => DevelopmentSwaggerUi.KeepBearerPrompt(document)));
+        app.UseSwaggerUI(c => { c.SwaggerEndpoint("/swagger/v1/swagger.json", "Squid.Api.xml"); });
+
+        return app;
+    }
+
     public static void AddCustomSwagger(this IServiceCollection services)
     {
         services.AddSingleton<OpenApiDocumentCache>();

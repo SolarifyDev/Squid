@@ -10,6 +10,8 @@ public abstract class LocatingResourceScopeResolver : IResourceScopeResolver
 
     public virtual bool IsSystemWhenSpaceless => false;
 
+    public abstract bool IsInsideAProject { get; }
+
     public abstract Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct);
 
     public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(IReadOnlyCollection<int> ids, CancellationToken ct)

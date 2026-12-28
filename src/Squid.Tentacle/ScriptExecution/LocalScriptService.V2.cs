@@ -61,6 +61,19 @@ public partial class LocalScriptService
         return ReadReleasedStatusV2(request.Ticket, request.LastLogSequence);
     }
 
+    public bool CanTellNews(ScriptTicket ticket) => _startsInFlight.ContainsKey(ticket.TaskId) || _scripts.ContainsKey(ticket.TaskId);
+
+    // In flight is read first, as in GetStatus: a start that is tracked between the two reads must not look like one that is gone.
+    public bool HasNews(ScriptTicket ticket, long lastLogSequence)
+    {
+        var startInFlight = _startsInFlight.ContainsKey(ticket.TaskId);
+
+        if (!_scripts.TryGetValue(ticket.TaskId, out var running)) return !startInFlight;
+
+        // A cancelled script has ended once the cancel is recorded: answered as soon as its process is gone, it would read as an ordinary exit.
+        return running.LogSequence > lastLogSequence || (running.V2CancelIssued ? running.V2Canceled : !IsProcessRunning(running));
+    }
+
     public ScriptStatusResponseV2 CancelScript(CancelScriptCommandV2 command)
     {
         var ticket = command.Ticket;

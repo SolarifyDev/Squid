@@ -141,14 +141,16 @@ public sealed class ScriptServiceV2RealHalibutTests : IAsyncLifetime
     public async Task RequestsAndCommands_RoundTripThroughHalibut()
     {
         var client = _server.CreateAsyncClient<IScriptServiceV2, IAsyncScriptServiceV2>(_bothEndpoint);
-        _v2.NextStatus = new ScriptStatusResponseV2(Ticket, ScriptStateV2.Running, 0, new List<ProcessOutput>(), 0);
+        _v2.NextStatus = new ScriptStatusResponseV2(Ticket, ScriptStateV2.Running, 0, new List<ProcessOutput>(), 0).AfterWaiting();
         _v2.NextComplete = new CompleteScriptResponseV2(Ticket, CompleteScriptOutcomeV2.AlreadyCompleted, null);
 
-        await client.GetStatusAsync(new ScriptStatusRequestV2(Ticket, 41));
+        var status = await client.GetStatusAsync(new ScriptStatusRequestV2(Ticket, 41) { WaitMilliseconds = 1234 });
         await client.CancelScriptAsync(new CancelScriptCommandV2(Ticket, 42));
         await client.CompleteScriptAsync(new CompleteScriptCommandV2(Ticket, 43));
 
+        status.Waited.ShouldBeTrue();
         _v2.ReceivedStatusCursor.ShouldBe(41L);
+        _v2.ReceivedStatusWait.ShouldBe(1234);
         _v2.ReceivedCancelCursor.ShouldBe(42L);
         _v2.ReceivedCompleteCursor.ShouldBe(43L);
         _v2.ReceivedTickets.ShouldAllBe(t => t == Ticket);
@@ -258,6 +260,8 @@ public sealed class ScriptServiceV2RealHalibutTests : IAsyncLifetime
 
         public long ReceivedStatusCursor { get; private set; }
 
+        public int ReceivedStatusWait { get; private set; }
+
         public long ReceivedCancelCursor { get; private set; }
 
         public long ReceivedCompleteCursor { get; private set; }
@@ -283,6 +287,7 @@ public sealed class ScriptServiceV2RealHalibutTests : IAsyncLifetime
         {
             Interlocked.Increment(ref _getStatusCalls);
             ReceivedStatusCursor = request.LastLogSequence;
+            ReceivedStatusWait = request.WaitMilliseconds;
             ReceivedTickets.Add(request.Ticket);
 
             return Task.FromResult(NextStatus);

@@ -37,19 +37,15 @@ public class VariableSetDataProviderListTests : IntegrationTestBase<VariableSetD
         {
             true,
             """
-            -- resource-scope-visibility
-
-            SELECT p.id AS "Id", p.project_group_id AS "ProjectGroupId"
-            FROM project AS p
-            WHERE p.id = ANY (@__projectIds_0) OR p.project_group_id = ANY (@__groupIds_1)
-            ---
             SELECT count(*)::int
             FROM variable_set AS v
             WHERE v.owner_type = @__ownerType_Value_0 AND v.owner_id = @__ownerId_Value_1 AND v.space_id = @__spaceId_Value_2 AND (v.owner_type <> 1 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
             END <= 0 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
-            END = 301)
+            END = ANY (@__listed_3) OR (CASE
+                WHEN v.owner_type = 1 THEN v.owner_id
+            END IS NULL AND array_position(@__listed_3, NULL) IS NOT NULL))
             ---
             SELECT v.id, v.created_by, v.created_date, v.description, v.last_modified_by, v.last_modified_date, v.name, v.owner_id, v.owner_type, v.related_document_ids, v.space_id, v.version
             FROM variable_set AS v
@@ -57,8 +53,10 @@ public class VariableSetDataProviderListTests : IntegrationTestBase<VariableSetD
                 WHEN v.owner_type = 1 THEN v.owner_id
             END <= 0 OR CASE
                 WHEN v.owner_type = 1 THEN v.owner_id
-            END = 301)
-            LIMIT @__p_3 OFFSET @__p_3
+            END = ANY (@__listed_3) OR (CASE
+                WHEN v.owner_type = 1 THEN v.owner_id
+            END IS NULL AND array_position(@__listed_3, NULL) IS NOT NULL))
+            LIMIT @__p_4 OFFSET @__p_4
             """
         }
     };

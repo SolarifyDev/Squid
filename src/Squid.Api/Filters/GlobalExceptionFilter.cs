@@ -4,7 +4,6 @@ using Serilog;
 using Squid.Api.Errors;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.DryRun;
-using Squid.Core.Middlewares.SpaceScope;
 
 namespace Squid.Api.Filters;
 
@@ -46,13 +45,13 @@ public class GlobalExceptionFilter : IExceptionFilter
         context.ExceptionHandled = true;
     }
 
+    // Canonical routes answer marked not-found / conflict exceptions with 404 / 409 and a space the caller is no member of with 403; legacy routes keep the shared mapping.
     private static HttpStatusCode StatusForRoute(ExceptionContext context, HttpStatusCode mapped)
     {
-        // Legacy REST keeps its pinned envelope code. Canonical REST and MCP use the shared 403 mapping.
-        if (context.Exception is CrossSpaceAccessDeniedException && !CanonicalRouteMetadata.IsCanonical(context.HttpContext))
-            return HttpStatusCode.InternalServerError;
+        mapped = NotFoundRule.ForException(context.HttpContext, context.Exception, mapped);
+        mapped = ConflictRule.ForException(context.HttpContext, context.Exception, mapped);
 
-        return ConflictRule.ForException(context.HttpContext, context.Exception, NotFoundRule.ForException(context.HttpContext, context.Exception, mapped));
+        return SpaceRefusalRule.ForException(context.HttpContext, context.Exception, mapped);
     }
 
     private static void WriteRetryAfter(ExceptionContext context)
