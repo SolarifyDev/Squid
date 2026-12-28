@@ -182,6 +182,8 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
         var running = await StartAsync(app, "2.0.0", s => (s.PauseAfter, s.PauseNth, s.LosesItsReader) = ("run", 3, true));
 
         await running.WaitUntilPausedAsync();
+        app.ContainersOf().ShouldContain(app.ContainerName + "-previous");
+        app.IsRunning(app.ContainerName + "-previous").ShouldBeFalse("the old version is down, so only going back brings it up again");
         await Task.Delay(2000);
         running.Terminate().ExitCode.ShouldBe(143);
 

@@ -160,7 +160,7 @@ ran_out_of_memory() {
       kill*) killed=1 ;;
       "die 137") if [ "$killed" = "0" ]; then return 0; fi ;;
     esac
-  done < <(exec 2>/dev/null 8>&-; exec docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --filter event=kill --filter event=die --format '{{.Action}} {{ index .Actor.Attributes "exitCode" }}')
+  done < <(exec 2>/dev/null; exec docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --filter event=kill --filter event=die --format '{{.Action}} {{ index .Actor.Attributes "exitCode" }}')
 
   return 1
 }
@@ -232,11 +232,12 @@ fail_unhealthy() {
   fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1"
 }
 
-# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained.
+# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained. In a subshell: a script that is stopped here goes back with its output where this one's is,
+# and what it says of that belongs in the log.
 start_new() {
   local status=0 errors
   errors="$(mktemp)"
-  start_container "$1" "$2" 2>"$errors" >/dev/null || status=$?
+  (start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
   START_ERROR="$(cat "$errors")"
   rm -f "$errors"
 
@@ -369,12 +370,10 @@ on_exit() {
   trap - EXIT
   stop_work
   # Going back is finished whether or not anybody still reads the output: after a lost connection, writing to it would end the script.
-  rollback_swap 2>&1 | { cat >&8 || cat >/dev/null; } 2>/dev/null || true
+  rollback_swap 2>&1 | { cat || cat >/dev/null; } 2>/dev/null || true
   exit "$code"
 }
 
-# The deployment's log, for on_exit: a script that is stopped runs it right where it is, and that can be while the output of a command is kept from the log.
-exec 8>&1
 trap on_exit EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT

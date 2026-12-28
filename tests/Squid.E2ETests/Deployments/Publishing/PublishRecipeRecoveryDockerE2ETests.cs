@@ -142,6 +142,8 @@ public class PublishRecipeRecoveryDockerE2ETests : PublishRecipeDockerTest
         var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), app.NewShim(s => (s.PauseAfter, s.PauseNth, s.LosesItsReader) = ("run", 2, true)), "2.0.0");
 
         await running.WaitUntilPausedAsync();
+        app.ContainersOf().ShouldContain(app.ContainerName + "-previous");
+        app.IsRunning(app.ContainerName + "-previous").ShouldBeFalse("the old version is down, so only going back brings it up again");
         await Task.Delay(2000);
         running.Terminate().ExitCode.ShouldBe(143);
 
