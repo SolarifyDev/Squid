@@ -104,7 +104,8 @@ public sealed class SshIntentRenderer : IIntentRenderer
             RetentionCount = IntVar(variablesList, SpecialVariables.Action.PackageRetentionCount),
             UseCurrentPointer = Flag(variablesList, SpecialVariables.Action.PackageUseCurrentPointer),
             // Default false when property is missing; only explicit True enables restore.
-            RollbackOnFailure = string.Equals(Var(variablesList, SpecialVariables.Action.PackageRollbackOnFailure), "True", StringComparison.OrdinalIgnoreCase)
+            RollbackOnFailure = string.Equals(Var(variablesList, SpecialVariables.Action.PackageRollbackOnFailure), "True", StringComparison.OrdinalIgnoreCase),
+            RunPackageScripts = intent.RunPackageScripts
         });
 
         var variables = variablesList;

@@ -106,6 +106,9 @@ public static class PlanIssueCodes
 
     public const string InputInvalid = "InputInvalid";
 
+    /// <summary>The package has scripts an app never runs, and the publish does not say <c>withoutPackageScripts</c>; the message names them.</summary>
+    public const string PackageScriptsNotRun = Publishing.Exceptions.PackageScriptsNotRunException.ErrorKind;
+
     public const string TargetRolesConflict = "TargetRolesConflict";
 
     /// <summary>The chosen publish recipe runs on no kind of target the publish would deploy to.</summary>

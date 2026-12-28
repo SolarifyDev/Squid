@@ -28,6 +28,9 @@ public class PlanApplication
 
     public DeploymentPlan Plan { get; set; }
 
+    /// <summary>The steps publishing owns are rebuilt although the plan did not change, because a person's edit took something out of them this publish has to have.</summary>
+    public bool RebuildSteps { get; set; }
+
     /// <summary>The validated values of the plan's inputs, by input name, for <see cref="EnvironmentId"/>.</summary>
     public Dictionary<string, string> InputValues { get; set; } = new();
 }

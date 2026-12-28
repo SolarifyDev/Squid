@@ -137,6 +137,9 @@ public static class SpecialVariables
         public const string PackageRetentionCount = "Squid.Action.Package.RetentionCount";
         public const string PackageUseCurrentPointer = "Squid.Action.Package.UseCurrentPointer";
         public const string PackageRollbackOnFailure = "Squid.Action.Package.RollbackOnFailure";
+
+        /// <summary>False: the package's own PreDeploy and PostDeploy scripts are not run on the target. Missing means they are. An older agent does not know it, so the server asks before it sends a package that has any.</summary>
+        public const string PackageRunScripts = "Squid.Action.Package.RunPackageScripts";
         public const string ConfigurationTransformsEnabled = "Squid.Action.ConfigurationTransforms.Enabled";
         public const string ConfigurationTransformsEnvironmentName = "Squid.Action.ConfigurationTransforms.EnvironmentName";
         public const string ConfigurationTransformsAdditionalTransforms = "Squid.Action.ConfigurationTransforms.AdditionalTransforms";

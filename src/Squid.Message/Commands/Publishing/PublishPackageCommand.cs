@@ -44,6 +44,11 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     /// </summary>
     public List<AppVariableModel> Variables { get; set; } = new();
 
+    /// <summary>
+    /// Optional: publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it, the first publish that would leave them out is refused and names them; later ones are not.
+    /// </summary>
+    public bool WithoutPackageScripts { get; set; }
+
     /// <summary>Optional: used only when the project is created; the space's first project group when absent.</summary>
     [ResourceScope(ResourceKind.ProjectGroup)]
     public int? ProjectGroupId { get; set; }

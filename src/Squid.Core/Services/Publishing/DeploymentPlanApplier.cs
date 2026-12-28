@@ -237,7 +237,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         var marker = PublishedProjectMarker.TryParse(_ctx.Project.Json);
 
-        return marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal);
+        return _ctx.Application.RebuildSteps || marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal);
     }
 
     // Publishing a version that has a release is promoting that release: it deploys with the process snapshot it was made with, so rebuilding the process now only

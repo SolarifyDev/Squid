@@ -75,6 +75,9 @@ public static class AppSetupResultCodes
     /// <summary>Publishing refused it; the detail is what the same publish answers when it is sent directly.</summary>
     public const string Refused = "refused";
 
+    /// <summary>The package has scripts an app never runs, and nobody agreed to that yet; the detail names the files, separated by ", ". Starting it again with <c>withoutPackageScripts</c> agrees.</summary>
+    public const string PackageScriptsNotRun = "package_scripts_not_run";
+
     /// <summary>Squid itself failed in a way that trying again does not help; what happened is in its log.</summary>
     public const string UnexpectedError = "unexpected_error";
 

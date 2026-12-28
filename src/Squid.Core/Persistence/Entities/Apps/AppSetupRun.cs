@@ -23,6 +23,7 @@ public class AppSetupRun : IEntity<int>
     public string PackageSha256 { get; set; }
     public int? ContainerPort { get; set; }
     public string HealthPath { get; set; }
+    public bool WithoutPackageScripts { get; set; }
 
     // The newest project and deployment when the person started it: what is newer was made by this run or by somebody else meanwhile.
     public int SeenProjectId { get; set; }

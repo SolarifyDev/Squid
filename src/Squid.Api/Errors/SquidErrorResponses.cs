@@ -65,6 +65,8 @@ public static class SquidErrorResponses
         if (exception is ValidationException validationEx) response.FieldErrors = FieldErrorsOf(validationEx);
         else if (exception is RunbookValidationException runbookValidationEx && !string.IsNullOrWhiteSpace(runbookValidationEx.Field))
             response.FieldErrors = [new SquidFieldError(runbookValidationEx.Field, response.Msg)];
+        else if (exception is PackageScriptsNotRunException scripts)
+            response.FieldErrors = [new SquidFieldError(PackageScriptsNotRunException.Field, scripts.FileNames)];
 
         return response;
     }
@@ -167,6 +169,7 @@ public static class SquidErrorResponses
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
+        PackageScriptsNotRunException => HttpStatusCode.Conflict,
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         AppServerNotUsableException => HttpStatusCode.Conflict,
         AppServerChangeException => HttpStatusCode.Conflict,
@@ -256,7 +259,9 @@ public static class SquidErrorResponses
         _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
     };
 
-    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception) ?? PublishErrorKind(exception);
+
+    private static string PublishErrorKind(Exception exception) => exception is PackageScriptsNotRunException ? PackageScriptsNotRunException.ErrorKind : null;
 
     private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 

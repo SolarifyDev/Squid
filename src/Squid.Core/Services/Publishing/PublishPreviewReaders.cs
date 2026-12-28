@@ -1,3 +1,5 @@
+using Squid.Core.Services.DeploymentExecution.Packages.Sources.BuiltIn;
+using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.LifeCycle;
@@ -11,7 +13,7 @@ namespace Squid.Core.Services.Publishing;
 /// What the publish preview reads besides what publishing itself reads: the action type specs (to name a step's type and tell its secret keys), the
 /// environment, its targets, the lifecycle a new release would follow, and the actions of an existing process.
 /// </summary>
-public sealed class PublishPreviewReaders(IActionTypeDescriptorRegistry actionTypes, IEnvironmentDataProvider environments, IMachineDataProvider machines, ILifecycleResolver lifecycles, ILifecycleProgressionEvaluator progression, IDeploymentActionDataProvider actions, IDeploymentActionPropertyDataProvider actionProperties, IDeploymentSnapshotService snapshots) : IScopedDependency
+public sealed class PublishPreviewReaders(IActionTypeDescriptorRegistry actionTypes, IEnvironmentDataProvider environments, IMachineDataProvider machines, ILifecycleResolver lifecycles, ILifecycleProgressionEvaluator progression, IDeploymentActionDataProvider actions, IDeploymentActionPropertyDataProvider actionProperties, IDeploymentSnapshotService snapshots, IChannelDataProvider channels, IStoredPackageScripts storedScripts) : IScopedDependency
 {
     public IActionTypeDescriptorRegistry ActionTypes { get; } = actionTypes;
 
@@ -28,4 +30,8 @@ public sealed class PublishPreviewReaders(IActionTypeDescriptorRegistry actionTy
     public IDeploymentActionPropertyDataProvider ActionProperties { get; } = actionProperties;
 
     public IDeploymentSnapshotService Snapshots { get; } = snapshots;
+
+    public IChannelDataProvider Channels { get; } = channels;
+
+    public IStoredPackageScripts StoredScripts { get; } = storedScripts;
 }

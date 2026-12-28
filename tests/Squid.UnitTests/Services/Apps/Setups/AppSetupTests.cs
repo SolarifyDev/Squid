@@ -22,6 +22,7 @@ using Squid.Core.Services.Security;
 using Squid.Core.Settings.Apps;
 using Squid.Core.Validators.Apps;
 using Squid.Core.Validators.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Enums;
@@ -121,6 +122,7 @@ public class AppSetupTests
     [InlineData("app gone", AppSetupResultCodes.Refused)]
     [InlineData("changed meanwhile", AppSetupResultCodes.Refused)]
     [InlineData("fault", AppSetupResultCodes.UnexpectedError)]
+    [InlineData("scripts", AppSetupResultCodes.PackageScriptsNotRun)]
     [InlineData("permission", AppSetupResultCodes.AccessLost)]
     [InlineData("person", AppSetupResultCodes.AccessLost)]
     public async Task APublishThatThrows_EndsTheRun_OrIsTriedAgain(string what, string code)
@@ -135,15 +137,23 @@ public class AppSetupTests
             "person" => new ActingPersonLostException("the account is disabled"),
             "app gone" => new DeploymentEntityNotFoundException("Project", 7),
             "changed meanwhile" => new LastProjectOwnerException(7),
+            "scripts" => new PackageScriptsNotRunException(["PreDeploy.sh", "PostDeploy.ps1"]),
             "fault" => new NullReferenceException("secret detail"),
             _ => new AppServerChangeException("Shop")
+        };
+
+        var detail = what switch
+        {
+            "fault" => "Squid ran into an unexpected error while it published this version. Its log says more.",
+            "scripts" => "PreDeploy.sh, PostDeploy.ps1",
+            _ => thrown.Message
         };
 
         var (store, runner) = Runner(p => p.ThrowsAsync(thrown));
 
         await runner.AdvanceAsync(7, CancellationToken.None);
 
-        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Status == AppSetupStatus.Failed && o.Code == code && o.Detail == (what == "fault" ? "Squid ran into an unexpected error while it published this version. Its log says more." : thrown.Message)), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
+        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Status == AppSetupStatus.Failed && o.Code == code && o.Detail == detail), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
         store.Verify(s => s.ReleaseAsync(7, 3, true), Times.Exactly(code == null ? 1 : 0));
     }
 

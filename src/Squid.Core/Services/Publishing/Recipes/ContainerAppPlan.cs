@@ -150,7 +150,9 @@ public static class ContainerAppPlan
             Name = DeployPackageStepName,
             ActionType = SpecialVariables.ActionTypes.TentaclePackage,
             Package = new PlanPackageReference { PackageId = context.PackageId },
-            Properties = new Dictionary<string, string> { [SpecialVariables.Action.InstallationDirectoryMode] = InstallationDirectoryMode }
+
+            // An app is published from what a person uploaded or a repository holds: nothing in it runs on the target outside the app's container.
+            Properties = new Dictionary<string, string> { [SpecialVariables.Action.InstallationDirectoryMode] = InstallationDirectoryMode, [SpecialVariables.Action.PackageRunScripts] = bool.FalseString }
         };
     }
 

@@ -34,6 +34,7 @@ public sealed class DeployPackageActionTypeDescriptor : IActionTypeDescriptor
             BoolKey(SpecialVariables.Action.PackagePurgeBeforeInstall, "Set True to empty the install directory before extracting."),
             BoolKey(SpecialVariables.Action.PackageUseCurrentPointer, "Set True to point a 'current' link at the new version (Versioned mode only)."),
             BoolKey(SpecialVariables.Action.PackageRollbackOnFailure, "Set True to restore the previous version when the install fails."),
+            BoolKey(SpecialVariables.Action.PackageRunScripts, "Set False to leave the package's own PreDeploy and PostDeploy scripts unrun; without it they run."),
             IntKey(SpecialVariables.Action.PackageRetentionCount, "Set how many old versions to keep; 0 keeps all.", "0"),
             TextKey(SpecialVariables.Action.PackagePreservePaths, "List paths (one glob per line) to keep across installs."),
             BoolKey(SpecialVariables.Action.ConfigurationVariablesEnabled, "Set True to replace .config appSettings and connectionStrings from variables (Tentacle only).").WithAliases(IISDeployProperties.ConfigurationVariablesEnabled),

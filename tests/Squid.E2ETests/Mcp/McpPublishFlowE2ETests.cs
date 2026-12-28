@@ -335,7 +335,7 @@ public class McpPublishFlowE2ETests : IClassFixture<McpPublishFlowE2ETests.Publi
         $"Package {packageId} 1.0.0, recipe static-site",
         $"Create project \"{packageId}\"",
         "Create a process of 2 steps:",
-        $"Step 1 \"Deploy package\" (new): Deploy a Package, package {packageId}, Squid.Action.Package.InstallationDirectoryMode=Versioned",
+        $"Step 1 \"Deploy package\" (new): Deploy a Package, package {packageId}, Squid.Action.Package.InstallationDirectoryMode=Versioned, Squid.Action.Package.RunPackageScripts=False",
         "Step 2 \"Serve site\" (new): Run a Script, Squid.Action.Script.ScriptBody=(script, N lines), Squid.Action.Script.Syntax=Bash",
         $"Set hostPort = 18080 for {_worldName}-environment",
         $"Set healthPath =  for {_worldName}-environment",

@@ -52,6 +52,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         ContainerPort = command.ContainerPort,
         HealthPath = command.HealthPath,
         PackageSha256 = command.PackageSha256,
+        WithoutPackageScripts = command.WithoutPackageScripts,
         MaxPublishes = setting.MaxPublishes,
         ApprovedUntil = DateTimeOffset.UtcNow + setting.ApprovedFor
     };
