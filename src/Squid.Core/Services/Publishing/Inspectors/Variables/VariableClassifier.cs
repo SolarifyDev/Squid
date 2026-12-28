@@ -12,7 +12,7 @@ internal static class VariableClassifier
     public static PackageVariable Classify(ExampleVariable entry, string file)
     {
         var value = entry.Value?[..Math.Min(entry.Value.Length, MaxMatchedLength)];
-        var prefix = VariableRules.BuildTimePrefixes.FirstOrDefault(p => entry.Name.StartsWith(p, StringComparison.Ordinal) && entry.Name.Length > p.Length);
+        var prefix = BuildTimePrefixOf(entry.Name);
         var words = VariableName.WordsOf(entry.Name[(prefix?.Length ?? 0)..]);
         var rule = VariableRules.Names.FirstOrDefault(r => r.Name.IsMatch(string.Join('_', words)));
         var usable = IsUsable(value);
@@ -33,6 +33,16 @@ internal static class VariableClassifier
             NeedsPerson = !entry.Optional && (kind is PackageVariableKind.Person or PackageVariableKind.Service || (kind == PackageVariableKind.Default && localhost))
         };
     }
+
+    /// <summary>Whether a variable of this name holds a secret, by its name alone. The value only tells <c>TOKEN_TTL=3600</c> from a secret.</summary>
+    public static bool NamesSecret(string name, string value)
+    {
+        var words = VariableName.WordsOf(name[(BuildTimePrefixOf(name)?.Length ?? 0)..]);
+
+        return VariableRules.Names.FirstOrDefault(r => r.Name.IsMatch(string.Join('_', words)))?.Secret == true || IsSecretName(words, value);
+    }
+
+    private static string BuildTimePrefixOf(string name) => VariableRules.BuildTimePrefixes.FirstOrDefault(p => name.StartsWith(p, StringComparison.Ordinal) && name.Length > p.Length);
 
     private static bool IsUsable(string value) => !string.IsNullOrWhiteSpace(value) && IsHarmless(value) && !VariableRules.Placeholder.IsMatch(value);
 
