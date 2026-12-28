@@ -4,9 +4,11 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Constants;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Apps;
 using Squid.Core.Services.Deployments.Snapshots;
@@ -137,6 +139,7 @@ public partial class PublishPackageIntegrationTests
         var space = await SetUpAsync();
         for (var i = 0; i < 4; i++) await PushAsync(space.SpaceId, DockerfileApp($"{i}"), $"1.0.{i}");
         var first = await PublishPartsAsync(space, "1.0.0", [Api, Worker]);
+        await ShouldReadBackAsMadeAsync(first.ProjectId);
         await AddToTheScriptAsync(first.ProjectId);
         var process = await ProcessAsync(first.ProjectId);
 
@@ -152,6 +155,18 @@ public partial class PublishPackageIntegrationTests
         (await PublishPartsAsync(space, "1.0.3", [], answer: c => (c.Steps, c.StepsSha256) = (PublishStepsAnswers.Replace, shown))).ProcessUpdated.ShouldBeTrue();
         (await StoredPartsAsync(first.ProjectId)).ShouldBeEmpty();
         (await StepsOfAsync(space, first.ProjectId)).Changed.ShouldBeFalse();
+    }
+
+    // Read from the database, the steps give both fingerprints their plan had, the one of today and the one 1.9.17 stored.
+    private async Task ShouldReadBackAsMadeAsync(int projectId)
+    {
+        var project = await ProjectAsync(projectId);
+        var marker = PublishedProjectMarker.TryParse(project.Json);
+        var process = await Run<IDeploymentSnapshotService, DeploymentProcessSnapshotDataDto>(s => s.CaptureProjectProcessAsync(project.DeploymentProcessId, CancellationToken.None));
+        var plan = OwnStepsReader.PlanOf(OwnStepsReader.Of(process));
+
+        (DeploymentPlanFingerprint.Of(plan), DeploymentPlanFingerprint.WithoutRoles(plan)).ShouldBe((marker.PlanHash, marker.StepsHash));
+        marker.Parts.ShouldNotBeEmpty();
     }
 
     // The word is written into the step that does not say, and nothing else in the steps is changed.
