@@ -17,6 +17,7 @@ public partial class PublishServiceTests
 
     private readonly Mock<IDeploymentSnapshotService> _snapshots = new();
     private AppVariablePlan _variables = new();
+    private PublishTarget _variableTarget;
 
     private static AppVariablePlan OneSecret(AppVariableChange change = AppVariableChange.Set) => new() { Variables = [new PlannedAppVariable("DATABASE_URL", change, true, "postgres://hunter2")], HasAny = true, HasAnyInEnvironment = true };
 
