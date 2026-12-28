@@ -369,8 +369,13 @@ on_exit() {
 
   trap - EXIT
   stop_work
-  # Going back is finished whether or not anybody still reads the output: after a lost connection, writing to it would end the script.
-  rollback_swap 2>&1 | { cat || cat >/dev/null; } 2>/dev/null || true
+  # Going back is finished whether or not anybody still reads the output: after a lost connection, writing to it would end the script. It is not itself in a pipe, or it would go on
+  # beside the next deployment when this script is killed.
+  exec > >({ cat || cat >/dev/null; } 2>/dev/null) 2>&1
+  rollback_swap
+  # What it said is out before the script ends; a bash that cannot wait for that just goes on.
+  exec >/dev/null 2>&1
+  wait "${!:-}" || true
   exit "$code"
 }
 
