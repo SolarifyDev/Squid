@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
@@ -18,21 +17,7 @@ public partial class AppSetupIntegrationTests
 {
     private const string ScriptedPackage = "Acme.Scripted";
 
-    private static byte[] WithScripts(string name, string content)
-    {
-        using var buffer = new MemoryStream();
-
-        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach (var (entry, text) in new[] { (name, content), ("PreDeploy.sh", "echo pre"), ("postdeploy.ps1", "echo post") })
-            {
-                using var writer = new StreamWriter(zip.CreateEntry(entry).Open());
-                writer.Write(text);
-            }
-        }
-
-        return buffer.ToArray();
-    }
+    private static byte[] WithScripts(string name, string content) => Zip((name, content), ("PreDeploy.sh", "echo pre"), ("postdeploy.ps1", "echo post"));
 
     private async Task<World> SetUpWithScriptsAsync()
     {

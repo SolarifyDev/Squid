@@ -34,11 +34,13 @@ public sealed partial class PublishService
 
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
+        await LoadProjectAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
+        await ShowPublicValuesAsync(ct).ConfigureAwait(false);
         _ctx.Previewed = await applier.PreviewAsync(BuildApplication(), ct).ConfigureAwait(false);
         await FindReleaseAsync(ct).ConfigureAwait(false);
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
@@ -50,6 +52,18 @@ public sealed partial class PublishService
         await DescribeStepsAsync(ct).ConfigureAwait(false);
 
         return BuildPreview();
+    }
+
+    // The names given count here whoever calls: a preview confirms nothing.
+    private async Task ShowPublicValuesAsync(CancellationToken ct)
+    {
+        if (_ctx.Plan.Build == null) return;
+
+        var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
+
+        publicValues.EnsureNamed(review, _ctx.Command.ConfirmedPublicNames);
+
+        _ctx.Plan.Build.PublicValues = review.Shown;
     }
 
     private async Task FindReleaseAsync(CancellationToken ct)
@@ -227,6 +241,7 @@ public sealed partial class PublishService
             Steps = _ctx.Steps,
             Inputs = ShownInputs(),
             Variables = _ctx.Variables.Variables.Select(v => new PublishPreviewVariableDto { Name = v.Name, Change = v.Change, IsSensitive = v.IsSensitive, AlsoOnVariablesPage = v.AlsoOnVariablesPage }).ToList(),
+            Build = _ctx.Plan.Build,
             PackageScripts = _ctx.PackageScripts,
             Release = DescribeRelease(),
             Deployment = new PublishPreviewDeploymentDto { EnvironmentId = _ctx.Command.EnvironmentId, EnvironmentName = _ctx.EnvironmentName, TargetRoles = ProcessRoles(), Targets = _ctx.Targets.Select(m => m.Name).ToList() }

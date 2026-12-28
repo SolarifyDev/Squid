@@ -44,7 +44,7 @@ public class RecipeRecommendationServiceTests
 
     private RecipeRecommendationService Service() => Service(new StaticSiteRecipe(), new DockerfileRecipe(), new KubernetesContainersRecipe());
 
-    private RecipeRecommendationService Service(params IDeployRecipe[] recipes) => new(_feeds.Object, _packages.Object, new DeployRecipeRegistry(recipes), new EnvironmentTargetKindReader(_environments.Object, _machines.Object, _authorization.Object, _currentUser.Object));
+    private RecipeRecommendationService Service(params IDeployRecipe[] recipes) => new(_feeds.Object, _packages.Object, new DeployRecipeRegistry(recipes), new EnvironmentTargetKindReader(_environments.Object, _machines.Object, _authorization.Object, _currentUser.Object), new PublicValueChecks.PublicValueTestSupport().Guard);
 
     private static GetRecipeRecommendationsRequest Request(string version = "1.2.3", int? environmentId = null) => new() { SpaceId = SpaceId, PackageId = "Acme.Web", Version = version, EnvironmentId = environmentId };
 
@@ -66,6 +66,26 @@ public class RecipeRecommendationServiceTests
         foreach (var (key, value) in facts) values.Values[key] = value;
 
         _packages.Setup(p => p.GetAsync(FeedId, "Acme.Web", "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = "Acme.Web", Version = "1.2.3", Facts = facts.Length == 0 ? null : PackageFactsJson.Serialize(values) });
+    }
+
+    // Where a person sees them first: before anything is published, with what they already confirmed.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatABuildMakesPublic_IsSaidWithItsRecipe_OrWhyItIsNotKnown(bool isKnown)
+    {
+        var package = new PublicValueChecks.PublicValueTestSupport().Package("Acme.Web", (".env", "VITE_KEY=sk_live_abc123def456"));
+
+        package.Facts = PackageFactsJson.Serialize(Recipes.RecipeFacts.Node(site: true));
+        if (!isKnown) package.PublicValues = null;
+
+        _packages.Setup(p => p.GetAsync(FeedId, "Acme.Web", "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(package);
+
+        var build = (await Service(new Squid.Core.Services.Publishing.Recipes.Build.BuildRecipe()).GetAsync(Request(), CancellationToken.None)).Selection.Candidates.Single();
+
+        build.Build.PublicValues.Select(v => (v.Name, v.LooksPrivate, v.Confirmed)).ShouldBe(isKnown ? [("VITE_KEY", true, false)] : []);
+        if (isKnown) build.Problem.ShouldBeNull();
+        else build.Problem.ShouldContain("Upload the same files again");
     }
 
     [Fact]

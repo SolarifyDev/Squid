@@ -1,5 +1,6 @@
 using Serilog;
 using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing;
@@ -11,7 +12,7 @@ internal sealed class PackageInspectionService(IEnumerable<IPackageInspector> in
 
     private const string ContextStep = "Context";
 
-    public PackageArchiveScanner CreateScanner() => new(Paths(i => i.FilesToProbe.Concat(i.FilesToRead)), Paths(i => i.FilesToRead));
+    public PackageArchiveScanner CreateScanner() => new(Paths(i => i.FilesToProbe.Concat(i.FilesToRead)), Paths(i => i.FilesToRead), PublicValues.Files);
 
     public async Task<PackageFacts> InspectAsync(string path, BuiltInPackageFormat format, PackageArchiveScan scan, CancellationToken ct)
     {

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 
 namespace Squid.Core.Services.Packages.BuiltIn.Retention;
 
@@ -59,7 +60,7 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
     {
         var deleted = await repository.Database.ExecuteSqlRawAsync($"{takeRowSql}DELETE FROM builtin_package WHERE id = {{0}} AND {NotSelected}", [id], ct).ConfigureAwait(false);
 
-        return deleted > 0;
+        return await ForgetWithItAsync(deleted, ct).ConfigureAwait(false);
     }
 
     public async Task<bool> DeleteAppVersionIfUnusedAsync(int id, int uploadedBy, DateTimeOffset since, CancellationToken ct)
@@ -69,6 +70,14 @@ public sealed class BuiltInPackageRemover(IRepository repository) : IBuiltInPack
             DELETE FROM builtin_package WHERE id = {0} AND source = {1} AND published_by = {2} AND published_date >= {3} AND {{NotSelected}}
               AND NOT EXISTS (SELECT 1 FROM builtin_package n WHERE n.feed_id = builtin_package.feed_id AND lower(n.package_id) = lower(builtin_package.package_id) AND (n.published_date, n.id) > (builtin_package.published_date, builtin_package.id))
             """, [id, BuiltInPackageRecorder.AppSource, uploadedBy, since], ct).ConfigureAwait(false);
+
+        return await ForgetWithItAsync(deleted, ct).ConfigureAwait(false);
+    }
+
+    // What a person confirmed of a package goes with its last version. Not only of this package: an older server that deletes one leaves it behind.
+    private async Task<bool> ForgetWithItAsync(int deleted, CancellationToken ct)
+    {
+        if (deleted > 0) await repository.Database.ExecuteSqlRawAsync(PublicValueConfirmations.ForgetGonePackagesSql, ct).ConfigureAwait(false);
 
         return deleted > 0;
     }

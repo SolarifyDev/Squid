@@ -3,6 +3,7 @@ using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.ServerTask;
@@ -24,27 +25,33 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
         var run = await BuildRunAsync(command, people.Current(command.SpaceId.GetValueOrDefault()), ct).ConfigureAwait(false);
-        var id = await AddAsync(run, command, ct).ConfigureAwait(false);
+        var confirmed = await ConfirmPublicValuesAsync(command, ct).ConfigureAwait(false);
+        var id = await AddAsync(run, command, confirmed, ct).ConfigureAwait(false);
+
+        await guard.RecordAsync(confirmed, ct).ConfigureAwait(false);
 
         queue.Continue(id);
 
         return AppSetupProjection.Describe(await data.FindAsync(id, ct).ConfigureAwait(false));
     }
 
+    // There is no file to ask about before the repository is read, and none of the files a build takes public values from is taken from one. Publishing asks again, whatever the version holds.
+    private async Task<IReadOnlyList<PublicValueConfirmation>> ConfirmPublicValuesAsync(StartAppSetupCommand command, CancellationToken ct) => command.SourceAddress != null ? [] : await publicValues.ConfirmAsync(command, ct).ConfigureAwait(false);
+
     // Two starts at the same moment may find the same name free. One gets it; the other looks again, unless it is the same address, and then it is refused as any second start is.
-    private async Task<int> AddAsync(AppSetupRun run, StartAppSetupCommand command, CancellationToken ct)
+    private async Task<int> AddAsync(AppSetupRun run, StartAppSetupCommand command, IReadOnlyList<PublicValueConfirmation> confirmed, CancellationToken ct)
     {
         var limits = new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace, setting.MaxFetchingPerPerson, setting.MaxFetchingPerSpace, setting.MaxFetching);
-        var protectedVariables = variables.Protect(command.Variables, run.SpaceId);
+        var extras = new AppSetupExtras(variables.Protect(command.Variables, run.SpaceId), confirmed);
 
         while (true)
         {
-            if (await store.AddAsync(run, protectedVariables, limits, ct).ConfigureAwait(false) is { } id) return id;
+            if (await store.AddAsync(run, extras, limits, ct).ConfigureAwait(false) is { } id) return id;
 
             var taken = run.PackageId;
 

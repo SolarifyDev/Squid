@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Message.Models.Publishing;
@@ -23,6 +24,10 @@ public class RecipeCandidate
 
     /// <summary>Why the recipe cannot render a plan for this package (squid.yaml asks for something it cannot do); null when it can.</summary>
     public string Problem { get; set; }
+
+    /// <summary>How Squid would build the project, for a recipe that writes the Dockerfile itself; left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildDescription Build { get; set; }
 
     /// <summary>The catalog action types of the steps the recipe renders (squid_describe_step_type describes each).</summary>
     public IReadOnlyList<string> ActionTypes { get; set; } = Array.Empty<string>();

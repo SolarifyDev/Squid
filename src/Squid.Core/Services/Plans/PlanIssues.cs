@@ -106,6 +106,9 @@ public static class PlanIssueCodes
 
     public const string InputInvalid = "InputInvalid";
 
+    /// <summary>Values that look private would become public; a person has to confirm each by name.</summary>
+    public const string PublicValuesNotConfirmed = Publishing.Exceptions.PublicValuesNotConfirmedException.ErrorKind;
+
     /// <summary>The package has scripts an app never runs, and the publish does not say <c>withoutPackageScripts</c>; the message names them.</summary>
     public const string PackageScriptsNotRun = Publishing.Exceptions.PackageScriptsNotRunException.ErrorKind;
 

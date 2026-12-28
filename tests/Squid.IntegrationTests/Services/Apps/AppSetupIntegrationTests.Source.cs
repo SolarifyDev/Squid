@@ -207,6 +207,29 @@ public partial class AppSetupIntegrationTests
         (await VersionsAsync("shop-2")).ShouldBeEmpty("and no second package");
     });
 
+    // A build reads what it makes public from these files, and none of them is taken from a repository. So there is nothing to confirm, and nothing private that a build could show.
+    [Theory]
+    [InlineData(".env")]
+    [InlineData(".env.local")]
+    [InlineData(".env.production")]
+    [InlineData(".env.production.local")]
+    public Task AValueThatLooksPrivate_NeverLeavesTheRepository(string file) => WithRepositoryAsync(async (server, repository) =>
+    {
+        var world = await SetUpAsync();
+        repository.Commit("site", ("site/package.json", """{"name":"shop","scripts":{"build":"vite build"},"devDependencies":{"vite":"^7.0.0"}}"""), ("site/package-lock.json", """{"name":"shop","lockfileVersion":3,"packages":{}}"""), ("site/index.html", "one"), ($"site/{file}", $"{PrivateName}={PrivateValue}\n"));
+
+        var run = await StartFromAsync(world, await AddPersonAsync(world.SpaceId, WhoMayAlsoPush), PageOf(server, "site"));
+        await RunQueuedAsync();
+
+        var stored = await ReadAsync(r => r.QueryNoTracking<BuiltInPackage>(p => p.PackageId == "shop").SingleAsync());
+        var waiting = (await StateAsync(run.Id)).Run;
+
+        waiting.Status.ShouldBe(AppSetupStatus.Waiting, waiting.ResultDetail);
+        AppSetupSources.Read(waiting.Source).LeftOut.ShouldBe([file]);
+        stored.PublicValues.ShouldNotBeNull();
+        stored.PublicValues.ShouldNotContain(PrivateName);
+    });
+
     // ── A name nobody chose ───────────────────────────────
 
     // A Deploy project that uses such a package could take the newest version of it for its next release.
@@ -359,7 +382,7 @@ public partial class AppSetupIntegrationTests
 
         await Run<IAppSetupStore>(async store =>
         {
-            Task<int?> AddRunAsync(int spaceId, int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = spaceId, UserId = world.Owner.UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, null, new AppSetupLimits(100, 100, 100, 100, 2), CancellationToken.None);
+            Task<int?> AddRunAsync(int spaceId, int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = spaceId, UserId = world.Owner.UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, new AppSetupExtras(null, []), new AppSetupLimits(100, 100, 100, 100, 2), CancellationToken.None);
 
             const string source = """{"address":"https://github.com/acme/shop"}""";
 
@@ -440,7 +463,7 @@ public partial class AppSetupIntegrationTests
 
         await Run<IAppSetupStore>(async store =>
         {
-            Task<int?> AddRunAsync(int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, null, limits, CancellationToken.None);
+            Task<int?> AddRunAsync(int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, new AppSetupExtras(null, []), limits, CancellationToken.None);
 
             var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(async i => await Record.ExceptionAsync(() => AddRunAsync(i, """{"address":"https://github.com/acme/shop"}"""))));
 

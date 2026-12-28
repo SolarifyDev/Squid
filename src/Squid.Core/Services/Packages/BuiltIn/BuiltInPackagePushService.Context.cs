@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Publishing;
@@ -23,6 +24,7 @@ internal sealed partial class BuiltInPackagePushService
 
         // Inspection
         public PackageFacts Facts { get; set; }
+        public FoundPublicValues PublicValues { get; set; }
 
         // Version
         public string Version { get; set; }

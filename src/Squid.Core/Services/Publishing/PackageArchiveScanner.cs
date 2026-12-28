@@ -25,6 +25,12 @@ public sealed class PackageArchiveScan
     /// <summary>Full paths of files that match a pattern and were not read: too many, or too big.</summary>
     public HashSet<string> PatternFilesNotRead { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The text of the environment files, by full path. Apart from <see cref="Texts"/>, where no inspector finds it: whatever an inspector is given may end up in the facts.</summary>
+    internal Dictionary<string, string> PrivateTexts { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Full paths of environment files that were not read: too big, or there more than once, so that it is not known which one counts.</summary>
+    internal HashSet<string> PrivateNotRead { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The relative paths the scan was asked to read, so a later read of anything else is known to be a different request.</summary>
     public IReadOnlySet<string> Reads { get; init; } = new HashSet<string>();
 }
@@ -35,7 +41,7 @@ public sealed class PackageArchiveScan
 /// its first top-level folder, which is the only folder that can turn out to be the effective root. The walk calls <see cref="Observe"/> for each file before it
 /// reads it, and <see cref="Captured"/> with the text when <see cref="Observe"/> asked for it.
 /// </summary>
-public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnlySet<string> reads)
+public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnlySet<string> reads, IReadOnlyCollection<string> privateReads = null)
 {
     public const int MaxRetainedNames = 5000;
 
@@ -74,15 +80,36 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 
         if (Matches(probes, path) || Matches(reads, path)) _scan.Present.Add(path);
 
+        if (IsPrivate(path)) return true;
+
         return (Matches(reads, path) || MatchesPattern(path)) && !_scan.Texts.ContainsKey(path) && !_scan.Oversized.Contains(path);
     }
 
     /// <summary>The text of a file <see cref="Observe"/> asked for, or null when it was too big to keep.</summary>
     public void Captured(string path, string text)
     {
+        if (IsPrivate(path))
+        {
+            KeepPrivate(Plain(path), text);
+            return;
+        }
+
         if (Array.Find(_patterns, p => p.Paths.Contains(path)) is { } pattern) Keep(path, text, ref pattern.TextLength, MaxPatternTextLength, _scan.PatternFilesNotRead);
         else Keep(path, text, ref _textLength, MaxTotalTextLength, _scan.Oversized);
     }
+
+    // Each of these few files may be as big as any file that is read, so none is left out because of another one.
+    private void KeepPrivate(string path, string text)
+    {
+        if (text == null || !_scan.PrivateTexts.TryAdd(path, text)) _scan.PrivateNotRead.Add(path);
+    }
+
+    // Matched as a file system may: with a needless "." in the path, and in any case. One file too many only asks more.
+    private bool IsPrivate(string path) => privateReads != null && privateReads.Any(f => path.EndsWith(f, StringComparison.OrdinalIgnoreCase)) && privateReads.Contains(WithoutFirstFolder(Plain(path)), StringComparer.OrdinalIgnoreCase);
+
+    private static string WithoutFirstFolder(string path) => path[(path.IndexOf('/') + 1)..];
+
+    private static string Plain(string path) => string.Join('/', path.Split('/').Where(p => p is not ("" or ".")));
 
     private void Keep(string path, string text, ref int total, int limit, HashSet<string> tooBig)
     {

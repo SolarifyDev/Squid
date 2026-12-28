@@ -57,7 +57,7 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
 
             return ToToolResult();
         }
-        catch (PlanConfirmationRequiredException ex) when (CanAskToConfirm)
+        catch (PlanConfirmationRequiredException ex) when (CanAskToConfirm && !ex.Confirmation.OnlyInSquid)
         {
             throw AskToConfirm(ex.Confirmation);
         }

@@ -119,7 +119,7 @@ build_checksum() {
     files() { find . \( -name .git -o -name node_modules \) -prune -o "$@"; }
 
     {
-      printf '%s\n' "$DOCKERFILE" &&
+      printf '%s\n' "$DOCKERFILE" "$RELEASE_VERSION" &&
       files -type f -print0 | sort -z | xargs -0 "${sha256[@]}" &&
       files -type f -perm -100 -print | sort &&
       files -type l -print0 | sort -z | while IFS= read -r -d '' path; do printf '%s -> %s\n' "$path" "$(readlink "$path")"; done
@@ -129,7 +129,7 @@ build_checksum() {
   printf '%s' "$sum"
 }
 
-# An image of this app that was built from the same files is used again. So going back to a version whose image was kept never builds it anew, with packages that may be newer.
+# An image of this app that was built for the same version from the same files is used again. So going back to a version whose image was kept never builds it anew, with packages that may be newer.
 reuse_built_image() {
   local id
 
@@ -178,7 +178,7 @@ build_image() {
   log "Building image $IMAGE"
   shown cat "$work/output" | tee "$work/log" &
   reader=$!
-  docker build -t "$IMAGE" --build-arg "SQUID_APP=$CONTAINER_NAME" --label "squid.app=$CONTAINER_NAME" --label "squid.build=$BUILD_CHECKSUM" -f - "$BUILD_DIR" < "$work/Dockerfile" > "$work/output" 2>&1 &
+  docker build -t "$IMAGE" --build-arg "SQUID_APP=$CONTAINER_NAME" --build-arg "SQUID_VERSION=$RELEASE_VERSION" --label "squid.app=$CONTAINER_NAME" --label "squid.build=$BUILD_CHECKSUM" -f - "$BUILD_DIR" < "$work/Dockerfile" > "$work/output" 2>&1 &
   WORK_PID=$!
 
   while kill -0 "$WORK_PID" 2>/dev/null; do

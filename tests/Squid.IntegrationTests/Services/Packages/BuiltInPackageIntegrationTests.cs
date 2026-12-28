@@ -11,6 +11,8 @@ using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Packages.Reading;
+using Squid.Core.Services.Packages.Reading.Exceptions;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Publishing;
@@ -909,6 +911,7 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         public Task<List<Squid.Message.Models.BuiltInPackages.BuiltInPackageDto>> ListPackagesAsync(int f, string filter, int take, CancellationToken ct) => inner.ListPackagesAsync(f, filter, take, ct);
         public Task InsertAsync(BuiltInPackage package, CancellationToken ct) => inner.InsertAsync(package, ct);
         public Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct) => inner.RestoreContentAsync(id, content, ct);
+        public Task LearnAsync(BuiltInPackage package, CancellationToken ct) => inner.LearnAsync(package, ct);
         public Task<bool> KeepAsync(int id, CancellationToken ct) => inner.KeepAsync(id, ct);
 
         public async Task ReplaceContentAsync(int id, BuiltInPackage content, CancellationToken ct)
@@ -990,5 +993,27 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
 
         ex.Message.ShouldContain("https://old.example");
         await Should.ThrowAsync<BuiltInFeedConflictException>(() => new BuiltInFeedSeeder().SeedAsync(CurrentScope));
+    }
+
+    // === reading the text of a stored version ===
+
+    [Fact]
+    public async Task ReadingAStoredVersion_HidesItsSecrets_AndLeavesNoCopy_AndNotForAFileThatWasReplaced()
+    {
+        var setup = await SetUpAsync();
+        var bytes = ZipOf([("config.json", "{\"password\": \"horse\", \"port\": 3000}"), (".env", "A=horse"), ("index.html", $"{Guid.NewGuid()}")]);
+        await PushAsync(setup.SpaceId, bytes, version: "1.0.0", packageId: "Acme.Web", fileName: "a.zip");
+        var request = new PackageTextRequest(setup.FeedId, "acme.web", "1.0.0", Sha(bytes), ["config.json", ".env"]);
+
+        var texts = await Run<IPackageTextReader, PackageTexts>(r => r.ReadAsync(request, CancellationToken.None));
+
+        texts.Files.ShouldBe([new PackageTextContent("config.json", "{\"password\": \"[hidden]\", \"port\": 3000}", 1)]);
+        texts.NotRead.ShouldBe([new PackageFileNotRead(".env", PackageFileNotReadReasons.MayHoldSecret)]);
+        texts.Names.ShouldBe(["config.json", ".env", "index.html"]);
+        StagedUploads().Where(f => new FileInfo(f).Length == bytes.Length).ShouldBeEmpty();
+
+        await PushAsync(setup.SpaceId, Zip("another"), version: "1.0.0", packageId: "Acme.Web", fileName: "a.zip", replace: true);
+
+        await Should.ThrowAsync<PackageContentChangedException>(() => Run<IPackageTextReader, PackageTexts>(r => r.ReadAsync(request, CancellationToken.None)));
     }
 }

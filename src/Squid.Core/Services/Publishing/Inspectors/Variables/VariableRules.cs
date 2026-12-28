@@ -42,6 +42,15 @@ internal static class VariableRules
     /// <summary>Keys their provider means to be seen in a browser.</summary>
     public static readonly Regex PublicKeyName = Whole("(.*_)?(ANON|PUBLIC|PUBLISHABLE|SITE)_KEY");
 
+    /// <summary>As <see cref="PublicKeyName"/>, with the keys that have an ordinary name and still are made to be seen: a Firebase or map key only says which project asks.</summary>
+    public static readonly Regex MeantForBrowsers = Whole("(.*_)?(ANON|PUBLIC|PUBLISHABLE|SITE)_KEY|(.*_)?(FIREBASE|MAPS?|MAPBOX)_(.*_)?(KEY|APIKEY|TOKEN)");
+
+    /// <summary>A word that takes back what <see cref="MeantForBrowsers"/> says: <c>FIREBASE_ADMIN_KEY</c> and <c>MAPBOX_SECRET_TOKEN</c> are for a server.</summary>
+    public static readonly Regex ForServersWord = Whole(".*(PRIVATE|SECRET|ADMIN|SERVER|SERVICE).*");
+
+    /// <summary>A value that is private whatever its name says. JSON written as base64 is how the key file of a service account is put into one line; a public token of that shape is known by its role before this is asked.</summary>
+    public static readonly Regex NeverForBrowsers = Build("""^(sk|rk)[-_]|^sk\.eyJ|^(eyJ|ewo)|^sb_secret_|^whsec_|^(ghp|gho|ghs|github_pat|glpat|xox[abprs])[-_]|-----BEGIN [A-Z ]*PRIVATE KEY|://[^/\s:@]*:[^/\s@]+@""", RegexOptions.None);
+
     /// <summary>Example values that only show the shape of the real one.</summary>
     public static readonly Regex Placeholder = Anywhere("""^<.*>$|^\[.*\]$|^\{.*\}$|^[x*.\-_?]{2,}$|x{4,}|\*{3,}|\.{3}|(^|[^a-z])your([^a-z]|$)|your_?(api|app|key|secret|token|password|project|domain|url|name|id)|change_?-?_?(me|this|in)|replace|placeholder|(^|[^a-z])(todo|fixme|tbd|insert|dummy|fake)([^a-z]|$)|(^|[^a-z])example([^a-z]|$)|^(secret|password|token|key|none|null|undefined|value|string)$|^(sk|pk|rk)[-_](test|live)?[-_]?$""");
 
