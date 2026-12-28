@@ -425,36 +425,6 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateAsync_ExpectedPolicyVersion_MatchesSucceeds_AndStaleThrowsConcurrentChange()
-    {
-        await SeedUsersAndMfaAsync();
-
-        var enabled = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
-        {
-            RequireTwoFactor = true,
-            OperatorVerificationCode = "123456",
-            ExpectedPolicyVersion = 0
-        });
-        enabled.TwoFactorPolicyVersion.ShouldBe(1);
-
-        // Stale version must fail even when RequireTwoFactor equals the current stored state.
-        await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
-        {
-            RequireTwoFactor = true,
-            OperatorVerificationCode = "654321",
-            ExpectedPolicyVersion = 0
-        }));
-
-        var disabled = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
-        {
-            RequireTwoFactor = false,
-            OperatorVerificationCode = "654321",
-            ExpectedPolicyVersion = 1
-        });
-        disabled.RequireTwoFactor.ShouldBeFalse();
-    }
-
-    [Fact]
     public async Task GetAsync_ReflectsRegisteredFactorProvidersWithoutHardcodingTotp()
     {
         var customProvider = new Mock<ITwoFactorFactorProvider>();

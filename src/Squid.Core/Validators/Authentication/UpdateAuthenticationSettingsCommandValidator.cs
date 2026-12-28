@@ -14,10 +14,5 @@ public class UpdateAuthenticationSettingsCommandValidator : FluentMessageValidat
             .WithMessage("Operator verification code is required")
             .MaximumLength(MfaValidationLimits.MaxVerificationCodeLength)
             .WithMessage($"Operator verification code must not exceed {MfaValidationLimits.MaxVerificationCodeLength} characters");
-
-        RuleFor(c => c.ExpectedPolicyVersion)
-            .GreaterThanOrEqualTo(0)
-            .WithMessage("Expected policy version must be non-negative")
-            .When(c => c.ExpectedPolicyVersion.HasValue);
     }
 }

@@ -258,9 +258,13 @@ internal static class MfaServiceSupport
         int actorUserId,
         DateTime nowUtc,
         CancellationToken ct,
-        bool requireActiveInteractiveAccount = false)
+        bool requireActiveInteractiveAccount = false,
+        int? expectedSignInVersion = null)
     {
-        var expectedVersion = user.SignInVersion;
+        var expectedVersion = expectedSignInVersion ?? user.SignInVersion;
+        if (user.SignInVersion != expectedVersion)
+            throw new UserAccountConcurrentChangeException(user.Id);
+
         var nextVersion = expectedVersion + 1;
 
         if (repository.Database != null && repository.Database.IsRelational())

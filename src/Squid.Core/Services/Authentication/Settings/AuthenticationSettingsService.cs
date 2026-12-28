@@ -98,9 +98,6 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
                 var previousRequireTwoFactor = row.RequireTwoFactor;
                 var previousPolicyVersion = row.TwoFactorPolicyVersion;
 
-                if (command.ExpectedPolicyVersion.HasValue && previousPolicyVersion != command.ExpectedPolicyVersion.Value)
-                    throw new AuthenticationSettingsConcurrentChangeException();
-
                 if (previousRequireTwoFactor == command.RequireTwoFactor)
                     return;
 

@@ -626,12 +626,10 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
     }
 
     [Fact]
-    public async Task UpdateAuthenticationSettings_StaleExpectedPolicyVersion_ThrowsConflictAndRefundsRateLimitSlot()
+    public async Task FactorVerification_NonVerificationConflicts_RefundRateLimitSlotsInsteadOfLockingUser()
     {
-        await ResetGlobalSettingsAsync();
-
-        var adminId = await AddUserAsync("stale-policy-admin");
-        var adminSecret = await EnrollSelfAsync(adminId);
+        var userId = await AddUserAsync("refund-conflict-user");
+        var secret = await EnrollSelfAsync(userId);
         var setting = new TwoFactorAuthenticationSetting
         {
             RateLimitWindowSeconds = 120,
@@ -641,53 +639,38 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         };
         var clientIp = "203.0.113.88";
 
-        Clock.Advance(TimeSpan.FromSeconds(35));
-        var enabled = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s =>
-            s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
-            {
-                RequireTwoFactor = true,
-                OperatorVerificationCode = ComputeTotp(adminSecret),
-                ExpectedPolicyVersion = 0
-            }), b =>
-            {
-                b.RegisterInstance(setting);
-                b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
-            });
-        enabled.TwoFactorPolicyVersion.ShouldBe(1);
-
-        // Repeat 4 stale-version updates (exceeding RateLimitMaxAccountAttempts=3): each must throw 409 Conflict
-        // and refund its rate-limit slot rather than locking the admin out with 429.
+        // Repeat 4 post-verification policy conflicts (exceeding RateLimitMaxAccountAttempts=3):
+        // each valid TOTP verification that hits a non-verification conflict must refund its slot.
         for (var i = 0; i < 4; i++)
         {
             Clock.Advance(TimeSpan.FromSeconds(35));
-            await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() =>
-                Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s =>
-                    s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
-                    {
-                        RequireTwoFactor = false,
-                        OperatorVerificationCode = ComputeTotp(adminSecret),
-                        ExpectedPolicyVersion = 0
-                    }), b =>
+            await Should.ThrowAsync<MfaDisableForbiddenByPolicyException>(() =>
+                Run<IMfaFactorVerificationService>(s =>
+                    s.ExecuteWithVerifiedActiveFactorAsync(userId, ComputeTotp(secret), _ =>
+                        Task.FromException(new MfaDisableForbiddenByPolicyException())),
+                    b =>
                     {
                         b.RegisterInstance(setting);
                         b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
                     }));
         }
 
-        // With the current version (1), the next update still succeeds immediately (not rate-limited).
+        // Next valid verification still succeeds immediately (not locked out with 429).
         Clock.Advance(TimeSpan.FromSeconds(35));
-        var disabled = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s =>
-            s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+        var executed = false;
+        await Run<IMfaFactorVerificationService>(s =>
+            s.ExecuteWithVerifiedActiveFactorAsync(userId, ComputeTotp(secret), _ =>
             {
-                RequireTwoFactor = false,
-                OperatorVerificationCode = ComputeTotp(adminSecret),
-                ExpectedPolicyVersion = 1
-            }), b =>
+                executed = true;
+                return Task.CompletedTask;
+            }),
+            b =>
             {
                 b.RegisterInstance(setting);
                 b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
             });
-        disabled.RequireTwoFactor.ShouldBeFalse();
+
+        executed.ShouldBeTrue();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

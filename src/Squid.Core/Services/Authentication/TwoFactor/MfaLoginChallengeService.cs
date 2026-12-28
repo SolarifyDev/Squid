@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
-using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Events;
 using Squid.Core.Validators.Account;
@@ -228,11 +227,8 @@ public sealed class MfaLoginChallengeService(
         {
             await MfaServiceSupport.LockUserAccountsAsync(repository, [user.Id], ct).ConfigureAwait(false);
 
-            var lockedUser = await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(
-                repository, user.Id, allowMustChangePassword: false, ct).ConfigureAwait(false);
-
             var factorSnapshotMatches = await MfaServiceSupport.TryConfirmFactorSnapshotAsync(
-                repository, lockedUser.Id, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep, now, ct).ConfigureAwait(false);
+                repository, user.Id, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep, now, ct).ConfigureAwait(false);
 
             if (!factorSnapshotMatches)
                 throw new MfaVerificationFailedException();
@@ -241,6 +237,9 @@ public sealed class MfaLoginChallengeService(
 
             if (!consumed)
                 throw new MfaChallengeInvalidException();
+
+            var lockedUser = await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(
+                repository, user.Id, allowMustChangePassword: false, ct).ConfigureAwait(false);
 
             await rateLimiter.ReleaseSuccessAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
@@ -271,13 +270,7 @@ public sealed class MfaLoginChallengeService(
         {
             await MfaServiceSupport.LockUserAccountsAsync(repository, [user.Id], ct).ConfigureAwait(false);
 
-            var lockedUser = await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(
-                repository, user.Id, allowMustChangePassword: false, ct).ConfigureAwait(false);
-
-            if (lockedUser.SignInVersion != user.SignInVersion)
-                throw new UserAccountConcurrentChangeException(user.Id);
-
-            var consumedCode = await recoveryCodeStore.TryConsumeAsync(lockedUser.Id, recoveryCode, ct).ConfigureAwait(false);
+            var consumedCode = await recoveryCodeStore.TryConsumeAsync(user.Id, recoveryCode, ct).ConfigureAwait(false);
 
             if (!consumedCode)
                 throw new MfaVerificationFailedException();
@@ -286,6 +279,9 @@ public sealed class MfaLoginChallengeService(
 
             if (!consumedChallenge)
                 throw new MfaChallengeInvalidException();
+
+            var lockedUser = await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(
+                repository, user.Id, allowMustChangePassword: false, ct).ConfigureAwait(false);
 
             var trackedMfa = await MfaServiceSupport.FindUserMfaAsync(repository, lockedUser.Id, ct).ConfigureAwait(false);
             if (trackedMfa != null)
@@ -297,7 +293,14 @@ public sealed class MfaLoginChallengeService(
             }
 
             await MfaServiceSupport.BumpUserSignInVersionAsync(
-                repository, unitOfWork, lockedUser, lockedUser.Id, now.UtcDateTime, ct, requireActiveInteractiveAccount: true).ConfigureAwait(false);
+                repository,
+                unitOfWork,
+                lockedUser,
+                lockedUser.Id,
+                now.UtcDateTime,
+                ct,
+                requireActiveInteractiveAccount: true,
+                expectedSignInVersion: user.SignInVersion).ConfigureAwait(false);
 
             await recoveryCodeStore.RevokeAllAsync(lockedUser.Id, ct).ConfigureAwait(false);
             await challengeStore.RevokeUserChallengesAsync(lockedUser.Id, ct).ConfigureAwait(false);
