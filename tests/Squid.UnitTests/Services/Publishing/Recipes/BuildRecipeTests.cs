@@ -65,5 +65,20 @@ public class BuildRecipeTests
         RecipeFacts.ScriptOf(plan).ShouldContain(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(plan.Build.Dockerfile)), customMessage: "what is shown must be what is built");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePlan_SaysWhenTheProjectsOwnDockerfile_IsNotUsed(bool hasOne)
+    {
+        var facts = RecipeFacts.Node(site: false);
+
+        if (hasOne) facts.Values[PackageFactKeys.MarkerDockerfile] = "true";
+
+        var build = (await new BuildRecipe().RenderAsync(RecipeFacts.Context(facts), CancellationToken.None)).Build;
+
+        build.LeavesOwnDockerfile.ShouldBe(hasOne);
+        System.Text.Json.JsonSerializer.Serialize(build).Contains(nameof(BuildDescription.LeavesOwnDockerfile)).ShouldBe(hasOne);
+    }
+
     private static Task<PackageFacts> FactsOf(string files) => Inspect.ZipAsync(files.Split(' ').Select(f => (f, f switch { "package.json" => Starts, "go.mod" => "module shop\n\ngo 1.24\n", _ => "FROM scratch" })).ToArray());
 }

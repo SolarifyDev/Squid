@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Models.Publishing;
 
 /// <summary>How Squid builds a project that has no Dockerfile, for a person to read before anything is built.</summary>
@@ -10,6 +12,10 @@ public sealed class BuildDescription
     public string Dockerfile { get; set; }
 
     public List<BuildChoice> Choices { get; set; } = new();
+
+    /// <summary>The project brings a Dockerfile of its own, and it is not used: the app was made by Squid before, or the build recipe is named. <c>recipe: dockerfile</c> in <c>squid.yaml</c> changes to it. Left out when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LeavesOwnDockerfile { get; set; }
 
     /// <summary>The values of the project's environment files that the build puts into files everybody can read.</summary>
     public List<BuildPublicValue> PublicValues { get; set; } = new();

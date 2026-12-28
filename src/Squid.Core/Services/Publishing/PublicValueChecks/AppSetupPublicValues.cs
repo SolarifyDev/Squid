@@ -58,7 +58,7 @@ internal sealed class AppSetupPublicValues(IBuiltInFeedLocator feeds, IBuiltInPa
     {
         if (PackageFactsJson.Deserialize(package.Facts) is not { } facts) return false;
 
-        if (RecipeOfApp.Choose(registry, registry.Select(facts), project) is not { } recipe) return false;
+        if (RecipeOfApp.Choose(registry, facts, project) is not { } recipe) return false;
 
         try
         {

@@ -56,6 +56,18 @@ public class PublishPackagePreviewerTests
         details.ShouldContain("Refresh release 1.2.3's variable snapshot");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheDetails_SayWhenThePackagesOwnDockerfileIsNotUsed_AndHowToChangeThat(bool left)
+    {
+        var publish = Sample();
+
+        publish.Build = new BuildDescription { LeavesOwnDockerfile = left };
+
+        PublishPackagePreviewer.DetailsOf(publish).Count(l => l.Contains("own Dockerfile is not used") && l.Contains("\"recipe: dockerfile\" in squid.yaml")).ShouldBe(left ? 1 : 0);
+    }
+
     [Fact]
     public void TheDetails_NameEachOfTheAppsVariables_AndWhatHappensToIt()
     {

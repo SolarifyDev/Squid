@@ -5,7 +5,7 @@ using Squid.Message.Models.Publishing;
 namespace Squid.Core.Services.Publishing.Recipes.Build;
 
 /// <summary>Builds a Node project that has no Dockerfile on the target, with one Squid writes, and runs it. A project in source that it cannot build still fits, so the person reads why instead of "no recipe fits".</summary>
-public sealed class BuildRecipe : IDeployRecipe
+public sealed class BuildRecipe : IDeployRecipe, IKeepsItsApps
 {
     public const string RecipeKind = "build";
     public const int FitsScore = 60;
@@ -28,6 +28,8 @@ public sealed class BuildRecipe : IDeployRecipe
         return new RecipeMatch { Score = FitsScore, Reasons = ["The package is a Node project without a Dockerfile, which Squid can build"] };
     }
 
+    public bool CanMake(PackageFacts facts) => BuildRecognition.Read(facts).Problem == null;
+
     public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct)
     {
         var recognised = BuildRecognition.Read(context.Facts);
@@ -37,7 +39,7 @@ public sealed class BuildRecipe : IDeployRecipe
 
         var plan = BuildPlan.Render(context, recognised.Choices);
 
-        plan.Build = new BuildDescription { Kind = recognised.Choices.Kind == BuildKind.Site ? BuildDescriptionKinds.Static : BuildDescriptionKinds.Node, Dockerfile = BuildDockerfile.Write(recognised.Choices), Choices = [.. recognised.Shown] };
+        plan.Build = new BuildDescription { Kind = recognised.Choices.Kind == BuildKind.Site ? BuildDescriptionKinds.Static : BuildDescriptionKinds.Node, Dockerfile = BuildDockerfile.Write(recognised.Choices), Choices = [.. recognised.Shown], LeavesOwnDockerfile = context.Facts.Is(PackageFactKeys.MarkerDockerfile) };
 
         return Task.FromResult(plan);
     }

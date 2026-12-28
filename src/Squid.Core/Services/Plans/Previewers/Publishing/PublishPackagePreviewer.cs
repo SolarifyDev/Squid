@@ -97,6 +97,9 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     public static IEnumerable<string> DetailsOf(PublishPreviewDto publish)
     {
         yield return $"Package {V(publish.PackageId)} {V(publish.Version)}, recipe {V(publish.RecipeKind)}";
+
+        if (publish.Build?.LeavesOwnDockerfile == true) yield return "The package's own Dockerfile is not used: Squid builds this app with the one it writes. To use the package's own, write \"recipe: dockerfile\" in squid.yaml";
+
         yield return publish.Project.IsNew ? $"Create project \"{V(publish.Project.Name)}\"" : $"Use project \"{V(publish.Project.Name)}\" (#{publish.Project.Id})";
         yield return ProcessLine(publish);
 

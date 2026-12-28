@@ -57,10 +57,12 @@ internal static class PublicValues
 
         var words = VariableName.WordsOf(name[VariableRules.BuildTimePrefixes.First(p => name.StartsWith(p, StringComparison.Ordinal)).Length..]);
 
-        if (VariableRules.MeantForBrowsers.IsMatch(string.Join('_', words))) return VariableRules.NeverForBrowsers.IsMatch(value);
+        if (IsMeantForBrowsers(words)) return VariableRules.NeverForBrowsers.IsMatch(value);
 
         return VariableRules.SecretValue.IsMatch(value) || VariableRules.NeverForBrowsers.IsMatch(value) || (VariableClassifier.IsSecretName(words, value) && !VariableRules.Placeholder.IsMatch(value));
     }
+
+    private static bool IsMeantForBrowsers(IReadOnlyList<string> words) => VariableRules.MeantForBrowsers.IsMatch(string.Join('_', words)) && !words.Any(VariableRules.ForServersWord.IsMatch);
 
     // Null when it is no such token. One that does not say its role is taken for a private one: "" is not the public role.
     private static string RoleOf(string value)
