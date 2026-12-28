@@ -16,6 +16,16 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     /// <summary>The step property that marks a process step as built by publishing; steps without it were added by a person and are never replaced by a publish.</summary>
     public const string OwnedStepProperty = "Squid.Publish.Owned";
 
+    private const string StepsHashKey = "stepsHash";
+    private const string StepsKey = "steps";
+    private const string StepsOfAPerson = "person";
+
+    /// <summary>The fingerprint without the roles; null for a project last published before there was one.</summary>
+    public string StepsHash { get; init; }
+
+    /// <summary>A person changed the steps and said they stay. The recipe and the fingerprints are still those the steps were made with.</summary>
+    public bool KeepsSteps { get; init; }
+
     public string ToJson() => ToJson(null);
 
     /// <summary>
@@ -26,7 +36,12 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     {
         var root = ParseObject(existingJson) ?? new JsonObject();
 
-        root[JsonKey] = new JsonObject { ["packageId"] = PackageId, ["recipe"] = Recipe, ["planHash"] = PlanHash };
+        var marker = new JsonObject { ["packageId"] = PackageId, ["recipe"] = Recipe, ["planHash"] = PlanHash };
+
+        if (StepsHash != null) marker[StepsHashKey] = StepsHash;
+        if (KeepsSteps) marker[StepsKey] = StepsOfAPerson;
+
+        root[JsonKey] = marker;
 
         return root.ToJsonString();
     }
@@ -112,7 +127,7 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 
         var packageId = Text(node, "packageId");
 
-        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash"));
+        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { StepsHash = Text(node, StepsHashKey), KeepsSteps = Text(node, StepsKey) == StepsOfAPerson };
     }
 
     private static string Text(JsonElement node, string name) => node.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

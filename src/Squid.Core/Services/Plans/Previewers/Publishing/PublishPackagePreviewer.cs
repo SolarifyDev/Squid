@@ -71,7 +71,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     }
 
     /// <summary>The refusals publishing makes before it writes: anything else is a failure of the preview itself.</summary>
-    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or PublishPackageReplacedException or PublicValuesNotConfirmedException or PackageScriptsNotRunException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
+    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or PublishPackageReplacedException or PublicValuesNotConfirmedException or PackageScriptsNotRunException or StepsChangedByHandException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
 
     public static PlanIssueDto BlockerOf(Exception exception) => exception switch
     {
@@ -83,6 +83,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         PublicValuesNotConfirmedException => Issue(PlanIssueCodes.PublicValuesNotConfirmed, exception, PublicValuesNotConfirmedException.Field),
         PublishPackageReplacedException => Issue(PlanIssueCodes.Conflict, exception, "packageSha256"),
         PackageScriptsNotRunException => Issue(PlanIssueCodes.PackageScriptsNotRun, exception, PackageScriptsNotRunException.Field),
+        StepsChangedByHandException => Issue(PlanIssueCodes.StepsChangedByHand, exception, StepsChangedByHandException.Field),
         PublishTargetRolesConflictException => Issue(PlanIssueCodes.TargetRolesConflict, exception, TargetRolesField),
         PublishRecipeTargetMismatchException => Issue(PlanIssueCodes.RecipeTargetMismatch, exception, nameof(PublishPackageCommand.RecipeKind)),
         DeploymentEntityNotFoundException { EntityType: "Environment" } => Issue(PlanIssueCodes.EnvironmentNotFound, exception, nameof(PublishPackageCommand.EnvironmentId)),
@@ -105,6 +106,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         yield return ProcessLine(publish);
 
         foreach (var file in publish.PackageScripts?.Files ?? []) yield return $"{V(file)} is in the package. Squid {(publish.PackageScripts.RanBefore ? "no longer runs" : "does not run")} it on the target";
+
+        if (publish.ChangedSteps is { } changed) yield return changed.Answer == PublishStepsAnswers.Keep ? "The steps Squid made for this app were changed by hand and stay as they are, for the later versions too" : $"The steps {Join(changed.Names)} were changed by hand. Squid makes them again and what was changed is lost";
 
         for (var index = 0; index < publish.Steps.Count; index++) yield return StepLine(index + 1, publish.Steps[index]);
 

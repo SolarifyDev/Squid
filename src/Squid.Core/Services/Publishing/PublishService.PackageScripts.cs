@@ -23,16 +23,29 @@ public sealed partial class PublishService
         // A step made before it could say so runs the scripts, and so does one a person set to run them.
         var stepValues = project == null ? [] : await publishedProjects.OwnedActionPropertyValuesAsync(project.DeploymentProcessId, SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.Action.PackageRunScripts, ct).ConfigureAwait(false);
 
-        if (stepValues.Count > 0 && stepValues.TrueForAll(PackageScripts.AreLeftOut)) return;
+        if (stepValues.Count > 0 && stepValues.TrueForAll(KeepsSteps ? SaysWhether : PackageScripts.AreLeftOut)) return;
 
         var files = await PackageScriptFilesAsync(ct).ConfigureAwait(false);
 
         if (files.Count == 0) return;
 
+        // Leaving them out means making the steps again, which is asked first.
+        if (_ctx.StepsDecision?.Open is { } changed)
+            throw new StepsChangedByHandException(changed);
+
         if (!_ctx.Command.WithoutPackageScripts)
             throw new PackageScriptsNotRunException(files);
 
         _ctx.PackageScripts = new PublishPreviewPackageScriptsDto { Files = files, RanBefore = stepValues.Count > 0 };
+    }
+
+    // In steps a person keeps, True was chosen in Deploy on purpose.
+    private static bool SaysWhether(string runPackageScripts) => bool.TryParse(runPackageScripts, out _);
+
+    // Squid makes no other change to steps a person keeps.
+    private async Task LeaveScriptsOutOfKeptStepsAsync(CancellationToken ct)
+    {
+        if (KeepsSteps && _ctx.PackageScripts != null) await publishedProjects.LeavePackageScriptsOutAsync(_ctx.Project.DeploymentProcessId, ct).ConfigureAwait(false);
     }
 
     private bool LeavesPackageScriptsOut() => _ctx.Plan.Steps.SelectMany(s => s.Actions).Any(a => a.Properties.ContainsKey(SpecialVariables.Action.PackageRunScripts));

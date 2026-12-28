@@ -656,7 +656,7 @@ public partial class PublishPackageIntegrationTests : IntegrationTestBase<Publis
         {
             var project = await repository.Query<Project>(p => p.Id == first.ProjectId).SingleAsync();
 
-            project.Json = PublishedProjectMarker.TryParse(project.Json) != null ? new PublishedProjectMarker("Acme.Web", "static-site", "x").ToJson("{\"description\":\"My shop\"}") : project.Json;
+            project.Json = PublishedProjectMarker.TryParse(project.Json).ToJson("{\"description\":\"My shop\"}");
 
             await unitOfWork.SaveChangesAsync();
         });

@@ -46,6 +46,9 @@ public interface IPublishedProjectDataProvider : IScopedDependency
     /// <summary>One entry for every action of this type in the process's steps that publishing owns: the value it has for the property, null when it has none.</summary>
     Task<List<string>> OwnedActionPropertyValuesAsync(int processId, string actionType, string propertyName, CancellationToken ct);
 
+    /// <summary>Has every package action publishing owns that does not say whether it runs the package's scripts say that it does not. Nothing else in the steps is changed.</summary>
+    Task LeavePackageScriptsOutAsync(int processId, CancellationToken ct);
+
     /// <summary>The names of the enabled actions of this type in the enabled steps that publishing owns.</summary>
     Task<List<string>> OwnedActionNamesAsync(int processId, string actionType, CancellationToken ct);
 
@@ -150,6 +153,22 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
                       join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
                       join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == actionType) on step.Id equals action.StepId
                       select values.Where(p => p.ActionId == action.Id).Select(p => p.PropertyValue).FirstOrDefault()).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task LeavePackageScriptsOutAsync(int processId, CancellationToken ct)
+    {
+        var actionIds = await (from step in repository.QueryNoTracking<DeploymentStep>(s => s.ProcessId == processId)
+                               join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
+                               join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == SpecialVariables.ActionTypes.TentaclePackage) on step.Id equals action.StepId
+                               select action.Id).ToListAsync(ct).ConfigureAwait(false);
+        var stored = await repository.Query<DeploymentActionProperty>(p => actionIds.Contains(p.ActionId) && p.PropertyName == SpecialVariables.Action.PackageRunScripts).ToListAsync(ct).ConfigureAwait(false);
+
+        foreach (var property in stored.Where(p => !bool.TryParse(p.PropertyValue, out _))) property.PropertyValue = bool.FalseString;
+
+        var missing = actionIds.Except(stored.Select(p => p.ActionId)).Select(id => new DeploymentActionProperty { ActionId = id, PropertyName = SpecialVariables.Action.PackageRunScripts, PropertyValue = bool.FalseString });
+
+        await repository.InsertAllAsync(missing.ToList(), ct).ConfigureAwait(false);
+        await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
     public Task<List<string>> OwnedActionNamesAsync(int processId, string actionType, CancellationToken ct)

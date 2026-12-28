@@ -35,6 +35,21 @@ public class GetAppResponse : SquidResponse<AppDetailDto>
 {
 }
 
+[RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.ProcessView)]
+[MessageSummary("Tell whether the steps of a published app are still as Squid made them, before they are kept or replaced.")]
+public class GetAppStepsRequest : IRequest, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.Project)]
+    public int ProjectId { get; set; }
+}
+
+public class GetAppStepsResponse : SquidResponse<AppStepsDto>
+{
+}
+
 [RequiresPermission(Permission.MachineView)]
 [SpaceLevelResource("list; results are narrowed to the caller's scope by the list query")]
 [MessageSummary("List the servers an app can run on, and why some cannot be chosen now.")]

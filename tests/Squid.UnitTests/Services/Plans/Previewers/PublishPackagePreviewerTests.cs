@@ -39,6 +39,18 @@ public class PublishPackagePreviewerTests
         preview.Details.ShouldBe(SampleDetails);
     }
 
+    // What a person approves has to say that something is lost.
+    [Theory]
+    [InlineData("keep", "The steps Squid made for this app were changed by hand and stay as they are, for the later versions too")]
+    [InlineData("replace", "The steps Deploy package, Build and run were changed by hand. Squid makes them again and what was changed is lost")]
+    public void TheDetails_SayWhatBecomesOfChangedSteps(string answer, string line)
+    {
+        var publish = Sample();
+        publish.ChangedSteps = new PublishPreviewChangedStepsDto { Names = ["Deploy package", "Build and run"], Answer = answer };
+
+        PublishPackagePreviewer.DetailsOf(publish).ShouldContain(line);
+    }
+
     [Fact]
     public void TheDetailsOfAnExistingProjectAndRelease_SayTheyAreUsed()
     {
@@ -165,6 +177,7 @@ public class PublishPackagePreviewerTests
         [new PublishEnvironmentNotAllowedException(6, "Environment 6 is not allowed by lifecycle 2 progression. Allowed: 5."), "EnvironmentNotAllowedByLifecycle", "EnvironmentId"],
         [new RecipeInputInvalidException("targetRoles", "a role cannot contain a comma"), "InputInvalid", "targetRoles"],
         [new PackageScriptsNotRunException(["PreDeploy.sh"]), "package_scripts_not_run", "withoutPackageScripts"],
+        [new StepsChangedByHandException(new ChangedSteps { Names = ["Deploy package"] }), "steps_changed_by_hand", "steps"],
         [new PublishTargetRolesConflictException(["web"], ["api"]), "TargetRolesConflict", "targetRoles"],
         [new PublishRecipeTargetMismatchException("dockerfile", [Squid.Message.Enums.Deployments.ActionTargetKind.Ssh], [Squid.Message.Enums.Deployments.ActionTargetKind.KubernetesAgent], 6, "kubernetes-containers"), "RecipeTargetMismatch", "RecipeKind"],
         [new PublicValuesNotConfirmedException([new BuildPublicValue { Name = "VITE_KEY", File = ".env", LooksPrivate = true }], PublicValuesNotConfirmedException.ByName), "public_values_not_confirmed", "confirmedPublicNames"],

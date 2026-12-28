@@ -85,6 +85,9 @@ public static class AppSetupResultCodes
     /// <summary>The package has scripts an app never runs, and nobody agreed to that yet; the detail names the files, separated by ", ". Starting it again with <c>withoutPackageScripts</c> agrees.</summary>
     public const string PackageScriptsNotRun = "package_scripts_not_run";
 
+    /// <summary>A person changed the app's steps, and this version would replace them; the detail names the steps, separated by ", ". <c>GET apps/{projectId}/steps</c> says more, and starting it again with <c>steps</c> decides it.</summary>
+    public const string StepsChangedByHand = "steps_changed_by_hand";
+
     /// <summary>What it was to publish could not be fetched, or there is nothing in it; the detail says why, in words for the person.</summary>
     public const string SourceUnusable = "source_unusable";
 
