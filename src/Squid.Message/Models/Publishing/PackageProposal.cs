@@ -3,6 +3,9 @@ namespace Squid.Message.Models.Publishing;
 /// <summary>What an AI suggests for publishing a package, with the place in the package that shows it. A person decides: nothing is done with it on its own.</summary>
 public sealed record PackageProposal
 {
+    /// <summary>Names it among all proposals of this server.</summary>
+    public string Id { get; init; }
+
     /// <summary>One of <see cref="PackageProposalKinds"/>. A client leaves out a kind it does not know.</summary>
     public string Kind { get; init; }
 

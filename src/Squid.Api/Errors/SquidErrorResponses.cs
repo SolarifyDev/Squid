@@ -1,3 +1,5 @@
+using Squid.Core.Services.Packages.Reading.Exceptions;
+using Squid.Core.Services.Publishing.Advice.Exceptions;
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
@@ -185,6 +187,10 @@ public static class SquidErrorResponses
         AppSetupFetchLimitReachedException => HttpStatusCode.Conflict,
         AppSourcePackageTakenException => HttpStatusCode.Conflict,
         AppSetupBusyException => HttpStatusCode.Conflict,
+        PackageContentChangedException => HttpStatusCode.Conflict,
+        PackageAdviceNotAvailableException => HttpStatusCode.Conflict,
+        PackageAdviceProviderChangedException => HttpStatusCode.Conflict,
+        PackageAdviceLimitReachedException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,

@@ -24,4 +24,23 @@ public class PackageAdviceSetting : IConfigurationSetting
     public int MaxFilesAskedFor { get; set; } = 20;
 
     public int MaxProposals { get; set; } = 20;
+
+    /// <summary>How many questions one person may ask in a space within an hour, failed ones included.</summary>
+    public int MaxPerPersonAndHour { get; set; } = 5;
+
+    public int MaxPerSpaceAndHour { get; set; } = 30;
+
+    /// <summary>How many questions of a space may be open at once.</summary>
+    public int MaxOpenPerSpace { get; set; } = 2;
+
+    /// <summary>How long a server holds a question without renewing it. After that another one takes over, and asks from the beginning.</summary>
+    public TimeSpan Lease { get; set; } = TimeSpan.FromSeconds(60);
+
+    public TimeSpan RenewEvery { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>How often a question may be left by a server that stopped or failed on it before it ends. Each time may cost as much as the first.</summary>
+    public int MaxFailures { get; set; } = 3;
+
+    /// <summary>How long a failed question is kept. An answered one goes with its version.</summary>
+    public TimeSpan KeepFailed { get; set; } = TimeSpan.FromDays(7);
 }
