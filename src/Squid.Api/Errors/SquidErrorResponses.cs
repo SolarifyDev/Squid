@@ -71,6 +71,8 @@ public static class SquidErrorResponses
             response.FieldErrors = unconfirmed.Select(v => new SquidFieldError($"{PublicValuesNotConfirmedException.Field}.{v.Name}", $"{v.Name} in {v.File} looks private")).ToList();
         else if (exception is PackageScriptsNotRunException scripts)
             response.FieldErrors = [new SquidFieldError(PackageScriptsNotRunException.Field, scripts.FileNames)];
+        else if (exception is StepsChangedByHandException { Steps: not null } steps)
+            response.FieldErrors = [new SquidFieldError(StepsChangedByHandException.Field, steps.Names), new SquidFieldError(StepsChangedByHandException.Sha256Field, steps.Steps.Sha256)];
 
         return response;
     }
@@ -175,6 +177,7 @@ public static class SquidErrorResponses
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
         PackageScriptsNotRunException => HttpStatusCode.Conflict,
+        StepsChangedByHandException => HttpStatusCode.Conflict,
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         AppServerNotUsableException => HttpStatusCode.Conflict,
         AppServerChangeException => HttpStatusCode.Conflict,
@@ -276,6 +279,7 @@ public static class SquidErrorResponses
     {
         PublicValuesNotConfirmedException => PublicValuesNotConfirmedException.ErrorKind,
         PackageScriptsNotRunException => PackageScriptsNotRunException.ErrorKind,
+        StepsChangedByHandException => StepsChangedByHandException.ErrorKind,
         _ => null
     };
 

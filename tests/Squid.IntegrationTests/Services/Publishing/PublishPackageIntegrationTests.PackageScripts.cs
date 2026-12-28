@@ -49,12 +49,37 @@ public partial class PublishPackageIntegrationTests
     }
 
     // An app published by an earlier Squid runs the scripts. Its online release is not touched by the refusal, and deploys as it was made when it is published again.
+    [Fact]
+    public async Task AnAppWhoseStepRunsThem_IsAskedForItsNextVersion_NotForTheOneItHas()
+    {
+        var space = await SetUpAsync();
+        var first = await PublishedBy1917Async(space);
+
+        await PushAsync(space.SpaceId, SiteWithScripts("two"), "1.1.0");
+
+        var before = await CountsAsync();
+
+        await Should.ThrowAsync<PackageScriptsNotRunException>(() => PublishAsync(space, "1.1.0"));
+        (await CountsAsync()).ShouldBe(before);
+        (await PublishAsync(space, "1.0.0")).ReleaseId.ShouldBe(first.ReleaseId);
+
+        var preview = await Run<IPublishService, PublishPreviewDto>(p => p.PreviewAsync(WithoutScripts(space, "1.1.0"), CancellationToken.None));
+
+        preview.PackageScripts.RanBefore.ShouldBeTrue();
+        preview.Process.ShouldBe(PublishProcessChange.Rebuild);
+
+        var next = await PublishWithoutScriptsAsync(space, "1.1.0");
+
+        next.ProcessUpdated.ShouldBeTrue();
+        (await SaysInReleaseAsync(next.ReleaseId)).ShouldBe("False");
+    }
+
+    // Leaving the scripts out would mean making the steps again. Whoever agrees to that has not agreed to lose what a person changed, be it this one property.
     [Theory]
-    [InlineData(true, null)]    // published by an earlier Squid
     [InlineData(false, null)]   // a person took the property out of the step
     [InlineData(false, "True")] // a person set it to True
     [InlineData(true, "True")]  // the same, and the recipe's plan changed since
-    public async Task AnAppWhoseStepRunsThem_IsAskedForItsNextVersion_NotForTheOneItHas(bool olderPlan, string says)
+    public async Task AStepAPersonSetToRunThem_IsAskedAboutAsAChangedStep(bool olderPlan, string says)
     {
         var space = await SetUpAsync();
 
@@ -67,19 +92,10 @@ public partial class PublishPackageIntegrationTests
 
         var before = await CountsAsync();
 
-        await Should.ThrowAsync<PackageScriptsNotRunException>(() => PublishAsync(space, "1.0.1"));
+        await Should.ThrowAsync<StepsChangedByHandException>(() => PublishAsync(space, "1.0.1"));
+        await Should.ThrowAsync<StepsChangedByHandException>(() => PublishWithoutScriptsAsync(space, "1.0.1"));
         (await CountsAsync()).ShouldBe(before);
         (await PublishAsync(space, "1.0.0")).ReleaseId.ShouldBe(first.ReleaseId);
-
-        var preview = await Run<IPublishService, PublishPreviewDto>(p => p.PreviewAsync(WithoutScripts(space, "1.0.1"), CancellationToken.None));
-
-        preview.PackageScripts.RanBefore.ShouldBeTrue();
-        preview.Process.ShouldBe(PublishProcessChange.Rebuild);
-
-        var next = await PublishWithoutScriptsAsync(space, "1.0.1");
-
-        next.ProcessUpdated.ShouldBeTrue();
-        (await SaysInReleaseAsync(next.ReleaseId)).ShouldBe("False");
     }
 
     [Theory]

@@ -3,11 +3,13 @@ using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.ServerTask;
 using Squid.Message.Models.Apps;
+using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Apps;
 using Squid.Message.Response;
 
@@ -25,7 +27,7 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
@@ -38,6 +40,16 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         queue.Continue(id);
 
         return AppSetupProjection.Describe(await data.FindAsync(id, ct).ConfigureAwait(false));
+    }
+
+    // The run goes on without whoever started it, and takes "replace" as said by a person. So it is kept only when that was checked, about steps there are.
+    private async Task<string> CheckedStepsAnswerAsync(StartAppSetupCommand command, CancellationToken ct)
+    {
+        if (command.Steps != PublishStepsAnswers.Replace) return command.Steps;
+
+        var app = command.ProjectId is { } projectId ? await apps.FindAppAsync(command.SpaceId.GetValueOrDefault(), projectId, ct).ConfigureAwait(false) : null;
+
+        return app != null && await ownSteps.EnsureReplaceableAsync(app, command.StepsSha256, ct).ConfigureAwait(false) ? command.Steps : null;
     }
 
     // There is no file to ask about before the repository is read, and none of the files a build takes public values from is taken from one. Publishing asks again, whatever the version holds.
@@ -77,6 +89,8 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         HealthPath = command.HealthPath,
         PackageSha256 = command.PackageSha256,
         WithoutPackageScripts = command.WithoutPackageScripts,
+        Steps = await CheckedStepsAnswerAsync(command, ct).ConfigureAwait(false),
+        StepsSha256 = command.StepsSha256,
         MaxPublishes = setting.MaxPublishes,
         ApprovedUntil = DateTimeOffset.UtcNow + setting.ApprovedFor
     };

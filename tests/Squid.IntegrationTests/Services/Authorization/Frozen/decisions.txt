@@ -521,6 +521,13 @@ GetAppSetupRequest | the other space                                            
 GetAppSetupRequest | a deleted project                                           : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
 GetAppSetupRequest | a deleted project of the other space                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
 GetAppSetupRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppStepsRequest | naming nothing                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetAppStepsRequest | Shop in Test                                                : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
+GetAppStepsRequest | Billing in Production                                       : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
+GetAppStepsRequest | the other space                                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetAppStepsRequest | a deleted project                                           : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
+GetAppStepsRequest | a deleted project of the other space                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetAppStepsRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetAppsRequest | in Main                                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppsRequest | in Other                                                        : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 GetAppsRequest | in no space                                                     : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-

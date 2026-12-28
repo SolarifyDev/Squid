@@ -180,7 +180,9 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
             Inputs = _ctx.Inputs,
             Variables = _ctx.Command.Variables ?? [],
             ConfirmedPublicNames = _ctx.Command.ConfirmedPublicNames ?? [],
-            WithoutPackageScripts = _ctx.Command.WithoutPackageScripts
+            WithoutPackageScripts = _ctx.Command.WithoutPackageScripts,
+            Steps = _ctx.Command.Steps,
+            StepsSha256 = _ctx.Command.StepsSha256
         };
     }
 

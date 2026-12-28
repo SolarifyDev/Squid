@@ -16,6 +16,9 @@ public sealed class AppVariablePlan
     /// <summary>Whether it has one in the environment published to.</summary>
     public bool HasAnyInEnvironment { get; init; }
 
+    /// <summary>Under which prefixes those are stored: what the app's steps have to pass on for the app to get them all.</summary>
+    public IReadOnlyList<string> PrefixesInEnvironment { get; init; } = [];
+
     public bool ChangesAnything => Variables.Any(v => v.Change != AppVariableChange.Keep);
 }
 

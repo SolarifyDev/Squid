@@ -34,6 +34,12 @@ public class PlanApplication
     /// <summary>The steps publishing owns are rebuilt although the plan did not change, because a person's edit took something out of them this publish has to have.</summary>
     public bool RebuildSteps { get; set; }
 
+    /// <summary>The steps publishing owns stay as a person changed them, whatever the plan says, and the project remembers it.</summary>
+    public bool KeepSteps { get; set; }
+
+    /// <summary>What a person changed and nobody has decided about yet: the plan is refused where it would replace these steps. Null: they may be replaced.</summary>
+    public ChangedSteps ChangedSteps { get; set; }
+
     /// <summary>The validated values of the plan's inputs, by input name, for <see cref="EnvironmentId"/>.</summary>
     public Dictionary<string, string> InputValues { get; set; } = new();
 }

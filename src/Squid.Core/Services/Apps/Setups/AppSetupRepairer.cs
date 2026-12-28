@@ -61,12 +61,12 @@ public sealed class AppSetupRepairer(IAppSetupStore store, IAppSetupQueue queue,
         return await steps.AreAllOwnAsync(last.ReleaseId, ct).ConfigureAwait(false) ? last : null;
     }
 
-    /// <summary>The port the failed publish used; null when it cannot be told, or when the app's recipe takes none.</summary>
+    /// <summary>The port the failed publish used; null when it cannot be told, when the app's recipe takes none, or when a person keeps steps of their own, which need not use it.</summary>
     private async Task<int?> FindPortInUseAsync(AppSetupState state, Deployment deployment, CancellationToken ct)
     {
         var app = await apps.FindAppAsync(state.Run.SpaceId, deployment.ProjectId, ct).ConfigureAwait(false);
 
-        if (app == null || !TakesAPort(app)) return null;
+        if (app == null || !TakesAPort(app) || PublishedProjectMarker.TryParse(app.Json).KeepsSteps) return null;
 
         var given = await FindGivenPortAsync(app, deployment.EnvironmentId, ct).ConfigureAwait(false);
 

@@ -1,3 +1,4 @@
+using Squid.Message.Models.Publishing;
 using System.Linq;
 using System.Net;
 using System.Runtime.CompilerServices;
@@ -142,6 +143,7 @@ public class SquidErrorResponsesTests
         { typeof(PublishProjectNameConflictException), HttpStatusCode.Conflict },
         { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
         { typeof(PackageScriptsNotRunException), HttpStatusCode.Conflict },
+        { typeof(StepsChangedByHandException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
         { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
         { typeof(AppServerChangeException), HttpStatusCode.Conflict },
@@ -406,6 +408,15 @@ public class SquidErrorResponsesTests
 
         response.ErrorKind.ShouldBe("package_scripts_not_run");
         response.FieldErrors.ShouldHaveSingleItem().ShouldSatisfyAllConditions(f => f.Field.ShouldBe("withoutPackageScripts"), f => f.Message.ShouldBe("PreDeploy.sh, PostDeploy.ps1"));
+    }
+
+    [Fact]
+    public void From_StepsChangedByHand_NamesTheStepsAndWhatTheyAreNow()
+    {
+        var response = SquidErrorResponses.From(new StepsChangedByHandException(new ChangedSteps { Names = ["Deploy package", "Build and run"], Sha256 = "ab12", Question = StepsQuestion.KeepOrReplace }));
+
+        response.ErrorKind.ShouldBe("steps_changed_by_hand");
+        response.FieldErrors.Select(f => (f.Field, f.Message)).ShouldBe([("steps", "Deploy package, Build and run"), ("stepsSha256", "ab12")]);
     }
 
     private static Exception Instance(Type type) => type == typeof(ValidationException) ? new ValidationException("invalid") : type == typeof(PackageScriptsNotRunException) ? new PackageScriptsNotRunException(["PreDeploy.sh"]) : (Exception)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => type.IsAssignableFrom(t) && !t.IsAbstract) : type);

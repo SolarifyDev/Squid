@@ -112,6 +112,9 @@ public static class PlanIssueCodes
     /// <summary>The package has scripts an app never runs, and the publish does not say <c>withoutPackageScripts</c>; the message names them.</summary>
     public const string PackageScriptsNotRun = Publishing.Exceptions.PackageScriptsNotRunException.ErrorKind;
 
+    /// <summary>A person changed the app's steps and this version would replace them; the publish says <c>steps</c> keep, or a person approves <c>replace</c>.</summary>
+    public const string StepsChangedByHand = Publishing.Exceptions.StepsChangedByHandException.ErrorKind;
+
     public const string TargetRolesConflict = "TargetRolesConflict";
 
     /// <summary>The chosen publish recipe runs on no kind of target the publish would deploy to.</summary>

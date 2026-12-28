@@ -10,6 +10,7 @@ using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
@@ -41,7 +42,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, IOwnStepsGuard ownSteps, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -72,9 +73,11 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
+        await DecideAboutStepsAsync(isPreview: false, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
         await ConfirmPublicValuesAsync(ct).ConfigureAwait(false);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
+        await LeaveScriptsOutOfKeptStepsAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await StoreVariablesAsync(ct).ConfigureAwait(false);
         await EnsureReleaseAsync(ct).ConfigureAwait(false);
@@ -229,7 +232,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             ProjectGroupId = _ctx.Command.ProjectGroupId,
             LifecycleId = _ctx.Command.LifecycleId,
             Plan = _ctx.Plan,
-            RebuildSteps = _ctx.PackageScripts != null,
+            RebuildSteps = _ctx.PackageScripts != null || _ctx.StepsDecision?.Replaces == true,
+            KeepSteps = KeepsSteps,
+            ChangedSteps = _ctx.StepsDecision?.Open,
             Parts = _ctx.Parts,
             InputValues = _ctx.InputValues
         };
@@ -357,6 +362,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public List<AppPart> Parts { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
+        public OwnStepsReview OwnSteps { get; set; }
+        public OwnStepsDecision StepsDecision { get; set; }
         public AppVariablePlan Variables { get; set; }
         public bool VariablesChanged { get; set; }
         public AppliedPlan Applied { get; set; }
