@@ -1,8 +1,9 @@
 
 # ---- The folder the app keeps ----------------------------------------------------------------------------------------
 # Its files are in a Docker volume of the app, <container>-files-<number>. A new version gets a copy with the next number, made while no version runs, so the version before always has its own files
-# to go back to. The volume of the version before stays as it was until the next publish; older ones go. Every volume has labels that say which app and folder it is for, and the container it was
-# copied from. A volume is only ever removed when its exact name and its label both say that it is this app's.
+# to go back to. The volume of the version before stays as it was until the next publish; older ones go. Every volume has labels that say which app and folder it is for, the container it was copied
+# from and the volume that one had. A volume is only ever removed when its exact name and its labels say that it is this app's, and when it is certain that nobody misses it: it is older than the one
+# before, or its version never came online. Whatever else is found stays, and is named.
 KEEP_FOLDER=""
 KEEP_LIMIT_MB={{KeepLimitMegabytes}}
 KEEP_SPARE_MB=2048
@@ -33,7 +34,7 @@ keeps_files() { [ -n "$KEEP_FOLDER" ]; }
 docker_run_keeping() { {{RunWithoutFiles}} ${FILES_MOUNT[@]+"${FILES_MOUNT[@]}"} "$@"; }
 
 # mount_of VOLUME FROM: the option that makes the volume, when it is not there, and shows it to the container as the folder.
-mount_of() { printf 'type=volume,src=%s,dst=%s,volume-label=squid.app=%s,volume-label=squid.project=%s,volume-label=squid.environment=%s,volume-label=squid.files=%s,volume-label=squid.files.from=%s' "$1" "$KEEP_FOLDER" "$CONTAINER_NAME" "$PROJECT_ID" "$ENVIRONMENT_ID" "$KEEP_FOLDER" "$2"; }
+mount_of() { printf 'type=volume,src=%s,dst=%s,volume-label=squid.app=%s,volume-label=squid.project=%s,volume-label=squid.environment=%s,volume-label=squid.files=%s,volume-label=squid.files.from=%s,volume-label=squid.files.before=%s' "$1" "$KEEP_FOLDER" "$CONTAINER_NAME" "$PROJECT_ID" "$ENVIRONMENT_ID" "$KEEP_FOLDER" "$2" "${FILES_BEFORE:-none}"; }
 
 # The volumes with files of this folder, the newest first. Fails when Docker does not say.
 files_volumes() {
@@ -75,7 +76,11 @@ volume_label() { docker volume inspect --format "{{index .Labels \"$2\"}}" "$1" 
 
 # Docker refuses to remove a volume that a container has, also one that is stopped.
 remove_files_volume() {
-  if [ "$(volume_label "$1" squid.app || true)" = "$CONTAINER_NAME" ]; then docker volume rm "$1" >/dev/null 2>&1 || true; fi
+  local owner
+
+  owner="$(docker volume inspect --format '{{index .Labels "squid.app"}} {{index .Labels "squid.project"}} {{index .Labels "squid.environment"}}' "$1" 2>/dev/null || true)"
+
+  if [ "$owner" = "$CONTAINER_NAME $PROJECT_ID $ENVIRONMENT_ID" ]; then docker volume rm "$1" >/dev/null 2>&1 || true; fi
 }
 
 # The volume the container CONTAINER has as the folder; empty when it has none.
@@ -91,21 +96,39 @@ is_one_of() {
   esac
 }
 
-# What a check or a copy that did not come to its end left. A copy made from the very container that is online was never that of a version that stayed online.
+# What a check or a copy that did not come to its end left. The container for the copy goes before a version starts with the volume, so while it is there no version ever had it.
 remove_leftover_files() {
-  local volume
+  local copy="$CONTAINER_NAME-files-copy" mounted="" volume volumes
 
   if ! keeps_files; then return 0; fi
 
-  if [ "$(docker container inspect --format '{{index .Config.Labels "squid.app"}}' "$CONTAINER_NAME-files-copy" 2>/dev/null || true)" = "$CONTAINER_NAME" ]; then remove_container "$CONTAINER_NAME-files-copy"; fi
+  if [ "$(docker container inspect --format '{{index .Config.Labels "squid.app"}}' "$copy" 2>/dev/null || true)" = "$CONTAINER_NAME" ]; then
+    mounted="$(docker container inspect --format '{{range .Mounts}}{{.Name}} {{ end }}' "$copy" 2>/dev/null || true)"
+    volumes="$(files_volumes || true)"
+    remove_container "$copy"
+  fi
+
+  for volume in $mounted; do
+    if is_one_of "$volume" "$volumes"; then remove_files_volume "$volume"; fi
+  done
 
   remove_files_volume "$CONTAINER_NAME-files-check"
+}
 
-  if ! find_live || [ -z "$LIVE_ID" ]; then return 0; fi
+# A run that was killed can leave the new version under the app's name with the one before still put aside. When the new one was ever started, people may have used it since, for days, and its files
+# are those of the one before and all that was written later. So it is the one that counts, also when it does not answer now: with the one before, those files would be gone from the app.
+settle_interrupted_files() {
+  local started volume
 
-  for volume in $(files_volumes || true); do
-    if [ "$(volume_label "$volume" squid.files.from || true)" = "$LIVE_ID" ]; then remove_files_volume "$volume"; fi
-  done
+  if ! keeps_files || ! container_exists "$PREVIOUS_NAME" || ! container_exists "$CONTAINER_NAME"; then return 0; fi
+
+  started="$(docker container inspect --format '{{.State.StartedAt}}' "$CONTAINER_NAME")" && volume="$(volume_in "$CONTAINER_NAME")" || fail "Docker did not say what an interrupted deployment left; nothing was changed."
+
+  case "$started" in 0001-*) return 0 ;; esac
+  case "$volume" in "$CONTAINER_NAME-files-"*) ;; *) return 0 ;; esac
+
+  log "A previous deployment was interrupted after the new version had started. It may have been used since, so it and its files ('$volume') count, and not the version before."
+  remove_container "$PREVIOUS_NAME"
 }
 
 fail_unclear() { fail_because kept_files_unclear "" "$1 Squid does not guess which files are the right ones, so nothing was changed. On this server, look at them and remove what you do not need ('docker volume rm NAME'), then publish again."; }
@@ -248,7 +271,17 @@ require_room_for_files() {
 }
 
 # Docker leaves out the owner and the rights of the folder it copies into, so it copies into the one above. That one is ours, so nothing the image has can lead the files elsewhere.
-copy_files() { folder_as_archive | docker cp - "$CONTAINER_NAME-files-copy:/squid-kept"; }
+copy_files() { folder_as_archive | no_more_than_twice_the_limit | docker cp - "$CONTAINER_NAME-files-copy:/squid-kept"; }
+
+# The app went on writing after its files were measured. When it is far more now, the copy fails and the version before goes on.
+no_more_than_twice_the_limit() {
+  head -c "$((KEEP_LIMIT_MB * 2 * 1024 * 1024))"
+
+  if [ "$(head -c 1 | wc -c)" -gt 0 ]; then
+    printf '%s\n' "The files in '$KEEP_FOLDER' became far more than $KEEP_LIMIT_MB MB while the new version was built." >&2
+    return 1
+  fi
+}
 
 # Between the stop of the old version and the start of the new one: nobody writes now.
 take_files_over() {
@@ -260,6 +293,12 @@ take_files_over() {
     log "The app had no container on this server; it goes on with the files that were kept in '$FILES_BEFORE'."
     FILES_MOUNT=(--mount "type=volume,src=$FILES_BEFORE,dst=$KEEP_FOLDER,volume-nocopy=true")
     return 0
+  fi
+
+  # Building takes minutes, and the running version may have made the folder meanwhile.
+  if [ -n "$LIVE_ID" ] && [ "$FILES_TO_COPY" != "1" ]; then
+    measure_kept_files
+    require_room_for_files
   fi
 
   COPIED_FROM="$LIVE_ID"
@@ -300,7 +339,7 @@ settle_files() {
 
 # The new version is online. The files of the one before stay, older ones go.
 keep_new_files() {
-  local volumes volume current seen=0 before=0
+  local volumes volume current before older next others=""
 
   if ! keeps_files; then return 0; fi
 
@@ -309,13 +348,26 @@ keep_new_files() {
 
   if ! is_one_of "$current" "$volumes"; then return 0; fi
 
-  for volume in $volumes; do
-    if [ "$volume" = "$current" ]; then seen=1; continue; fi
-    if [ "$seen" = "0" ]; then continue; fi
-    if [ "$before" = "0" ]; then before=1; continue; fi
+  # An app whose container was gone goes on with the volume it had.
+  before="$FILES_BEFORE"
+  if [ "$before" = "$current" ]; then before="$(volume_label "$current" squid.files.before || true)"; fi
 
-    remove_files_volume "$volume"
+  if ! is_one_of "$before" "$volumes"; then before=""; fi
+
+  # Each says which one it followed. So what is older than the one before is certain, whatever the numbers are.
+  older="$(volume_label "${before:-none}" squid.files.before || true)"
+
+  while is_one_of "$older" "$volumes" && [ "$older" != "$current" ] && [ "$older" != "$before" ]; do
+    next="$(volume_label "$older" squid.files.before || true)"
+    remove_files_volume "$older"
+    volumes="$(files_volumes)" || return 0
+    older="$next"
+  done
+
+  for volume in $volumes; do
+    if [ "$volume" != "$current" ] && [ "$volume" != "$before" ]; then others="$others, $volume"; fi
   done
 
   log "The files in '$KEEP_FOLDER' are kept in the Docker volume '$current'. This is no backup."
+  if [ -n "$others" ]; then log "There are more files of '$KEEP_FOLDER', in ${others#, }. Squid does not remove them, because it is not certain that nothing in them is missing from the current ones."; fi
 }
