@@ -9,6 +9,7 @@ using Squid.Core.Services.Plans.Previewers.Variables;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Variable;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Authorization;
@@ -112,7 +113,7 @@ public class OperationPreviewerTests
     {
         var messageTypes = PreviewerMessageTypes().ToList();
 
-        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand), typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand), typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand), typeof(Squid.Message.Commands.Deployments.Project.CreateProjectCommand), typeof(Squid.Message.Commands.Deployments.Project.UpdateProjectCommand), typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand), typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand)], ignoreOrder: true);
+        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand), typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand), typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand), typeof(Squid.Message.Commands.Deployments.Project.CreateProjectCommand), typeof(Squid.Message.Commands.Deployments.Project.UpdateProjectCommand), typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand), typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand), typeof(CreateProjectTriggerCommand)], ignoreOrder: true);
         messageTypes.Distinct().Count().ShouldBe(messageTypes.Count, "a command has one previewer; the plan service looks it up by message type");
     }
 

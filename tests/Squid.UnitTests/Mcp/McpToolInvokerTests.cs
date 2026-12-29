@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Squid.Api.Mcp;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Services.DeploymentExecution.Handlers;
@@ -382,6 +383,17 @@ public class McpToolInvokerTests
         Structured(result)["totalChars"]!.GetValue<int>().ShouldBeGreaterThan(500);
     }
 
+    [Fact]
+    public async Task CrossSpaceRefusal_IsForbiddenAsOnCanonicalRest()
+    {
+        _host.Mediator.Throw = new CrossSpaceAccessDeniedException(7, 3);
+
+        var result = await _host.CallAsync(McpTools.ListEnvironments, new { spaceId = 3 });
+
+        result.IsError.ShouldBe(true);
+        Structured(result)["code"]!.GetValue<int>().ShouldBe(403);
+    }
+
     // REST writes the status as its number; so does MCP. Every other enum, errorKind included, is a name.
     [Fact]
     public async Task AnErrorsCode_IsTheStatusNumber_AsOnRest()
@@ -432,6 +444,8 @@ public class McpToolInvokerTests
         McpTools.WaitUpload => new { ticketId = "0123456789abcdef0123456789abcdef" },
         McpTools.RecommendRecipes => new { packageId = "Acme.Web", version = "1.2.3", spaceId = 3 },
         McpTools.PlanPublish => new { packageId = "Acme.Web", version = "1.2.3", environmentId = 8, targetRoles = new[] { "web" }, inputs = new { hostPort = "8080" }, spaceId = 3 },
+        McpTools.ListTriggers => new { projectId = 5 },
+        McpTools.PlanCreateTrigger => new { projectId = 5, name = "New image", triggerType = "ExternalFeed", actionType = "CreateRelease", configuration = new { schemaVersion = 1, channelId = 6, sources = new[] { new { actionName = "Deploy", packageReferenceName = "web" } } } },
         _ => null
     };
 

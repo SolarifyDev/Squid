@@ -67,6 +67,8 @@ public static class DockerRegistryAuthHelper
         if (!Uri.TryCreate(realm, UriKind.Absolute, out var realmUri))
             return false;
 
+        if (!IsAllowedTokenEndpoint(realmUri)) return false;
+
         var builder = new UriBuilder(realmUri);
         var queryParts = builder.Query.TrimStart('?')
             .Split('&', StringSplitOptions.RemoveEmptyEntries)
@@ -99,6 +101,8 @@ public static class DockerRegistryAuthHelper
         if (!Uri.TryCreate(realm, UriKind.Absolute, out var realmUri))
             return false;
 
+        if (!IsAllowedTokenEndpoint(realmUri)) return false;
+
         var builder = new UriBuilder(realmUri);
         var queryParts = builder.Query.TrimStart('?')
             .Split('&', StringSplitOptions.RemoveEmptyEntries)
@@ -115,6 +119,53 @@ public static class DockerRegistryAuthHelper
         builder.Query = string.Join("&", queryParts);
         tokenEndpoint = builder.Uri;
         return true;
+    }
+
+    /// <summary>
+    /// Credentials are only sent to an HTTPS token service that is not named as, or addressed as, a loopback, link-local or private endpoint.
+    /// A registry pointed at a hostile <c>WWW-Authenticate</c> realm cannot use it to make the server authenticate against itself or its intranet.
+    /// </summary>
+    internal static bool IsAllowedTokenEndpoint(Uri uri)
+    {
+        if (uri == null || !uri.IsAbsoluteUri
+            || !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var host = uri.DnsSafeHost;
+
+        // Bracketless host of an IPv6 literal, "localhost" and "auth.localhost" all resolve inside the host or the caller's own machine.
+        if (string.IsNullOrWhiteSpace(host)
+            || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return !IPAddress.TryParse(host, out var address) || !IsPrivateAddress(address);
+    }
+
+    private static bool IsPrivateAddress(IPAddress address)
+    {
+        if (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal) return true;
+
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            if (!address.IsIPv4MappedToIPv6)
+            {
+                // fc00::/7 is the IPv6 counterpart of RFC 1918 space.
+                return (address.GetAddressBytes()[0] & 0xFE) == 0xFC;
+            }
+
+            address = address.MapToIPv4();
+        }
+
+        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+
+        var bytes = address.GetAddressBytes();
+
+        return bytes[0] is 0 or 10 or 127
+            || bytes[0] == 169 && bytes[1] == 254
+            || bytes[0] == 172 && bytes[1] is >= 16 and <= 31
+            || bytes[0] == 192 && bytes[1] == 168
+            || bytes[0] == 100 && bytes[1] is >= 64 and <= 127;
     }
 
     public static string ExtractBearerToken(string tokenJson)

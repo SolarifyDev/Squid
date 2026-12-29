@@ -95,7 +95,7 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
 
         var data = Data(await CallAsync(client, McpTools.GetContext));
 
-        data["agentContractVersion"]!.GetValue<int>().ShouldBe(6, "the contract that added the upload to an app");
+        data["agentContractVersion"]!.GetValue<int>().ShouldBe(7, "the contract that added the project trigger tools");
         data["caller"]!["origin"]!.GetValue<string>().ShouldBe("Mcp");
         data["caller"]!["apiKeyKind"]!.GetValue<string>().ShouldBe(nameof(ApiKeyKind.User));
         data["defaultSpaceId"]!.GetValue<int>().ShouldBe(1);

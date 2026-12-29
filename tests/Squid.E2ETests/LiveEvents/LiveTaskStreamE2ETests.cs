@@ -56,7 +56,7 @@ public class LiveTaskStreamE2ETests : IClassFixture<LiveTaskE2EFixture<LiveTaskS
         await seen.UntilAsync(r => r.Items("interruptions").All(i => !IsPending(i)), "its answer", Soon);
 
         // The job the answer queues; the API host of the tests has no job server.
-        var run = _fixture.RunDeploymentAsync(taskId);
+        var run = _fixture.RunDeploymentAsync(taskId, resume: true);
 
         await seen.UntilAsync(r => r.Messages.Contains("line 1"), "the first line", Soon);
         seen.Messages.ShouldNotContain("line 40", "the script still runs when its first line is seen");

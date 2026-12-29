@@ -20,6 +20,9 @@ public sealed record ReleaseDraftOptions
     /// <summary>Only the package steps of these actions are worked out; every other step is left as the request has it. Null: every step. Publishing passes the actions it owns.</summary>
     public IReadOnlyCollection<string> OnlyActions { get; init; }
 
+    /// <summary>Use the package selections already frozen by the trigger. Leave any unresolved references for deployment.</summary>
+    internal bool UseFrozenPackageSelections { get; init; }
+
     /// <summary>The file publishing asked about before it made the release, by its SHA-256: no other file is taken for confirmed. Null: nobody asked.</summary>
     public string AskedPackageSha256 { get; init; }
 

@@ -23,6 +23,8 @@ public interface IProjectTriggerManagementService : IScopedDependency
 
     Task<ProjectTriggerChangeDto> CreateAsync(CreateProjectTriggerCommand command, CancellationToken ct);
 
+    Task<(ProjectTriggerDefinition Definition, TriggerResourceScope Resources)> ValidateCreateAsync(CreateProjectTriggerCommand command, CancellationToken ct);
+
     Task<ProjectTriggerChangeDto> UpdateAsync(UpdateProjectTriggerCommand command, CancellationToken ct);
 
     Task<ProjectTriggerChangeDto> EnableAsync(EnableProjectTriggerCommand command, CancellationToken ct);
@@ -61,7 +63,10 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
         var page = await _projectTriggerDataProvider.ListAsync(project, skip, take, ct).ConfigureAwait(false);
 
         foreach (var item in page.Items)
+        {
             item.IsAvailable = IsAvailable(item.TriggerType, item.ActionType);
+            if (!item.IsAvailable) item.UnavailableReason = Unsupported(item.TriggerType, item.ActionType);
+        }
 
         return page;
     }
@@ -74,7 +79,11 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
 
         model.IsAvailable = IsAvailable(model.TriggerType, model.ActionType);
 
-        if (!model.IsAvailable) return model;
+        if (!model.IsAvailable)
+        {
+            model.UnavailableReason = Unsupported(model.TriggerType, model.ActionType);
+            return model;
+        }
 
         var definition = new ProjectTriggerDefinition(
             project.Id, project.SpaceId, model.TriggerType, model.ActionType, config);
@@ -125,9 +134,14 @@ public sealed partial class ProjectTriggerManagementService : IProjectTriggerMan
         }
         catch (ValidationException)
         {
+            // The row stays editable so a newer client can repair it, but the opaque stored payload is never returned.
             model.Configuration = null;
+            model.UnavailableReason = "The stored configuration is invalid for this trigger.";
         }
     }
+
+    private static string Unsupported(string triggerType, string actionType) =>
+        $"Trigger type {triggerType} with action {actionType} is not supported by this server version.";
 
     private static (int Skip, int Take) PageBounds(PagedRequest request)
     {

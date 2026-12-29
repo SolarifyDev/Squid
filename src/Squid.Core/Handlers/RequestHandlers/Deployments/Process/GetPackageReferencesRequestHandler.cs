@@ -28,7 +28,8 @@ public class GetPackageReferencesRequestHandler : IRequestHandler<GetPackageRefe
                     PackageId = r.PackageId,
                     FeedId = r.FeedId,
                     FeedName = r.FeedName,
-                    LastReleaseVersion = r.LastReleaseVersion
+                    LastReleaseVersion = r.LastReleaseVersion,
+                    StepIsDisabled = r.StepIsDisabled
                 }).ToList()
             }
         };

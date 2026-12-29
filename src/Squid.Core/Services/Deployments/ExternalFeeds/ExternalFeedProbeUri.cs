@@ -21,8 +21,36 @@ public static class ExternalFeedProbeUri
         return true;
     }
 
-    public static Uri AppendPath(Uri normalizedBaseUri, string relativePath)
+    /// <summary>Helm can name a chart on an OCI registry (<c>oci://host/repo</c>); that address is served by the registry API, not an HTTP index.</summary>
+    public static bool IsOciChartReference(string rawFeedUri) =>
+        rawFeedUri?.TrimStart().StartsWith("oci://", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>Removes credentials embedded in a feed address before it is written to a failure reason or run history.</summary>
+    public static string Redact(string rawFeedUri)
     {
+        if (string.IsNullOrWhiteSpace(rawFeedUri)) return rawFeedUri;
+
+        if (Uri.TryCreate(rawFeedUri.Trim(), UriKind.Absolute, out var uri))
+        {
+            if (string.IsNullOrEmpty(uri.UserInfo)) return uri.AbsoluteUri;
+
+            var builder = new UriBuilder(uri) { UserName = string.Empty, Password = string.Empty };
+
+            return builder.Uri.AbsoluteUri;
+        }
+
+        var schemeEnd = rawFeedUri.IndexOf("//", StringComparison.Ordinal);
+
+        if (schemeEnd < 0) return rawFeedUri;
+
+        var authorityStart = schemeEnd + 2;
+        var at = rawFeedUri.IndexOf('@', authorityStart);
+
+        return at < 0 ? rawFeedUri
+            : string.Concat(rawFeedUri.AsSpan(0, authorityStart), rawFeedUri.AsSpan(at + 1));
+    }
+
+    public static Uri AppendPath(Uri normalizedBaseUri, string relativePath)    {
         if (string.IsNullOrWhiteSpace(relativePath))
             return normalizedBaseUri;
 

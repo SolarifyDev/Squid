@@ -18,7 +18,7 @@ public class AgentContractPinsTests
     [Fact]
     public void ContractVersion_IsPinned()
     {
-        AgentContextDto.CurrentContractVersion.ShouldBe(6);
+        AgentContextDto.CurrentContractVersion.ShouldBe(7);
     }
 
     [Fact]

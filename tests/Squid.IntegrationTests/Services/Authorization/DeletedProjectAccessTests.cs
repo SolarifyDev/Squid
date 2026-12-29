@@ -5,6 +5,7 @@ using Squid.IntegrationTests.Services.Authorization.Frozen;
 using Squid.Message.Enums;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ProjectGroup;
+using Squid.Message.Requests.ProjectTriggers;
 
 namespace Squid.IntegrationTests.Services.Authorization;
 
@@ -51,7 +52,12 @@ public class DeletedProjectAccessTests : FrozenWorldTestBase<DeletedProjectAcces
         var changed = before.Keys.Where(key => before[key] != after[key]).Select(key => (key.Read, key.Caller, Before: before[key], After: after[key])).ToList();
 
         Lines(changed.Where(answer => TellsMore(answer.Before, answer.After))).ShouldBeEmpty("deleting a project showed something to somebody who did not see it before");
-        Lines(changed.Where(answer => !answer.Caller.Contains(OnItsGroup, StringComparison.Ordinal) && !IsAboutTheProjectItself(answer.Read) && !(answer.Read == ItsGroup && seesItsGroupForItAlone.Contains(answer.Caller)))).ShouldBeEmpty("what a deleted project leaves behind is no longer seen as before");
+        // Trigger discovery requires a live project, even when the caller retains a space-wide grant.
+        var removedTriggers = changed.Where(a => a.Read is nameof(GetProjectTriggerTypesRequest) + " | Billing in Production"
+            or nameof(GetProjectTriggersRequest) + " | Billing in Production").ToList();
+        removedTriggers.ShouldNotBeEmpty();
+        removedTriggers.ShouldAllBe(a => a.After == "ProjectTriggerNotFoundException" || a.After == "PermissionDeniedException");
+        Lines(changed.Except(removedTriggers).Where(answer => !answer.Caller.Contains(OnItsGroup, StringComparison.Ordinal) && !IsAboutTheProjectItself(answer.Read) && !(answer.Read == ItsGroup && seesItsGroupForItAlone.Contains(answer.Caller)))).ShouldBeEmpty("what a deleted project leaves behind is no longer seen as before");
 
         seesItsGroupForItAlone.Any().ShouldBe(access == ProjectAccess.Open, "only an open project shows its group to somebody without a role on it");
         WhereDifferent(GroupsOfItsSpace, neverOpened, whileThere).ShouldBe(seesItsGroupForItAlone, "the list shows the group to other callers than the group itself does");

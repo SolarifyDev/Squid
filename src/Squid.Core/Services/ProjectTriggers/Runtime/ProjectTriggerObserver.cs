@@ -98,7 +98,14 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
             Log.Warning("Project trigger {TriggerId} source check failed ({ErrorType})", snapshot.Trigger.Id, ex.GetType().Name);
 
             var failed = input ?? new TriggerObservation(key, "{}", now);
-            var reason = ex is PermissionDeniedException ? "Source check authorization was denied." : "Source check failed.";
+            // Keep a business rejection (an enumeration limit, an unreadable Helm index) diagnosable in Run History; a transport failure
+            // stays generic because its message may carry a request address.
+            var reason = ex switch
+            {
+                PermissionDeniedException => "Source check authorization was denied.",
+                InvalidOperationException or ArgumentException when !string.IsNullOrWhiteSpace(ex.Message) => ex.Message,
+                _ => "Source check failed."
+            };
             var outcome = new TriggerEvaluation(cursor, [], reason,
                 pollingType == null ? snapshot.State?.NextDueAt : now.AddMinutes(1));
 

@@ -69,8 +69,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         switch (actionType)
         {
             case ProjectTriggerActions.CreateRelease:
-                return new TriggerActionResult(
-                    await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false));
+                return await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
             case ProjectTriggerActions.DeployNewRelease:
                 return await DeployNewReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
             case ProjectTriggerActions.AutoDeploy:
@@ -87,9 +86,9 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
     {
         await ValidateTargetsAsync(definition, plan, ct).ConfigureAwait(false);
 
-        var releaseId = await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
+        var release = await CreateReleaseAsync(project, definition, plan, ct).ConfigureAwait(false);
 
-        return await CreateDeploymentAsync(definition, plan, releaseId, ct).ConfigureAwait(false);
+        return await CreateDeploymentAsync(definition, plan, release.ReleaseId, ct).ConfigureAwait(false);
     }
 
     private async Task<TriggerActionResult> DeployExistingReleaseAsync(
@@ -103,17 +102,49 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
             definition.ActionType == ProjectTriggerActions.AutoDeploy ? baseline : null).ConfigureAwait(false);
     }
 
-    private async Task<int> CreateReleaseAsync(
+    private async Task<TriggerActionResult> CreateReleaseAsync(
         Project project, ProjectTriggerDefinition definition, TriggerActionPlan plan, CancellationToken ct)
     {
         if (plan.ChannelId is not > 0 || plan.ReleaseId != null || plan.BaselineDeploymentId != null)
             throw new TriggerActionRejectedException("A new release requires a concrete Channel and cannot reference an existing release or baseline.");
 
         var channelId = plan.ChannelId.Value;
+        var externalFeed = definition.TriggerType == ProjectTriggerTypes.ExternalFeed;
+
+        var references = await _packages.ValidateAsync(definition, plan, ct).ConfigureAwait(false);
+
+        if (externalFeed && plan.ExternalFeedChanges is { Count: > 0 } changed)
+        {
+            foreach (var change in changed)
+            {
+                if (change == null || !plan.SelectedPackages.Any(selection => SamePackage(change, selection)))
+                    throw new TriggerActionRejectedException("External feed changes must match the frozen package selections.");
+            }
+
+            var candidates = plan.SelectedPackages.OrderByDescending(selection => SamePackage(changed[0], selection)).ToList();
+
+            // Serialise with other trigger executions on this Channel first: dedup must see a release another trigger just committed,
+            // otherwise two triggers observing the same version both create a release. The allocation inside AllocateAsync re-enters
+            // the same transaction-scoped lock.
+            await _dataProvider.LockReleaseVersionAsync(channelId, ct).ConfigureAwait(false);
+
+            // A release is reused only when every frozen selection matches it. Checking changes independently can match
+            // different releases (A=1.1 from one, B=1.1 from another) and silently skip the combination.
+            var matches = await _dataProvider.FindReleasesMatchingPackagesAsync(
+                project.SpaceId, project.Id, channelId, candidates, ct).ConfigureAwait(false);
+
+            // ReleaseSelectedPackage stores the container name. Only the process snapshot identifies the actual image.
+            foreach (var match in matches.DistinctBy(m => m.SnapshotId))
+            {
+                var snapshot = await _snapshots.LoadProcessSnapshotAsync(match.SnapshotId, ct).ConfigureAwait(false);
+                if (snapshot.OriginalProcessId == project.DeploymentProcessId
+                    && TriggerPackageReferences.MatchesSnapshot(snapshot, channelId, references))
+                    return new TriggerActionResult(match.ReleaseId) { ReleaseReused = true };
+            }
+        }
+
         var version = await TriggerReleaseVersion.AllocateAsync(
             _dataProvider, project, channelId, plan.Version, ct).ConfigureAwait(false);
-
-        await _packages.ValidateAsync(definition, plan, ct).ConfigureAwait(false);
 
         var created = await _releases.CreateReleaseAsync(new CreateReleaseCommand
         {
@@ -122,16 +153,24 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
             ChannelId = channelId,
             Version = version,
             SelectedPackages = plan.SelectedPackages ?? []
-        }, ct).ConfigureAwait(false);
+        }, externalFeed ? new ReleaseDraftOptions { UseFrozenPackageSelections = true } : ReleaseDraftOptions.Default, ct)
+            .ConfigureAwait(false);
 
         await ValidateCreatedSnapshotAsync(
-            project, created.Release.ProjectDeploymentProcessSnapshotId, channelId, plan, ct).ConfigureAwait(false);
+            project, created.Release.ProjectDeploymentProcessSnapshotId, channelId, plan,
+            externalFeed, ct).ConfigureAwait(false);
 
-        return created.Release.Id;
+        return new TriggerActionResult(created.Release.Id);
     }
 
+    private static bool SamePackage(CreateReleaseSelectedPackageDto left, CreateReleaseSelectedPackageDto right) =>
+        left.FeedId == right.FeedId
+        && string.Equals(left.ActionName, right.ActionName, StringComparison.Ordinal)
+        && string.Equals(left.PackageReferenceName, right.PackageReferenceName, StringComparison.Ordinal)
+        && string.Equals(left.Version, right.Version, StringComparison.Ordinal);
+
     private async Task ValidateCreatedSnapshotAsync(
-        Project project, int snapshotId, int channelId, TriggerActionPlan plan, CancellationToken ct)
+        Project project, int snapshotId, int channelId, TriggerActionPlan plan, bool skipDynamicPackages, CancellationToken ct)
     {
         // ReleaseService takes the immutable snapshot. Abort the Run transaction if configuration changed.
         var snapshot = await _snapshots.LoadProcessSnapshotAsync(snapshotId, ct).ConfigureAwait(false);
@@ -139,7 +178,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         if (snapshot.OriginalProcessId != project.DeploymentProcessId)
             throw new TriggerActionRejectedException("The Project's deployment process changed during release creation.");
 
-        TriggerPackageReferences.ValidateSnapshot(snapshot, channelId, plan.PackageReferenceFingerprint);
+        TriggerPackageReferences.ValidateSnapshot(snapshot, channelId, plan.PackageReferenceFingerprint, skipDynamicPackages);
     }
 
     private async Task<SuccessfulTriggerDeployment> ValidateExistingReleaseAsync(

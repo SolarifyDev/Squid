@@ -32,7 +32,7 @@ public interface IAppQueryDataProvider : IScopedDependency
     /// <summary>The projects publishing made, by name.</summary>
     Task<List<ProjectEntity>> GetAppsAsync(int spaceId, CancellationToken ct);
 
-    /// <summary>For each app the newest publish and the newest one that succeeded, per environment.</summary>
+    /// <summary>For each app and environment, the newest unfinished publish, the last run and the last successful run.</summary>
     Task<List<AppPublish>> GetLatestPublishesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct);
 
     Task<List<AppPublish>> GetPublishesAsync(int projectId, int environmentId, int limit, CancellationToken ct);

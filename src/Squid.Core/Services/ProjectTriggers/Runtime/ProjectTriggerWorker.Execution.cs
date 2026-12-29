@@ -161,8 +161,13 @@ public sealed partial class ProjectTriggerWorker
         run.ReleaseId = result.ReleaseId;
         run.DeploymentId = result.DeploymentId;
         run.TaskId = result.TaskId;
-        run.Reason = null;
-        run.Status = result.TaskId.HasValue ? ProjectTriggerRunStatuses.AwaitingDispatch : ProjectTriggerRunStatuses.ReleaseCreated;
+        run.Reason = result.ReleaseReused ? "Reused an existing release with the same package selections." : null;
+        run.Status = result switch
+        {
+            { TaskId: not null } => ProjectTriggerRunStatuses.AwaitingDispatch,
+            { ReleaseReused: true } => ProjectTriggerRunStatuses.Skipped,
+            _ => ProjectTriggerRunStatuses.ReleaseCreated
+        };
         run.NextAttemptAt = now;
         run.CompletedAt = result.TaskId.HasValue ? null : now;
     }
