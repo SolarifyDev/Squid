@@ -1,3 +1,5 @@
+using Moq;
+using Autofac;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
@@ -76,24 +78,38 @@ public class PublishOutcomeRecorderIntegrationTests : IntegrationTestBase<Publis
         stored.Single(v => v.MachineId == machines[1].Id).Volume.ShouldBe(Volume(1));
         stored.Single(v => v.Folder == "/other").ShouldSatisfyAllConditions(v => v.Volume.ShouldBe(Volume(3)), v => (v.SpaceId, v.AppName, v.EnvironmentName).ShouldBe((1, "Shop", "Test")));
 
-        (await Run<IServerVolumeStore, bool>(s => s.ForgetFilesAsync(8, stored[0].Id, CancellationToken.None))).ShouldBeFalse("it is another app's");
-        (await Run<IServerVolumeStore, bool>(s => s.ForgetFilesAsync(7, stored[0].Id, CancellationToken.None))).ShouldBeTrue();
-        (await FilesAsync()).Select(v => v.Id).ShouldBe(stored.Skip(1).Select(v => v.Id));
+        (await Run<IServerVolumeStore, ServerVolume>(s => s.ForgetFilesAsync(8, stored[0].Id, CancellationToken.None))).ShouldBeNull("it is another app's");
+        var current = stored.Single(v => v.Volume == Volume(4));
+        (await Run<IServerVolumeStore, ServerVolume>(s => s.ForgetFilesAsync(7, current.Id, CancellationToken.None))).Id.ShouldBe(current.Id);
+        (await FilesAsync()).Select(v => (v.MachineId, v.Folder)).ShouldBe([(machines[1].Id, "/data"), (machines[0].Id, "/other")], ignoreOrder: true, "both of that folder there, and no other");
 
         await Run<IRepository>(r => r.ExecuteDeleteAsync<Machine>(m => m.Id == machines[0].Id, CancellationToken.None));
-        (await FilesAsync()).Single().MachineId.ShouldBe(machines[1].Id);
+        (await FilesAsync()).Select(v => v.MachineName).ShouldBe([machines[1].Name, machines[0].Name], ignoreOrder: true, "the files are still on it");
+    }
+
+    // The app is online by then.
+    [Fact]
+    public async Task FilesThatCannotBeRecorded_AreNoFailureOfTheDeployment()
+    {
+        var machine = await InsertMachineAsync("web-1");
+        var store = new Mock<IServerVolumeStore>();
+        store.Setup(s => s.RecordFilesAsync(It.IsAny<IReadOnlyList<ServerVolume>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new DbUpdateException("the database is away"));
+
+        await Should.NotThrowAsync(() => ReportAsync(machine, "/data", 1, with: b => b.RegisterInstance(store.Object).As<IServerVolumeStore>()));
+
+        store.Verify(s => s.RecordFilesAsync(It.IsAny<IReadOnlyList<ServerVolume>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private static string Volume(int number) => $"squid-shop-p7-e3-files-{number}";
 
     private Task<List<ServerVolume>> FilesAsync() => Run<IServerVolumeStore, List<ServerVolume>>(s => s.FindFilesAsync(7, CancellationToken.None));
 
-    private Task ReportAsync(Machine machine, string folder, int volume, int? before = null) => Run<IDeploymentLifecycle>(async lifecycle =>
+    private Task ReportAsync(Machine machine, string folder, int volume, int? before = null, Action<ContainerBuilder> with = null) => Run<IDeploymentLifecycle>(async lifecycle =>
     {
         lifecycle.Initialize(new DeploymentTaskContext { AllTargets = [machine], Project = new Project { Id = 7, SpaceId = 1, Name = "Shop" }, Environment = new Squid.Core.Persistence.Entities.Deployments.Environment { Id = 3, Name = "Test" }, Deployment = new Deployment { Id = 1 } });
 
         await lifecycle.EmitAsync(Output(machine.Name, Line("keptFiles", ("folder", folder), ("volume", Volume(volume)), ("before", before == null ? "" : Volume(before.Value)))), CancellationToken.None);
-    });
+    }, with);
 
     private async Task<Machine> InsertMachineAsync(string name)
     {

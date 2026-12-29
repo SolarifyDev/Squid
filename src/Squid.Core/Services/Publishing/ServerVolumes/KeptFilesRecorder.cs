@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 
@@ -18,13 +19,14 @@ public sealed class KeptFilesRecorder(ILifetimeScope lifetimeScope, IServiceMess
 
         await using var scope = lifetimeScope.BeginLifetimeScope();
 
-        await scope.Resolve<IServerVolumeStore>().RecordFilesAsync(report.Volumes.Select(v => Row(v, report.Folder, machine.Id)).ToList(), ct).ConfigureAwait(false);
+        await scope.Resolve<IServerVolumeStore>().RecordFilesAsync(report.Volumes.Select(v => Row(v, report.Folder, machine)).ToList(), ct).ConfigureAwait(false);
     }
 
-    private ServerVolume Row(string volume, string folder, int machineId) => new()
+    private ServerVolume Row(string volume, string folder, Machine machine) => new()
     {
         SpaceId = Ctx.Project.SpaceId,
-        MachineId = machineId,
+        MachineId = machine.Id,
+        MachineName = machine.Name,
         Volume = volume,
         Kind = ServerVolumeKinds.Files,
         Folder = folder,

@@ -43,6 +43,22 @@ public class StepsAnswerRulesTests
         foreach (var command in commands) command.PersonsDecisions.Count.ShouldBe(decisions);
     }
 
+    [Theory]
+    [InlineData(null, 0, 0)]
+    [InlineData("", 1, 0)]
+    [InlineData("/data", 1, 0)]
+    public void TheFolderOfAnAppThatExists_IsAPersonsDecision(string folder, int decisions, int ofANewApp)
+    {
+        var package = new PublishPackageCommand();
+        if (folder != null) package.Inputs["KEEPFOLDER"] = folder;
+
+        ITakesPersonsDecision[] existing = [package, new PublishAppCommand { ProjectId = 7, KeepFolder = folder }, new StartAppSetupCommand { ProjectId = 7, KeepFolder = folder }];
+        ITakesPersonsDecision[] news = [new PublishAppCommand { KeepFolder = folder }, new StartAppSetupCommand { KeepFolder = folder }];
+
+        foreach (var command in existing) command.PersonsDecisions.Count.ShouldBe(decisions);
+        foreach (var command in news) command.PersonsDecisions.Count.ShouldBe(ofANewApp);
+    }
+
     private static List<string>[] ErrorsOf(string steps, string sha) =>
     [
         Names(new PublishPackageCommandValidator().Validate(new PublishPackageCommand { Steps = steps, StepsSha256 = sha })),

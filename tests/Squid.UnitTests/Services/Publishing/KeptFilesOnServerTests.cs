@@ -27,7 +27,7 @@ public class KeptFilesOnServerTests : IDisposable
           "volume inspect") cat "volumes/${!#}" ;;
           "volume rm") if [ -s containers ]; then exit 1; fi; rm "volumes/$3" ;;
           "ps -a") cat containers ;;
-          "system df") printf 'other 9GB\nsquid-shop-p7-e3-files-2 12.3MB\nsquid-shop-p7-e3-files-21 1GB\n' ;;
+          "system df") if [ -e hangs ]; then sleep 30; fi; printf 'other 9GB\nsquid-shop-p7-e3-files-2 12.3MB\nsquid-shop-p7-e3-files-21 1GB\n' ;;
           *) echo "not expected: $*" >&2; exit 9 ;;
         esac
         """;
@@ -117,13 +117,16 @@ public class KeptFilesOnServerTests : IDisposable
         IsThere(Volume).ShouldBeTrue();
     }
 
-    [Fact]
-    public async Task WithoutASize_TheRestIsStillTold()
+    [Theory]
+    [InlineData("fail", "system df")]
+    [InlineData("hangs", "")]
+    public async Task WithoutASize_TheRestIsStillTold(string file, string content)
     {
         if (OperatingSystem.IsWindows()) return;
 
         Has(Volume, "7/3/files");
-        Write("fail", "system df");
+        Write(file, content);
+        _scripts.Setup(s => s.RunAsync(_machine, It.Is<string>(script => script.Contains("\nSIZE_SECONDS=15\n")), ScriptSyntax.Bash, It.IsAny<CancellationToken>())).Returns<Machine, string, ScriptSyntax, CancellationToken>((_, script, _, _) => RunAsync(script.Replace("SIZE_SECONDS=15", "SIZE_SECONDS=1")).WaitAsync(TimeSpan.FromSeconds(20)));
 
         var seen = await AskAsync(delete: false);
 
@@ -141,12 +144,14 @@ public class KeptFilesOnServerTests : IDisposable
         await Should.ThrowAsync<KeptFilesServerException>(() => AskAsync(delete: true));
     }
 
-    [Fact]
-    public async Task AServerThatCannotBeReached_IsSaidByName()
+    [Theory]
+    [InlineData(true, " It is not known whether the files were deleted: look again.")]
+    [InlineData(false, "")]
+    public async Task AServerThatCannotBeReached_IsSaidByName_AndThatItMayHaveDeletedThem(bool delete, string more)
     {
         _scripts.Setup(s => s.RunAsync(_machine, It.IsAny<string>(), ScriptSyntax.Bash, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("no route"));
 
-        (await Should.ThrowAsync<KeptFilesServerException>(() => AskAsync(delete: true))).Message.ShouldBe("web-01 did not answer about the kept files: no route");
+        (await Should.ThrowAsync<KeptFilesServerException>(() => AskAsync(delete))).Message.ShouldBe("web-01 did not answer about the kept files: no route." + more);
     }
 
     [Fact]

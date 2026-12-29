@@ -42,7 +42,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, IOwnStepsGuard ownSteps, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, IOwnStepsGuard ownSteps, IKeptFolderGuard keptFolder, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -69,7 +69,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadProjectAsync(ct).ConfigureAwait(false);
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
-        await ChooseKeptFolderAsync(ct).ConfigureAwait(false);
+        await ChooseKeptFolderAsync(isPreview: false, ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
         EnsureRecipeKeepsFiles();
@@ -363,6 +363,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
         // What was stored for this environment until now: null when nothing ever was, empty when the app stopped keeping a folder.
         public string FolderBefore { get; set; }
+
+        // The servers with its files, when none of its targets has any.
+        public List<string> FilesElsewhere { get; set; }
 
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }

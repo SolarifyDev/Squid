@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
+using Squid.Core.Services.Machines;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.ServerVolumes;
 
@@ -55,22 +56,31 @@ public class KeptFilesReportTests
         KeptFilesReport.Read(new ServiceMessageParser(), null, 7, 3).ShouldBeNull();
     }
 
-    [Theory]
-    [InlineData(true, "/data squid-b\n/data squid-a")]
-    [InlineData(false, null)]     // an ordinary project
-    public async Task EachServer_IsToldOfItsOwnFiles(bool isApp, string expected)
+    [Fact]
+    public async Task EachServer_IsToldOfItsOwnFiles_AndOfThoseOnOthersWhenItHasNone()
     {
-        var volumes = new Mock<IServerVolumeStore>();
-        volumes.Setup(v => v.FindFilesAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync([Row(1, 3, "squid-b"), Row(1, 3, "squid-a"), Row(1, 4, "squid-other-environment")]);
-        var ctx = new DeploymentTaskContext { Project = new Project { Id = 7, Json = isApp ? new PublishedProjectMarker("shop", "dockerfile", "h").ToJson() : "{}" }, Deployment = new Deployment { EnvironmentId = 3 } };
-        ctx.AllTargetsContext.AddRange([new DeploymentTargetContext { Machine = new Machine { Id = 1 } }, new DeploymentTargetContext { Machine = new Machine { Id = 2 } }]);
-
-        await new TellKeptFilesPhase(volumes.Object).ExecuteAsync(ctx, CancellationToken.None);
-
-        ctx.AllTargetsContext[0].EndpointVariables.SingleOrDefault(v => v.Name == "Squid.Publish.KeptFiles")?.Value.ShouldBe(expected ?? "nothing");
-        ctx.AllTargetsContext[0].EndpointVariables.Count.ShouldBe(isApp ? 1 : 0);
-        ctx.AllTargetsContext[1].EndpointVariables.ShouldBeEmpty("it never had any");
+        (await ToldAsync(isApp: true)).ShouldBe([
+            "KeptFiles=/data squid-b\n/data squid-a", "KeptFilesElsewhere=/other old, which was deleted in Squid", "KeptFilesServer=one",
+            "KeptFilesElsewhere=/data one\n/other old, which was deleted in Squid", "KeptFilesServer=two lines"]);
     }
 
-    private static ServerVolume Row(int machineId, int environmentId, string volume) => new() { MachineId = machineId, EnvironmentId = environmentId, Folder = "/data", Volume = volume };
+    [Fact]
+    public async Task AnOrdinaryProject_IsToldNothing() => (await ToldAsync(isApp: false)).ShouldBeEmpty();
+
+    private static async Task<List<string>> ToldAsync(bool isApp)
+    {
+        var volumes = new Mock<IServerVolumeStore>();
+        volumes.Setup(v => v.FindFilesAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync([Row(1, 3, "squid-b"), Row(1, 3, "squid-a"), Row(1, 4, "squid-other-environment"), Row(9, 3, "squid-c", "/other")]);
+        var ctx = new DeploymentTaskContext { Project = new Project { Id = 7, Json = isApp ? new PublishedProjectMarker("shop", "dockerfile", "h").ToJson() : "{}" }, Deployment = new Deployment { EnvironmentId = 3 } };
+        ctx.AllTargetsContext.AddRange([new DeploymentTargetContext { Machine = new Machine { Id = 1, Name = "one" } }, new DeploymentTargetContext { Machine = new Machine { Id = 2, Name = "two\r\nlines" } }]);
+
+        var machines = new Mock<IMachineDataProvider>();
+        machines.Setup(m => m.GetMachinesByIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([new Machine { Id = 1, Name = "one" }]);
+
+        await new TellKeptFilesPhase(volumes.Object, machines.Object).ExecuteAsync(ctx, CancellationToken.None);
+
+        return ctx.AllTargetsContext.SelectMany(t => t.EndpointVariables).Select(v => $"{v.Name["Squid.Publish.".Length..]}={v.Value}").ToList();
+    }
+
+    private static ServerVolume Row(int machineId, int environmentId, string volume, string folder = "/data") => new() { MachineId = machineId, MachineName = "old", EnvironmentId = environmentId, Folder = folder, Volume = volume };
 }

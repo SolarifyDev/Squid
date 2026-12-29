@@ -49,7 +49,9 @@ public partial class PublishServiceTests
 
         _runningParts.Setup(p => p.FindLeftAloneAsync(It.IsAny<Project>(), It.IsAny<DeploymentProcessSnapshotDataDto>(), It.IsAny<PartsDestination>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _partsLeftAloneOn);
 
-        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object, _snapshots.Object, _channels.Object, _storedScripts.Object, _runningParts.Object);
+        if (_volumes.Setups.Count == 0) _volumes.Setup(v => v.FindFilesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object, _snapshots.Object, _channels.Object, _storedScripts.Object, _runningParts.Object, _volumes.Object);
     }
 
     private readonly Mock<IRunningParts> _runningParts = new();

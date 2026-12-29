@@ -31,7 +31,18 @@ if [ "$DELETE" = "1" ]; then
   answer deleted
 fi
 
-# Docker measures every volume for this; without a size the rest is still worth telling.
-SIZE="$(docker system df -v --format '{{range .Volumes}}{{.Name}} {{.Size}}{{ println }}{{ end }}' 2>/dev/null | awk -v name="$VOLUME" '$1 == name { print $2 }' || true)"
+# Docker measures every volume for this, which can take minutes on a full server. Without a size the rest is still worth telling.
+SIZE_SECONDS=15
+SIZES="$(mktemp)"
+trap 'rm -f "$SIZES"' EXIT
+docker system df -v --format '{{range .Volumes}}{{.Name}} {{.Size}}{{ println }}{{ end }}' >"$SIZES" 2>/dev/null &
+MEASURING=$!
+for (( TENTHS = SIZE_SECONDS * 10; TENTHS > 0; TENTHS-- )); do
+  if ! kill -0 "$MEASURING" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+kill "$MEASURING" 2>/dev/null || true
+wait "$MEASURING" 2>/dev/null || true
+SIZE="$(awk -v name="$VOLUME" '$1 == name { print $2 }' "$SIZES")"
 
 answer present usedBy "$USERS" size "$SIZE"
