@@ -5,8 +5,8 @@ namespace Squid.Core.Handlers.RequestHandlers.Machines;
 
 /// <summary>
 /// mediator bridge for the agent-reported upgrade-status
-/// snapshot. Reads the per-machine cached <see cref="UpgradeStatusPayload"/>
-/// from the timeline store (populated by
+/// snapshot. Reads the per-machine <see cref="UpgradeStatusPayload"/>
+/// (saved by
 /// <see cref="DeploymentExecution.Tentacle.TentacleHealthCheckStrategy"/>
 /// on every Capabilities health check) and projects it onto the
 /// wire-friendly <see cref="UpgradeStatusDto"/>.
@@ -18,22 +18,22 @@ namespace Squid.Core.Handlers.RequestHandlers.Machines;
 /// in the JSONL events stream).  added the parser
 /// support; this handler completes the chain to the operator.</para>
 ///
-/// <para>No DB hit, no RPC — an in-memory dictionary lookup + projection.
-/// Safe for the FE to poll on demand; no rate-limiting concerns.</para>
+/// <para>One row, no RPC.</para>
 /// </summary>
 public sealed class GetUpgradeStatusRequestHandler : IRequestHandler<GetUpgradeStatusRequest, GetUpgradeStatusResponse>
 {
-    private readonly IUpgradeEventTimelineStore _timelineStore;
+    private readonly IUpgradeTracePersistence _traces;
 
-    public GetUpgradeStatusRequestHandler(IUpgradeEventTimelineStore timelineStore)
+    public GetUpgradeStatusRequestHandler(IUpgradeTracePersistence traces)
     {
-        _timelineStore = timelineStore;
+        _traces = traces;
     }
 
-    public Task<GetUpgradeStatusResponse> Handle(IReceiveContext<GetUpgradeStatusRequest> context, CancellationToken cancellationToken)
+    public async Task<GetUpgradeStatusResponse> Handle(IReceiveContext<GetUpgradeStatusRequest> context, CancellationToken cancellationToken)
     {
         var machineId = context.Message.MachineId;
-        var payload = _timelineStore.GetStatus(machineId);
+        var trace = await _traces.LoadAsync(machineId, null, cancellationToken).ConfigureAwait(false);
+        var payload = trace?.Snapshot.Status;
 
         var data = new GetUpgradeStatusResponseData
         {
@@ -41,7 +41,7 @@ public sealed class GetUpgradeStatusRequestHandler : IRequestHandler<GetUpgradeS
             Status = payload == null ? null : Project(payload)
         };
 
-        return Task.FromResult(new GetUpgradeStatusResponse { Data = data });
+        return new GetUpgradeStatusResponse { Data = data };
     }
 
     /// <summary>

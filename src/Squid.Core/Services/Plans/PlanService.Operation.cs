@@ -136,6 +136,13 @@ public partial class PlanService
 
         var (blockers, deferred) = PlanIssues.Of(failure, op.Bound.References);
 
+        if (faults.Read(failure) is { } fault)
+        {
+            Log.Error(failure, "The checks of {Message} failed; the operation is blocked", op.Preview.Message);
+
+            blockers[0].Message = fault;
+        }
+
         op.Preview.Blockers.AddRange(blockers);
         op.Preview.Deferred.AddRange(deferred);
     }
@@ -144,6 +151,7 @@ public partial class PlanService
     private async Task<Exception> SendMarkedAsync(BoundOperation bound, CancellationToken ct)
     {
         dryRun.Mark(bound.Message);
+        PlanReferences.MarkDeferred(bound.Message, bound.References);
         callContext.Submit(bound.Message);
 
         try
@@ -159,6 +167,7 @@ public partial class PlanService
         finally
         {
             dryRun.Unmark(bound.Message);
+            PlanReferences.UnmarkDeferred(bound.Message);
             callContext.Exit(bound.Message);
         }
     }
@@ -176,7 +185,10 @@ public partial class PlanService
     private async Task CheckPermissionsAsync(OperationContext op, CancellationToken ct)
     {
         var message = op.Bound.Message;
-        var permissions = message.GetType().GetCustomAttributes<RequiresPermissionAttribute>(true).Where(a => currentUser.Id is not { } id || !AuthorizationSpecification<IReceiveContext<IMessage>>.IsWaivedForSelf(a, message, id)).Select(a => a.Permission).Distinct();
+        var deferredRunbookContext = PlanReferences.HasDeferredRunbookContext(message, op.Bound.References);
+        var permissions = message.GetType().GetCustomAttributes<RequiresPermissionAttribute>(true)
+            .Where(a => currentUser.Id is not { } id || !AuthorizationSpecification<IReceiveContext<IMessage>>.IsWaived(a, message, id))
+            .Select(a => a.ForMessage(message, deferredRunbookContext)).Distinct();
         var placements = op.Preview.Targets.SelectMany(t => t.Placements).Distinct().ToList();
 
         foreach (var permission in permissions)

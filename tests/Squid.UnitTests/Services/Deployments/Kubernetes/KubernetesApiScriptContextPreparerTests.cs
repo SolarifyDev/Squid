@@ -60,7 +60,7 @@ public class KubernetesApiScriptContextPreparerTests : IDisposable
         _builder.Setup(b => b.BuildSetupScript(context, null)).Returns("#!/bin/bash\nsetup-stuff");
 
         _processRunner
-            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), _workDir, It.IsAny<CancellationToken>(), null, null, null))
+            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), _workDir, It.IsAny<CancellationToken>(), null, null, null, null))
             .ReturnsAsync(new ScriptExecutionResult
             {
                 Success = true,
@@ -92,7 +92,7 @@ public class KubernetesApiScriptContextPreparerTests : IDisposable
         _builder.Setup(b => b.BuildSetupScript(It.IsAny<ScriptContext>(), null)).Returns("setup");
 
         _processRunner
-            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null))
+            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null, null))
             .ReturnsAsync(new ScriptExecutionResult
             {
                 Success = true,
@@ -116,8 +116,8 @@ public class KubernetesApiScriptContextPreparerTests : IDisposable
         string capturedArgs = null;
 
         _processRunner
-            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, args, _, _, _, _, _) => capturedArgs = args)
+            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null, null))
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>, ScriptOutputSink>((_, args, _, _, _, _, _, _) => capturedArgs = args)
             .ReturnsAsync(new ScriptExecutionResult
             {
                 Success = true,
@@ -143,7 +143,7 @@ public class KubernetesApiScriptContextPreparerTests : IDisposable
         _builder.Setup(b => b.BuildSetupScript(It.IsAny<ScriptContext>(), null)).Returns("setup");
 
         _processRunner
-            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null))
+            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null, null))
             .ReturnsAsync(new ScriptExecutionResult
             {
                 Success = false,
@@ -169,7 +169,7 @@ public class KubernetesApiScriptContextPreparerTests : IDisposable
         _builder.Setup(b => b.BuildSetupScript(It.IsAny<ScriptContext>(), null)).Returns("setup");
 
         _processRunner
-            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null))
+            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null, null))
             .ReturnsAsync(new ScriptExecutionResult
             {
                 Success = true,
@@ -200,7 +200,7 @@ public class KubernetesApiScriptContextPreparerTests : IDisposable
         _builder.Setup(b => b.BuildSetupScript(It.IsAny<ScriptContext>(), null)).Returns("setup");
 
         _processRunner
-            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null))
+            .Setup(r => r.RunAsync("bash", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null, null, null, null))
             .ReturnsAsync(new ScriptExecutionResult
             {
                 Success = true,

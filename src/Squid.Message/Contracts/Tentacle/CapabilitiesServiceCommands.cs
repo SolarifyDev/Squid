@@ -26,8 +26,22 @@ namespace Squid.Message.Contracts.Tentacle;
 [Newtonsoft.Json.JsonObject(MemberSerialization = Newtonsoft.Json.MemberSerialization.OptIn)]
 public class CapabilitiesRequest : System.Collections.Generic.IEnumerable<string>
 {
+    private readonly string[] _cacheKeyParts = [];
+
+    public CapabilitiesRequest()
+    {
+    }
+
+    private CapabilitiesRequest(string cacheKeyPart) => _cacheKeyParts = [cacheKeyPart];
+
+    /// <summary>
+    /// A request the agent itself answers. Halibut keeps an answer for 60 seconds under the agent's address and what the request enumerates, so the
+    /// same question may get what the agent said before it was replaced. The part that makes this one differ is never sent: it still goes out as <c>{}</c>.
+    /// </summary>
+    public static CapabilitiesRequest AnsweredByTheAgent() => new(Guid.NewGuid().ToString("N"));
+
     public System.Collections.Generic.IEnumerator<string> GetEnumerator()
-        => System.Linq.Enumerable.Empty<string>().GetEnumerator();
+        => ((System.Collections.Generic.IEnumerable<string>)_cacheKeyParts).GetEnumerator();
 
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()
         => GetEnumerator();

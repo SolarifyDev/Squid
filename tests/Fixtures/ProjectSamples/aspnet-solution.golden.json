@@ -1,0 +1,59 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "4"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "dotnet",
+      "Source": {
+        "File": "src/Shop.Api/Shop.Api.csproj"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.dotnet.version",
+      "Value": "9.0.100",
+      "Source": {
+        "File": "global.json",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "aspnetcore",
+      "Source": {
+        "File": "src/Shop.Api/Shop.Api.csproj",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "src/Shop.Api/Shop.Api.csproj",
+        "Line": 6
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "migrations",
+      "Value": "entity-framework",
+      "Source": {
+        "File": "src/Shop.Api/Shop.Api.csproj",
+        "Line": 7
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

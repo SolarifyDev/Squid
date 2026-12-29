@@ -79,7 +79,7 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
 
         Log.Information("[Deploy] Executing packaged YAML deployment locally in {WorkDir}", workDir);
 
-        return await _processRunner.RunAsync(executable, args.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, request.Timeout, request.Masker, payload.PasswordEnvironment()).ConfigureAwait(false);
+        return await _processRunner.RunAsync(executable, args.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, request.Timeout, request.Masker, payload.PasswordEnvironment(), request.OutputSink).ConfigureAwait(false);
     }
 
     private async Task<ScriptExecutionResult> ExecuteScriptLocallyAsync(
@@ -103,7 +103,7 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
 
         Log.Information("[Deploy] Executing script locally in {WorkDir}", workDir);
 
-        return await _processRunner.RunAsync(executable, arguments.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, plan.Request.Timeout, plan.Request.Masker, envVars).ConfigureAwait(false);
+        return await _processRunner.RunAsync(executable, arguments.Replace("{{ScriptPath}}", scriptPath, StringComparison.Ordinal), workDir, ct, plan.Request.Timeout, plan.Request.Masker, envVars, plan.Request.OutputSink).ConfigureAwait(false);
     }
 
     private bool ShouldPrepareContext(ScriptExecutionRequest request)
@@ -149,8 +149,22 @@ public class LocalProcessExecutionStrategy : IExecutionStrategy
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
 
-            File.WriteAllBytes(filePath, file.Content);
+            if (file.IsPrivate)
+                WritePrivateFile(filePath, file.Content);
+            else
+                File.WriteAllBytes(filePath, file.Content);
         }
+    }
+
+    // Its owner's alone from the moment it exists. When scripts run as another account, the runner hands that account the whole work directory, this file included.
+    private static void WritePrivateFile(string path, byte[] content)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+        using var stream = new FileStream(path, options);
+        stream.Write(content);
     }
 
     // Scripts run as another account and must enter their own work directory, so the root they pass through is traversable (x) but cannot be listed or written by them.

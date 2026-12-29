@@ -2,14 +2,14 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Constants;
-using Squid.Message.Enums.BuiltInPackages;
 
 namespace Squid.Core.Services.Packages.BuiltIn;
 
 /// <summary>Everything the index row of a push is made of.</summary>
-internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, BuiltInPackageSource Source, BuiltInPackage Replacing, PackageFacts Facts, bool DeleteAfterDeploy);
+internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, string Source, BuiltInPackage Replacing, PackageFacts Facts, bool DeleteAfterDeploy, PackageOrigin Origin);
 
 /// <summary>Decides whether a push may write its version, and writes the index row.</summary>
 internal interface IBuiltInPackageRecorder : IScopedDependency
@@ -26,6 +26,9 @@ internal interface IBuiltInPackageRecorder : IScopedDependency
 
 internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider packages, IBuiltInPackageUsage usage, ICurrentUser currentUser, TimeProvider time = null) : IBuiltInPackageRecorder
 {
+    /// <summary>The recorded source of a version that was uploaded through its app. Not one of the sources a push may name.</summary>
+    public const string AppSource = "app";
+
     /// <summary>
     /// True when a push writes back the file of a version that was removed after its deployments: the same files (the content fingerprint), so every release that
     /// selects the version gets exactly what it recorded. A row without a fingerprint never matches.
@@ -89,8 +92,9 @@ internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider package
             BlobKey = r.Blob.Key,
             PublishedDate = (time ?? TimeProvider.System).GetUtcNow(),
             PublishedBy = currentUser?.Id ?? CurrentUsers.InternalUser.Id,
-            Source = r.Source.ToString().ToLowerInvariant(),
+            Source = r.Source,
             Facts = PackageFactsJson.Serialize(r.Facts),
+            Origin = PackageOrigins.Serialize(r.Origin),
             DeleteAfterDeploy = r.DeleteAfterDeploy
         };
     }

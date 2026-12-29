@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Metadata;
 using Squid.Core.Persistence.Entities.Deployments;
 
 namespace Squid.Core.Persistence.EntityConfigurations;
@@ -30,5 +31,17 @@ public class MachineConfiguration: IEntityTypeConfiguration<Machine>
         // with no observed terminal upgrade have NULL.
         builder.Property(p => p.LastUpgradeTraceJson).HasColumnType("jsonb");
         builder.Property(p => p.LastUpgradeTraceUpdatedAt);
+
+        LeaveToTheirOwnWriters(builder);
+    }
+
+    // IMachineRuntimeCapabilitiesPersistence and IUpgradeTracePersistence write these with statements of their own while others hold the
+    // machine they read before; a health check does so every time. Saving that machine must not put the older values back.
+    private static void LeaveToTheirOwnWriters(EntityTypeBuilder<Machine> builder)
+    {
+        builder.Property(p => p.RuntimeCapabilitiesJson).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+        builder.Property(p => p.RuntimeCapabilitiesUpdatedAt).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+        builder.Property(p => p.LastUpgradeTraceJson).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+        builder.Property(p => p.LastUpgradeTraceUpdatedAt).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
     }
 }

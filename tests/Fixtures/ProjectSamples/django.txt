@@ -1,0 +1,13 @@
+-- pyproject.toml --
+[project]
+name = "blog"
+requires-python = ">=3.12"
+dependencies = [
+    "django>=5.1",
+    "gunicorn",
+    "whitenoise>=6.6",
+]
+-- uv.lock --
+version = 1
+-- manage.py --
+import django

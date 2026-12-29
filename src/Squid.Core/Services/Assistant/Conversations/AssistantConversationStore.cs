@@ -1,5 +1,6 @@
 using Npgsql;
 using Squid.Core.Services.Assistant.Runners;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Models.Assistant;
 using Squid.Message.Response;
@@ -8,7 +9,7 @@ using Squid.Core.Services.Assistant.Conversations.Exceptions;
 namespace Squid.Core.Services.Assistant.Conversations;
 
 /// <inheritdoc cref="IAssistantConversationStore"/>
-public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConversationStore
+public sealed class AssistantConversationStore(AssistantDb db, ILiveSignal live) : IAssistantConversationStore
 {
     private const string UniqueViolation = "23505";
 
@@ -140,6 +141,7 @@ public sealed class AssistantConversationStore(AssistantDb db) : IAssistantConve
         if (cancelled.SingleOrDefault().Status == nameof(AssistantRunStatus.Cancelled)) await AssistantDb.ExecuteAsync(connection, transaction, InsertFinalEventSql, runId, AssistantEventKinds.RunFinished, FinishedPayload(cancelled.Single().Input, cancelled.Single().Output)).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return await FindRunAsync(conversationId, runId, ct).ConfigureAwait(false);
     }

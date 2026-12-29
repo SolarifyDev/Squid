@@ -94,7 +94,9 @@ jobs:
   # ── Job 1: Build signed deb + rpm per arch ───────────────────────────────
   build:
     needs: guard
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: rpm 6 (ubuntu-26.04) writes packages in format 6, and
+    # rpm 4 on RHEL 8 / 9 and Fedora 40 refuses those as "not signed".
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -256,32 +258,19 @@ jobs:
 
           rpmsign --addsign *.rpm
 
-          # ── Verify the signature header was actually embedded ────────────
-          # NOT using `rpm --checksig` — that command requires the signer's
-          # pubkey in rpm's local keyring (`/var/lib/rpm/Packages`), and on
-          # Ubuntu runners `rpm --import` writes to a stub db that doesn't
-          # persist for `--checksig` to read. End users on RHEL/Rocky/Fedora
-          # have a real rpm db and `dnf install` will verify against the
-          # signed `repomd.xml` we publish + the `gpgkey=` URL in the
-          # squid-tentacle.repo descriptor — that's the contract that matters.
-          #
-          # Inspecting the package header via `rpm -qpi` works on any rpm
-          # install regardless of keyring state — it just parses the header
-          # bytes. We grep for "Signature : RSA/" to confirm rpmsign actually
-          # embedded a signature block (rpmsign returns 0 even when it
-          # silently fails to sign, so this string check is the sole
-          # post-condition we can trust on Ubuntu).
-          echo "=== Inspecting embedded signature ==="
-          for rpmfile in *.rpm; do
-            sig_line=$(rpm -qpi "$rpmfile" 2>&1 | grep -E "^Signature\s*:" || true)
-            echo "$rpmfile → $sig_line"
-            if ! echo "$sig_line" | grep -qE "RSA/"; then
-              echo "::error::No RSA signature header found in $rpmfile — rpmsign silently failed."
-              exit 1
-            fi
-          done
+      - name: Verify the .rpm signature as a client does
+        run: |
+          # rpmsign can return 0 without having signed, and a newer rpm can write
+          # a signature that rpm 4 does not see. So the rpm of RHEL 9 decides, not
+          # the one that signed: every package must carry a signature of our key.
+          mkdir -p verify
+          gpg --export --armor "${KEY_EMAIL}" > verify/public.key
+          cp *.rpm verify/
 
-          echo "All RPM packages signed and signature headers verified."
+          docker run --rm -v "$PWD/verify:/verify:ro" rockylinux:9 bash -ec '
+            rpm --import /verify/public.key
+            rpmkeys --define "_pkgverify_level signature" --checksig -v /verify/*.rpm
+          '
 
       - name: Compute SHA256 sidecars
         run: |
@@ -309,7 +298,7 @@ jobs:
   # ── Job 2: Update APT/RPM repo on gh-pages ──────────────────────────────
   publish:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # the repo metadata, like the packages, from tools old clients can read
     concurrency:
       # Serialize gh-pages writes across ALL concurrent publish runs —
       # reprepro + git push on the same branch otherwise race.

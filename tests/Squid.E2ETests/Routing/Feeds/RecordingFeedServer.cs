@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
+using Squid.LinuxTentacleE2ETests.Infrastructure;
 
 namespace Squid.E2ETests.Routing.Feeds;
 
@@ -25,15 +25,14 @@ public sealed class RecordingFeedServer : IDisposable
               created: "2026-01-01T00:00:00Z"
         """;
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly ConcurrentQueue<string> _requests = new();
 
     public RecordingFeedServer()
     {
-        BaseUri = $"http://127.0.0.1:{FreePort()}/";
+        _listener = LoopbackHttpListener.Start("127.0.0.1", out var port);
+        BaseUri = $"http://127.0.0.1:{port}/";
 
-        _listener.Prefixes.Add(BaseUri);
-        _listener.Start();
         _ = Task.Run(ServeAsync);
     }
 
@@ -84,18 +83,5 @@ public sealed class RecordingFeedServer : IDisposable
         context.Response.StatusCode = found ? 200 : 404;
         context.Response.OutputStream.Write(body);
         context.Response.Close();
-    }
-
-    private static int FreePort()
-    {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-
-        probe.Start();
-
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-
-        probe.Stop();
-
-        return port;
     }
 }

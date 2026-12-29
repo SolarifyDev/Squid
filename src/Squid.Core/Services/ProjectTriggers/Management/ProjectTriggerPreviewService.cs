@@ -39,6 +39,7 @@ public sealed class ProjectTriggerPreviewService(
     IProjectTriggerAccess access,
     IProjectTriggerRegistry registry,
     IAuthorizationService authorization,
+    IProjectAccessReader projectAccess,
     ICurrentUser currentUser) : IProjectTriggerPreviewService
 {
     private int UserId => currentUser.IsInternal ? 0 : currentUser.Id.GetValueOrDefault();
@@ -421,7 +422,7 @@ public sealed class ProjectTriggerPreviewService(
             ? [Permission.EnvironmentView, Permission.DeploymentView, Permission.DeploymentCreate]
             : [Permission.EnvironmentView];
 
-        var grantSets = new List<IReadOnlyList<RoleScopeGrant>>(required.Length);
+        var grantSets = new List<PermissionGrants>(required.Length);
 
         foreach (var permission in required)
         {
@@ -434,14 +435,19 @@ public sealed class ProjectTriggerPreviewService(
 
             if (grants.Count == 0) return [];
 
-            grantSets.Add(grants);
+            grantSets.Add(new PermissionGrants(permission, grants));
         }
+
+        var targets = spaceEnvironmentIds
+            .Select(envId => new ResourceScopeTarget(project.Id, project.ProjectGroupId, envId))
+            .ToList();
+        var accessLevels = await projectAccess.GetLevelsAsync(grantSets, targets, ct).ConfigureAwait(false);
 
         return spaceEnvironmentIds.Where(envId =>
         {
             var target = new ResourceScopeTarget(project.Id, project.ProjectGroupId, envId);
 
-            return grantSets.All(grants => ResourceScopeRules.Covers(grants, [target]));
+            return grantSets.All(set => ResourceScopeRules.Covers(set.Grants, [target], accessLevels));
         });
     }
 

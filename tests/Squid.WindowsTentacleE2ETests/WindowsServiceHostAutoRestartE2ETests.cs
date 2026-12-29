@@ -34,8 +34,9 @@ namespace Squid.WindowsTentacleE2ETests;
 /// <see cref="WindowsServiceHost"/>, capture the running PID, force-kill via
 /// <see cref="Process.Kill(bool)"/> (which translates to <c>TerminateProcess</c> —
 /// SCM treats this as an unexpected failure), then poll <c>sc query</c> for
-/// transition back to RUNNING within 30 seconds. Assert a DIFFERENT PID, proving
-/// SCM spawned a fresh process rather than the test seeing a stale state.</para>
+/// transition back to RUNNING within 30 seconds. Assert that its process STARTED LATER
+/// than the killed one, proving SCM spawned a fresh process rather than the test seeing
+/// a stale state. A PID proves nothing: Windows may give the freed one to the new process.</para>
 ///
 /// <para><b>Tier</b>: 🟢 High-fidelity. Real <c>sc.exe</c>, real SCM database, real
 /// ServiceBase host process spawned by SCM, real kernel-level TerminateProcess. Skip
@@ -46,7 +47,7 @@ namespace Squid.WindowsTentacleE2ETests;
 public class WindowsServiceHostAutoRestartE2ETests
 {
     [Fact]
-    public void ServiceCrashesUnexpectedly_ScmRestartsWithinThirtySeconds_NewPidProvesFreshProcess()
+    public void ServiceCrashesUnexpectedly_ScmRestartsWithinThirtySeconds_ALaterStartProvesFreshProcess()
     {
         if (!WindowsServiceFixture.IsAvailable) return;
 
@@ -78,7 +79,8 @@ public class WindowsServiceHostAutoRestartE2ETests
             // Process.Kill issues TerminateProcess, which SCM treats as an unexpected
             // failure (NOT a Stop request). The failure-actions policy registered by
             // WindowsServiceHost.Install kicks in: "restart after 10000ms".
-            var processToKill = Process.GetProcessById(pidBeforeKill);
+            using var processToKill = Process.GetProcessById(pidBeforeKill);
+            var startedBeforeKill = processToKill.StartTime;
             processToKill.Kill(entireProcessTree: true);
             processToKill.WaitForExit(TimeSpan.FromSeconds(10));
 
@@ -112,20 +114,23 @@ public class WindowsServiceHostAutoRestartE2ETests
                     $"  2. `sc qfailureflag {ctx.ServiceName}` should be 1 (restart on any failure)\n" +
                     "  3. Event Viewer Application + System logs for any error suppressing the restart");
 
-            // ──── STAGE 5: Verify NEW PID — proves a fresh process spawned ────────
+            // ──── STAGE 5: Verify a LATER START — proves a fresh process spawned ──
             //
             // Without this assertion, the test could falsely pass if `sc query` just
-            // reflects a cached state. A different PID is hard proof that SCM ran the
-            // ImagePath again and produced a new OS process.
+            // reflects a cached state. A later start is hard proof that SCM ran the
+            // ImagePath again and produced a new OS process, also when Windows gives
+            // it the PID the killed one had.
             var pidAfterRestart = QueryServicePid(ctx.ServiceName);
             pidAfterRestart.ShouldBeGreaterThan(0,
                 customMessage: "sc queryex returned no PID after auto-restart — SCM state inconsistent.");
 
-            pidAfterRestart.ShouldNotBe(pidBeforeKill,
+            using var restarted = Process.GetProcessById(pidAfterRestart);
+
+            restarted.StartTime.ShouldBeGreaterThan(startedBeforeKill,
                 customMessage:
-                    $"After auto-restart, PID is still {pidAfterRestart} (same as before kill). " +
-                    "Either the kill didn't actually terminate the process OR sc queryex is returning " +
-                    "stale data. SCM should have re-spawned the binary, producing a fresh OS PID.");
+                    $"After auto-restart, the service's process (PID {pidAfterRestart}, before the kill {pidBeforeKill}) " +
+                    "is the one that ran before. Either the kill didn't actually terminate it OR sc queryex is " +
+                    "returning stale data. SCM should have re-spawned the binary.");
         }
         finally
         {

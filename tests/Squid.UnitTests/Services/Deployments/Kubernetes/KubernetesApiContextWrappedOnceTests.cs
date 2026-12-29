@@ -239,7 +239,7 @@ public class KubernetesApiContextWrappedOnceTests
     {
         public string ExecutedScript { get; private set; }
 
-        public Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
+        public Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null, ScriptOutputSink outputSink = null)
         {
             var scriptPath = Regex.Match(arguments, "\"([^\"]+)\"").Groups[1].Value;
 
@@ -252,14 +252,14 @@ public class KubernetesApiContextWrappedOnceTests
     /// <summary>Real <see cref="LocalProcessRunner"/>, with the shim directory first on PATH.</summary>
     private sealed class PathPrependingRunner(ILocalProcessRunner inner, string shimDir) : ILocalProcessRunner
     {
-        public Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
+        public Task<ScriptExecutionResult> RunAsync(string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null, ScriptOutputSink outputSink = null)
         {
             var env = new Dictionary<string, string>(environmentVariables ?? new Dictionary<string, string>())
             {
                 ["PATH"] = $"{shimDir}:{System.Environment.GetEnvironmentVariable("PATH")}"
             };
 
-            return inner.RunAsync(executable, arguments, workDir, ct, timeout, masker, env);
+            return inner.RunAsync(executable, arguments, workDir, ct, timeout, masker, env, outputSink);
         }
     }
 

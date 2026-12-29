@@ -24,6 +24,7 @@ public sealed partial class OctopusImportConfirmationRunner(IOctopusImportSessio
             if (IsSettled()) return await CurrentOutcomeAsync(ct).ConfigureAwait(false);
 
             await EnsureConfirmableAsync(ct).ConfigureAwait(false);
+            await EnsureEveryProjectReachedAsync(ct).ConfigureAwait(false);
             await BuildSnapshotAsync(ct).ConfigureAwait(false);
             await EnsureImportPermissionsAsync(ct).ConfigureAwait(false);
 

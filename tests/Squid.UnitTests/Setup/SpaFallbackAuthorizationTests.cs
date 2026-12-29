@@ -1,7 +1,7 @@
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -27,11 +27,10 @@ public sealed class SpaFallbackAuthorizationTests : IAsyncLifetime
         Directory.CreateDirectory(Path.Combine(_contentRoot, "wwwroot"));
         File.WriteAllText(Path.Combine(_contentRoot, "wwwroot", "index.html"), "<html>squid-spa</html>");
 
-        var port = FreePort();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _contentRoot });
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "unit-test-key-that-is-long-enough-1234567890" }).Build();
 
-        builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddCustomAuthentication(configuration);
         builder.Services.AddSingleton(Mock.Of<IApiKeyAuthenticationService>());
 
@@ -45,7 +44,7 @@ public sealed class SpaFallbackAuthorizationTests : IAsyncLifetime
 
         await _app.StartAsync();
 
-        _client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 
     public async Task DisposeAsync()
@@ -82,15 +81,5 @@ public sealed class SpaFallbackAuthorizationTests : IAsyncLifetime
         var response = await _client.GetAsync("/api/does-not-exist");
 
         (await response.Content.ReadAsStringAsync()).ShouldNotContain("squid-spa");
-    }
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-
-        return port;
     }
 }

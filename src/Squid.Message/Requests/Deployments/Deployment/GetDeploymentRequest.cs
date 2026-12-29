@@ -6,7 +6,7 @@ using Squid.Message.Response;
 
 namespace Squid.Message.Requests.Deployments.Deployment;
 
-[RequiresPermission(Permission.DeploymentView)]
+[RequiresPermission(Permission.DeploymentView, ThroughRoleOnly = true)]
 [MessageSummary("Get a deployment.")]
 public class GetDeploymentRequest : IRequest, ISpaceScoped
 {

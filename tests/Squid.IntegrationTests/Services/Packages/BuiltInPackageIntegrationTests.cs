@@ -14,11 +14,13 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Publishing;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Commands.Deployments.ExternalFeed;
 using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Commands.Spaces;
@@ -137,11 +139,56 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         return Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
     }
 
+    // Whatever writes a version's file writes where it came from in the same statement: the old origin never stays beside a new file.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WritingAVersionAgain_ReplacesWhereItCameFrom(bool restores)
+    {
+        var setup = await SetUpAsync();
+
+        await PushFromAsync(Zip("one"), "aaaaaaaaaa");
+        (await OriginAsync()).Commit.ShouldBe("aaaaaaaaaa");
+
+        if (restores) await Run<IRepository>(r => r.Database.ExecuteSqlRawAsync("UPDATE builtin_package SET blob_deleted_date = now()"));
+
+        await PushFromAsync(Zip(restores ? "one" : "two"), "bbbbbbbbbb");
+        (await OriginAsync()).Commit.ShouldBe("bbbbbbbbbb");
+
+        async Task<PackageOrigin> OriginAsync()
+        {
+            var row = (await RowsAsync()).Single();
+
+            return PackageOrigins.Read(row.Origin, row.Sha256);
+        }
+
+        Task PushFromAsync(byte[] bytes, string gitSha)
+        {
+            var command = new PushBuiltInPackageCommand { SpaceId = setup.SpaceId, FileName = "Acme.Web.1.0.0.zip", Version = "1.0.0", Replace = !restores, GitSha = gitSha, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length };
+
+            return Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(push => push.PushAsync(command, CancellationToken.None));
+        }
+    }
+
     private Task<List<BuiltInPackage>> RowsAsync() => Run<IRepository, List<BuiltInPackage>>(r => r.QueryNoTracking<BuiltInPackage>().OrderBy(p => p.Id).ToListAsync());
 
     private Task<long> ScalarAsync(string sql) => Run<IRepository, long>(r => r.Database.SqlQueryRaw<long>(sql).SingleAsync());
 
     private string[] BlobFiles() => Directory.Exists(_root) ? Directory.GetFiles(_root, "*", SearchOption.AllDirectories).Where(f => !f.Contains(".squid-tmp")).ToArray() : [];
+
+    // Tests that run at the same time stage their uploads in the same folder: theirs go away by themselves, one left behind stays.
+    private static async Task<List<string>> LeftBehindAsync(IEnumerable<string> staged)
+    {
+        var left = staged.ToList();
+
+        for (var i = 0; i < 100 && left.Count > 0; i++)
+        {
+            await Task.Delay(100);
+            left.RemoveAll(path => !File.Exists(path));
+        }
+
+        return left;
+    }
 
     private static string[] StagedUploads() => Directory.GetFiles(Squid.Core.Services.Common.ServerPrivateDirectory.Resolve("squid-builtin-push"), "*.upload");
 
@@ -488,7 +535,7 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         await Should.ThrowAsync<UnsupportedPackageFormatException>(() => PushAsync(setup.SpaceId, Encoding.UTF8.GetBytes("not an archive")));
         await Should.ThrowAsync<PackageVersionAlreadyExistsException>(() => PushAsync(setup.SpaceId, Zip("other"), version: "1.0.1"));
 
-        StagedUploads().Except(before).ShouldBeEmpty();
+        (await LeftBehindAsync(StagedUploads().Except(before))).ShouldBeEmpty();
     }
 
     // === store delete guard ===
@@ -710,6 +757,21 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         var listed = await Run<IBuiltInPackageQueryService, ListBuiltInPackageVersionsResponseData>(q => q.ListVersionsAsync(new ListBuiltInPackageVersionsRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web" }, CancellationToken.None));
 
         listed.Versions.Single().Facts.ShouldBeNull("lists stay light");
+    }
+
+    [Fact]
+    public async Task Push_StoresTheVariablesAnExampleFileNames_AndNothingOfARealOne()
+    {
+        var setup = await SetUpAsync();
+        var bytes = ZipOf(new[] { (".env.example", "PORT=3000\nSTRIPE_SECRET_KEY=\nTITLE=a\0b\n"), (".env", "STRIPE_SECRET_KEY=do-not-keep-4711") });
+
+        await PushAsync(setup.SpaceId, bytes, packageId: "Acme.Web", version: "1.0.0");
+
+        var dto = await Run<IBuiltInPackageQueryService, Squid.Message.Models.BuiltInPackages.BuiltInPackageVersionDto>(q => q.GetVersionAsync(new GetBuiltInPackageVersionRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web", Version = "1.0.0" }, CancellationToken.None));
+
+        dto.Facts.Variables.Select(v => (v.Name, v.Kind, v.Secret, v.Source.Line)).ShouldBe([("PORT", PackageVariableKind.Platform, false, 1), ("STRIPE_SECRET_KEY", PackageVariableKind.Person, true, 2), ("TITLE", PackageVariableKind.Person, true, 3)]);
+        dto.Facts.Findings.Single().Value.ShouldBe(".env");
+        (await ScalarAsync("SELECT COUNT(*) AS \"Value\" FROM builtin_package WHERE facts::text LIKE '%4711%'")).ShouldBe(0);
     }
 
     [Fact]

@@ -87,6 +87,7 @@ public sealed class BuiltInPackageQueryService(IBuiltInFeedLocator feeds, IBuilt
 
         dto.UsedByReleaseCount = used.ReleaseCount;
         dto.UsedBy = used.Newest;
+        dto.IsUsedOutOfSight = used.IsUsedOutOfSight;
 
         return dto;
     }

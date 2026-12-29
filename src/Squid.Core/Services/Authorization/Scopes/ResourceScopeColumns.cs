@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Authorization.Exceptions;
@@ -27,10 +28,10 @@ public static class ResourceScopeColumnMap
         [typeof(Channel)] = new ResourceScopeColumns<Channel>(Project: c => c.ProjectId),
         [typeof(DeploymentProcess)] = new ResourceScopeColumns<DeploymentProcess>(Project: p => p.ProjectId),
         [typeof(Deployment)] = new ResourceScopeColumns<Deployment>(Project: d => d.ProjectId, Environment: d => d.EnvironmentId),
+        [typeof(AppSetupRun)] = new ResourceScopeColumns<AppSetupRun>(Project: r => r.ProjectId),
         [typeof(ServerTask)] = new ResourceScopeColumns<ServerTask>(Project: t => t.ProjectId, Environment: t => t.EnvironmentId),
         [typeof(Event)] = new ResourceScopeColumns<Event>(Project: e => e.ProjectId, Environment: e => e.EnvironmentId),
-        [typeof(VariableSet)] = new ResourceScopeColumns<VariableSet>(Project: v => v.OwnerType == VariableSetOwnerType.Project ? v.OwnerId : null, Environment: v => v.OwnerType == VariableSetOwnerType.Environment ? v.OwnerId : null),
-        [typeof(ResourceScopeTarget)] = new ResourceScopeColumns<ResourceScopeTarget>(Project: t => t.ProjectId, ProjectGroup: t => t.ProjectId == null ? t.ProjectGroupId : null, Environment: t => t.EnvironmentId)
+        [typeof(VariableSet)] = new ResourceScopeColumns<VariableSet>(Project: v => v.OwnerType == VariableSetOwnerType.Project ? v.OwnerId : null, Environment: v => v.OwnerType == VariableSetOwnerType.Environment ? v.OwnerId : null)
     };
 
     private static readonly Dictionary<Type, object> Placements = new()

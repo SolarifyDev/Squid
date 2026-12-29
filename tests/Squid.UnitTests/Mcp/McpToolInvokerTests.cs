@@ -298,14 +298,17 @@ public class McpToolInvokerTests
         described["fields"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
     }
 
-    [Fact]
-    public async Task TheWaitTool_BindsTheCursorAndWait_AndDefaultsTakeToTheLogTail()
+    // How many lines it carries when the call does not say depends on what it waits for (200, or the last 30 of a wait for the end), so the tool fills in none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheWaitTool_BindsTheCursorAndWait_AndLeavesTheNumberOfLinesToTheWait(bool untilDone)
     {
-        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5 });
+        await _host.CallAsync(McpTools.WaitTask, new { taskId = 42, afterSequenceNumber = 7, waitSeconds = 5, untilDone });
 
         var sent = (WaitServerTaskProgressRequest)_host.Mediator.Sent.Single();
 
-        (sent.TaskId, sent.AfterSequenceNumber, sent.WaitSeconds, sent.Take).ShouldBe((42, 7L, 5, McpSetting.DefaultLogTailLines));
+        (sent.TaskId, sent.AfterSequenceNumber, sent.WaitSeconds, sent.UntilDone, sent.Take).ShouldBe((42, 7L, 5, untilDone, null));
     }
 
     [Fact]
@@ -442,6 +445,8 @@ public class McpToolInvokerTests
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
         McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask or McpTools.ListInterruptions => new { taskId = 1 },
+        McpTools.WaitUpgrade => new { machineId = 1 },
+        McpTools.WaitImport => new { sessionId = "0f8fad5b-d9cb-469f-a165-70867728950e" },
         McpTools.DescribeStepType => new { type = "Squid.Script" },
         McpTools.DescribeResourceType => new { kind = "accounts" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
@@ -450,6 +455,7 @@ public class McpToolInvokerTests
         McpTools.PlanCreateRelease => new { projectId = 5, channelId = 6, version = "1.0.0" },
         McpTools.PlanDeploy => new { releaseId = 7, environmentId = 8 },
         McpTools.PreparePackageUpload => UploadArguments(),
+        McpTools.PrepareAppUpload => new { projectId = 5, version = "1.2.3", sizeBytes = 42, sha256 = new string('a', 64) },
         McpTools.WaitUpload => new { ticketId = "0123456789abcdef0123456789abcdef" },
         McpTools.RecommendRecipes => new { packageId = "Acme.Web", version = "1.2.3", spaceId = 3 },
         McpTools.PlanPublish => new { packageId = "Acme.Web", version = "1.2.3", environmentId = 8, targetRoles = new[] { "web" }, inputs = new { hostPort = "8080" }, spaceId = 3 },

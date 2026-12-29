@@ -7,4 +7,7 @@ public sealed record AssistantToolCall(int UserId, int SpaceId, string ToolName,
 
     /// <summary>The call comes from a harness over HTTP (see <c>IAssistantRunFeature.HttpBound</c>): a wait inside a tool is capped like any other MCP client's.</summary>
     public bool HttpBound { get; init; }
+
+    /// <summary>Hears how a long call is going while it runs; null when nobody asked.</summary>
+    public Func<string, CancellationToken, Task> OnProgress { get; init; }
 }

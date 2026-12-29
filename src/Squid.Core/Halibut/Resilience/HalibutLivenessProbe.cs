@@ -6,7 +6,8 @@ namespace Squid.Core.Halibut.Resilience;
 
 /// <summary>
 /// Liveness probe that talks to the agent through the existing Halibut
-/// capabilities service. A successful GetCapabilities round-trip within the
+/// capabilities service, past the answer Halibut keeps for a minute: that one
+/// would call an agent alive that has gone since. A successful GetCapabilities round-trip within the
 /// supplied timeout means the agent is responsive; anything else (timeout,
 /// transport exception) is treated as unreachable. The probe never throws —
 /// callers get a boolean so they can implement their own consecutive-failure
@@ -31,7 +32,7 @@ public sealed class HalibutLivenessProbe : IAgentLivenessProbe, IScopedDependenc
         try
         {
             var client = _clientFactory.CreateCapabilitiesClient(endpoint);
-            var probeTask = client.GetCapabilitiesAsync(new CapabilitiesRequest());
+            var probeTask = client.GetCapabilitiesAsync(CapabilitiesRequest.AnsweredByTheAgent());
             var timeoutTask = Task.Delay(timeout, cts.Token);
 
             var completed = await Task.WhenAny(probeTask, timeoutTask).ConfigureAwait(false);

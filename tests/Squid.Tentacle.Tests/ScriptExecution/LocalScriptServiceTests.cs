@@ -1178,6 +1178,76 @@ public class LocalScriptServiceTests : IDisposable
                           $"{string.Join("\n", failures)}");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CancelScript_NormalDeploymentAfterAgentRestart_CompletesImmediatelyOnFirstCall(bool v2)
+    {
+        DiskSpaceChecker.Enabled = false;
+        var workRoot = Path.Combine(Path.GetTempPath(), $"squid-restart-cancel-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(workRoot);
+        var ticket = new ScriptTicket($"restart-normal-{Guid.NewGuid():N}");
+        _createdTickets.Add(ticket.TaskId);
+        try
+        {
+            var firstAgent = LocalScriptService.ForWorkspace(workRoot);
+
+            if (v2)
+            {
+                firstAgent.StartScript(new Squid.Message.Contracts.Tentacle.V2.StartScriptCommandV2
+                {
+                    ScriptTicket = ticket,
+                    ScriptBody = "sleep 30",
+                    ScriptIsolationMutexTimeout = TimeSpan.FromMinutes(1),
+                    RequireProcessTreeStop = false
+                });
+            }
+            else
+            {
+                firstAgent.StartScript(new StartScriptCommand(
+                    ticket,
+                    "sleep 30",
+                    ScriptIsolationLevel.NoIsolation,
+                    TimeSpan.FromMinutes(1),
+                    null,
+                    [],
+                    null,
+                    TimeSpan.Zero) { RequireProcessTreeStop = false });
+            }
+
+            // Simulate the script process dying and the agent restarting on the same workspace root
+            // without running CancelScript through the first agent instance.
+            var workDir = Path.Combine(Path.GetTempPath(), $"squid-tentacle-{ticket.TaskId}");
+            var store = new ScriptStateStoreFactory().Create(workDir);
+            store.Exists().ShouldBeTrue();
+            var state = store.Load();
+            if (state.ProcessId is > 0)
+            {
+                try { Process.GetProcessById(state.ProcessId.Value).Kill(entireProcessTree: true); }
+                catch { }
+            }
+
+            var restartedAgent = LocalScriptService.ForWorkspace(workRoot);
+            if (v2)
+            {
+                var status = restartedAgent.CancelScript(new Squid.Message.Contracts.Tentacle.V2.CancelScriptCommandV2(ticket, 0));
+                status.State.ShouldBe(Squid.Message.Contracts.Tentacle.V2.ScriptStateV2.Completed);
+                status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+            }
+            else
+            {
+                var status = restartedAgent.CancelScript(new CancelScriptCommand(ticket, 0));
+                status.State.ShouldBe(ProcessState.Complete);
+                status.ExitCode.ShouldBe(ScriptExitCodes.Canceled);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(workRoot))
+                Directory.Delete(workRoot, recursive: true);
+        }
+    }
+
     public void Dispose()
     {
         foreach (var ticketId in _createdTickets)

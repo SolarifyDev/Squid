@@ -1,11 +1,21 @@
+using System.IO;
 using System.Linq;
 using System.Net;
+using System.Reflection;
+using Autofac.Core;
+using FluentValidation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Squid.Api.Errors;
+using Squid.Api.Mcp;
 using Squid.Api.Routing;
+using Squid.Core.Middlewares.SpaceScope;
+using Squid.Core.Settings.Authentication;
 using Squid.Core.Services.Deployments.Environments.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.OctopusImport.Exceptions;
@@ -74,22 +84,146 @@ public class CanonicalResponseRulesTests
     }
 
     [Theory]
-    [InlineData(true, typeof(DeploymentEntityNotFoundException), HttpStatusCode.NotFound)]
-    [InlineData(true, typeof(EnvironmentNotFoundException), HttpStatusCode.NotFound)]
-    [InlineData(true, typeof(InvalidOperationException), HttpStatusCode.InternalServerError)]     // an unmarked exception keeps its mapping
-    [InlineData(false, typeof(DeploymentEntityNotFoundException), HttpStatusCode.InternalServerError)]   // legacy keeps the table's mapping
-    [InlineData(false, typeof(EnvironmentNotFoundException), HttpStatusCode.InternalServerError)]
-    [InlineData(true, typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]
-    [InlineData(true, typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.Conflict)]
-    [InlineData(false, typeof(PackageStoreNameConflictException), HttpStatusCode.InternalServerError)]   // legacy keeps the table's mapping (here the stand-in 500)
-    [InlineData(false, typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.InternalServerError)]
-    public void MarkedException_IsItsCanonicalStatus_OnlyOnACanonicalRoute(bool canonical, Type exceptionType, HttpStatusCode expected)
+    [InlineData(typeof(DeploymentEntityNotFoundException), HttpStatusCode.NotFound)]
+    [InlineData(typeof(EnvironmentNotFoundException), HttpStatusCode.NotFound)]
+    [InlineData(typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]
+    [InlineData(typeof(OctopusImportSessionStateTransitionException), HttpStatusCode.Conflict)]
+    [InlineData(typeof(UnmappedConflict), HttpStatusCode.Conflict)]
+    [InlineData(typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden)]
+    [InlineData(typeof(InvalidOperationException), HttpStatusCode.InternalServerError)]     // an unmarked exception keeps its mapping
+    public void AnException_IsItsCanonicalStatus_TheSameForAnAgent(Type exceptionType, HttpStatusCode expected)
     {
-        var httpContext = new DefaultHttpContext();
+        var exception = ExceptionOf(exceptionType);
 
-        httpContext.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(canonical ? [new CanonicalRouteMetadata("X_Y")] : []), "test"));
+        CanonicalErrorRule.From(exception).Code.ShouldBe(expected);
+        McpToolResults.Error(exception).StructuredContent!.Value.GetProperty("code").GetInt32().ShouldBe((int)expected);
+    }
 
-        ConflictRule.ForException(httpContext, ExceptionOf(exceptionType), NotFoundRule.ForException(httpContext, ExceptionOf(exceptionType), HttpStatusCode.InternalServerError)).ShouldBe(expected);
+    private const string Ours = "Authentication:Jwt:SymmetricKey is not configured";
+    private const string Neutral = "Squid ran into an unexpected error. Its log says more.";
+
+    // A fault keeps the sentence Squid's own code wrote for it, and nothing of what a library said.
+    [Theory]
+    [InlineData("ours", Ours)]
+    [InlineData("ours, thrown again over an await", Ours)]
+    [InlineData("theirs", Neutral)]
+    [InlineData("theirs, thrown again over an await", Neutral)]
+    [InlineData("ours around theirs", "The package could not be read")]
+    [InlineData("ours around ours", "The package could not be read → " + Ours)]
+    [InlineData("theirs around ours", Neutral)]
+    [InlineData("a wrapper around ours: reflection", Ours)]
+    [InlineData("a wrapper around ours: the container", Ours)]
+    [InlineData("a wrapper around ours: a task", Ours)]
+    [InlineData("wrappers in wrappers around ours", Ours)]
+    [InlineData("a wrapper around ours around theirs", "The package could not be read")]
+    [InlineData("a wrapper around theirs", Neutral)]
+    [InlineData("several at once", Neutral)]
+    [InlineData("never thrown", Neutral)]
+    [InlineData("another assembly whose name starts like ours", Neutral)]
+    public async Task AFault_SaysOnlyWhatSquidSaid(string whose, string expected)
+    {
+        var exception = whose switch
+        {
+            "ours" => Thrown(ThrowOurs),
+            "ours, thrown again over an await" => await ThrownOverAnAwaitAsync(ThrowOurs),
+            "theirs" => Thrown(ThrowTheirs),
+            "theirs, thrown again over an await" => await ThrownOverAnAwaitAsync(ThrowTheirs),
+            "ours around theirs" => OursAround(Thrown(ThrowTheirs)),
+            "ours around ours" => OursAround(Thrown(ThrowOurs)),
+            "theirs around ours" => new IOException("secret.txt", Thrown(ThrowOurs)) { Source = "System.Private.CoreLib" },
+            "a wrapper around ours: reflection" => new TargetInvocationException(Thrown(ThrowOurs)),
+            "a wrapper around ours: the container" => new DependencyResolutionException("secret.txt", Thrown(ThrowOurs)),
+            "a wrapper around ours: a task" => Thrown(() => Task.Run(ThrowOurs).Wait()),
+            "wrappers in wrappers around ours" => new AggregateException(new DependencyResolutionException("secret.txt", new TargetInvocationException(Thrown(ThrowOurs)))),
+            "a wrapper around ours around theirs" => new TargetInvocationException(OursAround(Thrown(ThrowTheirs))),
+            "a wrapper around theirs" => new TargetInvocationException(Thrown(ThrowTheirs)),
+            "several at once" => new AggregateException(Thrown(ThrowOurs), Thrown(ThrowTheirs)),
+            "never thrown" => new InvalidOperationException("secret.txt"),
+            _ => new InvalidOperationException("secret.txt") { Source = "Squid.CoreExtras" }
+        };
+
+        var before = SquidErrorResponses.From(exception);
+        var answer = CanonicalErrorRule.From(exception);
+
+        answer.Msg.ShouldBe(expected);
+        (answer.Code, answer.ErrorKind).ShouldBe((before.Code, before.ErrorKind), "only the text is another");
+        McpToolResults.Error(exception).StructuredContent!.Value.GetProperty("msg").GetString().ShouldBe(expected);
+    }
+
+    // The caller can put these right, so they are told what is wrong with what they sent, and nothing of where it was to go.
+    [Theory]
+    [InlineData("23505", "Something with the same name or key already exists. Squid's log says more.")]
+    [InlineData("22001", "One of the values is too long. Squid's log says more.")]
+    [InlineData("23503", "It is still in use, or something it refers to no longer exists. Squid's log says more.")]
+    [InlineData("42P01", Neutral)]
+    [InlineData("22021", Neutral)]
+    public void AValueTheDatabaseRefused_IsToldByItsKind_AndNamesNothingInside(string sqlState, string expected)
+    {
+        var bare = Refused(sqlState);
+        var saved = new DbUpdateException("An error occurred while saving secret_table", bare);
+
+        foreach (var exception in new Exception[] { bare, saved, new TargetInvocationException(saved), new AggregateException(bare) })
+        {
+            var answer = CanonicalErrorRule.From(exception);
+
+            (answer.Code, answer.Msg, answer.ErrorKind).ShouldBe((HttpStatusCode.InternalServerError, expected, null));
+        }
+
+        CanonicalErrorRule.From(new IOException("secret.txt", bare)).Msg.ShouldBe(Neutral, "no save, so not known to be about what was sent");
+        SquidErrorResponses.From(saved).Msg.ShouldContain("secret_table", customMessage: "an older route answers as it did");
+    }
+
+    [Fact]
+    public void AFaultReader_SaysTheSame_AndNothingOfARefusal()
+    {
+        var reader = new SquidFaultReader();
+
+        reader.Read(Refused("23505")).ShouldStartWith("Something with the same name or key already exists.");
+        reader.Read(Thrown(ThrowTheirs)).ShouldBe(Neutral);
+        reader.Read(new UnauthorizedAccessException("Sign in")).ShouldBeNull();
+        reader.Read(new UnmappedConflict()).ShouldBeNull();
+    }
+
+    private static PostgresException Refused(string sqlState) => new("secret_table refused it", "ERROR", "ERROR", sqlState, constraintName: "ix_secret_table_name", tableName: "secret_table");
+
+    // A refusal is no fault: whoever threw it, its text is what the caller has to put right.
+    [Fact]
+    public void ARefusal_KeepsTheWordsOfALibrary()
+    {
+        var validator = new InlineValidator<Created>();
+        validator.RuleFor(c => c.Id).GreaterThan(0);
+        var validation = Thrown(() => validator.ValidateAndThrow(new Created()));
+        var around = new UnauthorizedAccessException("Sign in", Thrown(ThrowTheirs));
+
+        validation.Source.ShouldBe("FluentValidation");
+        CanonicalErrorRule.From(validation).Msg.ShouldContain("must be greater than '0'");
+        CanonicalErrorRule.From(around).Msg.ShouldContain("secret.txt");
+    }
+
+    // An older route answers as it always did.
+    [Fact]
+    public void AFault_OnALegacyRoute_KeepsItsText() => SquidErrorResponses.From(Thrown(ThrowTheirs)).Msg.ShouldContain("secret.txt");
+
+    private static void ThrowOurs() => JwtDerivedKey.Derive(null, "test");
+
+    private static void ThrowTheirs() => File.ReadAllText("/no-such-folder/secret.txt");
+
+    private static Exception OursAround(Exception inner) => new InvalidOperationException("The package could not be read", inner) { Source = "Squid.Core" };
+
+    private static async Task<Exception> ThrownOverAnAwaitAsync(Action act)
+    {
+        try { await Task.Run(async () => { await Task.Yield(); act(); }); }
+        catch (Exception exception) { return exception; }
+
+        throw new ShouldAssertException("nothing was thrown");
+    }
+
+    private static Exception Thrown(Action act)
+    {
+        try { act(); }
+        catch (Exception exception) { return exception; }
+
+        throw new ShouldAssertException("nothing was thrown");
     }
 
     private static Exception ExceptionOf(Type type) => type.Name switch
@@ -97,6 +231,7 @@ public class CanonicalResponseRulesTests
         nameof(DeploymentEntityNotFoundException) => new DeploymentEntityNotFoundException("Project", 1),
         nameof(EnvironmentNotFoundException) => new EnvironmentNotFoundException(1),
         nameof(PackageStoreNameConflictException) => new PackageStoreNameConflictException("x"),
+        nameof(CrossSpaceAccessDeniedException) => new CrossSpaceAccessDeniedException(1, 2),
         nameof(UnmappedConflict) => new UnmappedConflict(),
         nameof(OctopusImportSessionStateTransitionException) => new OctopusImportSessionStateTransitionException(OctopusImportSessionState.Uploaded, OctopusImportSessionState.Uploaded),
         _ => new InvalidOperationException("x")
@@ -144,6 +279,8 @@ public class CanonicalResponseRulesTests
     [InlineData(false, typeof(DeploymentEntityNotFoundException), HttpStatusCode.InternalServerError)]   // legacy: the table's mapping (none → 500)
     [InlineData(false, typeof(PackageStoreNameConflictException), HttpStatusCode.Conflict)]              // legacy: the table's mapping (409)
     [InlineData(false, typeof(EnvironmentNotFoundException), HttpStatusCode.InternalServerError)]
+    [InlineData(true, typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden)]
+    [InlineData(false, typeof(CrossSpaceAccessDeniedException), HttpStatusCode.InternalServerError)]     // legacy: as it always answered
     public void GlobalExceptionFilter_AppliesTheMarkerRules_OnlyOnCanonicalRoutes(bool canonical, Type exceptionType, HttpStatusCode expected)
     {
         var httpContext = new DefaultHttpContext();

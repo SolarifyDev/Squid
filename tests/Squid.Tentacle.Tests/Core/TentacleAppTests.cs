@@ -391,7 +391,9 @@ public class TentacleAppTests : TimedTestBase
         await runTask;
 
         (handedToHost is Squid.Message.Contracts.Tentacle.V2.IScriptServiceV2).ShouldBe(backendServesV2);
-        capabilitiesHandedToHost.GetCapabilities(new CapabilitiesRequest()).SupportedServices.Contains(ScriptServiceCapabilities.V2).ShouldBe(backendServesV2, "the capability the server gates on must match what the host registers");
+        var services = capabilitiesHandedToHost.GetCapabilities(new CapabilitiesRequest()).SupportedServices;
+        services.Contains(ScriptServiceCapabilities.V2).ShouldBe(backendServesV2, "the capability the server gates on must match what the host registers");
+        services.Contains(ScriptServiceCapabilities.StatusWait).ShouldBe(backendServesV2, "only a backend that can tell whether there is news may promise to wait for it");
     }
 
     [Fact]

@@ -7,6 +7,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Squid.Api.Assistant.Exceptions;
 using Squid.Api.Mcp;
+using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Assistant.Identity;
 using Squid.Message.Models.Assistant;
 
@@ -77,6 +78,8 @@ public sealed class AssistantToolRun(AssistantToolCall call, ILifetimeScope scop
 
         try
         {
+            if (call.OnProgress != null) callScope.Resolve<ICallProgress>().Listen(call.OnProgress);
+
             var result = await callScope.Resolve<IMcpToolInvoker>().InvokeAsync(_tool, new McpToolRequest(_arguments), ct).ConfigureAwait(false);
 
             return ToResult(result);

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 using Squid.WindowsTentacleE2ETests.Infrastructure;
 
@@ -23,6 +24,40 @@ namespace Squid.WindowsTentacleE2ETests;
 [Trait("Category", WindowsUpgradeE2ECategories.StubSquidServer)]
 public sealed class StubSquidServerSmokeE2ETests
 {
+    [Fact]
+    public void HttpListener_WhosePortWasTaken_TriesAnother()
+    {
+        using var taken = TakePort();
+        var takenPort = ((IPEndPoint)taken.LocalEndpoint).Port;
+        var ports = new Queue<int>([takenPort, takenPort, LoopbackHttpListener.FreePort()]);
+
+        using var listener = LoopbackHttpListener.Start("127.0.0.1", ports.Dequeue, out var port);
+
+        listener.IsListening.ShouldBeTrue();
+        port.ShouldNotBe(takenPort);
+        ports.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void HttpListener_ThatNeverGetsAPort_Fails()
+    {
+        using var taken = TakePort();
+        var tried = 0;
+
+        Should.Throw<Exception>(() => LoopbackHttpListener.Start("127.0.0.1", () => { tried++; return ((IPEndPoint)taken.LocalEndpoint).Port; }, out _));
+
+        tried.ShouldBe(LoopbackHttpListener.Attempts);
+    }
+
+    // Windows binds an HttpListener to every address, the others to the one it names.
+    private static TcpListener TakePort()
+    {
+        var listener = new TcpListener(OperatingSystem.IsWindows() ? IPAddress.Any : IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
+        listener.Start();
+
+        return listener;
+    }
+
     [Fact]
     public async Task StartAsync_ExposesThumbprintAndPollingUri()
     {
@@ -102,13 +137,13 @@ public sealed class StubSquidServerSmokeE2ETests
     {
         // Each test gets its own stub via Rule 12.2 (unique resources). Two
         // stubs running in parallel MUST get different ports — proves the
-        // GetEphemeralPort helper actually queries the OS each time.
+        // OS is asked for a port each time.
         await using var stub1 = await StubSquidServer.StartAsync();
         await using var stub2 = await StubSquidServer.StartAsync();
 
         stub1.PollingPort.ShouldNotBe(stub2.PollingPort,
             customMessage: $"two concurrent stubs MUST have different ports (got {stub1.PollingPort} for both). " +
-                           $"If equal, GetEphemeralPort is caching or returning a hardcoded port — Phase 12.I+ parallel tests would deadlock.");
+                           $"If equal, the port is cached or hardcoded — Phase 12.I+ parallel tests would deadlock.");
     }
 
     [Fact]

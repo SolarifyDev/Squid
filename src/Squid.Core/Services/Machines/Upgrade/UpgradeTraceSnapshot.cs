@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Squid.Core.Services.Machines.Upgrade;
@@ -10,9 +12,9 @@ namespace Squid.Core.Services.Machines.Upgrade;
 /// holds per machine.
 ///
 /// <para>Persisted as a single JSON blob in <c>machine.last_upgrade_trace_json</c>
-/// once per upgrade (when the agent first reports a terminal status) and
-/// hydrated back into the in-memory store at server startup, so a server pod
-/// restart no longer erases how the most recent upgrade concluded.</para>
+/// each time it changed, and hydrated back into the in-memory store at server
+/// startup, so a server pod restart no longer erases how the most recent upgrade
+/// concluded.</para>
 ///
 /// <para>The wrapper keys (<c>status</c>/<c>events</c>/<c>log</c>) are explicit
 /// so the on-disk shape doesn't depend on a serializer naming policy; the nested
@@ -31,17 +33,14 @@ public sealed record UpgradeTraceSnapshot
     [JsonPropertyName("log")]
     public string Log { get; init; } = string.Empty;
 
+    /// <summary>Whether the machine reported nothing of an upgrade.</summary>
+    [JsonIgnore]
+    public bool IsEmpty => Status == null && Events is not { Count: > 0 } && string.IsNullOrEmpty(Log);
+
     /// <summary>
-    /// Stable dedup key for the durable persister. Two probes that observe the
-    /// SAME terminal outcome produce the same signature, so the persister writes
-    /// the snapshot exactly once per concluded upgrade instead of on every probe.
-    ///
-    /// <para>Built from the status string + the agent's <c>updatedAt</c>
-    /// (immutable once the status is terminal — the agent writes it once at
-    /// conclusion). On a schema-v1 agent that omits <c>updatedAt</c>, the status
-    /// string alone dedups correctly because a terminal status doesn't change
-    /// after the upgrade concludes. Not serialised.</para>
+    /// Dedup key for the persister: the same for two probes that heard the same,
+    /// another one as soon as a step, the status or the log is new. Not serialised.
     /// </summary>
     [JsonIgnore]
-    public string Signature => $"{Status?.Status}@{Status?.UpdatedAt?.ToString("O") ?? "-"}";
+    public string Signature => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this, UpgradeTracePersistence.SerializerOptions)));
 }

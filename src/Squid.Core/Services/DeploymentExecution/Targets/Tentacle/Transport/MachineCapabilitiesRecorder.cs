@@ -71,7 +71,9 @@ public sealed class MachineCapabilitiesRecorder : IMachineCapabilitiesRecorder
         AgentVersion = response.AgentVersion ?? string.Empty,
         SupportedServices = (IReadOnlyList<string>)response.SupportedServices ?? Array.Empty<string>(),
         InstalledRoles = ReadMetadata(response, "installedRoles"),
-        ServerTrust = ReadMetadata(response, ServerCertificateCapabilities.TrustMetadataKey)
+        ServerTrust = ReadMetadata(response, ServerCertificateCapabilities.TrustMetadataKey),
+        ScriptPodMode = ReadMetadata(response, "scriptPodMode"),
+        CanPatchKubernetesPods = InMemoryMachineRuntimeCapabilitiesCache.ReadYesNo(response.Metadata, "kubernetes.canPatchPods")
     };
 
     private static string ReadMetadata(CapabilitiesResponse response, string key)

@@ -13,7 +13,7 @@ public class AgentContractVersionTests
     [Fact]
     public void TheCurrentVersion_IsTheNewestInTheChangelog()
     {
-        AgentContextDto.CurrentContractVersion.ShouldBe(5);
+        AgentContextDto.CurrentContractVersion.ShouldBe(7);
         AgentContextDto.ContractChanges.Keys.Max().ShouldBe(AgentContextDto.CurrentContractVersion);
         AgentContextDto.ContractChanges.Keys.Order().ShouldBe(Enumerable.Range(1, AgentContextDto.CurrentContractVersion));
     }
@@ -48,10 +48,23 @@ public class AgentContractVersionTests
     }
 
     [Fact]
-    public void Version5_AddsProjectTriggerTypeCatalogsAndPreviews()
+    public void Version5_AddsTheWaitsForLongWork()
     {
-        AgentContextDto.ContractChanges[5].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_list_project_trigger_types", "squid_describe_project_trigger_type"]);
-        AgentContextDto.ContractChanges[5].ShouldContain(e => e.Contains("project triggers", StringComparison.Ordinal));
+        AgentContextDto.ContractChanges[5].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_wait_upgrade", "squid_wait_import"]);
+        AgentContextDto.ContractChanges[5].ShouldContain(e => e.StartsWith("previousStartedAt on an upgrade", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Version6_AddsTheUploadToAnApp()
+    {
+        AgentContextDto.ContractChanges[6].ShouldBe(["squid_prepare_app_upload"]);
+    }
+
+    [Fact]
+    public void Version7_AddsProjectTriggerTypeCatalogsAndPreviews()
+    {
+        AgentContextDto.ContractChanges[7].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_list_project_trigger_types", "squid_describe_project_trigger_type"]);
+        AgentContextDto.ContractChanges[7].ShouldContain(e => e.Contains("project triggers", StringComparison.Ordinal));
     }
 
     [Fact]

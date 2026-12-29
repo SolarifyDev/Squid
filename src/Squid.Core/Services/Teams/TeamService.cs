@@ -26,7 +26,7 @@ public interface ITeamService : IScopedDependency
     Task<PagedResult<TeamMemberDto>> ListMembersAsync(int teamId, PagedRequest page, CancellationToken ct = default);
 }
 
-public class TeamService(IMapper mapper, ITeamDataProvider teamDataProvider, IRepository repository, IScopedUserRoleDataProvider scopedUserRoleDataProvider) : ITeamService
+public class TeamService(IMapper mapper, ITeamDataProvider teamDataProvider, IRepository repository, IScopedUserRoleDataProvider scopedUserRoleDataProvider, IRoleGivingGuard roleGiving, IRoleGivingTransaction roleGivingTransaction) : ITeamService
 {
     public async Task<TeamDto> CreateAsync(CreateTeamCommand command, CancellationToken ct = default)
     {
@@ -108,17 +108,23 @@ public class TeamService(IMapper mapper, ITeamDataProvider teamDataProvider, IRe
         return new PagedResult<TeamDto> { Items = mapper.Map<List<TeamDto>>(teams.Items), TotalCount = teams.TotalCount };
     }
 
-    public async Task AddMemberAsync(int teamId, int userId, CancellationToken ct = default)
+    public Task AddMemberAsync(int teamId, int userId, CancellationToken ct = default) => roleGivingTransaction.RunAsync(() => JoinAsync(new TeamMember { TeamId = teamId, UserId = userId }, ct), ct);
+
+    private async Task<TeamMember> JoinAsync(TeamMember member, CancellationToken ct)
     {
-        var team = await teamDataProvider.GetByIdAsync(teamId, ct).ConfigureAwait(false);
+        var team = await teamDataProvider.GetByIdAsync(member.TeamId, ct).ConfigureAwait(false);
 
         if (team == null)
-            throw new TeamNotFoundException(teamId);
+            throw new TeamNotFoundException(member.TeamId);
 
         if (team.IsBuiltIn && team.Name == "Everyone")
             throw new EveryoneTeamMembershipException(EveryoneTeamMembershipException.Add);
 
-        await teamDataProvider.AddMemberAsync(new TeamMember { TeamId = teamId, UserId = userId }, ct: ct).ConfigureAwait(false);
+        await roleGiving.EnsureMayAddMemberAsync(member.TeamId, ct).ConfigureAwait(false);
+
+        await teamDataProvider.AddMemberAsync(member, ct: ct).ConfigureAwait(false);
+
+        return member;
     }
 
     public async Task RemoveMemberAsync(int teamId, int userId, CancellationToken ct = default)

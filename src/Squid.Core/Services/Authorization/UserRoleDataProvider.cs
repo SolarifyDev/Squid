@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.DataSeeding;
 using Squid.Message.Response;
 
 namespace Squid.Core.Services.Authorization;
@@ -8,9 +9,13 @@ public interface IUserRoleDataProvider : IScopedDependency
 {
     Task<UserRole> GetByIdAsync(int id, CancellationToken ct = default);
     Task<UserRole> GetByNameAsync(string name, CancellationToken ct = default);
+    /// <summary>The role Squid added for the definition, never a custom one that has its name; null when it was not added.</summary>
+    Task<UserRole> GetBuiltInAsync(BuiltInRoleDefinition definition, CancellationToken ct = default);
     Task<List<UserRole>> GetAllAsync(CancellationToken ct = default);
     Task<PagedResult<UserRole>> GetPageAsync(int skip, int take, CancellationToken ct = default);
     Task<List<string>> GetPermissionsAsync(int userRoleId, CancellationToken ct = default);
+    /// <summary>The permissions of several roles, in one query.</summary>
+    Task<ILookup<int, string>> GetPermissionsAsync(IReadOnlyCollection<int> userRoleIds, CancellationToken ct = default);
     Task AddAsync(UserRole role, bool forceSave = true, CancellationToken ct = default);
     Task UpdateAsync(UserRole role, bool forceSave = true, CancellationToken ct = default);
     Task DeleteAsync(UserRole role, bool forceSave = true, CancellationToken ct = default);
@@ -27,6 +32,13 @@ public class UserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repository
     public async Task<UserRole> GetByNameAsync(string name, CancellationToken ct = default)
     {
         return await repository.FirstOrDefaultAsync<UserRole>(x => x.Name == name, ct).ConfigureAwait(false);
+    }
+
+    public async Task<UserRole> GetBuiltInAsync(BuiltInRoleDefinition definition, CancellationToken ct = default)
+    {
+        var names = definition.Names;
+
+        return await repository.FirstOrDefaultAsync<UserRole>(x => x.IsBuiltIn && names.Contains(x.Name), ct).ConfigureAwait(false);
     }
 
     public async Task<List<UserRole>> GetAllAsync(CancellationToken ct = default)
@@ -48,6 +60,13 @@ public class UserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repository
     {
         return await repository.Query<UserRolePermission>(x => x.UserRoleId == userRoleId)
             .Select(x => x.Permission).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<ILookup<int, string>> GetPermissionsAsync(IReadOnlyCollection<int> userRoleIds, CancellationToken ct = default)
+    {
+        var permissions = await repository.QueryNoTracking<UserRolePermission>(x => userRoleIds.Contains(x.UserRoleId)).ToListAsync(ct).ConfigureAwait(false);
+
+        return permissions.ToLookup(x => x.UserRoleId, x => x.Permission);
     }
 
     public async Task AddAsync(UserRole role, bool forceSave = true, CancellationToken ct = default)

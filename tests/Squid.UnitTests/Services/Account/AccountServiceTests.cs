@@ -3,11 +3,15 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account;
 using Squid.Core.Services.Account.ApiKeys;
+using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Plans;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
@@ -153,6 +157,69 @@ public class AccountServiceTests
         _repository.Verify(r => r.UpdateAsync(It.Is<UserAccount>(u => u.Id == user.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(true)]     // their own change
+    [InlineData(false)]    // an administrator's reset
+    public async Task ChangePassword_EndsTheSignInsMadeBeforeIt(bool isSelf)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        user.SignInVersion = 4;
+        SetupFindUser(user);
+
+        await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf);
+
+        user.SignInVersion.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task ChangePassword_Self_ReturnsASignInOfTheNewVersion()
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        var expiresAtUtc = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+        user.SignInVersion = 4;
+        SetupFindUser(user);
+        _tokenService.Setup(t => t.GenerateToken(It.Is<UserAccount>(u => u.Id == user.Id && u.SignInVersion == 5))).Returns(("renewed", expiresAtUtc));
+
+        var signIn = await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true);
+
+        signIn.AccessToken.ShouldBe("renewed");
+        signIn.ExpiresAtUtc.ShouldBe(expiresAtUtc);
+    }
+
+    [Fact]
+    public async Task ChangePassword_AdminReset_ReturnsNoSignIn()
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        SetupFindUser(user);
+
+        var signIn = await _sut.ChangePasswordAsync(user.Id, null, "ResetPass123", isSelf: false);
+
+        signIn.ShouldBeNull();
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+    }
+
+    public enum Saving { ANewPassword, ANewStatus, ThePasswordAgainAtSignIn }
+
+    [Theory]
+    [InlineData(Saving.ANewPassword)]
+    [InlineData(Saving.ANewStatus)]
+    [InlineData(Saving.ThePasswordAgainAtSignIn)]
+    public async Task AChangeThatLosesToAnotherOne_SaysSoPlainly_AndLeavesNothingToSaveLater(Saving saving)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        user.PasswordHash = AsAnOlderVersionStoredIt(user, "OldPass123");
+        SetupFindUser(user);
+        _unitOfWork.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new DbUpdateConcurrencyException("The database operation was expected to affect 1 row(s), but actually affected 0 row(s)"));
+
+        var ex = await Should.ThrowAsync<UserAccountConcurrentChangeException>(() => SaveAsync(saving, user));
+
+        ex.UserId.ShouldBe(user.Id);
+        ex.Message.ShouldBe("This account was changed at the same time from somewhere else. Try again.");
+        ex.InnerException.ShouldBeNull("the error answer appends the inner message, which would be the database's");
+        PlanIssues.Single(ex).Code.ShouldBe(PlanIssueCodes.Conflict, "an agent that disables a user through a plan is told what kind of refusal it is");
+        _repository.Verify(r => r.Detach(user), Times.Once);
+    }
+
     #endregion
 
     #region UpdateUserStatus (Disable/Enable)
@@ -209,6 +276,20 @@ public class AccountServiceTests
         await _sut.UpdateUserStatusAsync(userId: 2, isDisabled: false, currentUserId: 1);
 
         _cacheManager.Verify(c => c.RemoveAsync(It.IsAny<string>(), It.IsAny<ICachingSetting>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, 5)]     // disabling ends the sign-ins the account has
+    [InlineData(false, 4)]    // enabling leaves the version alone, so it revives none
+    public async Task UpdateUserStatus_OnlyDisablingEndsTheSignIns(bool isDisabled, int expectedVersion)
+    {
+        var user = new UserAccount { Id = 2, UserName = "bob", SignInVersion = 4 };
+        SetupFindUser(user);
+        _repository.Setup(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>())).Returns(new List<UserAccountApiKey>().AsQueryable().BuildMock());
+
+        await _sut.UpdateUserStatusAsync(userId: 2, isDisabled, currentUserId: 1);
+
+        user.SignInVersion.ShouldBe(expectedVersion);
     }
 
     [Fact]
@@ -543,6 +624,16 @@ public class AccountServiceTests
 
         return user;
     }
+
+    /// <summary>A hash made with fewer rounds than today's: the next sign-in stores the password again.</summary>
+    private static string AsAnOlderVersionStoredIt(UserAccount user, string password) => new PasswordHasher<UserAccount>(Options.Create(new PasswordHasherOptions { IterationCount = 1000 })).HashPassword(user, password);
+
+    private Task SaveAsync(Saving saving, UserAccount user) => saving switch
+    {
+        Saving.ANewPassword => _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true),
+        Saving.ANewStatus => _sut.UpdateUserStatusAsync(user.Id, isDisabled: true, currentUserId: 999),
+        _ => _sut.LoginAsync(new LoginRequest { UserName = user.UserName, Password = "OldPass123" })
+    };
 
     private void SetupFindUser(UserAccount user)
     {

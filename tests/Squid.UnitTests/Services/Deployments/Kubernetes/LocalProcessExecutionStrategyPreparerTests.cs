@@ -16,7 +16,7 @@ public class LocalProcessExecutionStrategyPreparerTests
     public LocalProcessExecutionStrategyPreparerTests()
     {
         _processRunner
-            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
+            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<ScriptOutputSink>()))
             .ReturnsAsync(new ScriptExecutionResult { Success = true, ExitCode = 0, LogLines = new List<string>() });
     }
 
@@ -36,6 +36,17 @@ public class LocalProcessExecutionStrategyPreparerTests
         _preparer.Verify(p => p.PrepareAsync(It.IsAny<string>(), It.IsAny<ScriptContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task Execute_HandsTheRunnerWhereToShowTheOutput()
+    {
+        var request = CreateDirectRequest();
+        request.OutputSink = (_, _) => Task.CompletedTask;
+
+        await new LocalProcessExecutionStrategy(_payloadBuilder.Object, _processRunner.Object).ExecuteScriptAsync(request, CancellationToken.None);
+
+        _processRunner.Verify(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), request.OutputSink), Times.Once);
+    }
+
     // === Preparer returns env vars — passed to runner ===
 
     [Fact]
@@ -50,8 +61,8 @@ public class LocalProcessExecutionStrategyPreparerTests
             .ReturnsAsync(new ScriptContextResult { Script = "script", EnvironmentVariables = envVars });
 
         _processRunner
-            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, _, _, _, _, _, env) => capturedEnvVars = env)
+            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<ScriptOutputSink>()))
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>, ScriptOutputSink>((_, _, _, _, _, _, env, _) => capturedEnvVars = env)
             .ReturnsAsync(new ScriptExecutionResult { Success = true });
 
         var strategy = new LocalProcessExecutionStrategy(_payloadBuilder.Object, _processRunner.Object, contextPreparer: _preparer.Object);
@@ -113,8 +124,8 @@ public class LocalProcessExecutionStrategyPreparerTests
             .ReturnsAsync(new ScriptContextResult { Script = "script", EnvironmentVariables = new Dictionary<string, string>() });
 
         _processRunner
-            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, _, _, _, _, _, env) => capturedEnvVars = env)
+            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<ScriptOutputSink>()))
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>, ScriptOutputSink>((_, _, _, _, _, _, env, _) => capturedEnvVars = env)
             .ReturnsAsync(new ScriptExecutionResult { Success = true });
 
         var strategy = new LocalProcessExecutionStrategy(_payloadBuilder.Object, _processRunner.Object, contextPreparer: _preparer.Object);

@@ -9,12 +9,14 @@ public sealed class VariableSetScopeResolver(IRepository repository) : LocatingR
 {
     public override ResourceKind Kind => ResourceKind.VariableSet;
 
+    public override bool IsInsideAProject => true;
+
     // A project's set sits in its project, an environment's set in its environment; a library set is shared across the space.
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {
         var idList = ids.ToList();
 
-        var rows = await (from set in repository.QueryNoTracking<VariableSet>(v => idList.Contains(v.Id))
+        var rows = await (from set in repository.QueryNoTracking<VariableSet>(v => idList.Contains(v.Id) && v.OwnerType != VariableSetOwnerType.Runbook)
             join project in repository.QueryNoTracking<Project>() on set.OwnerId equals project.Id into projects
             from project in projects.DefaultIfEmpty()
             select new { set.Id, set.SpaceId, set.OwnerType, set.OwnerId, ProjectGroupId = project == null ? 0 : project.ProjectGroupId }).TagWith(ResourceScopeQueryTags.Resolver).ToListAsync(ct).ConfigureAwait(false);

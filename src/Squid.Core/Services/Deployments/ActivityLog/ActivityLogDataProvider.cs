@@ -16,6 +16,9 @@ public interface IActivityLogDataProvider : IScopedDependency
     Task<List<Persistence.Entities.Deployments.ActivityLog>> GetTreeByTaskIdAsync(
         int serverTaskId, CancellationToken ct = default);
 
+    /// <summary>The nodes that run now: a few of what may be thousands.</summary>
+    Task<List<Persistence.Entities.Deployments.ActivityLog>> GetRunningNodesAsync(int serverTaskId, CancellationToken ct = default);
+
     Task<List<Persistence.Entities.Deployments.ActivityLog>> GetChildrenAsync(
         long parentId, CancellationToken ct = default);
 
@@ -74,6 +77,9 @@ public class ActivityLogDataProvider : IActivityLogDataProvider
             .OrderBy(n => n.SortOrder)
             .ToListAsync(ct).ConfigureAwait(false);
     }
+
+    public async Task<List<Persistence.Entities.Deployments.ActivityLog>> GetRunningNodesAsync(int serverTaskId, CancellationToken ct = default)
+        => await _repository.QueryNoTracking<Persistence.Entities.Deployments.ActivityLog>(n => n.ServerTaskId == serverTaskId && n.Status == DeploymentActivityLogNodeStatus.Running).ToListAsync(ct).ConfigureAwait(false);
 
     public async Task<List<Persistence.Entities.Deployments.ActivityLog>> GetChildrenAsync(
         long parentId, CancellationToken ct = default)

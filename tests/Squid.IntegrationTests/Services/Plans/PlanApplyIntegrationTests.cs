@@ -189,12 +189,12 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
 
         await Run<SquidDbContext>(async db =>
         {
-            var slow = new PostgresAppliedPlans(db, new Squid.Core.Settings.Idempotency.IdempotencySetting { LockTimeout = TimeSpan.FromMilliseconds(300) });
+            var slow = new PostgresAppliedPlans(db, new Squid.Core.Settings.Idempotency.IdempotencySetting { LockTimeout = TimeSpan.FromMinutes(5) });
             var resumer = new PostgresAppliedPlans(db, new Squid.Core.Settings.Idempotency.IdempotencySetting { LockTimeout = TimeSpan.FromMinutes(5) });
 
             var slowLock = await slow.TryTakeAsync(payload, [], CancellationToken.None);
             (await resumer.TryResumeAsync(payload, CancellationToken.None)).ShouldBeNull("the slow apply still holds its lock");
-            await Task.Delay(500);
+            await ExecuteSqlAsync($"UPDATE idempotency_record SET locked_until = now() - interval '1 second' WHERE idempotency_key = '{payload.Id}'");
             var resumerLock = await resumer.TryResumeAsync(payload, CancellationToken.None);
 
             resumerLock.ShouldNotBeNull("the lock expired, so the plan may be resumed");
@@ -614,7 +614,7 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
     // ── Database ────────────────────────────────────────────────────────────
 
     /// <summary>Every row of every table but the replica heartbeat's (a background timer writes it) and the plan approvals' (a refused apply records its pending approval), as text.</summary>
-    private async Task<Dictionary<string, string>> SnapshotAsync()
+    private async Task<SortedDictionary<string, string>> SnapshotAsync()
     {
         var tables = await QueryAsync("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT IN ('server_replica', 'plan_approval') ORDER BY table_name");
         var sql = string.Join(" UNION ALL ", tables.Select(t => $"SELECT '{t}', count(*)::text || ':' || md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM \"{t}\" x"));
@@ -623,7 +623,7 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
         {
             await using var command = new NpgsqlCommand(sql, connection);
             await using var reader = await command.ExecuteReaderAsync();
-            var values = new Dictionary<string, string>();
+            var values = new SortedDictionary<string, string>();
 
             while (await reader.ReadAsync()) values[reader.GetString(0)] = reader.GetString(1);
 

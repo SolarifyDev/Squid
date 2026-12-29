@@ -14,7 +14,7 @@ public class AgentContextDto
     /// The version of the agent contract (context, operation search and description, the MCP tools) this server speaks. Raised when the contract
     /// grows by something a skill relies on, so a skill checks it is at least the version that added what it uses (<see cref="ContractChanges"/>).
     /// </summary>
-    public const int CurrentContractVersion = 5;
+    public const int CurrentContractVersion = 7;
 
     /// <summary>
     /// What each contract version added, by version: the MCP tools (by name) and the features agents rely on. A version is never edited once a
@@ -61,6 +61,15 @@ public class AgentContextDto
             "releaseVersion on squid_plan_deploy: the version the user named; the deployment is refused (ReleaseVersionMismatch) when releaseId is a release of another version, and the message names the release of that version"
         ],
         [5] =
+        [
+            "squid_wait_upgrade", "squid_wait_import",
+            "previousStartedAt on an upgrade that was sent: afterStartedAt of squid_wait_upgrade"
+        ],
+        [6] =
+        [
+            "squid_prepare_app_upload"
+        ],
+        [7] =
         [
             "squid_list_project_trigger_types", "squid_describe_project_trigger_type",
             "rich plan previews, protected-environment detection, drift stamping and confirmation details for project triggers"

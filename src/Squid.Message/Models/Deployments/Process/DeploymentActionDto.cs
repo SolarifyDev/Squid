@@ -29,4 +29,6 @@ public class DeploymentActionDto
     public List<int> ExcludedEnvironments { get; set; } = new List<int>();
 
     public List<int> Channels { get; set; } = new List<int>();
+
+    public List<string> MachineRoles { get; set; } = new List<string>();
 }

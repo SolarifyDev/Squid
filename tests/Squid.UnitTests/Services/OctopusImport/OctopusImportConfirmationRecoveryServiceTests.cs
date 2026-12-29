@@ -2,6 +2,7 @@ using Mediator.Net;
 using System.Text.Json;
 using Squid.Core.Handlers.CommandHandlers.OctopusImport;
 using Squid.Core.Jobs.RecurringJobs;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.OctopusImport;
 using Squid.Message.Commands.OctopusImport;
 using Squid.Message.Enums.OctopusImport;
@@ -17,6 +18,7 @@ public class OctopusImportConfirmationRecoveryServiceTests
     // A recovered session's import may have outlasted the idle expiry: it is kept a retention period from now, within its maximum age.
     private static readonly OctopusImportValidatedReturn ExpectedReturn = new(Now, TimeSpan.FromHours(24), TimeSpan.FromHours(168));
 
+    private readonly Mock<ILiveSignal> _live = new();
     private readonly OctopusImportConfirmationResilienceOptions _resilience = new() { HeartbeatStale = TimeSpan.FromMinutes(5) };
 
     public OctopusImportConfirmationRecoveryServiceTests()
@@ -54,6 +56,8 @@ public class OctopusImportConfirmationRecoveryServiceTests
         _dataProvider.Verify(p => p.GetInterruptedConfirmationsAsync(expectedCutoffs, 25, It.IsAny<CancellationToken>()), Times.Once);
         _dataProvider.Verify(p => p.RecoverInterruptedConfirmationAsync(withHeartbeat, expectedCutoffs, It.IsAny<string>(), ExpectedReturn, It.IsAny<CancellationToken>()), Times.Once);
         _dataProvider.Verify(p => p.RecoverInterruptedConfirmationAsync(legacy, expectedCutoffs, It.IsAny<string>(), ExpectedReturn, It.IsAny<CancellationToken>()), Times.Once);
+        _live.Verify(l => l.Changed(LiveTopic.OctopusImport(withHeartbeat.SessionId)), Times.Once, "who waits for it learns that its server is gone");
+        _live.Verify(l => l.Changed(LiveTopic.OctopusImport(legacy.SessionId)), Times.Once);
         failures[0].ShouldContain(withHeartbeat.AttemptId.ToString());
         failures.ShouldAllBe(json => json.Contains(nameof(OctopusImportConfirmationFailureReason.Interrupted)) && json.Contains(OctopusImportConfirmationDiagnosticCodes.ConfirmationInterrupted));
         JsonDocument.Parse(failures[1]).RootElement.GetProperty("attemptId").GetGuid().ShouldNotBe(Guid.Empty);
@@ -97,7 +101,7 @@ public class OctopusImportConfirmationRecoveryServiceTests
         mediator.Verify(m => m.SendAsync<RecoverInterruptedOctopusImportConfirmationsCommand, RecoverInterruptedOctopusImportConfirmationsResponse>(It.IsAny<RecoverInterruptedOctopusImportConfirmationsCommand>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    private OctopusImportConfirmationRecoveryService Service() => new(_dataProvider.Object, _settings.Object, new FixedTime(Now), _resilience);
+    private OctopusImportConfirmationRecoveryService Service() => new(_dataProvider.Object, _settings.Object, new FixedTime(Now), _resilience, _live.Object);
 
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {

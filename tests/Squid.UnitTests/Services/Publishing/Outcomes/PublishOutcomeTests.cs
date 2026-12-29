@@ -37,7 +37,17 @@ public class PublishOutcomeTests
     [InlineData("port_mismatch", "3000", "port_mismatch", "3000")]
     [InlineData("build_failed", "", "build_failed", null)]
     [InlineData("made_up", "<script>", "unknown", null)]
-    public void AFailure_IsAKnownCode_AndANumericDetail(string code, string detail, string expectedCode, string expectedDetail)
+    [InlineData("server_too_small", "memory", "server_too_small", "memory")]
+    [InlineData("server_too_small", "disk", "server_too_small", "disk")]
+    [InlineData("server_too_small", "Memory of /home/me", "server_too_small", null)]
+    [InlineData("server_too_small", "512", "server_too_small", null)]
+    [InlineData("build_too_long", "20", "build_too_long", "20")]
+    [InlineData("build_too_long", "20 minutes", "build_too_long", null)]
+    [InlineData("build_too_long", "memory", "build_too_long", null)]
+    [InlineData("build_failed", "22", "build_failed", "22")]
+    [InlineData("build_failed", "memory", "build_failed", null)]
+    [InlineData("made_up", "memory", "unknown", null)]
+    public void AFailure_IsAKnownCode_AndADetailThatIsANumber_OrOneOfItsWords(string code, string detail, string expectedCode, string expectedDetail)
     {
         var outcome = PublishOutcomeMessages.Read(Parser, [Failure(code, detail)]);
 
@@ -81,6 +91,7 @@ public class PublishOutcomeTests
     public void TheStoredKeyAndTheCodes_ArePinned()
     {
         PublishOutcomeJson.JsonKey.ShouldBe("squidPublishOutcomes", "tasks already stored with it are read by it");
-        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["build_failed", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "port_mismatch", "port_taken", "unknown"]);
+        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["build_failed", "build_too_long", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "out_of_memory", "port_mismatch", "port_taken", "restart_loop", "server_too_small", "unknown"]);
+        (PublishShortages.Memory, PublishShortages.Disk).ShouldBe(("memory", "disk"));
     }
 }

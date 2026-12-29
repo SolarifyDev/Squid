@@ -4,13 +4,16 @@ using Squid.Api.AiAgents;
 using Squid.Api.Assistant;
 using Squid.Api.Assistant.Runners;
 using Squid.Api.Assistant.Runs;
+using Squid.Api.Errors;
 using Squid.Api.Filters;
+using Squid.Api.LiveEvents;
 using Squid.Api.Mcp;
 using Squid.Api.PackageUploads;
 using Squid.Api.Controllers;
 using Squid.Api.OpenApi;
 using Squid.Api.Routing;
 using Squid.Core.Constants;
+using Squid.Core.Services.Errors;
 using Squid.Core.Services.OctopusImport.Octopus;
 
 namespace Squid.Api;
@@ -38,9 +41,13 @@ public class Startup
         services.AddHttpClientInternal();
         services.AddLogging();
         services.AddCorsPolicy(Configuration);
+        services.AddJsonCompression();
         services.AddCustomAuthentication(Configuration);
         services.AddSquidHangfire(Configuration);
         services.AddSquidMcp();
+        services.AddSquidLiveStreams();
+        services.AddSingleton<IRefusalReader, SquidRefusalReader>();
+        services.AddSingleton<IFaultReader, SquidFaultReader>();
         services.AddSquidAssistantToolExecutor();
         services.AddSquidAssistantRuns();
         services.AddScoped<IAssistantRunnerProtocol, AssistantRunnerProtocolService>();
@@ -56,15 +63,12 @@ public class Startup
 
     public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
     {
-        if (env.IsDevelopment())
-        {
-            app.UseSwagger(c => c.PreSerializeFilters.Add((document, _) => DevelopmentSwaggerUi.KeepBearerPrompt(document)));
-            app.UseSwaggerUI(c => { c.SwaggerEndpoint("/swagger/v1/swagger.json", "Squid.Api.xml"); });
-        }
+        app.UseCustomSwagger(Configuration);
 
         app.UseSerilogRequestLogging();
         app.UseCorrelate();
         app.UseBundledSpaFiles(env);
+        app.UseResponseCompression();
         app.UseRouting();
         app.UseAiAgentEntry();
         app.UseCors();

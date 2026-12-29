@@ -1,5 +1,6 @@
 using System.Linq;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.DeploymentCompletions;
@@ -31,7 +32,7 @@ public class ProjectServiceSpaceReferenceTests
     {
         var mapper = new MapperConfiguration(cfg => cfg.AddProfile<ProjectMapping>()).CreateMapper();
 
-        _sut = new ProjectService(mapper, Mock.Of<IRepository>(), _projects.Object, Mock.Of<IVariableDataProvider>(), Mock.Of<IDeploymentProcessDataProvider>(), Mock.Of<IChannelDataProvider>(c => c.GetDefaultChannelIdsByProjectIdsAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>()) == Task.FromResult(new Dictionary<int, int>())), Mock.Of<IProjectGroupDataProvider>(), Mock.Of<IEnvironmentDataProvider>(), Mock.Of<ILifeCycleDataProvider>(), Mock.Of<ILifecycleProgressionEvaluator>(), Mock.Of<ILifecycleResolver>(), Mock.Of<IDeploymentCompletionDataProvider>(), Mock.Of<IResourceScopeFilter>(), _spaceReferences.Object);
+        _sut = new ProjectService(mapper, Mock.Of<IRepository>(), _projects.Object, Mock.Of<IVariableDataProvider>(), Mock.Of<IDeploymentProcessDataProvider>(), Mock.Of<IChannelDataProvider>(c => c.GetDefaultChannelIdsByProjectIdsAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>()) == Task.FromResult(new Dictionary<int, int>())), Mock.Of<IProjectGroupDataProvider>(), Mock.Of<IEnvironmentDataProvider>(), Mock.Of<ILifeCycleDataProvider>(), Mock.Of<ILifecycleProgressionEvaluator>(), Mock.Of<ILifecycleResolver>(), Mock.Of<IDeploymentCompletionDataProvider>(), Mock.Of<IResourceScopeFilter>(), _spaceReferences.Object, Mock.Of<IRoleGivingGuard>(), new RunsAtOnce(), Mock.Of<IReleaseDeployabilityReader>());
 
         _projects.Setup(p => p.GetProjectByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(() => new ProjectEntity { Id = 1, SpaceId = StoredSpace, Name = "stored", ProjectGroupId = 20, LifecycleId = 30, IncludedLibraryVariableSetIds = "[40,41]", ClonedFromProjectId = 50 });
     }
@@ -95,5 +96,10 @@ public class ProjectServiceSpaceReferenceTests
 
         _projects.Verify(p => p.AddProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         _projects.Verify(p => p.UpdateProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private sealed class RunsAtOnce : IRoleGivingTransaction
+    {
+        public Task<T> RunAsync<T>(Func<Task<T>> change, CancellationToken ct) => change();
     }
 }

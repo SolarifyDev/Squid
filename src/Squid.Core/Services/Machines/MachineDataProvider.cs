@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Filtering;
+using Squid.Message.Models.Machines;
 using Squid.Message.Response;
 
 namespace Squid.Core.Services.Machines;
@@ -12,6 +13,12 @@ public interface IMachineDataProvider : IScopedDependency
     Task AddMachineAsync(Machine machine, bool forceSave = true, CancellationToken cancellationToken = default);
 
     Task UpdateMachineAsync(Machine machine, bool forceSave = true, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Saves the health of a machine and nothing else of it. A check is no edit: it leaves no line in the machine's history, and what
+    /// somebody changed while it ran stays.
+    /// </summary>
+    Task RecordHealthAsync(int machineId, MachineHealth health, CancellationToken cancellationToken = default);
 
     Task DeleteMachinesAsync(List<Machine> machines, bool forceSave = true, CancellationToken cancellationToken = default);
 
@@ -92,6 +99,17 @@ public class MachineDataProvider(IUnitOfWork unitOfWork, IRepository repository)
         await repository.UpdateAsync(machine, cancellationToken).ConfigureAwait(false);
 
         if (forceSave) await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RecordHealthAsync(int machineId, MachineHealth health, CancellationToken cancellationToken = default)
+    {
+        await repository.ExecuteUpdateAsync<Machine>(
+            m => m.Id == machineId,
+            s => s.SetProperty(m => m.HealthStatus, health.Status)
+                  .SetProperty(m => m.HealthDetail, health.Detail)
+                  .SetProperty(m => m.HealthLastChecked, (DateTimeOffset?)health.CheckedAt)
+                  .SetProperty(m => m.UnavailableSince, health.UnavailableSince),
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DeleteMachinesAsync(List<Machine> machines, bool forceSave = true, CancellationToken cancellationToken = default)

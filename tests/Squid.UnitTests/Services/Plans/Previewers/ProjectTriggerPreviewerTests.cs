@@ -4,6 +4,7 @@ using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Previewers.ProjectTriggers;
@@ -27,6 +28,7 @@ public class ProjectTriggerPreviewerTests
     private readonly Mock<IProjectTriggerAccess> _access = new();
     private readonly Mock<ITriggerActionDataProvider> _actionData = new();
     private readonly Mock<IAuthorizationService> _authorization = new();
+    private readonly Mock<IProjectAccessReader> _projectAccess = new();
     private readonly Mock<ICurrentUser> _user = new();
     private readonly Project _project = new() { Id = 41, SpaceId = 1, Name = "Web App" };
 
@@ -37,6 +39,8 @@ public class ProjectTriggerPreviewerTests
 
         _authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([RoleScopeGrant.Unrestricted]);
+        _projectAccess.Setup(a => a.GetLevelsAsync(It.IsAny<IReadOnlyList<PermissionGrants>>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ProjectAccessLevels.AllFollowSpace);
 
         _access.Setup(a => a.EnsureProjectAsync(7, 41, null, Permission.ProjectEdit, It.IsAny<CancellationToken>()))
             .ReturnsAsync(_project);
@@ -476,6 +480,6 @@ public class ProjectTriggerPreviewerTests
             new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>(), Mock.Of<IDeploymentTargetAutoDeploy>())
         ]);
 
-        return new ProjectTriggerPreviewService(_data.Object, _access.Object, registry, _authorization.Object, _user.Object);
+        return new ProjectTriggerPreviewService(_data.Object, _access.Object, registry, _authorization.Object, _projectAccess.Object, _user.Object);
     }
 }

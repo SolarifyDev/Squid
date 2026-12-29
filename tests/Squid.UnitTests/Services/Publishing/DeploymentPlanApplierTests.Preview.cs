@@ -111,8 +111,8 @@ public partial class DeploymentPlanApplierTests
         switch (refusal)
         {
             case Refusal.NameTaken: _published.Setup(p => p.ProjectNameExistsAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(true); break;
-            case Refusal.ExistingProjectOutOfScope: GivenProject(ProjectState.SamePlan, Plan()); _scopeGuard.Setup(g => g.Ensure(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(denied); break;
-            case Refusal.DefaultGroupOutOfScope: _scopeGuard.Setup(g => g.Ensure(It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>())).Throws(denied); break;
+            case Refusal.ExistingProjectOutOfScope: GivenProject(ProjectState.SamePlan, Plan()); _scopeGuard.Setup(g => g.EnsureAsync(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>(), It.IsAny<CancellationToken>())).Throws(denied); break;
+            case Refusal.DefaultGroupOutOfScope: _scopeGuard.Setup(g => g.EnsureAsync(It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>(), It.IsAny<CancellationToken>())).Throws(denied); break;
             case Refusal.NoLifecycle: _published.Setup(p => p.FirstLifecycleIdAsync(SpaceId, EnvironmentId, It.IsAny<CancellationToken>())).ReturnsAsync((int?)null); break;
             case Refusal.RoleNoStepTargets: GivenProject(ProjectState.SamePlan, Plan()); ProcessHas([Step(1, 1)], Owned(1), Roles(1, "api")); break;
         }
@@ -120,7 +120,7 @@ public partial class DeploymentPlanApplierTests
 
     private void NothingWasWritten()
     {
-        _projects.Verify(p => p.CreateProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _projects.Verify(p => p.CreatePublishedProjectAsync(It.IsAny<CreateProjectCommand>(), It.IsAny<CancellationToken>()), Times.Never);
         _projectData.Verify(d => d.UpdateProjectAsync(It.IsAny<ProjectEntity>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         _steps.VerifyNoOtherCalls();
         _stepData.Verify(d => d.DeleteDeploymentStepsAsync(It.IsAny<List<DeploymentStep>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);

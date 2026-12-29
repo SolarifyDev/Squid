@@ -123,8 +123,8 @@ public sealed class ServerPrivateTempRootsWiringTests : IDisposable
         var runner = new Mock<ILocalProcessRunner>();
 
         runner
-            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, _, dir, _, _, _, _) => workDir = dir)
+            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<ScriptOutputSink>()))
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>, ScriptOutputSink>((_, _, dir, _, _, _, _, _) => workDir = dir)
             .ReturnsAsync(new ScriptExecutionResult { Success = true });
 
         var request = new ScriptExecutionRequest { Machine = new Machine { Name = "local" }, ScriptBody = "echo", ExecutionMode = ExecutionMode.DirectScript, Syntax = ScriptSyntax.Bash, ReleaseVersion = "1.0.0", Variables = [] };
@@ -143,8 +143,8 @@ public sealed class ServerPrivateTempRootsWiringTests : IDisposable
         var runner = new Mock<ILocalProcessRunner>();
 
         runner
-            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>()))
-            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>>((_, _, dir, _, _, _, _) => workDir = dir)
+            .Setup(r => r.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<ScriptOutputSink>()))
+            .Callback<string, string, string, CancellationToken, TimeSpan?, SensitiveValueMasker, Dictionary<string, string>, ScriptOutputSink>((_, _, dir, _, _, _, _, _) => workDir = dir)
             .ReturnsAsync(new ScriptExecutionResult { Success = true });
 
         var request = new ScriptExecutionRequest { Machine = new Machine { Name = "local" }, ScriptBody = "echo", ExecutionMode = ExecutionMode.DirectScript, Syntax = ScriptSyntax.Bash, ReleaseVersion = "1.0.0", Variables = [] };

@@ -5,6 +5,7 @@ using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
@@ -32,6 +33,8 @@ public partial class PublishServiceTests
     private readonly Mock<IReleaseService> _releases = new();
     private readonly Mock<IDeploymentService> _deployments = new();
     private readonly Mock<IPublishedProjectDataProvider> _data = new();
+    private readonly Mock<IPublisherOwnership> _ownership = new();
+    private readonly Mock<IAppVariableService> _appVariables = new();
     private readonly List<PlanApplication> _applications = new();
     private readonly List<CreateReleaseCommand> _releaseCommands = new();
     private readonly List<ReleaseDraftOptions> _releaseOptions = new();
@@ -43,6 +46,7 @@ public partial class PublishServiceTests
         _feeds.Setup(f => f.GetAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new ExternalFeed { Id = FeedId });
         _applier.Setup(a => a.ApplyAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).Callback<PlanApplication, CancellationToken>((a, _) => _applications.Add(a)).ReturnsAsync(() => _applied);
         _releases.Setup(r => r.CreateReleaseAsync(It.IsAny<CreateReleaseCommand>(), It.IsAny<ReleaseDraftOptions>(), It.IsAny<CancellationToken>())).Callback<CreateReleaseCommand, ReleaseDraftOptions, CancellationToken>((c, o, _) => { _releaseCommands.Add(c); _releaseOptions.Add(o); }).ReturnsAsync(new ReleaseCreatedEvent { Release = new ReleaseDto { Id = 700 } });
+        _appVariables.Setup(v => v.PlanAsync(It.IsAny<Project>(), It.IsAny<int>(), It.IsAny<PublishTarget>(), It.IsAny<IReadOnlyList<AppVariableModel>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _variables);
         _data.Setup(d => d.RunInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>())).Returns((Func<CancellationToken, Task> work, CancellationToken token) => work(token));
         _deployments.Setup(d => d.PreviewDeploymentAsync(It.IsAny<DeploymentRequestPayload>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentPreviewResult { CanDeploy = true });
         _deployments.Setup(d => d.CreateDeploymentAsync(It.IsAny<CreateDeploymentCommand>(), It.IsAny<CancellationToken>())).Callback<CreateDeploymentCommand, CancellationToken>((c, _) => _deploymentCommands.Add(c)).ReturnsAsync(new DeploymentCreatedEvent { TaskId = 9000, Deployment = new DeploymentDto { Id = 800 } });
@@ -52,12 +56,12 @@ public partial class PublishServiceTests
     {
         var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe()]);
 
-        return new PublishService(_feeds.Object, _packages.Object, registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, Readers());
+        return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, Readers());
     }
 
     private void StoredPackage(PackageFacts facts, string packageId = "Acme.Web", string version = "1.2.3")
     {
-        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Facts = facts == null ? null : PackageFactsJson.Serialize(facts) };
+        var package = new BuiltInPackage { SpaceId = SpaceId, FeedId = FeedId, PackageId = packageId, Version = version, Sha256 = "ab12", Facts = facts == null ? null : PackageFactsJson.Serialize(facts) };
 
         _packages.Setup(p => p.GetAsync(FeedId, packageId, version, It.IsAny<CancellationToken>())).ReturnsAsync(package);
     }
@@ -109,6 +113,40 @@ public partial class PublishServiceTests
         _data.Verify(d => d.LockPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>()), Times.Once);
         _applications.Single().InputValues.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8081", ["healthPath"] = "" });
         _applications.Single().EnvironmentId.ShouldBe(5);
+    }
+
+    // Only a new app gets an owner with its publish, and only one published from Apps: nobody else is let past the right to change variables.
+    [Theory]
+    [InlineData(true, true, true, true)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, true, true, false)]
+    public async Task WhoWillOwnTheApp_IsSaidToWhoeverJudgesItsVariables(bool placed, bool isNew, bool willOwn, bool said)
+    {
+        StoredPackage(StaticOnly());
+        if (!isNew) _data.Setup(p => p.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, ProjectGroupId = 8, VariableSetId = 71 });
+        _ownership.Setup(o => o.WillOwnAsync(SpaceId, It.IsAny<int?>(), 5, It.IsAny<CancellationToken>())).ReturnsAsync(willOwn);
+
+        var command = Command();
+        command.Variables = [new AppVariableModel { Name = "A", Value = "1" }];
+        await Service().PublishAsync(command, placed ? new PublishPlacement([41]) : null, CancellationToken.None);
+
+        _appVariables.Verify(v => v.PlanAsync(It.IsAny<Project>(), SpaceId, It.Is<PublishTarget>(t => t.CallerWillOwnIt == said), command.Variables, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true, true, 1)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    public async Task OnlyANewAppPublishedFromApps_BelongsToItsPublisher(bool placed, bool created, int given)
+    {
+        StoredPackage(StaticOnly());
+        _applied = new AppliedPlan { ProjectId = 7, ChannelId = 70, ProjectCreated = created, PackageActionNames = ["Deploy package"] };
+
+        await Service().PublishAsync(Command(), placed ? new PublishPlacement([41]) : null, CancellationToken.None);
+
+        _ownership.Verify(o => o.GiveAsync(7, It.IsAny<CancellationToken>()), Times.Exactly(given));
+        _ownership.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -274,6 +312,26 @@ public partial class PublishServiceTests
         StoredPackage(Facts((PackageFactKeys.FilesCount, "3")));
 
         (await Service().PublishAsync(Command("static-site"), CancellationToken.None)).RecipeKind.ShouldBe("static-site");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("AB12", true)]
+    [InlineData("cd34", false)]
+    public async Task AFileThatWasChosen_IsPublished_OrNothing(string chosen, bool isPublished)
+    {
+        StoredPackage(StaticOnly());
+        var publish = () => Service().PublishAsync(Command(), new PublishPlacement([41], PackageSha256: chosen), CancellationToken.None);
+
+        if (isPublished)
+        {
+            await publish();
+            _applications.Count.ShouldBe(1);
+            return;
+        }
+
+        (await Should.ThrowAsync<PublishPackageReplacedException>(publish)).ShouldSatisfyAllConditions(e => e.PackageId.ShouldBe("Acme.Web"), e => e.Version.ShouldBe("1.2.3"));
+        _applier.VerifyNoOtherCalls();
     }
 
     [Fact]

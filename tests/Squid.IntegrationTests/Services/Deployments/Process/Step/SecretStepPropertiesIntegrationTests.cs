@@ -200,7 +200,7 @@ public class SecretStepPropertiesIntegrationTests : IntegrationTestBase<SecretSt
     {
         var process = default(DeploymentProcess);
 
-        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) => process = await new TestDataBuilder(repository, unitOfWork).CreateDeploymentProcessAsync());
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) => process = await new TestDataBuilder(repository, unitOfWork).CreateProjectDeploymentProcessAsync());
 
         return process.Id;
     }

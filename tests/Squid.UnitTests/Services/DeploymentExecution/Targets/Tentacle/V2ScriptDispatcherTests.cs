@@ -108,6 +108,20 @@ public class V2ScriptDispatcherTests
         agent.StartCalls.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancel_RequestsStartFenceOnlyWhenConfigured(bool fence)
+    {
+        var agent = new Moq.Mock<IAsyncScriptServiceV2>();
+        var ticket = new ScriptTicket("cancel");
+        agent.Setup(a => a.CancelScriptAsync(It.IsAny<CancelScriptCommandV2>()))
+            .ReturnsAsync(new ScriptStatusResponseV2(ticket, ScriptStateV2.Pending, 0, [], 0));
+        var dispatcher = new V2ScriptDispatcher(new FakeClientFactories(new FakeV1Agent(_events), agent.Object));
+        await dispatcher.Open(Endpoint, Context() with { FenceUnknownTicket = fence }).CancelAsync(ticket);
+        agent.Verify(a => a.CancelScriptAsync(It.Is<CancelScriptCommandV2>(c => c.FenceUnknownTicket == fence)), Times.Once);
+    }
+
     // ── State / outcome mapping ──────────────────────────────────────────────
 
     [Theory]

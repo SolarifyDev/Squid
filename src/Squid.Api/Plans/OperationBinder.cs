@@ -6,7 +6,7 @@ using Squid.Api.Routing;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
-using Squid.Message.Attributes;
+using Squid.Message.Contracts;
 using Squid.Message.Models.Plans;
 
 namespace Squid.Api.Plans;
@@ -29,7 +29,7 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         var routeValues = RouteValues(operation, target);
         var routeProperties = MergeRouteValues(message, routeValues, references);
 
-        return new BoundOperation(message, target.HttpMethod, catalog.ResponseOf(target.MessageType), routeProperties, references, BindRead(target, routeValues, message, references));
+        return new BoundOperation(message, target.HttpMethod, catalog.ResponseOf(target.MessageType), routeProperties, references, BindRead(target, message, references, routeValues));
     }
 
     private CanonicalOperation Find(string operationId)
@@ -126,7 +126,7 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         _ => value.GetRawText()
     };
 
-    private BoundOperation BindRead(CanonicalOperation target, IReadOnlyDictionary<string, JsonElement> routeValues, object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences)
+    private BoundOperation BindRead(CanonicalOperation target, object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, IReadOnlyDictionary<string, JsonElement> routeValues)
     {
         if (target.HttpMethod == HttpMethods.Post || operations.ReadOf(target) is not { } read) return null;
 
@@ -134,34 +134,42 @@ public sealed class OperationBinder(CanonicalOperations operations, MediatorMess
         var references = new List<PlanReferenceSite>();
         var routeProperties = MergeRouteValues(message, routeValues, references);
 
-        CopyScopeProperties(writeMessage, writeReferences, message, routeProperties, references);
+        CopyReadContext(writeMessage, writeReferences, message, references, routeProperties);
 
         return new BoundOperation(message, read.HttpMethod, catalog.ResponseOf(read.MessageType), routeProperties, references);
     }
 
-    // Some read counterparts (such as GetProjectTriggerRequest) also require a non-route [ResourceScope] identifier like ProjectId.
-    private static void CopyScopeProperties(object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, object readMessage, IReadOnlyCollection<string> routeProperties, List<PlanReferenceSite> readReferences)
+    private static void CopyReadContext(object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, object readMessage, List<PlanReferenceSite> readReferences, IReadOnlyList<string> readRouteProperties)
     {
-        var routeSet = new HashSet<string>(routeProperties, StringComparer.OrdinalIgnoreCase);
+        if (writeMessage is IRunbookProcessScoped && readMessage is IRunbookProcessScoped)
+            CopyContextProperty(writeMessage, writeReferences, readMessage, readReferences, readRouteProperties, nameof(IRunbookProcessScoped.RunbookId));
 
-        foreach (var targetProperty in readMessage.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (!targetProperty.CanWrite || routeSet.Contains(targetProperty.Name) || !targetProperty.IsDefined(typeof(ResourceScopeAttribute), inherit: true))
-                continue;
+        CopyContextProperty(writeMessage, writeReferences, readMessage, readReferences, readRouteProperties, "ProjectId");
+    }
 
-            var sourceProperty = writeMessage.GetType().GetProperty(targetProperty.Name, BindingFlags.Public | BindingFlags.Instance);
+    private static void CopyContextProperty(object writeMessage, IReadOnlyList<PlanReferenceSite> writeReferences, object readMessage, List<PlanReferenceSite> readReferences, IReadOnlyList<string> readRouteProperties, string propertyName)
+    {
+        if (readRouteProperties.Contains(propertyName, StringComparer.OrdinalIgnoreCase)) return;
 
-            if (sourceProperty is not { CanRead: true } || !targetProperty.PropertyType.IsAssignableFrom(sourceProperty.PropertyType))
-                continue;
+        var source = writeMessage.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+        var destination = readMessage.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
 
-            targetProperty.SetValue(readMessage, sourceProperty.GetValue(writeMessage));
+        if (source == null || destination == null || !destination.CanWrite) return;
 
-            if (PlanReferences.IsAbout(writeReferences, targetProperty.Name))
-            {
-                var match = writeReferences.FirstOrDefault(r => PlanReferences.IsAbout([r], targetProperty.Name));
+        var reference = writeReferences.FirstOrDefault(r => PlanReferences.IsAbout([r], propertyName));
 
-                readReferences.Add(new PlanReferenceSite("/" + JsonNamingPolicy.CamelCase.ConvertName(targetProperty.Name), match?.Ref, match?.Path));
-            }
-        }
+        if (reference != null) readReferences.Add(reference);
+
+        var value = source.GetValue(writeMessage);
+
+        if (value == null) return;
+
+        var targetType = Nullable.GetUnderlyingType(destination.PropertyType) ?? destination.PropertyType;
+
+        if (value.GetType() != targetType) return;
+
+        if (value is int id && id <= 0) return;
+
+        destination.SetValue(readMessage, value);
     }
 }

@@ -23,6 +23,9 @@ public class PublishPreviewDto
     /// <summary>The validated value of every input the recipe asked for, by input name, kept for the environment published to.</summary>
     public Dictionary<string, string> Inputs { get; set; } = new();
 
+    /// <summary>What happens to each of the app's own variables the request names, without their values.</summary>
+    public List<PublishPreviewVariableDto> Variables { get; set; } = new();
+
     public PublishPreviewReleaseDto Release { get; set; }
 
     public PublishPreviewDeploymentDto Deployment { get; set; }

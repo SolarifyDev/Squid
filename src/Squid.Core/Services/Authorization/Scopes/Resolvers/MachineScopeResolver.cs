@@ -10,6 +10,8 @@ public sealed class MachineScopeResolver(IRepository repository) : LocatingResou
 {
     public override ResourceKind Kind => ResourceKind.Machine;
 
+    public override bool IsInsideAProject => false;
+
     // A machine sits in every environment it belongs to, so a caller must be allowed in all of them.
     public override async Task<IReadOnlyList<LocatedResource>> LocateAsync(IReadOnlyCollection<int> ids, CancellationToken ct)
     {

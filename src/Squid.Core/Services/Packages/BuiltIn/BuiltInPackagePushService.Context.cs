@@ -10,6 +10,7 @@ internal sealed partial class BuiltInPackagePushService
     {
         // Request
         public PushBuiltInPackageCommand Command { get; } = command;
+        public bool ThroughApp { get; init; }
         public ExternalFeed Feed { get; set; }
         public string PackageId { get; set; }
 

@@ -7,7 +7,7 @@ name: K8s Pipeline E2E
 # which means the `KindClusterFixture` initialises once per workflow run, even
 # for Pattern 2 (contract-only) tests that don't directly query the cluster.
 # So we set up Kind + helm + postgres + redis up-front, then run all tests
-# (filtered by Category=E2E) in a single job. The split between Contract and
+# (filtered by Category=E2E and McpE2E) in a single job. The split between Contract and
 # Execution tiers is encoded via xUnit Trait("Tier", ...) and visible in
 # tests results — we don't currently split into separate jobs because the
 # Kind setup cost (~30s) dwarfs the time savings of skipping execution-tier
@@ -155,9 +155,9 @@ jobs:
           FILTER="${{ github.event.inputs.test_filter }}"
           if [ -z "$FILTER" ]; then
             if [ "${{ github.event_name }}" = "pull_request" ]; then
-              FILTER="Category=E2E&Category!=DeployPackageFull"
+              FILTER="(Category=E2E&Category!=DeployPackageFull)|Category=McpE2E"
             else
-              FILTER="Category=E2E|Category=DeployPackageSmoke|Category=DeployPackageFull"
+              FILTER="Category=E2E|Category=McpE2E|Category=DeployPackageSmoke|Category=DeployPackageFull"
             fi
           fi
           echo "Running with filter: $FILTER"

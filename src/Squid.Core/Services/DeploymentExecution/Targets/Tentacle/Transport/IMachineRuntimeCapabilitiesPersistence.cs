@@ -111,7 +111,9 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
             AgentVersion = capabilities.AgentVersion,
             SupportedServices = capabilities.SupportedServices?.ToArray() ?? Array.Empty<string>(),
             InstalledRoles = capabilities.InstalledRoles,
-            ServerTrust = capabilities.ServerTrust
+            ServerTrust = capabilities.ServerTrust,
+            ScriptPodMode = string.IsNullOrEmpty(capabilities.ScriptPodMode) ? null : capabilities.ScriptPodMode,
+            CanPatchKubernetesPods = capabilities.CanPatchKubernetesPods
         }, SerializerOptions);
 
         return await _dbGate.RunAsync(() => StampAsync(machineId, json, ct), ct).ConfigureAwait(false);
@@ -205,6 +207,8 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
             SupportedServices = persisted.SupportedServices ?? Array.Empty<string>(),
             InstalledRoles = persisted.InstalledRoles ?? string.Empty,
             ServerTrust = persisted.ServerTrust ?? string.Empty,
+            ScriptPodMode = persisted.ScriptPodMode ?? string.Empty,
+            CanPatchKubernetesPods = persisted.CanPatchKubernetesPods,
             ObservedAt = updatedAt
         };
     }
@@ -235,5 +239,9 @@ public sealed class MachineRuntimeCapabilitiesPersistence : IMachineRuntimeCapab
 
         /// <summary>Comma-separated server thumbprints the agent reports trusting. Nullable: blobs written before server-certificate rotation lack it.</summary>
         public string ServerTrust { get; set; }
+
+        public string ScriptPodMode { get; set; }
+
+        public bool? CanPatchKubernetesPods { get; set; }
     }
 }

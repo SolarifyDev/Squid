@@ -168,7 +168,7 @@ public class SystemResourceAuthorizationTests
         }
     }
 
-    private AuthorizationService Service() => new(_teams.Object, _scopedRoles.Object, _roles.Object);
+    private AuthorizationService Service() => new(_teams.Object, _scopedRoles.Object, _roles.Object, ProjectAccessMocks.Reader());
 
     private AuthorizationSpecification<IContext<IMessage>> Spec() => new(Service(), _currentUser.Object, _targets.Object, Mock.Of<IResourceScopeContext>());
 

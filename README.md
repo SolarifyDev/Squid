@@ -60,6 +60,8 @@ Kubernetes ([chart options](deploy/helm/squid-server/README.md)):
 helm install squid oci://registry-1.docker.io/squidcd/squid-server
 ```
 
+If a Runbook is waiting for a script pod on a lost node, see [Recovering a script pod after node loss](deploy/k8s-script-pod-recovery.md).
+
 <img src="branding/readme/setup-wizard.png" alt="Squid first-run setup page: choose the built-in or your own PostgreSQL, create the administrator, confirm the server URLs, choose where packages are stored, then install" width="100%">
 
 ## 🔄 Migrating from Octopus

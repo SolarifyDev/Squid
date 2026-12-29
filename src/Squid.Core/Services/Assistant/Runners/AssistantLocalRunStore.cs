@@ -1,13 +1,14 @@
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.Assistant.Runners.Exceptions;
 using Squid.Core.Services.Assistant.Runs;
+using Squid.Core.Services.LiveEvents;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Models.Assistant;
 
 namespace Squid.Core.Services.Assistant.Runners;
 
 /// <inheritdoc cref="IAssistantLocalRunStore"/>
-public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore runs) : IAssistantLocalRunStore
+public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore runs, ILiveSignal live) : IAssistantLocalRunStore
 {
     public const string OfflineMessage = "Your computer is not online, so the assistant could not start. Start the Squid agent on it and send the message again.";
 
@@ -149,6 +150,7 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
         await AssistantDb.ExecuteAsync(connection, transaction, InsertToolCallSql, runId, attempt, toolCallId, name, argumentsJson).ConfigureAwait(false);
         await AssistantRunStore.InsertEventsAsync(connection, transaction, runId, [started]).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return new ToolCallBegun(true, waiting);
     }
@@ -166,6 +168,7 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
         if (awaitingPlanId == null) await AssistantRunStore.InsertEventsAsync(connection, transaction, runId, [finished]).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        live.Changed(LiveTopic.AssistantRun(runId));
 
         return true;
     }
@@ -210,6 +213,8 @@ public sealed class AssistantLocalRunStore(AssistantDb db, IAssistantRunStore ru
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        foreach (var run in ended) live.Changed(LiveTopic.AssistantRun(run.Id));
 
         return ended.Count;
     }

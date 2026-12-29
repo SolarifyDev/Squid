@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -15,16 +16,17 @@ namespace Squid.Tentacle.Tests.Support.Rotation;
 /// </summary>
 public sealed class RotationServer : IAsyncDisposable
 {
+    private static readonly TimeSpan PortReleaseLimit = TimeSpan.FromSeconds(10);
+
     private readonly HalibutTimeoutsAndLimits _limits = ShortLimits();
     private readonly HashSet<string> _trustedAgents = new();
     private HalibutRuntime _runtime;
 
     public RotationServer(X509Certificate2 cert)
     {
-        Port = FreePort();
         Cert = cert;
         _runtime = Build(cert);
-        _runtime.Listen(new IPEndPoint(IPAddress.Loopback, Port));
+        Port = _runtime.Listen(new IPEndPoint(IPAddress.Loopback, 0));
     }
 
     public int Port { get; }
@@ -49,7 +51,7 @@ public sealed class RotationServer : IAsyncDisposable
         foreach (var agent in _trustedAgents)
             _runtime.Trust(agent);
 
-        _runtime.Listen(new IPEndPoint(IPAddress.Loopback, Port));
+        await ListenAgainAsync(_runtime, Port).ConfigureAwait(false);
     }
 
     /// <summary>One V1 call to a polling agent; the fake backend answers Running.</summary>
@@ -109,17 +111,24 @@ public sealed class RotationServer : IAsyncDisposable
         return limits;
     }
 
-    private static int FreePort()
+    // A process that a parallel test starts holds a copy of every open socket until it runs its own program, so the port of a listener just closed can stay taken for a moment.
+    private static async Task ListenAgainAsync(HalibutRuntime runtime, int port)
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        var clock = Stopwatch.StartNew();
 
-        listener.Start();
+        while (true)
+        {
+            try
+            {
+                runtime.Listen(new IPEndPoint(IPAddress.Loopback, port));
 
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-        listener.Stop();
-
-        return port;
+                return;
+            }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressAlreadyInUse && clock.Elapsed < PortReleaseLimit)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+        }
     }
 
     public static X509Certificate2 NewCert(string subject)

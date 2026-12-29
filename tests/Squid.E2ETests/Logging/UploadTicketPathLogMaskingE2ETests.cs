@@ -7,7 +7,6 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Shouldly;
-using Squid.Api;
 using Squid.Api.Logging;
 using Squid.Core.Services.Packages.BuiltIn.Uploads;
 using Squid.Message.Constants;
@@ -61,7 +60,7 @@ public class UploadTicketPathLogMaskingE2ETests
     private static async Task<List<LogEvent>> LogOfRequestAsync(string path)
     {
         var sink = new ListSink();
-        await using var logger = Program.BaseLoggerConfiguration("Squid.Api").MinimumLevel.Information().WriteTo.Sink(sink).CreateLogger();
+        await using var logger = Squid.Api.Program.BaseLoggerConfiguration("Squid.Api").MinimumLevel.Information().WriteTo.Sink(sink).CreateLogger();
 
         var builder = WebApplication.CreateBuilder();
 

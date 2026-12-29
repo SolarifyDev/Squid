@@ -1,0 +1,68 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "4"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "python",
+      "Source": {
+        "File": "requirements.txt"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.python.version",
+      "Value": "3.12",
+      "Source": {
+        "File": ".python-version",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "migrations",
+      "Value": "alembic",
+      "Source": {
+        "File": "alembic.ini"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "framework",
+      "Value": "fastapi",
+      "Source": {
+        "File": "requirements.txt",
+        "Line": 2
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "requirements.txt",
+        "Line": 3
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "service",
+      "Value": "redis",
+      "Source": {
+        "File": "requirements.txt",
+        "Line": 4
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": []
+}

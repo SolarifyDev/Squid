@@ -4,6 +4,7 @@ using Squid.Core.Halibut.Resilience;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Settings.Halibut;
+using Squid.Message.Constants;
 using Squid.Message.Contracts.Tentacle;
 
 namespace Squid.UnitTests.Halibut.Resilience;
@@ -74,6 +75,19 @@ public sealed class LivenessObserverIntegrationTests
     }
 
     [Fact]
+    public async Task Observer_AnAgentThatMissesEveryOtherProbe_IsNeverDeclaredGone()
+    {
+        var probe = new EveryOtherProbe();
+        var observer = new HalibutScriptObserver(new ObserverSettings { InitialPollIntervalMs = 50, MaxPollIntervalMs = 100 }, new LivenessSettings { ProbeIntervalSeconds = 1, ProbeTimeoutSeconds = 1, FailureThreshold = 2 }, probe);
+        var endpoint = new ServiceEndPoint(new Uri("poll://fake/"), "AABBCCDD", HalibutTimeoutsAndLimitsFactory());
+
+        var watched = observer.ObserveAndCompleteAsync(new Machine { Name = "busy-agent" }, new FakeNeverCompletingScriptClient(), new ScriptTicket("t"), TimeSpan.FromSeconds(6), CancellationToken.None, masker: null, initialStartResponse: null, endpoint: endpoint);
+
+        (await watched).ExitCode.ShouldBe(ScriptExitCodes.Timeout, "the script used up its own time");
+        probe.Missed.ShouldBeGreaterThanOrEqualTo(2);
+    }
+
+    [Fact]
     public async Task Observer_NullProbe_SkipsLiveness_ScriptCompletesNormally()
     {
         // Back-compat: callers that don't wire a probe (dev/test) must still work.
@@ -97,6 +111,22 @@ public sealed class LivenessObserverIntegrationTests
         private readonly bool _alive;
         public FakeLivenessProbe(bool alive) => _alive = alive;
         public Task<bool> ProbeAsync(ServiceEndPoint endpoint, TimeSpan timeout, CancellationToken ct) => Task.FromResult(_alive);
+    }
+
+    private sealed class EveryOtherProbe : IAgentLivenessProbe
+    {
+        private int _asked;
+
+        public int Missed { get; private set; }
+
+        public Task<bool> ProbeAsync(ServiceEndPoint endpoint, TimeSpan timeout, CancellationToken ct)
+        {
+            var alive = ++_asked % 2 == 0;
+
+            if (!alive) Missed++;
+
+            return Task.FromResult(alive);
+        }
     }
 
     private sealed class FakeNeverCompletingScriptClient : IAsyncScriptService

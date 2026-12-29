@@ -33,9 +33,18 @@ public sealed class SqlCommandCounter : IObserver<DiagnosticListener>, IObserver
 
     public void OnNext(KeyValuePair<string, object> value)
     {
-        if (value.Key != RelationalEventId.CommandExecuting.Name || value.Value is not CommandEventData data || data.Command.Connection?.Database != _database) return;
+        if (value.Key != RelationalEventId.CommandExecuting.Name || value.Value is not CommandEventData data || data.Command.Connection?.Database != _database || !IsPartOfARequest()) return;
 
         Interlocked.Increment(ref _count);
+    }
+
+    // The host also reads on its own from time to time (the assistant's worker its settings, the polling listener the agents it trusts), and such a read can fall into the count.
+    private static bool IsPartOfARequest()
+    {
+        for (var activity = Activity.Current; activity != null; activity = activity.Parent)
+            if (activity.OperationName == "Microsoft.AspNetCore.Hosting.HttpRequestIn") return true;
+
+        return false;
     }
 
     public void OnCompleted()

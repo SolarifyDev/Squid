@@ -22,10 +22,12 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
     }
 
     public async Task<ScriptExecutionResult> RunAsync(
-        string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null)
+        string executable, string arguments, string workDir, CancellationToken ct, TimeSpan? timeout = null, SensitiveValueMasker masker = null, Dictionary<string, string> environmentVariables = null, ScriptOutputSink outputSink = null)
     {
+        using var live = new LiveScriptOutput(outputSink, ct);
         var logLines = new List<string>();
         var stderrLines = new List<string>();
+        var outputLines = new List<ScriptOutputLine>();
         var logLock = new object();
 
         var psi = new ProcessStartInfo
@@ -44,11 +46,23 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
 
         using var process = new Process { StartInfo = psi };
 
+        void RecordOutput(string text, bool isStdErr)
+        {
+            var line = new ScriptOutputLine(text, isStdErr);
+            lock (logLock)
+            {
+                logLines.Add(text);
+                if (isStdErr) stderrLines.Add(text);
+                outputLines.Add(line);
+                live.Add(line);
+            }
+        }
+
         process.OutputDataReceived += (_, e) =>
         {
             if (e.Data == null) return;
 
-            lock (logLock) { logLines.Add(e.Data); }
+            RecordOutput(e.Data, isStdErr: false);
             Log.Information("[Deploy:stdout] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
 
@@ -56,12 +70,7 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         {
             if (e.Data == null) return;
 
-            lock (logLock)
-            {
-                logLines.Add(e.Data);
-                stderrLines.Add(e.Data);
-            }
-
+            RecordOutput(e.Data, isStdErr: true);
             Log.Warning("[Deploy:stderr] {Line}", masker?.Mask(e.Data) ?? e.Data);
         };
 
@@ -81,14 +90,30 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         catch (OperationCanceledException) when (timeoutCts is { IsCancellationRequested: true } && !ct.IsCancellationRequested)
         {
             TryKillProcess(process);
+            try { process.CancelOutputRead(); } catch { }
+            try { process.CancelErrorRead(); } catch { }
             Log.Warning("[Deploy] Local process timed out after {Timeout}", timeout!.Value);
+
+            List<string> logSnapshot;
+            List<string> stderrSnapshot;
+            List<ScriptOutputLine> outputSnapshot;
+            lock (logLock)
+            {
+                logSnapshot = logLines.ToList();
+                stderrSnapshot = stderrLines.ToList();
+                outputSnapshot = outputLines.ToList();
+            }
+
+            var streamedOnTimeout = await live.EndAsync().ConfigureAwait(false);
 
             return new ScriptExecutionResult
             {
                 Success = false,
-                LogLines = logLines,
-                StderrLines = stderrLines,
-                ExitCode = ScriptExitCodes.Timeout
+                LogLines = logSnapshot,
+                StderrLines = stderrSnapshot,
+                UnacknowledgedOutput = streamedOnTimeout ? null : outputSnapshot,
+                ExitCode = ScriptExitCodes.Timeout,
+                OutputStreamed = streamedOnTimeout
             };
         }
         catch (OperationCanceledException)
@@ -100,16 +125,20 @@ public sealed class LocalProcessRunner : ILocalProcessRunner
         var exitCode = process.ExitCode;
 
         if (RunnerPermissionHint.Applies(ranAsRunner, exitCode, logLines))
-            logLines.Add(RunnerPermissionHint.Message);
+            RecordOutput(RunnerPermissionHint.Message, isStdErr: false);
 
         Log.Information("[Deploy] Local process exited with code {ExitCode}", exitCode);
+
+        var streamed = await live.EndAsync().ConfigureAwait(false);
 
         return new ScriptExecutionResult
         {
             Success = exitCode == 0,
             LogLines = logLines,
             StderrLines = stderrLines,
-            ExitCode = exitCode
+            UnacknowledgedOutput = streamed ? null : outputLines,
+            ExitCode = exitCode,
+            OutputStreamed = streamed
         };
     }
 

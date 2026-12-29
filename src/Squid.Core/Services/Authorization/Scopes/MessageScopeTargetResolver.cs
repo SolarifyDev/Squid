@@ -7,7 +7,11 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
     // What each declaration of a message located, kept for the rest of the request so placements found while finding spaces are not read twice.
     private readonly Dictionary<object, Dictionary<ResourceScopeDeclaration, IReadOnlyList<LocatedResource>>> _located = new(ReferenceEqualityComparer.Instance);
 
-    public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(object message, CancellationToken ct)
+    private static readonly IReadOnlySet<int> NoProjects = new HashSet<int>();
+
+    public Task<IReadOnlyList<ResourceScopeTarget>> ResolveAsync(object message, CancellationToken ct) => ResolveWithoutAsync(message, NoProjects, ct);
+
+    public async Task<IReadOnlyList<ResourceScopeTarget>> ResolveWithoutAsync(object message, IReadOnlySet<int> projectIds, CancellationToken ct)
     {
         var declarations = MessageScopeDeclarations.For(message.GetType());
 
@@ -15,7 +19,7 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
 
         var perProperty = await ResolveEachAsync(declarations, message, ct).ConfigureAwait(false);
 
-        return ResourceScopeTargets.Combine(perProperty);
+        return ResourceScopeTargets.Combine(perProperty.Select(targets => targets.Where(target => target.ProjectId is not { } id || !projectIds.Contains(id)).ToList()).ToList());
     }
 
     public async Task<ResourceSpaces> ResolveSpacesAsync(object message, CancellationToken ct)
@@ -33,6 +37,23 @@ public sealed class MessageScopeTargetResolver(IResourceScopeResolverRegistry re
 
         return new ResourceSpaces(spaces, includesSystem);
     }
+
+    public async Task<bool> NamesMissingAsync(object message, CancellationToken ct)
+    {
+        foreach (var declaration in MessageScopeDeclarations.For(message.GetType()).Where(d => registry.Get(d.Kind).IsInsideAProject))
+        {
+            if (AllKnown(declaration, message)) continue;
+
+            var located = await LocateAsync(declaration, message, ct).ConfigureAwait(false);
+
+            if (MessageScopeDeclarations.ReadIds(declaration, message).Except(located.Select(resource => resource.Id)).Any()) return true;
+        }
+
+        return false;
+    }
+
+    // An id whose space is known names something: asking for its placement again would cost those a query who need none.
+    private bool AllKnown(ResourceScopeDeclaration declaration, object message) => !LocatedFor(message).ContainsKey(declaration) && MessageScopeDeclarations.ReadIds(declaration, message).All(id => spaceCache.TryGet(declaration.Kind, id, out _));
 
     private async Task<IReadOnlyList<IReadOnlyList<ResourceScopeTarget>>> ResolveEachAsync(IReadOnlyList<ResourceScopeDeclaration> declarations, object message, CancellationToken ct)
     {

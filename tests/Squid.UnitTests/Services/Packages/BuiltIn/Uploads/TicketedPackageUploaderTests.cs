@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Uploads;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Events;
@@ -17,6 +18,7 @@ namespace Squid.UnitTests.Services.Packages.BuiltIn.Uploads;
 /// The ticketed upload over the real push ingestion (in memory: format detection, verification, dedup, recording): the ticket is read, bound,
 /// taken once and given back on failure; the file must be the one the ticket names; the event names the caller the ticket was issued to.
 /// </summary>
+[Collection("BuiltInStaging")]
 public class TicketedPackageUploaderTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
@@ -133,7 +135,14 @@ public class TicketedPackageUploaderTests
     }
 
     [Fact]
-    public async Task ATamperedTicket_IsInvalid() => await Should.ThrowAsync<PackageUploadTicketInvalidException>(() => Uploader().UploadAsync(Upload(Ticket()[..^2] + "AA", _file), CancellationToken.None));
+    public async Task ATamperedTicket_IsInvalid() => await Should.ThrowAsync<PackageUploadTicketInvalidException>(() => Uploader().UploadAsync(Upload(Tampered(Ticket()), _file), CancellationToken.None));
+
+    private static string Tampered(string ticket)
+    {
+        var middle = ticket.Length / 2;
+
+        return ticket[..middle] + (ticket[middle] == 'A' ? 'B' : 'A') + ticket[(middle + 1)..];
+    }
 
     // Removing the release in the pipeline must turn this red: a failed upload would otherwise use up its ticket.
     [Fact]
@@ -263,6 +272,7 @@ public class TicketedPackageUploaderTests
     [InlineData("io", TicketedPackageUploader.BrokeOff)]
     [InlineData("cancelled", TicketedPackageUploader.BrokeOff)]
     [InlineData("refused", "The upload is 1 bytes but the ticket is for a file of 2 bytes; nothing was stored")]
+    [InlineData("disk full", "The file arrived, but Squid could not keep it: no space is left on the disk.")]
     [InlineData("unexpected", TicketedPackageUploader.ServerFault)]
     [InlineData("not squids", TicketedPackageUploader.ServerFault)]
     public void AFailure_IsRecordedInSquidsOwnWords_NeverAnUnexpectedErrorsText(string kind, string expected)
@@ -271,6 +281,7 @@ public class TicketedPackageUploaderTests
         {
             "io" => new IOException("Unexpected end of request content."),
             "cancelled" => new OperationCanceledException(),
+            "disk full" => new UploadedFileNotKeptException(new IOException("/secret-folder", 28)),
             "refused" => new PackageUploadSizeMismatchException(2, 1),
             "not squids" => new InvalidOperationException("Sequence contains no elements (from the database driver)"),
             _ => new NullReferenceException("connection string Host=db;Password=secret")
@@ -278,6 +289,51 @@ public class TicketedPackageUploaderTests
 
         TicketedPackageUploader.FailureOf(exception).ShouldBe(expected);
     }
+
+    // ── A ticket of an app ──
+
+    [Fact]
+    public async Task AnAppsTicket_StoresAVersionUploadedThroughTheApp()
+    {
+        var pushed = await Uploader().UploadForAppAsync(UploadForApp(Ticket(projectId: 12), _file), _ => Task.FromResult("acme.web"), CancellationToken.None);
+
+        (pushed.Package.PackageId, pushed.Package.Version, pushed.Package.Source).ShouldBe(("Acme.Web", "1.2.3", "app"));
+        _uses.Finished.ShouldBe(["t-1"]);
+    }
+
+    [Theory]
+    [InlineData(0, 12)]
+    [InlineData(13, 12)]
+    public async Task ATicketOfSomethingElse_IsNoTicketOfTheApp(int issuedFor, int projectId)
+    {
+        await Should.ThrowAsync<PackageUploadTicketInvalidException>(() => Uploader().UploadForAppAsync(UploadForApp(Ticket(projectId: issuedFor), _file, projectId), _ => Task.FromResult("Acme.Web"), CancellationToken.None));
+
+        _uses.Taken.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AnAppsTicket_IsNoTicketOfTheSpacesPackages()
+    {
+        await Should.ThrowAsync<PackageUploadTicketInvalidException>(() => Uploader().UploadAsync(Upload(Ticket(projectId: 12), _file), CancellationToken.None));
+
+        _harness.Packages.Rows.ShouldBeEmpty();
+    }
+
+    // What was true when the ticket was issued may not be any more: nothing is read, the ticket's status says why, and it can be used once it is true again.
+    [Fact]
+    public async Task AnAppThatMayNotUploadAnyMore_IsRefusedBeforeTheTicketIsTaken_AndTheStatusSaysWhy()
+    {
+        Task<string> UsedElsewhere(CancellationToken _) => throw new Squid.Core.Services.Apps.Exceptions.AppUploadRefusedException("Shop", Squid.Message.Models.Apps.AppUploadRefusals.UsedElsewhere);
+
+        await Should.ThrowAsync<Squid.Core.Services.Apps.Exceptions.AppUploadRefusedException>(() => Uploader().UploadForAppAsync(UploadForApp(Ticket(projectId: 12), _file), UsedElsewhere, CancellationToken.None));
+        await Should.ThrowAsync<PackageUploadTicketInvalidException>(() => Uploader().UploadForAppAsync(UploadForApp(Ticket(projectId: 12), _file), _ => Task.FromResult("Acme.Api"), CancellationToken.None));
+
+        _uses.Taken.ShouldBeEmpty();
+        _uses.Refusals[0].ShouldContain("also used elsewhere");
+        _harness.Packages.Rows.ShouldBeEmpty();
+    }
+
+    private static UploadAppVersionWithTicketCommand UploadForApp(string ticket, byte[] body, int projectId = 12) => new() { SpaceId = PushHarness.SpaceId, ProjectId = projectId, Ticket = ticket, DeclaredSizeBytes = body.Length, Content = new MemoryStream(body) };
 
     private TicketedPackageUploader Uploader(int userId = 7)
     {
@@ -294,7 +350,7 @@ public class TicketedPackageUploaderTests
         return new TicketedPackageUploader(_codec, _uses, _harness.Service(user.Object), user.Object, provenance.Object, repository.Object, Mock.Of<IUnitOfWork>(), new FixedTime(Now));
     }
 
-    private string Ticket(long? sizeBytes = null, string sha256 = null, DateTimeOffset? expiresAt = null) => _codec.Issue(new PackageUploadTicketPayload
+    private string Ticket(long? sizeBytes = null, string sha256 = null, DateTimeOffset? expiresAt = null, int projectId = 0) => _codec.Issue(new PackageUploadTicketPayload
     {
         Id = "t-1",
         UserId = 7,
@@ -305,7 +361,8 @@ public class TicketedPackageUploaderTests
         PackageVersion = "1.2.3",
         SizeBytes = sizeBytes ?? _file.Length,
         Sha256 = sha256 ?? TestArchives.Sha256Of(_file),
-        ExpiresAt = (expiresAt ?? Now.AddMinutes(10)).ToUnixTimeSeconds()
+        ExpiresAt = (expiresAt ?? Now.AddMinutes(10)).ToUnixTimeSeconds(),
+        ProjectId = projectId
     });
 
     private string PageTicket(long maxSizeBytes = Squid.Message.Constants.BuiltInFeed.MaxPackageSizeBytes) => _codec.Issue(new PackageUploadTicketPayload
