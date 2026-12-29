@@ -105,8 +105,8 @@ public partial class PackageAdviceIntegrationTests
         var json = PublishOutcomeJson.With(null, new PublishOutcome { MachineId = machineId, FailureCode = code, FailureDetail = "1" });
 
         await Run<IRepository>(r => r.ExecuteUpdateAsync<ServerTask>(t => t.Id == published.TaskId, s => s.SetProperty(t => t.State, TaskState.Failed).SetProperty(t => t.StartTime, DateTimeOffset.UtcNow).SetProperty(t => t.JSON, json), CancellationToken.None));
-        await AddStepAsync(published.TaskId, DeploymentActivityLogNodeStatus.Success, ["a step that went well"]);
         await AddStepAsync(published.TaskId, DeploymentActivityLogNodeStatus.Failed, output);
+        await AddStepAsync(published.TaskId, DeploymentActivityLogNodeStatus.Success, ["a step that went well"]);
     }
 
     private async Task AddStepAsync(int taskId, DeploymentActivityLogNodeStatus status, string[] output, string server = "web-1")
@@ -369,8 +369,12 @@ public partial class PackageAdviceIntegrationTests
 
     // === asked once ===
 
-    [Fact]
-    public async Task AQuestionAboutAPublish_AndOneAboutItsPackage_DoNotMeet()
+    private Task<PackageAdviceDto> CancelPackageAsync(int asker) => AsAsync(asker, async mediator => (await mediator.SendAsync<CancelPackageAdviceCommand, CancelPackageAdviceResponse>(new CancelPackageAdviceCommand { SpaceId = _spaceId, PackageId = AppPackage, Version = Version })).Data);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AQuestionAboutAPublish_AndOneAboutItsPackage_DoNotMeet(bool theFailure)
     {
         var failure = await SetUpFailureAsync();
         var asker = await AddPersonAsync(WhatAPublisherHolds);
@@ -381,13 +385,13 @@ public partial class PackageAdviceIntegrationTests
         together.Select(a => a.Id).Distinct().ShouldHaveSingleItem().ShouldNotBe(package.Id);
         (await CountAsync()).ShouldBe(2);
 
-        (await CancelAboutAsync(failure)).ResultCode.ShouldBe(PackageAdviceResultCodes.Cancelled);
+        if (theFailure) (await CancelAboutAsync(failure)).ResultCode.ShouldBe(PackageAdviceResultCodes.Cancelled);
+        else (await CancelPackageAsync(asker)).ResultCode.ShouldBe(PackageAdviceResultCodes.Cancelled);
 
         var rows = await Run<IRepository, List<PackageAdvice>>(r => r.QueryNoTracking<PackageAdvice>().ToListAsync());
 
-        rows.Single(r => r.ServerTaskId == null).Status.ShouldBe(PackageAdviceStatus.Waiting, "the other one goes on");
+        rows.Single(r => r.ServerTaskId == null == theFailure).Status.ShouldBe(PackageAdviceStatus.Waiting, "the other one goes on");
         (await AsAsync(asker, async mediator => (await mediator.RequestAsync<GetPackageAdviceRequest, GetPackageAdviceResponse>(new GetPackageAdviceRequest { SpaceId = _spaceId, PackageId = AppPackage, Version = Version })).Data)).Id.ShouldBe(package.Id);
-        (await AsAsync(asker, async mediator => (await mediator.SendAsync<CancelPackageAdviceCommand, CancelPackageAdviceResponse>(new CancelPackageAdviceCommand { SpaceId = _spaceId, PackageId = AppPackage, Version = Version })).Data)).ResultCode.ShouldBe(PackageAdviceResultCodes.Cancelled);
     }
 
     [Fact]

@@ -282,6 +282,22 @@ public class LoggerSpecificationTests
         return new() { { publish, "worker" }, { new Squid.Message.Requests.Plans.CreatePlanRequest { Operations = [operation] }, "PublishPackage" }, { new ApplyPlanCommand { Operations = [operation] }, "PublishPackage" } };
     }
 
+    // What an app wrote before it failed may hold what no rule finds: a person reads it, our log does not get it.
+    [Fact]
+    public async Task WhatIsShownOfAFailedPublish_AndTheAnswer_AreNotLogged()
+    {
+        var (sink, context, sut) = CreateHarness(new Squid.Message.Requests.Publishing.GetFailureAdviceRequest { ProjectId = 7, TaskId = 9 });
+        var advice = new Squid.Message.Models.Publishing.FailureAdviceDto { TextSha256 = "abc123", Text = "1| horse", Explanation = new() { Text = "battery", Quote = "staple" }, Proposals = [new() { Value = "zebra", Reason = "lion" }] };
+
+        context.SetupGet(c => c.Result).Returns(new Squid.Message.Requests.Publishing.GetFailureAdviceResponse { Data = advice });
+        await sut.AfterExecute(context.Object, CancellationToken.None);
+
+        var logged = string.Join(' ', sink.Events.Single().Properties.Values);
+
+        logged.ShouldContain("abc123");
+        foreach (var word in new[] { "horse", "battery", "staple", "zebra", "lion" }) logged.ShouldNotContain(word);
+    }
+
     // An agent writes the command into its plan: as a secret field the plan would be refused, and whoever approves could not read it.
     [Fact]
     public void ThePartsCommand_IsNoSecretField()
