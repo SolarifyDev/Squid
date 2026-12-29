@@ -22,6 +22,7 @@ public class AgentSpaceRuleGuardTests
     [
         "AdvanceAppSetupCommand",
         "AnswerPackageAdviceCommand",
+        "ApplyAppAddressesCommand",
         "ApplyServerHttpsCommand",
         "ApprovePlanCommand",
         "CancelAssistantRunCommand",
@@ -90,6 +91,7 @@ public class AgentSpaceRuleGuardTests
         "SearchOperationsRequest",
         "SendAssistantMessageCommand",
         "SetDefaultPackageStoreCommand",
+        "SweepAppAddressesCommand",
         "SweepAppSetupsCommand",
         "SweepOrphanedDataStreamsCommand",
         "SweepPackageAdviceCommand",

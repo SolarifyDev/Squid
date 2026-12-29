@@ -24,7 +24,7 @@ public interface IServerHttpsService : IScopedDependency
     Task ApplyAsync(ApplyServerHttpsCommand command, CancellationToken ct);
 }
 
-public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServerHttpsStore store, IHttpsProxyOnServer servers, ISquidBackgroundJobClient jobs, IEventService events, ICurrentUser currentUser, HttpsProxySetting setting, TimeProvider time = null) : IServerHttpsService
+public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServerHttpsStore store, IHttpsProxyOnServer servers, IAppAddresses addresses, IAppAddressStore names, ISquidBackgroundJobClient jobs, IEventService events, ICurrentUser currentUser, HttpsProxySetting setting, TimeProvider time = null) : IServerHttpsService
 {
     /// <summary>What a person agrees to. Said by the refusal too, so nobody agrees without having read it.</summary>
     public const string Terms = "Ports 80 and 443 of the server are opened to everybody; Docker opens them also where ufw closes them. Every app's name is listed in public certificate logs for good, and with a name made from the IP address the server's address too. Such a name depends on sslip.io, a service of somebody else. The certificates come from Let's Encrypt, whose terms at letsencrypt.org/repository then hold for you.";
@@ -73,7 +73,9 @@ public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServ
         var machine = await FindMachineAsync(https.SpaceId, https.MachineId, ct).ConfigureAwait(false);
         var answer = https.State == ServerHttpsStates.Starting ? await servers.TurnOnAsync(machine, https.BaseDomain, ct).ConfigureAwait(false) : await servers.TurnOffAsync(machine, ct).ConfigureAwait(false);
 
-        await store.EndAsync(https.MachineId, https.Attempt, answer, ct).ConfigureAwait(false);
+        var isLast = await store.EndAsync(https.MachineId, https.Attempt, answer, ct).ConfigureAwait(false);
+
+        if (isLast && answer.State != ServerHttpsStates.Failed) await addresses.ServerChangedAsync(machine, answer.State == ServerHttpsStates.On ? https.BaseDomain : null, ct).ConfigureAwait(false);
     }
 
     private async Task<ServerHttpsDto> BeginAsync(Machine machine, string domain, string state, CancellationToken ct)
@@ -135,7 +137,9 @@ public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServ
 
         var (state, code) = IsLost(https) ? (ServerHttpsStates.Failed, ServerHttpsProblems.Interrupted) : (https.State, https.ResultCode);
 
-        return new ServerHttpsDto { State = state, BaseDomain = https.BaseDomain, Code = code, Message = ServerHttpsWords.Of(code, https.ResultDetail, https.BaseDomain), ChangedDate = https.ChangedDate, Refusal = refusal };
+        var apps = await names.FindOnServerAsync(machine.Id, ct).ConfigureAwait(false);
+
+        return new ServerHttpsDto { State = state, Names = apps.Select(a => a.Host).Order(StringComparer.Ordinal).ToList(), BaseDomain = https.BaseDomain, Code = code, Message = ServerHttpsWords.Of(code, https.ResultDetail, https.BaseDomain), ChangedDate = https.ChangedDate, Refusal = refusal };
     }
 
     private static RecordEventRequest ChangedEvent(Machine machine, string domain, string state) => new()

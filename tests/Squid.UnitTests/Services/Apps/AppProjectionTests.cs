@@ -47,6 +47,23 @@ public class AppProjectionTests
     }
 
     [Theory]
+    [InlineData(AppHttpsStates.Ready, null, ServerId, "https://shop.example.com", "ready")]
+    [InlineData(AppHttpsStates.Waiting, null, ServerId, "http://10.0.0.8:20005", "waiting")]
+    [InlineData(AppHttpsStates.Failed, "limit_reached", ServerId, "http://10.0.0.8:20005", "failed")]
+    [InlineData(AppHttpsStates.Ready, null, ServerId + 1, "http://10.0.0.8:20005", null)]       // of where it was before
+    public void TheHttpsAddress_IsShownAsTheAddress_OnlyOnceItAnswers(string state, string code, int machineId, string address, string shown)
+    {
+        var publish = Publish(1, "1.0.0", TaskState.Success, AnsweringOn(20005));
+        var project = new Project { Id = 7, Name = "Shop", Json = new PublishedProjectMarker("acme.shop", "dockerfile", "hash").ToJson(null) };
+        var https = new Squid.Core.Persistence.Entities.Apps.AppAddress { MachineId = machineId, Host = "shop.example.com", State = state, ProblemCode = code };
+
+        var app = AppProjection.Describe<AppDto>(new AppProjection.AppFacts(project, publish, publish, new Dictionary<int, Machine> { [ServerId] = _server }, [], https));
+
+        (app.Address, app.Https?.State, app.Https?.Address).ShouldBe((address, shown, shown == null ? null : "https://shop.example.com"));
+        (app.Https?.Message != null).ShouldBe(code != null);
+    }
+
+    [Theory]
     [InlineData(ServerId, true)]
     [InlineData(ServerId + 1, false)]
     public void AServerTheCallerMayNotSee_IsNoticed(int visibleServerId, bool expected)

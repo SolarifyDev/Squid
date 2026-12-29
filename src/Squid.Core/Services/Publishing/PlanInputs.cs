@@ -36,6 +36,17 @@ public static class PlanInputs
         return values;
     }
 
+    /// <summary>
+    /// Whether a value says what is stored already. An empty one says the same as none, so nothing is added for an optional input nobody gave.
+    /// Not for the folder an app keeps: there it is somebody's answer, and Squid would go on asking.
+    /// </summary>
+    public static bool SaysTheSame(string variable, string stored, string value)
+    {
+        if (variable == KeptFilesOfRelease.Variable) return stored == value;
+
+        return (stored ?? string.Empty) == (value ?? string.Empty);
+    }
+
     private static string Lookup(IReadOnlyDictionary<string, string> given, string name)
     {
         if (given == null) return null;

@@ -114,18 +114,17 @@ wait_for_certificate() {
   done
 }
 
-# In the words of the standard every such service answers with.
 explain_no_certificate() {
   local said
   said="$(docker logs --tail 200 "$PROXY" 2>&1 || true)"
 
   shown docker logs --tail 20 "$PROXY" || true
 
-  case "$said" in
-    *acme:error:rateLimited*) refuse limit_reached "" "The certificate service has had too many requests for this domain." ;;
-    *acme:error:caa*) refuse not_allowed_by_domain "" "The domain does not allow this certificate service." ;;
-    *acme:error:dns*) refuse name_not_found "$CHECK_HOST" "The name $CHECK_HOST does not lead anywhere." ;;
-    *acme:error:connection*|*acme:error:unauthorized*|*acme:error:tls*) refuse not_reachable "$CHECK_HOST" "The certificate service did not find this server at $CHECK_HOST." ;;
+  case "$(certificate_problem "$said")" in
+    limit_reached) refuse limit_reached "" "The certificate service has had too many requests for this domain." ;;
+    not_allowed_by_domain) refuse not_allowed_by_domain "" "The domain does not allow this certificate service." ;;
+    name_not_found) refuse name_not_found "$CHECK_HOST" "The name $CHECK_HOST does not lead anywhere." ;;
+    not_reachable) refuse not_reachable "$CHECK_HOST" "The certificate service did not find this server at $CHECK_HOST." ;;
     *) refuse no_certificate "" "No test certificate arrived within $CERTIFICATE_SECONDS seconds." ;;
   esac
 }

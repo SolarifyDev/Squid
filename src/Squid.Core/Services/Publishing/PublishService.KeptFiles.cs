@@ -28,6 +28,14 @@ public sealed partial class PublishService
         _ctx.KeepsFiles = _ctx.KeepsFolderHere || stored?.Any(v => v.Key != _ctx.Command.EnvironmentId && !string.IsNullOrEmpty(v.Value)) == true;
     }
 
+    // An empty folder is somebody's answer. When nobody gave one there is nothing to store, and Squid goes on asking about files the app writes.
+    private Dictionary<string, string> OnlyWhatWasDecided(Dictionary<string, string> values)
+    {
+        if (_ctx.FolderBefore == null && !_ctx.Inputs.ContainsKey(PlanInputNames.KeepFolder)) values.Remove(PlanInputNames.KeepFolder);
+
+        return values;
+    }
+
     // Also when the app comes to this recipe from another one: its files would be gone without a word.
     private void EnsureRecipeKeepsFiles()
     {

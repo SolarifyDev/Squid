@@ -21,8 +21,12 @@ public class AppDto
 
     public AppStatus Status { get; set; }
 
-    /// <summary>Where it answers, as <c>http://host:port</c>; null when it is not known. It can be one only the server's own network reaches.</summary>
+    /// <summary>Where it answers, as <c>http://host:port</c>, or its https address once that is ready; null when it is not known. It can be one only the server's own network reaches.</summary>
     public string Address { get; set; }
+
+    /// <summary>Left out when its server gives it no https address.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppHttpsDto Https { get; set; }
 
     /// <summary>The version that is online; null when none is.</summary>
     public string Version { get; set; }
@@ -119,7 +123,7 @@ public class AppDetailDto : AppDto
     /// <summary>The page given to check it by; null when its package's own is used.</summary>
     public string HealthPath { get; set; }
 
-    /// <summary>The folder whose files go along to its next versions, as its path in the container; left out when it keeps none.</summary>
+    /// <summary>The folder whose files go along to its next versions, as its path in the container. Empty when somebody said that it keeps none, left out when nobody said.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string KeepFolder { get; set; }
 

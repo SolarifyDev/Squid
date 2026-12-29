@@ -34,6 +34,7 @@ public class MessagesWithoutPermissionTests
     {
         ["AdvanceAppSetupCommand"] = Because.SentOnlyBySquid,
         ["AnswerPackageAdviceCommand"] = Because.SentOnlyBySquid,
+        ["ApplyAppAddressesCommand"] = Because.SentOnlyBySquid,
         ["ApplyPlanCommand"] = Because.ChecksInside,
         ["ApplyServerHttpsCommand"] = Because.SentOnlyBySquid,
         ["ApprovePlanCommand"] = Because.OnlyTheCallersOwn,
@@ -81,6 +82,7 @@ public class MessagesWithoutPermissionTests
         ["SaveSecretSlotValueCommand"] = Because.OnlyTheCallersOwn,
         ["SearchOperationsRequest"] = Because.SaysNothingAboutTheInstallation,
         ["SendAssistantMessageCommand"] = Because.OnlyTheCallersOwn,
+        ["SweepAppAddressesCommand"] = Because.SentOnlyBySquid,
         ["SweepAppSetupsCommand"] = Because.SentOnlyBySquid,
         ["SweepOrphanedDataStreamsCommand"] = Because.SentOnlyBySquid,
         ["SweepPackageAdviceCommand"] = Because.SentOnlyBySquid,

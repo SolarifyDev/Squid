@@ -83,6 +83,8 @@ public class ServerHttpsIntegrationTests : IntegrationTestBase<ServerHttpsIntegr
         public Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct) => Task.FromResult(answer);
 
         public Task<HttpsProxyAnswer> TurnOffAsync(Machine machine, CancellationToken ct) => Task.FromResult(new HttpsProxyAnswer(ServerHttpsStates.Off));
+
+        public Task<HttpsAppsAnswer> ApplyAppsAsync(Machine machine, HttpsApps apps, CancellationToken ct) => Task.FromResult(new HttpsAppsAnswer(answer, new Dictionary<string, HttpsAppState>()));
     }
 
     private Task ApplyAsync(Machine machine, int attempt, HttpsProxyAnswer answer) => Run<IServerHttpsService>(s => s.ApplyAsync(new ApplyServerHttpsCommand { MachineId = machine.Id, Attempt = attempt }, CancellationToken.None), b => b.RegisterInstance(new AnsweringServer(answer)).As<IHttpsProxyOnServer>());

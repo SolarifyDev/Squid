@@ -1,9 +1,11 @@
 using System.Globalization;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Https;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.Recipes.Kubernetes;
 using Squid.Core.Services.Deployments.ServerTask;
@@ -18,7 +20,7 @@ namespace Squid.Core.Services.Apps;
 public static class AppProjection
 {
     /// <summary>Everything known about one app: its newest publish, the newest that succeeded in the same environment, the machines of the space the caller sees, and its settings there.</summary>
-    public sealed record AppFacts(ProjectEntity Project, AppPublish Latest, AppPublish Online, IReadOnlyDictionary<int, Machine> Machines, IReadOnlyList<AppInputValue> Inputs);
+    public sealed record AppFacts(ProjectEntity Project, AppPublish Latest, AppPublish Online, IReadOnlyDictionary<int, Machine> Machines, IReadOnlyList<AppInputValue> Inputs, AppAddress Https = null);
 
     public static T Describe<T>(AppFacts facts) where T : AppDto, new()
     {
@@ -26,6 +28,8 @@ public static class AppProjection
         var servers = ServersOf(facts);
         var problem = ProblemOf(facts, servers);
         if (problem != null) problem.Help = PublishHelp.For(problem.Code);
+
+        var https = HttpsOf(facts, servers);
 
         return new T
         {
@@ -37,7 +41,8 @@ public static class AppProjection
             CanPublish = marker.Recipe != KubernetesContainersRecipe.RecipeKind,
             Status = StatusOf(facts, problem),
             Problem = problem,
-            Address = AddressOf(facts, servers),
+            Address = https?.State == AppHttpsStates.Ready ? https.Address : AddressOf(facts, servers),
+            Https = https,
             Version = facts.Online?.Version,
             Servers = servers.Select(s => new AppServerRefDto { Id = s.Id, Name = s.Name }).ToList(),
             UpdatedAt = facts.Latest?.At,
@@ -74,10 +79,17 @@ public static class AppProjection
     /// <summary>The app's own setting for the environment; null when nothing was given and its package's own applies.</summary>
     public static string InputOf(AppFacts facts, string name)
     {
-        var environmentId = facts.Latest?.EnvironmentId.ToString(CultureInfo.InvariantCulture);
-        var value = facts.Inputs.FirstOrDefault(i => i.EnvironmentId == environmentId && i.Name == PlanInputVariables.Name(name))?.Value;
+        var value = StoredInputOf(facts, name);
 
         return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    /// <summary>As <see cref="InputOf"/>, but empty when it was given empty.</summary>
+    public static string StoredInputOf(AppFacts facts, string name)
+    {
+        var environmentId = facts.Latest?.EnvironmentId.ToString(CultureInfo.InvariantCulture);
+
+        return facts.Inputs.FirstOrDefault(i => i.EnvironmentId == environmentId && i.Name == PlanInputVariables.Name(name))?.Value;
     }
 
     private static bool IsRunning(AppPublish publish) => publish != null && publish.State is TaskState.Pending or TaskState.Executing or TaskState.Cancelling;
@@ -107,6 +119,14 @@ public static class AppProjection
     private static List<Machine> ServersOf(AppFacts facts)
     {
         return PlacedOn(facts).Order().Where(facts.Machines.ContainsKey).Select(id => facts.Machines[id]).ToList();
+    }
+
+    // As with the other address, only of the server the caller sees it on.
+    private static AppHttpsDto HttpsOf(AppFacts facts, IReadOnlyList<Machine> servers)
+    {
+        if (facts.Https is not { } https || facts.Online == null || servers.Count != 1 || servers[0].Id != https.MachineId) return null;
+
+        return new AppHttpsDto { Address = $"https://{https.Host}", State = https.State, Message = ServerHttpsWords.OfApp(https.ProblemCode, https.Host) };
     }
 
     // The port the script reported; an app published before scripts reported it has the port it was given. The host is the one Squid reaches the server at, which for a server
