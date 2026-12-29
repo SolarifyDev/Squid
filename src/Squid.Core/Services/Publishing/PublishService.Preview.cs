@@ -44,7 +44,7 @@ public sealed partial class PublishService
         EnsureRecipeKeepsFiles();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
-        _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Inputs);
+        _ctx.InputValues = OnlyWhatWasDecided(PlanInputs.Validate(_ctx.Plan, _ctx.Inputs));
         await LookForReleaseAsync(ct).ConfigureAwait(false);
         await DecideAboutStepsAsync(isPreview: true, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);

@@ -20,10 +20,11 @@ public partial class AppSetupIntegrationTests
     [InlineData("", "")]
     public async Task TheKeptFolder_IsKnownToTheRun_AndPublishedWithIt(string given, string stored)
     {
-        var (_, state) = await PublishedAppRunAsync(c => c.KeepFolder = given);
+        var (world, state) = await PublishedAppRunAsync(c => c.KeepFolder = given);
 
         state.Run.KeepFolder.ShouldBe(stored);
-        (await InputAsync(state, PlanInputNames.KeepFolder) ?? "").ShouldBe(given ?? "");
+        (await InputAsync(state, PlanInputNames.KeepFolder)).ShouldBe(given);
+        (await AppOfAsync(world, state.Run.ProjectId.ShouldNotBeNull())).KeepFolder.ShouldBe(given, "the page asks about written files until somebody answered");
     }
 
     // Published again after a repair, it still has it.
