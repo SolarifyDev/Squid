@@ -42,9 +42,9 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string KeepFetchedSql = $"UPDATE app_setup_run SET step = 'Prepare', version = $3, package_sha256 = $4, source = $5::text::jsonb WHERE {Held}";
 
-    // Not part of WaitSql: the token goes to the app first.
     private const string AccessTokenNotKeptSql = "UPDATE app_setup_run SET source = jsonb_set(source, '{accessNotKept}', 'true') WHERE id = $1 AND protected_access_token IS NOT NULL";
 
+    // Not part of WaitSql: the token goes to the app first.
     private const string ClearAccessTokenSql = "UPDATE app_setup_run SET protected_access_token = NULL WHERE id = $1 AND protected_access_token IS NOT NULL";
 
     private const string UseCopySql = $"UPDATE app_setup_run SET copied_from = version, version = $3 WHERE {Held} AND copied_from IS NULL";

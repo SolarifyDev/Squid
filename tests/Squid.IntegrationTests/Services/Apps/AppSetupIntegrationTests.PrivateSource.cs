@@ -231,6 +231,73 @@ public partial class AppSetupIntegrationTests
     });
 
     [Fact]
+    public Task ATokenGivenBeforeThereWasAnApp_IsNeverSomebodyElses_AlsoOnceThereIsOne() => WithPrivateRepositoryAsync(async p =>
+    {
+        var projectId = await PublishedAsync(p);
+        await RemoveTokenAsync(p, projectId);
+        await AddPersonsRowAsync(p, await Run<IAppSourceTokens, string>(t => Task.FromResult(t.Protect(GitHttpsServer.Token, null))));
+        p.Server.AskedWithCredential.Clear();
+
+        var colleague = await AddPersonAsync(p.World.SpaceId, WhatAPublisherHolds);
+        var run = await PublishFromAsync(p, projectId: projectId, person: colleague);
+
+        run.ResultCode.ShouldBe(AppSetupResultCodes.SourceNeedsToken);
+        p.Server.AskedWithCredential.ShouldBeEmpty();
+    });
+
+    [Fact]
+    public Task TheAppsToken_IsFound_WhenItsPublisherAlsoHasOneOfTheirOwn() => WithPrivateRepositoryAsync(async p =>
+    {
+        var projectId = await PublishedAsync(p);
+        await AddPersonsRowAsync(p, "not the one");
+        (await SourcesAsync()).Select(s => s.Repository).Distinct().ShouldHaveSingleItem();
+        var open = await StartAsync(p.World, p.Person, c => (c.PackageId, c.Version, c.SourceAddress, c.ProjectId, c.MachineId) = (null, null, p.Address, projectId, null));
+        await SqlAsync($"UPDATE app_setup_run SET status = 'Running', claim = 7 WHERE id = {open.Id}");
+
+        var (isHeld, token) = await Run<IAppSourceStore, (bool, AppSourceToken)>(s => s.FindTokenAsync(open.Id, 7, $"{p.Server.Url}/private/shop", CancellationToken.None));
+
+        isHeld.ShouldBeTrue();
+        token.ShouldBe(new AppSourceToken((await SourcesAsync()).Single(s => s.ProjectId == projectId).ProtectedAccessToken, false));
+    });
+
+    // Two runs of one package are never open together, so this is what the table itself holds against it.
+    [Fact]
+    public Task TwoRunsThatBecomeTheAppAtOnce_LeaveOneRow_OfTheLastOne() => WithPrivateRepositoryAsync(async p =>
+    {
+        var other = await AddPersonAsync(p.World.SpaceId, WhoMayAlsoPush);
+        var first = await PublishFromAsync(p, GitHttpsServer.Token);
+        await EndRunsAsync();
+        p.Server.Accepts = $"oauth2:{OtherToken}";
+        var second = await PublishFromAsync(p, OtherToken, first.ProjectId, person: other);
+        await EndRunsAsync();
+        await SqlAsync($"DELETE FROM app_source");
+        await SqlAsync($"UPDATE app_setup_run SET protected_access_token = 'of ' || id");
+        var place = AppSourcePlace.Of(p.Address);
+
+        await Run<Squid.Core.Services.Assistant.Conversations.AssistantDb, bool>(async db =>
+        {
+            await using var one = await db.OpenAsync(CancellationToken.None);
+            await using var two = await db.OpenAsync(CancellationToken.None);
+            await using var ofOne = await one.BeginTransactionAsync();
+            await using var ofTwo = await two.BeginTransactionAsync();
+
+            (await AppSourceStore.KeepAsync(ofOne, first.Id, place, true, CancellationToken.None)).ShouldBe(AppSourceTokenChange.Remembered);
+            var waiting = AppSourceStore.KeepAsync(ofTwo, second.Id, place, true, CancellationToken.None);
+            (await Task.WhenAny(waiting, Task.Delay(500))).ShouldNotBe(waiting, "it waits for the first one");
+            await ofOne.CommitAsync();
+            await waiting.WaitAsync(TimeSpan.FromSeconds(30));
+            await ofTwo.CommitAsync();
+
+            return true;
+        });
+
+        var source = (await SourcesAsync()).ShouldHaveSingleItem();
+        (source.ProjectId, source.UserId, source.ProtectedAccessToken).ShouldBe((first.ProjectId, other.UserId, $"of {second.Id}"));
+    });
+
+    private Task AddPersonsRowAsync(Private p, string token) => SqlAsync($"INSERT INTO app_source (space_id, package_id, address, repository, user_id, protected_access_token, access_token_date) VALUES ({p.World.SpaceId}, 'shop', {p.Address}, {p.Server.Url + "/private/shop"}, {p.Person.UserId}, {token}, now())");
+
+    [Fact]
     public Task ATokenThatFoundNoApp_IsDeletedAfterADay_AndOneOfAnAppStays() => WithPrivateRepositoryAsync(async p =>
     {
         var projectId = await PublishedAsync(p);
