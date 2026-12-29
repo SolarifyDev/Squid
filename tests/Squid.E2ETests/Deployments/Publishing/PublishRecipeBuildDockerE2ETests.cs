@@ -113,6 +113,38 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         (await File.ReadAllTextAsync(outside)).ShouldBe(content);
     }
 
+    // The same request comes back when a release is deployed again, and must not build once more; a value for another version is not this one's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABuildThatWasAskedForAgain_IsDoneOnce(bool buildKit)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        const string build = "require('fs').writeFileSync('seen.txt', 'built at ' + process.hrtime.bigint() + '\\n');";
+        (string, string)[] files = [("package.json", Package()), ("build.js", build), ("server.js", Server)];
+        async Task<string> PublishAsync(string version, string again)
+        {
+            app.BuildAgain = again;
+            var run = await (await app.StartAsync(new ChosenBuild(App), files, app.NewShim(s => s.BuildKit = buildKit), version)).WaitForExitAsync();
+
+            run.ExitCode.ShouldBe(0, run.Describe($"version {version}, asked for with '{again}'"));
+
+            return await app.GetAsync("/");
+        }
+
+        var first = await PublishAsync("1.0.0", null);
+        (await PublishAsync("1.0.0", "2.0.0 00aa")).ShouldBe(first, "it was asked for another version");
+
+        var again = await PublishAsync("1.0.0", "1.0.0 00aa");
+        again.ShouldNotBe(first);
+        (await PublishAsync("1.0.0", "1.0.0 00aa")).ShouldBe(again, "that request was carried out");
+        (await PublishAsync("1.0.0", null)).ShouldBe(again, "the newest image of the version is used");
+        (await PublishAsync("1.0.0", "1.0.0 00bb")).ShouldNotBe(again);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -25,6 +25,7 @@ public class AppSetupRun : IEntity<int>
     public int? ContainerPort { get; set; }
     public string HealthPath { get; set; }
     public bool WithoutPackageScripts { get; set; }
+    public bool BuildAgain { get; set; }
     public string Steps { get; set; }
     public string StepsSha256 { get; set; }
 

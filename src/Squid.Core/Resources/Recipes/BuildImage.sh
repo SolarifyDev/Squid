@@ -79,12 +79,19 @@ build_checksum() {
 }
 
 # An image of this app that was built for the same version from the same files is used again. So going back to a version whose image was kept never builds it anew, with packages that may be newer.
+# A person can ask for a version to be built anew. Then only an image of that same request is used again.
 reuse_built_image() {
   local id
 
+  # The version it was asked for, a space, and a value that is new each time.
+  case "$BUILD_AGAIN" in
+    "$RELEASE_VERSION "*) BUILD_AGAIN="${BUILD_AGAIN##* }" ;;
+    *) BUILD_AGAIN='' ;;
+  esac
+
   if [ -z "$BUILD_CHECKSUM" ]; then return 1; fi
 
-  id="$(docker images -q --filter "label=squid.app=$CONTAINER_NAME" --filter "label=squid.build=$BUILD_CHECKSUM" 2>/dev/null | head -n 1 || true)"
+  id="$(docker images -q ${BUILD_AGAIN:+--filter "label=squid.build-again=$BUILD_AGAIN"} --filter "label=squid.app=$CONTAINER_NAME" --filter "label=squid.build=$BUILD_CHECKSUM" 2>/dev/null | head -n 1 || true)"
 
   if [ -z "$id" ] || ! docker tag "$id" "$IMAGE" 2>/dev/null; then return 1; fi
 
@@ -124,10 +131,10 @@ build_image() {
   printf '%s' "$DOCKERFILE" > "$work/Dockerfile"
 
   renew_file_times
-  log "Building image $IMAGE"
+  log "Building image $IMAGE${BUILD_AGAIN:+ anew, as asked}"
   shown cat "$work/output" | tee "$work/log" &
   reader=$!
-  docker build -t "$IMAGE" --build-arg "SQUID_APP=$CONTAINER_NAME" --build-arg "SQUID_VERSION=$RELEASE_VERSION" --label "squid.app=$CONTAINER_NAME" --label "squid.build=$BUILD_CHECKSUM" -f - "$BUILD_DIR" < "$work/Dockerfile" > "$work/output" 2>&1 &
+  docker build -t "$IMAGE" ${BUILD_AGAIN:+--no-cache --label "squid.build-again=$BUILD_AGAIN"} --build-arg "SQUID_APP=$CONTAINER_NAME" --build-arg "SQUID_VERSION=$RELEASE_VERSION" --label "squid.app=$CONTAINER_NAME" --label "squid.build=$BUILD_CHECKSUM" -f - "$BUILD_DIR" < "$work/Dockerfile" > "$work/output" 2>&1 &
   WORK_PID=$!
 
   while kill -0 "$WORK_PID" 2>/dev/null; do

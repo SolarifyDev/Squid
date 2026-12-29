@@ -26,6 +26,7 @@ internal static class AppDockerfilePlan
         values["ContainerPortInputB64"] = ContainerAppPlan.OptionalInputB64(PlanInputNames.ContainerPort);
         values["BuildSubPath"] = ShellQuote.Literal("archive.root", ContainerAppPlan.SubPath(context.Facts, null));
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
+        values["BuildAgainB64"] = ContainerAppPlan.OptionalInputB64(PlanInputNames.BuildAgain);
         values["DockerfileB64"] = $"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(context.Dockerfile.Text))}'";
         values["DockerfileSha256"] = context.Dockerfile.Sha256;
         values["PublicPrefixes"] = $"'{string.Join('|', VariableRules.BuildTimePrefixes)}'";

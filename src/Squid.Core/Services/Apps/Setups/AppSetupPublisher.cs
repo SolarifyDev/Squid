@@ -175,6 +175,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         HealthPath = run.HealthPath,
         Variables = variables,
         WithoutPackageScripts = run.WithoutPackageScripts,
+        BuildAgain = run.BuildAgain,
         Steps = run.Steps,
         StepsSha256 = run.StepsSha256,
         PackageSha256 = run.PackageSha256,

@@ -14,4 +14,7 @@ public static class ReleaseSettings
 
     /// <summary>It was made with another Dockerfile than the one given, or with none.</summary>
     public const string Dockerfile = "dockerfile";
+
+    /// <summary>It was made with steps that cannot build its image anew.</summary>
+    public const string BuildAgain = "buildAgain";
 }

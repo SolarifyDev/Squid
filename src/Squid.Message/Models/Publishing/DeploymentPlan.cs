@@ -88,6 +88,9 @@ public static class PlanInputNames
 
     public const string Image = "image";
 
+    /// <summary>No recipe asks for it and nobody gives it as an input: publishing writes it when the image is to be built anew, as the version and a value that is new each time.</summary>
+    public const string BuildAgain = "buildAgain";
+
     public const string Namespace = "namespace";
 }
 

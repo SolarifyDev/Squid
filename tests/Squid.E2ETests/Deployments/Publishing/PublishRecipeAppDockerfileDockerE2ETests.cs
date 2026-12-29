@@ -63,6 +63,30 @@ public class PublishRecipeAppDockerfileDockerE2ETests : PublishRecipeDockerTest
         }
     }
 
+    // Nothing in such a text changes with the request, so Docker's own cache would give the old layers back.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABuildThatIsAskedForAgain_RunsEveryStepAnew(bool buildKit)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp { Dockerfile = $"FROM {Image}\nRUN mkdir /www && head -c 8 /dev/urandom | od -An -tx1 > /www/index.html\nEXPOSE 8080\nCMD [\"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n" };
+        var pages = new List<string>();
+
+        foreach (var again in new[] { null, "1.0.0 00aa", null })
+        {
+            app.BuildAgain = again;
+            var ended = await (await app.StartAsync(new DockerfileRecipe(), [("app/main.txt", "x")], app.NewShim(s => s.BuildKit = buildKit), "1.0.0")).WaitForExitAsync();
+
+            ended.ExitCode.ShouldBe(0, ended.Describe($"asked for with '{again}'"));
+            pages.Add(await app.GetAsync("/"));
+        }
+
+        pages[1].ShouldNotBe(pages[0]);
+        pages[2].ShouldBe(pages[1]);
+    }
+
     [Fact]
     public async Task ADockerfileOfTheProject_IsBuiltInstead_AndTheRunSaysSo()
     {

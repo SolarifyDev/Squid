@@ -95,8 +95,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         _ => PlanIssues.Single(exception)
     };
 
-    // The roles, the variables, the parts and the Dockerfile are fields of the request; every other input is a key of its inputs.
-    private static string FieldOf(string input) => input is TargetRolesField or AppVariableService.Field or AppPartRules.Field or DockerfileOfApp.Field ? input : $"inputs.{input}";
+    // The roles, the variables, the parts, the Dockerfile and building again are fields of the request; every other input is a key of its inputs.
+    private static string FieldOf(string input) => input is TargetRolesField or AppVariableService.Field or AppPartRules.Field or DockerfileOfApp.Field or PlanInputNames.BuildAgain ? input : $"inputs.{input}";
 
     /// <summary>What the publish will do, one line each, as a person reads it before confirming; every value is cleaned and cut.</summary>
     public static IEnumerable<string> DetailsOf(PublishPreviewDto publish)
@@ -104,6 +104,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         yield return $"Package {V(publish.PackageId)} {V(publish.Version)}, recipe {V(publish.RecipeKind)}";
 
         if (publish.Build?.LeavesOwnDockerfile == true) yield return "The package's own Dockerfile is not used: Squid builds this app with the one it writes. To use the package's own, write \"recipe: dockerfile\" in squid.yaml";
+
+        if (publish.BuildsAgain) yield return "Build the image anew, although this version may have been built before";
 
         foreach (var line in DockerfileLines.Of(publish)) yield return line;
 

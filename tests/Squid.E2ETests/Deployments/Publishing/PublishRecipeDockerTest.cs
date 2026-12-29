@@ -70,6 +70,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>The port asked for in the container; null for the one its package declares.</summary>
         public int? ContainerPort { get; set; }
 
+        /// <summary>The version that is built anew and a value of that request, as publishing writes them.</summary>
+        public string BuildAgain { get; set; }
+
         /// <summary>The app's variables, sent by the real script handler; null for an app that has none.</summary>
         public Dictionary<string, string> Variables { get; set; }
 
@@ -236,6 +239,7 @@ public abstract class PublishRecipeDockerTest
             variables.Set(Squid.Message.Constants.SpecialVariables.Output.Variable(ContainerAppPlan.DeployPackageStepName, Squid.Message.Constants.SpecialVariables.Action.InstallationDirectoryPath), installDir);
             variables.Set(Squid.Message.Constants.SpecialVariables.Release.Number, version);
             variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
+            if (BuildAgain != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.BuildAgain), BuildAgain);
             if (ContainerPort != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.ContainerPort), ContainerPort.ToString());
 
             if (!keepIdTokens)

@@ -43,6 +43,7 @@ public static class BuildPlan
         values["ContainerPortInputB64"] = takesPort ? ContainerAppPlan.OptionalInputB64(PlanInputNames.ContainerPort) : "''";
         values["BuildSubPath"] = ShellQuote.Literal("archive.root", ContainerAppPlan.SubPath(context.Facts, null));
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
+        values["BuildAgainB64"] = ContainerAppPlan.OptionalInputB64(PlanInputNames.BuildAgain);
         values["DockerfileB64"] = $"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildDockerfile.Write(choices)))}'";
         values["PublicPrefixes"] = $"'{string.Join('|', VariableRules.BuildTimePrefixes)}'";
         values["NodeToTell"] = choices.NodeIsNotTheOneAsked ? Number((int)choices.Node) : "''";
