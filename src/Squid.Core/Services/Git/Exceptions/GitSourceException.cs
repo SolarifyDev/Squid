@@ -23,7 +23,7 @@ public sealed class GitSourceException(GitSourceErrorKind kind, string host = nu
         GitSourceErrorKind.AccountUnusable => "The account cannot be used for Git. Use a Token or a Username/Password account of this space that is not limited to environments.",
         GitSourceErrorKind.GitUnavailable => "Git is missing on the Squid server or older than 2.37.",
         GitSourceErrorKind.Redirected => "The repository host redirects this address. Use the repository's clone address.",
-        GitSourceErrorKind.HostNotPublic => $"Squid found no public address for {host ?? "the repository host"}. If it is inside your network, an administrator can list it in GitSource:TrustedHosts.",
+        GitSourceErrorKind.HostNotPublic => $"Squid found no public address for {host ?? "the repository host"}. If it is inside your network, or this server gets an address of a proxy for every host, an administrator can list it in GitSource:TrustedHosts.",
         GitSourceErrorKind.FolderNotFound => "The folder was not found in the repository.",
         _ => "The Git repository could not be read."
     };
