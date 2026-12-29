@@ -39,15 +39,16 @@ public partial class PublishServiceTests
 
     private static bool PassesTheFolder(PlanApplication application) => application.Plan.Steps[^1].Actions[0].Properties[SpecialVariables.Action.ScriptBody].Contains(KeepVariable, StringComparison.Ordinal);
 
-    // given, stored for this environment (5) and for another → the value kept for this one, and whether the script knows about files
+    // given, stored for this environment (5) and for another → the value kept for this one (null: nobody said), and whether the script knows about files
     [Theory]
-    [InlineData(null, null, null, "", false)]
+    [InlineData(null, null, null, null, false)]
+    [InlineData("", null, null, "", false)]
     [InlineData("/data", null, null, "/data", true)]
     [InlineData(null, "/data", null, "/data", true)]
     [InlineData("/other", "/data", null, "/other", true)]
     [InlineData("", "/data", null, "", false)]
     [InlineData(" ", "/data", null, "", false)]
-    [InlineData(null, null, "/data", "", true)]
+    [InlineData(null, null, "/data", null, true)]
     [InlineData("", "/data", "/data", "", true)]
     [InlineData(null, "", null, "", false)]
     public async Task TheFolder_IsRemembered_AndOnlyAnEmptyOneStopsKeepingIt(string given, string here, string elsewhere, string kept, bool known)
@@ -56,7 +57,7 @@ public partial class PublishServiceTests
 
         await Service().PublishAsync(Keeping(given), CancellationToken.None);
 
-        _applications.Single().InputValues["keepFolder"].ShouldBe(kept);
+        _applications.Single().InputValues.GetValueOrDefault("keepFolder").ShouldBe(kept);
         PassesTheFolder(_applications.Single()).ShouldBe(known);
     }
 

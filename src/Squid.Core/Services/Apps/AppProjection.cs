@@ -74,10 +74,17 @@ public static class AppProjection
     /// <summary>The app's own setting for the environment; null when nothing was given and its package's own applies.</summary>
     public static string InputOf(AppFacts facts, string name)
     {
-        var environmentId = facts.Latest?.EnvironmentId.ToString(CultureInfo.InvariantCulture);
-        var value = facts.Inputs.FirstOrDefault(i => i.EnvironmentId == environmentId && i.Name == PlanInputVariables.Name(name))?.Value;
+        var value = StoredInputOf(facts, name);
 
         return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    /// <summary>As <see cref="InputOf"/>, but empty when it was given empty.</summary>
+    public static string StoredInputOf(AppFacts facts, string name)
+    {
+        var environmentId = facts.Latest?.EnvironmentId.ToString(CultureInfo.InvariantCulture);
+
+        return facts.Inputs.FirstOrDefault(i => i.EnvironmentId == environmentId && i.Name == PlanInputVariables.Name(name))?.Value;
     }
 
     private static bool IsRunning(AppPublish publish) => publish != null && publish.State is TaskState.Pending or TaskState.Executing or TaskState.Cancelling;

@@ -197,7 +197,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private void ValidateInputs()
     {
-        _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Inputs);
+        _ctx.InputValues = OnlyWhatWasDecided(_ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Inputs));
     }
 
     // The version is held since before it was loaded, so what is looked at here is the file that is published.

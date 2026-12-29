@@ -50,7 +50,7 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
 
         app.LastTaskId = facts.Latest?.TaskId;
         app.HealthPath = AppProjection.InputOf(facts, PlanInputNames.HealthPath);
-        app.KeepFolder = AppProjection.InputOf(facts, PlanInputNames.KeepFolder);
+        app.KeepFolder = AppProjection.StoredInputOf(facts, PlanInputNames.KeepFolder);
         app.ContainerPort = int.TryParse(AppProjection.InputOf(facts, PlanInputNames.ContainerPort), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : null;
         app.Versions = await LoadVersionsAsync(facts, ct).ConfigureAwait(false);
 
