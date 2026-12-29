@@ -79,6 +79,9 @@ public sealed class ChannelRulesCannotBeIgnoredException : CreateReleaseAssertio
     }
 }
 
+/// <summary>A step builds the app, and which file it builds cannot be told now, so nobody can look for private values in it.</summary>
+public sealed class ReleaseBuiltVersionUnknownException(string actionName) : CreateReleaseAssertionException($"The step '{actionName}' builds the app, and Squid first looks for private values in the version it builds. Choose a version that is uploaded to Squid, not a variable or a package of another feed");
+
 public sealed class ReleaseDuplicateVersionException : CreateReleaseAssertionException, IResourceConflictException
 {
     public int ProjectId { get; }

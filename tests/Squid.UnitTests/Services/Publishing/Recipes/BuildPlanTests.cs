@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Squid.Core.Services.Publishing.Recipes;
@@ -61,6 +62,18 @@ public class BuildPlanTests
     // Only enums and flags go in, so nothing a project says can change the text. A property of another type would open that way.
     [Fact]
     public void TheChoices_HoldNoText() => typeof(BuildChoices).GetProperties().ShouldAllBe(p => p.PropertyType.IsEnum || p.PropertyType == typeof(bool));
+
+    // The part between the settings and what every container app shares, whichever files it is joined from. A change here rebuilds the process of every app Squid builds.
+    [Theory]
+    [InlineData("app-npm")]
+    [InlineData("site-bun")]
+    public void TheBuildPartOfTheScript_IsThePinnedOne(string name)
+    {
+        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), Recorded[name]));
+        var part = script[script.IndexOf("prepare_image() {")..script.IndexOf("# ---- Safe replacement")];
+
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(part))).ToLowerInvariant().ShouldBe("6304f67eaec7484726886fc5493a84da6b2c3cec35afc6e1c4f9a5a8368633f5");
+    }
 
     [Fact]
     public void ThePlan_HoldsTheDockerfileOnlyEncoded_AndNothingLeftToFillIn()

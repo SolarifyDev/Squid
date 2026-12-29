@@ -1,3 +1,4 @@
+using Squid.Message.Models.Publishing;
 using System.Linq;
 using System.Net;
 using System.Runtime.CompilerServices;
@@ -13,7 +14,6 @@ using Squid.Api.Errors;
 using Squid.Api.Filters;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Middlewares.DryRun;
-using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
 using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
@@ -48,7 +48,8 @@ namespace Squid.UnitTests.Errors;
 
 /// <summary>
 /// The shared exception → envelope mapping. REST (<see cref="GlobalExceptionFilter"/>) and every other entry point answer failures through
-/// <see cref="SquidErrorResponses.From"/>. These tests pin the shared mapping and the legacy REST compatibility exception.
+/// <see cref="SquidErrorResponses.From"/>; these tests pin the mapping and prove the filter adds nothing to it on legacy routes, so a second
+/// surface built on the mapper answers byte-for-byte what REST answers.
 /// </summary>
 public class SquidErrorResponsesTests
 {
@@ -62,7 +63,6 @@ public class SquidErrorResponsesTests
         { typeof(ProcessContextMismatchException), HttpStatusCode.BadRequest },
         { typeof(UnauthorizedAccessException), HttpStatusCode.Unauthorized },
         { typeof(PermissionDeniedException), HttpStatusCode.Forbidden },
-        { typeof(CrossSpaceAccessDeniedException), HttpStatusCode.Forbidden },
         { typeof(ResourceNotFoundException), HttpStatusCode.NotFound },
         { typeof(RoleAssignmentInAnotherSpaceException), HttpStatusCode.BadRequest },
         { typeof(SystemRoleAssignmentToSpaceTeamException), HttpStatusCode.BadRequest },
@@ -139,14 +139,19 @@ public class SquidErrorResponsesTests
         { typeof(RecipeInputInvalidException), HttpStatusCode.BadRequest },
         { typeof(PublishFactsMissingException), HttpStatusCode.Conflict },
         { typeof(PublishPackageReplacedException), HttpStatusCode.Conflict },
+        { typeof(PublicValuesNotConfirmedException), HttpStatusCode.Conflict },
         { typeof(PublishRecipeUnknownException), HttpStatusCode.BadRequest },
         { typeof(PublishNoRecipeFitsException), HttpStatusCode.BadRequest },
         { typeof(PublishDefaultsMissingException), HttpStatusCode.BadRequest },
         { typeof(PublishProjectNameConflictException), HttpStatusCode.Conflict },
         { typeof(PublishTargetRolesConflictException), HttpStatusCode.Conflict },
+        { typeof(PackageScriptsNotRunException), HttpStatusCode.Conflict },
+        { typeof(StepsChangedByHandException), HttpStatusCode.Conflict },
+        { typeof(ReleaseWithoutSettingsException), HttpStatusCode.BadRequest },
         { typeof(PublishRecipeTargetMismatchException), HttpStatusCode.Conflict },
         { typeof(AppServerNotUsableException), HttpStatusCode.Conflict },
         { typeof(AppServerChangeException), HttpStatusCode.Conflict },
+        { typeof(AppPublishedMeanwhileException), HttpStatusCode.Conflict },
         { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(AppUploadRefusedException), HttpStatusCode.Conflict },
         { typeof(AppVersionNotDeletableException), HttpStatusCode.Conflict },
@@ -202,7 +207,13 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotNotFoundException), HttpStatusCode.NotFound },
         { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupInProgressException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupFetchLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSourcePackageTakenException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Apps.Exceptions.AppSetupBusyException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Publishing.Advice.Exceptions.PackageAdviceNotAvailableException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Publishing.Advice.Exceptions.PackageAdviceProviderChangedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Publishing.Advice.Exceptions.PackageAdviceLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Packages.Reading.Exceptions.PackageContentChangedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretRevealClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.RevealNeedsAPersonException), HttpStatusCode.Forbidden },
@@ -223,6 +234,16 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
     };
 
+    [Fact]
+    public void ValuesNobodyConfirmed_AreNamedOneByOne()
+    {
+        var answer = SquidErrorResponses.From(new PublicValuesNotConfirmedException([new Squid.Message.Models.Publishing.BuildPublicValue { Name = "VITE_A", File = ".env" }, new Squid.Message.Models.Publishing.BuildPublicValue { Name = "VITE_B", File = ".env.local" }], PublicValuesNotConfirmedException.ByName));
+
+        answer.ErrorKind.ShouldBe("public_values_not_confirmed");
+        answer.FieldErrors.Select(e => e.Field).ShouldBe(["confirmedPublicNames.VITE_A", "confirmedPublicNames.VITE_B"]);
+        answer.FieldErrors[1].Message.ShouldContain(".env.local");
+    }
+
     [Theory]
     [MemberData(nameof(MappedStatuses))]
     public void From_MapsEachKnownException_ToItsStatus(Type exceptionType, HttpStatusCode expected)
@@ -239,8 +260,7 @@ public class SquidErrorResponsesTests
         SquidErrorResponses.From(Instance(exceptionType)).Code.ShouldBe(HttpStatusCode.InternalServerError);
     }
 
-    public static IEnumerable<object[]> EveryExceptionType() => AllExceptionTypes()
-        .Where(t => t != typeof(CrossSpaceAccessDeniedException)).Select(t => new object[] { t });
+    public static IEnumerable<object[]> EveryExceptionType() => AllExceptionTypes().Select(t => new object[] { t });
 
     // Drift guard: on a legacy route the filter answers exactly the shared envelope (same type, same JSON) and adds only the Retry-After it names.
     [Theory]
@@ -255,15 +275,6 @@ public class SquidErrorResponsesTests
         filtered.GetType().ShouldBe(shared.GetType());
         Json(filtered).ShouldBe(Json(shared));
         retryAfter.ShouldBe(SquidErrorResponses.RetryAfterSeconds(exception)?.ToString());
-    }
-
-    [Fact]
-    public void CrossSpaceDenial_UsesForbiddenInSharedMapping_AndKeepsLegacyEnvelopeCode()
-    {
-        var exception = new CrossSpaceAccessDeniedException(3, 2);
-
-        SquidErrorResponses.From(exception).Code.ShouldBe(HttpStatusCode.Forbidden);
-        Filter(exception).Response.Code.ShouldBe(HttpStatusCode.InternalServerError);
     }
 
     [Fact]
@@ -394,7 +405,37 @@ public class SquidErrorResponsesTests
 
     // Built without running a constructor, so every exception type gets an instance; an abstract type stands in through a concrete subclass.
     // A validation failure is built for real: the mapper reads its list of errors.
-    private static Exception Instance(Type type) => type == typeof(ValidationException) ? new ValidationException("invalid") : (Exception)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => type.IsAssignableFrom(t) && !t.IsAbstract) : type);
+    [Fact]
+    public void From_PackageScriptsNotRun_NamesTheFilesUnderTheFieldThatAgrees()
+    {
+        var response = SquidErrorResponses.From(new PackageScriptsNotRunException(["PreDeploy.sh", "PostDeploy.ps1"]));
+
+        response.ErrorKind.ShouldBe("package_scripts_not_run");
+        response.FieldErrors.ShouldHaveSingleItem().ShouldSatisfyAllConditions(f => f.Field.ShouldBe("withoutPackageScripts"), f => f.Message.ShouldBe("PreDeploy.sh, PostDeploy.ps1"));
+    }
+
+    [Fact]
+    public void From_StepsChangedByHand_NamesTheStepsAndWhatTheyAreNow()
+    {
+        var response = SquidErrorResponses.From(new StepsChangedByHandException(new ChangedSteps { Names = ["Deploy package", "Build and run"], Sha256 = "ab12", Question = StepsQuestion.KeepOrReplace }));
+
+        response.ErrorKind.ShouldBe("steps_changed_by_hand");
+        response.FieldErrors.Select(f => (f.Field, f.Message)).ShouldBe([("steps", "Deploy package, Build and run"), ("stepsSha256", "ab12")]);
+    }
+
+    // Whoever read the refusal before it had a kind finds the same status, field and words.
+    [Fact]
+    public void From_ReleaseWithoutSettings_SaysWhatIsMissing_AndStaysTheRefusalItWas()
+    {
+        var response = SquidErrorResponses.From(new ReleaseWithoutSettingsException("variables", "variables", "it would start without them"));
+        var before = SquidErrorResponses.From(new RecipeInputInvalidException("variables", "it would start without them"));
+
+        (response.Code, response.Msg).ShouldBe((before.Code, before.Msg));
+        response.ErrorKind.ShouldBe("release_without_settings");
+        response.FieldErrors.ShouldHaveSingleItem().ShouldSatisfyAllConditions(f => f.Field.ShouldBe("variables"), f => f.Message.ShouldBe("variables"));
+    }
+
+    private static Exception Instance(Type type) => type == typeof(ValidationException) ? new ValidationException("invalid") : type == typeof(PackageScriptsNotRunException) ? new PackageScriptsNotRunException(["PreDeploy.sh"]) : (Exception)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => type.IsAssignableFrom(t) && !t.IsAbstract) : type);
 
     private static string Json(SquidResponse response) => JsonSerializer.Serialize(response, response.GetType());
 

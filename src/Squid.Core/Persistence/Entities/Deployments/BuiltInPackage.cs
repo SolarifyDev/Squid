@@ -36,6 +36,9 @@ public class BuiltInPackage : IEntity<int>
     /// <summary>The inspection result as JSON (jsonb). Null for a version pushed before inspection existed.</summary>
     public string Facts { get; set; }
 
+    /// <summary>What is known of the values a build makes public, as JSON (jsonb), see <c>PublicValueRecord</c>: never a value itself. Never part of an answer. Null for a version pushed before it was kept.</summary>
+    public string PublicValues { get; set; }
+
     /// <summary>Where the version came from as JSON (jsonb), see <c>PackageOrigins</c>. Null for a version pushed before it was kept.</summary>
     public string Origin { get; set; }
 

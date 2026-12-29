@@ -74,8 +74,11 @@ public class ProjectTriggerController : ControllerBase
 
     [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectTriggerResponse))]
-    public async Task<IActionResult> GetProjectTriggerAsync([FromQuery] GetProjectTriggerRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetProjectTriggerAsync([FromRoute] int? id, [FromQuery] GetProjectTriggerRequest request, CancellationToken cancellationToken)
     {
+        // Canonical callers put the trigger in the path; the legacy route keeps binding it from the query string.
+        if (id is int routeId) request.TriggerId = routeId;
+
         var response = await _mediator.RequestAsync<GetProjectTriggerRequest, GetProjectTriggerResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);

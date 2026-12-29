@@ -123,6 +123,29 @@ public class SshDeployPackageE2ETests
         await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
     });
 
+    [Theory]
+    [Trait("Category", DeployPackageE2ECategories.Smoke)]
+    [InlineData(null, "1.0.8", true)]
+    [InlineData("False", "1.0.9", false)]
+    public async Task DeployPackage_LeavesThePackagesScriptsOut_WhenTheStepSaysSo(string says, string version, bool run)
+    {
+        if (!EnsureDocker()) return;
+
+        await using var feed = LocalHttpPackageFeed.Start(PackageId, version, CreatePackageArchive((MarkerFileName, MarkerContent), ("PreDeploy.sh", "echo ran > pre.txt\n"), ("PostDeploy.sh", "echo ran > post.txt\n")));
+
+        var installDir = $"{SshDeployPackageE2EFixture.RemoteWorkDir}/apps/scripts-{version}";
+        var serverTaskId = await SeedDeploymentAsync(feed, installDir, packageId: PackageId, packageVersion: version, extraActionProperties: says == null ? null : [(SpecialVariables.Action.PackageRunScripts, says)]).ConfigureAwait(false);
+
+        await ExecutePipelineAsync(serverTaskId).ConfigureAwait(false);
+        await AssertTaskStateAsync(serverTaskId, TaskState.Success).ConfigureAwait(false);
+
+        using var client = ConnectSsh();
+
+        RemoteReadFile(client, $"{installDir}/{MarkerFileName}").ShouldBe(MarkerContent);
+        RemoteFileExists(client, $"{installDir}/pre.txt").ShouldBe(run, "PreDeploy.sh of the package");
+        RemoteFileExists(client, $"{installDir}/post.txt").ShouldBe(run, "PostDeploy.sh of the package");
+    }
+
     [Fact]
     [Trait("Category", DeployPackageE2ECategories.Smoke)]
     public async Task DeployPackage_WhenCanonicalJsonConfigurationVariablesEnabledOnSsh_FailsClosed()

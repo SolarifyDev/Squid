@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.Kubernetes;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
@@ -31,6 +32,11 @@ public class RecipeCatalogGuardTests
         [
             RecipeFacts.Of(RecipeFacts.Static(), RecipeFacts.StaticDir(".")),
             RecipeFacts.Of(RecipeFacts.Static(), RecipeFacts.StaticDir("dist"), RecipeFacts.Root("site"), RecipeFacts.Dockerfile())
+        ],
+        [BuildRecipe.RecipeKind] =
+        [
+            RecipeFacts.Node(site: true),
+            RecipeFacts.Node(site: false, RecipeFacts.Root("app"), (PackageFactKeys.SquidHealthPath, "healthz"))
         ],
         [KubernetesContainersRecipe.RecipeKind] =
         [
@@ -135,6 +141,11 @@ public class RecipeCatalogGuardTests
 
         Actions(plan).Any(a => a.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptVariablesFilePrefix) == AppVariableNames.Prefix).ShouldBe(Recipe(kind).Declaration.PassesVariables, "publishing refuses an app with variables only by what the recipe declares");
     }
+
+    // A release is asked about public values by what the recipe declares, long before a plan is rendered.
+    [Theory]
+    [MemberData(nameof(RecipeFixtures))]
+    public async Task ARecipe_SaysThatItBuilds_ExactlyWhenItsPlanDoes(string kind, int fixture) => ((await RenderAsync(kind, fixture)).Build != null).ShouldBe(Recipe(kind).Declaration.Builds);
 
     [Theory]
     [MemberData(nameof(RecipeKinds))]

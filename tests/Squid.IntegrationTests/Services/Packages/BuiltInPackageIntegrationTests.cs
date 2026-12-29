@@ -11,6 +11,8 @@ using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Packages.Reading;
+using Squid.Core.Services.Packages.Reading.Exceptions;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Publishing;
@@ -770,6 +772,7 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         var dto = await Run<IBuiltInPackageQueryService, Squid.Message.Models.BuiltInPackages.BuiltInPackageVersionDto>(q => q.GetVersionAsync(new GetBuiltInPackageVersionRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web", Version = "1.0.0" }, CancellationToken.None));
 
         dto.Facts.Variables.Select(v => (v.Name, v.Kind, v.Secret, v.Source.Line)).ShouldBe([("PORT", PackageVariableKind.Platform, false, 1), ("STRIPE_SECRET_KEY", PackageVariableKind.Person, true, 2), ("TITLE", PackageVariableKind.Person, true, 3)]);
+        dto.Facts.Values[PackageFactKeys.PortNamed].ShouldBe(PackageFactKeys.True);
         dto.Facts.Findings.Single().Value.ShouldBe(".env");
         (await ScalarAsync("SELECT COUNT(*) AS \"Value\" FROM builtin_package WHERE facts::text LIKE '%4711%'")).ShouldBe(0);
     }
@@ -820,6 +823,33 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         dto.Facts.Get(PackageFactKeys.SquidRecipe).ShouldBe("Docker");
         dto.Facts.Get(PackageFactKeys.FilesCount).ShouldBe("5102");
         (await ScalarAsync("SELECT LENGTH(facts::text) AS \"Value\" FROM builtin_package")).ShouldBeLessThan(2048);
+    }
+
+    /// <summary>What PostgreSQL has no place for in jsonb: the NUL character, and half of a pair that stands for one character.</summary>
+    [Theory]
+    [InlineData("api\0x/Dockerfile", "FROM x\nEXPOSE 80\n")]
+    [InlineData("web\0/app.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />")]
+    [InlineData("Dockerfile\0", "FROM x\n")]
+    [InlineData("squid.yaml", "recipe: \"Docker\\0\"\nrun:\n  command: \"a\\0b\"\n")]
+    [InlineData("squid.yaml", "recipe: \"a\\ud83d\"\nhealth: {path: \"/\\udc00\"}\n")]
+    [InlineData("squid.yaml", "parts:\n  web: {dockerfile: \"a\\0b/Dockerfile\", command: \"x\\0y\"}\n  api: {dockerfile: \"b\\ud83d/Dockerfile\"}\n")]
+    [InlineData("package.json", "{\"scripts\":{\"build\":\"vite\\u0000\",\"start\":\"node a\\ud83d\"},\"engines\":{\"node\":\"20\\u0000\"},\"packageManager\":\"npm\\u0000@1\"}")]
+    [InlineData("app.json", "{\"env\":{\"NAME\\u0000\":{\"description\":\"a\\u0000b\",\"value\":\"c\\u0000d\"},\"OTHER\":{\"description\":\"a\\ud83d\"}}}")]
+    [InlineData("docker-compose.yml", "services:\n  \"we\\0b\": {build: \"a\\0b\", command: \"x\\0\"}\n  api: {build: ., image: \"i\\ud83d\", environment: {A: \"b\\0\"}}\n")]
+    [InlineData("Procfile", "web: node a\0b\nworker: node \0\n")]
+    [InlineData(".gitmodules", "[submodule \"a\0\"]\n\tpath = a\0b\n\turl = https://example.com/a\0\n")]
+    [InlineData("Dockerfile", "FROM x\0 AS a\0\nEXPOSE 80\0\nRUN echo > /data/a\0b\nVOLUME /da\0ta\n")]
+    public async Task Push_OfTextADatabaseHasNoPlaceFor_StoresThePackageAndItsOtherFacts(string file, string content)
+    {
+        var setup = await SetUpAsync();
+
+        await PushAsync(setup.SpaceId, ZipOf([(file, content), ("Makefile", "all:\n"), ("index.html", "x")]), packageId: "Acme.Web", version: "1.0.0");
+
+        var dto = await Run<IBuiltInPackageQueryService, Squid.Message.Models.BuiltInPackages.BuiltInPackageVersionDto>(q => q.GetVersionAsync(new GetBuiltInPackageVersionRequest { SpaceId = setup.SpaceId, PackageId = "Acme.Web", Version = "1.0.0" }, CancellationToken.None));
+
+        dto.Facts.Get(PackageFactKeys.FilesCount).ShouldBe("3");
+        dto.Facts.Is(PackageFactKeys.MarkerIndexHtml).ShouldBeTrue();
+        System.Text.Json.JsonSerializer.Serialize(dto.Facts).ShouldNotContain("\\u0000");
     }
 
     private static byte[] ZipOf(IEnumerable<(string Name, string Content)> entries)
@@ -905,9 +935,11 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
         public Task<string> ResolveCanonicalIdAsync(int f, string p, CancellationToken ct) => inner.ResolveCanonicalIdAsync(f, p, ct);
         public Task<BuiltInPackage> GetAsync(int f, string p, string v, CancellationToken ct) => inner.GetAsync(f, p, v, ct);
         public Task<List<BuiltInPackage>> ListVersionsAsync(int f, string p, CancellationToken ct) => inner.ListVersionsAsync(f, p, ct);
+        public Task<List<BuiltInPackage>> ListNewestAsync(int f, string p, CancellationToken ct) => inner.ListNewestAsync(f, p, ct);
         public Task<List<Squid.Message.Models.BuiltInPackages.BuiltInPackageDto>> ListPackagesAsync(int f, string filter, int take, CancellationToken ct) => inner.ListPackagesAsync(f, filter, take, ct);
         public Task InsertAsync(BuiltInPackage package, CancellationToken ct) => inner.InsertAsync(package, ct);
         public Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct) => inner.RestoreContentAsync(id, content, ct);
+        public Task LearnAsync(BuiltInPackage package, CancellationToken ct) => inner.LearnAsync(package, ct);
         public Task<bool> KeepAsync(int id, CancellationToken ct) => inner.KeepAsync(id, ct);
 
         public async Task ReplaceContentAsync(int id, BuiltInPackage content, CancellationToken ct)
@@ -989,5 +1021,27 @@ public class BuiltInPackageIntegrationTests : IntegrationTestBase<BuiltInPackage
 
         ex.Message.ShouldContain("https://old.example");
         await Should.ThrowAsync<BuiltInFeedConflictException>(() => new BuiltInFeedSeeder().SeedAsync(CurrentScope));
+    }
+
+    // === reading the text of a stored version ===
+
+    [Fact]
+    public async Task ReadingAStoredVersion_HidesItsSecrets_AndLeavesNoCopy_AndNotForAFileThatWasReplaced()
+    {
+        var setup = await SetUpAsync();
+        var bytes = ZipOf([("config.json", "{\"password\": \"horse\", \"port\": 3000}"), (".env", "A=horse"), ("index.html", $"{Guid.NewGuid()}")]);
+        await PushAsync(setup.SpaceId, bytes, version: "1.0.0", packageId: "Acme.Web", fileName: "a.zip");
+        var request = new PackageTextRequest(setup.FeedId, "acme.web", "1.0.0", Sha(bytes), ["config.json", ".env"]);
+
+        var texts = await Run<IPackageTextReader, PackageTexts>(r => r.ReadAsync(request, CancellationToken.None));
+
+        texts.Files.ShouldBe([new PackageTextContent("config.json", "{\"password\": \"[hidden]\", \"port\": 3000}", 1)]);
+        texts.NotRead.ShouldBe([new PackageFileNotRead(".env", PackageFileNotReadReasons.MayHoldSecret)]);
+        texts.Names.ShouldBe(["config.json", ".env", "index.html"]);
+        StagedUploads().Where(f => new FileInfo(f).Length == bytes.Length).ShouldBeEmpty();
+
+        await PushAsync(setup.SpaceId, Zip("another"), version: "1.0.0", packageId: "Acme.Web", fileName: "a.zip", replace: true);
+
+        await Should.ThrowAsync<PackageContentChangedException>(() => Run<IPackageTextReader, PackageTexts>(r => r.ReadAsync(request, CancellationToken.None)));
     }
 }

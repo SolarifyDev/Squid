@@ -26,7 +26,7 @@ public sealed record TriggerResourceScope(
     }
 }
 
-public sealed record TriggerObservation(string SourceKey, string EvidenceJson, DateTimeOffset ObservedAt)
+public record TriggerObservation(string SourceKey, string EvidenceJson, DateTimeOffset ObservedAt)
 {
     public DateTimeOffset? WindowStart { get; init; }
 }
@@ -58,12 +58,16 @@ public sealed class TriggerActionPlan
     public string Version { get; set; }
     public string PackageReferenceFingerprint { get; set; }
     public List<CreateReleaseSelectedPackageDto> SelectedPackages { get; set; } = new();
+    public List<CreateReleaseSelectedPackageDto> ExternalFeedChanges { get; set; } = new();
     public List<int> SpecificMachineIds { get; set; } = new();
     public List<int> SkipActionIds { get; set; } = new();
     public bool UseGuidedFailure { get; set; }
 }
 
-public sealed record TriggerActionResult(int ReleaseId, int? DeploymentId = null, int? TaskId = null);
+public sealed record TriggerActionResult(int ReleaseId, int? DeploymentId = null, int? TaskId = null)
+{
+    public bool ReleaseReused { get; init; }
+}
 
 public interface IProjectTriggerHandler : IScopedDependency
 {
@@ -71,7 +75,6 @@ public interface IProjectTriggerHandler : IScopedDependency
     IReadOnlyList<string> ActionTypes { get; }
 
     Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct);
-
     Task<TriggerEvaluation> EvaluateAsync(
         ProjectTriggerDefinition definition, TriggerObservation observation, string cursor, CancellationToken ct);
 
@@ -89,6 +92,9 @@ public interface IProjectTriggerHandler : IScopedDependency
 public interface IProjectTriggerWriteValidator
 {
     Task ValidateForWriteAsync(ProjectTriggerDefinition definition, CancellationToken ct);
+
+    /// <summary>Whether a differently formatted configuration preserves the same execution and source cursors.</summary>
+    bool HasEquivalentConfiguration(ProjectTriggerDefinition definition, string storedConfiguration) => false;
 }
 
 public interface IProjectTriggerRegistry : IScopedDependency

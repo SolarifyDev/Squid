@@ -29,10 +29,15 @@ namespace Squid.E2ETests.Deployments.Publishing;
 [Collection(PublishCollections.Alone)]
 public class PublishRecipeMemoryDockerE2ETests : PublishRecipeDockerTest
 {
+    private const string WithoutOom = "\"$real\" \"$@\" | grep --line-buffered -v '^oom'; exit 0";
+
     [Theory]
     [InlineData("exit 4", null, PublishFailureCodes.RestartLoop)]
     [InlineData("exec tail /dev/zero", null, PublishFailureCodes.OutOfMemory)]
     [InlineData("exec tail /dev/zero", "true", PublishFailureCodes.OutOfMemory)]
+    [InlineData("exec tail /dev/zero", WithoutOom, PublishFailureCodes.OutOfMemory)]        // Docker loses one of its oom events now and then
+    [InlineData("exit 4", WithoutOom, PublishFailureCodes.RestartLoop)]
+    [InlineData("exit 4", "echo oom; exit 0", PublishFailureCodes.OutOfMemory)]            // only a program the app started was killed, and the app ended with a code of its own
     [InlineData("exec tail /dev/zero", "exit 1", PublishFailureCodes.RestartLoop)]          // no events: not allowed, or a Docker without them
     [InlineData("exec tail /dev/zero", "exec sleep 120", PublishFailureCodes.RestartLoop)]  // events that never come
     public async Task AVersionThatAnswersAndThenCrashes_IsRefused_WhileTheFirstOneKeepsServing(string crash, string beforeEvents, string code)
@@ -54,5 +59,31 @@ public class PublishRecipeMemoryDockerE2ETests : PublishRecipeDockerTest
         ended.Output.ShouldContain("was left untouched");
         app.StartedAt().ShouldBe(started, "the running version was not even stopped");
         app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    [Fact]
+    public async Task AVersionSomebodyStopsThroughDocker_DidNotRunOutOfMemory()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one", Shell(Serve + "exec sleep 60")), app.NewShim(_ => { }));
+        await KillAsync(app.ContainerName + "-candidate");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("its container was killed while it was checked"));
+        Outcome(ended).FailureCode.ShouldBeOneOf([PublishFailureCodes.ExitedAtStart, PublishFailureCodes.RestartLoop], ended.Describe("it ends with 137 as well, but Docker says that it was asked to kill it"));
+    }
+
+    private static async Task KillAsync(string container)
+    {
+        var watch = Stopwatch.StartNew();
+
+        while (Run("docker", ["kill", container], null, TimeSpan.FromSeconds(20)).ExitCode != 0)
+        {
+            watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(120), $"the container {container} never ran; look at 'docker ps -a'");
+            await Task.Delay(200);
+        }
     }
 }

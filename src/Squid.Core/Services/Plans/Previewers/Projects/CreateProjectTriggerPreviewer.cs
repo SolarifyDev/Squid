@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Authorization.Exceptions;
@@ -26,6 +27,7 @@ public sealed class CreateProjectTriggerPreviewer(IProjectTriggerManagementServi
 
             if (resources.ChannelId is int channelId) preview.Details.Add($"Channel #{channelId}.");
             if (definition.TriggerType == ProjectTriggerTypes.GitRepository) DescribeGitRepositories(definition.ConfigurationJson, preview);
+            if (definition.TriggerType == ProjectTriggerTypes.ExternalFeed) DescribeExternalFeed(command.Configuration, preview);
 
             if (resources.AllDestinationEnvironments)
                 return await repository.QueryNoTracking<DeploymentEnvironment>(e => e.SpaceId == definition.SpaceId)
@@ -66,5 +68,22 @@ public sealed class CreateProjectTriggerPreviewer(IProjectTriggerManagementServi
         }
 
         preview.Details.Add("The first poll establishes the Git baseline. Later commits that match the path filters can create a release in the selected channel.");
+    }
+
+    private static void DescribeExternalFeed(JsonElement configuration, PlanOperationPreviewDto preview)
+    {
+        IEnumerable<JsonElement> sources = configuration.TryGetProperty("sources", out var entries) ? entries.EnumerateArray() : [configuration];
+
+        foreach (var source in sources)
+        {
+            var action = PersonText.Value(source.GetProperty("actionName").GetString());
+            var reference = PersonText.Value(source.GetProperty("packageReferenceName").GetString());
+
+            preview.Details.Add(reference.Length == 0
+                ? $"Watch primary package on action \"{action}\"."
+                : $"Watch package reference \"{reference}\" on action \"{action}\".");
+        }
+
+        preview.Details.Add("The first poll establishes a baseline. Later versions matching the channel rules can create a release automatically.");
     }
 }

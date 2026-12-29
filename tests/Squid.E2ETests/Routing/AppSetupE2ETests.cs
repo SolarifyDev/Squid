@@ -92,6 +92,34 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, $"{Setups}?openOnly=true")).Data!["totalCount"]!.GetValue<int>().ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task TheVariablesOfAnApp_AreListed_WithoutTheValueOfASecret(Credential credential)
+    {
+        const string secret = "postgres://app:hunter2@db/app";
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var app = await NewAppAsync(Program()) with { Variables = [new { Name = "DATABASE_URL", Value = secret }, new { Name = "LEVEL", Value = "info", IsSensitive = false }] };
+        var started = await _api.PostAsync(publisher, Setups, app);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        await AdvanceAsync(started);
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        var path = $"/api/v2/apps/{waiting.Data!["projectId"]}/variables";
+
+        var list = await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path);
+
+        list.Status.ShouldBe(HttpStatusCode.OK, list.Raw);
+        list.Raw.ShouldNotContain("hunter2");
+        list.Data!["canEdit"]!.GetValue<bool>().ShouldBeTrue("whoever publishes an app owns it");
+        list.Data["items"]!.AsArray().Select(v => (v!["name"]!.GetValue<string>(), v["value"]?.GetValue<string>(), v["isSensitive"]!.GetValue<bool>(), v["inUse"]!.GetValue<bool>())).ShouldBe([("DATABASE_URL", null, true, false), ("LEVEL", "info", false, false)]);
+
+        await EndDeploymentAsync(waiting, "Success");
+        (await _api.SendAsync(publisher, credential, 1, HttpMethod.Get, path)).Data!["items"]!.AsArray().Select(v => v!["inUse"]!.GetValue<bool>()).ShouldBe([true, true]);
+
+        var stranger = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 2);
+        (await _api.SendAsync(stranger, credential, 2, HttpMethod.Get, path)).Status.ShouldBe(HttpStatusCode.NotFound);
+    }
+
     // Until approvals exist for it, an AI agent publishes through a plan, never by a run: it neither starts nor stops one, whatever its key may do.
     [Fact]
     public async Task AnAiAgent_StartsAndCancelsNoRun_ButMayReadIt()
@@ -133,9 +161,9 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
 
     // The run ends with the very sentence the same publish answers when it is sent directly.
     [Theory]
-    [InlineData("DELETE FROM project WHERE id = {0}")]
-    [InlineData("DELETE FROM builtin_package WHERE package_id = (SELECT package_id FROM app_setup_run WHERE project_id = {0} LIMIT 1) AND version = '1.0.1'")]
-    public async Task WhatPublishingRefuses_IsTheEndOfTheRun_InTheSameWords(string meanwhile)
+    [InlineData("DELETE FROM project WHERE id = {0}", "ask_admin", "administrator")]
+    [InlineData("DELETE FROM builtin_package WHERE package_id = (SELECT package_id FROM app_setup_run WHERE project_id = {0} LIMIT 1) AND version = '1.0.1'", "new_version", "publisher")]
+    public async Task WhatPublishingRefuses_IsTheEndOfTheRun_InTheSameWords_WithWhatHelps(string meanwhile, string action, string who)
     {
         var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
         var command = await NewAppAsync();
@@ -155,7 +183,115 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         AppSetupRun run = null;
         await fixture.Run<IRepository>(async r => run = await r.QueryNoTracking<AppSetupRun>(x => x.ProjectId == projectId).SingleAsync());
         (run.ResultCode, run.ResultDetail).ShouldBe(("refused", JsonNode.Parse(direct.Raw)!["msg"]!.GetValue<string>()));
+
+        var help = (await _api.GetAsync(publisher, $"{Setups}/{run.Id}")).Data!["help"]!;
+        (help["actions"]!.AsArray().Select(a => a!.GetValue<string>()).Single(), help["who"]!.GetValue<string>()).ShouldBe((action, who));
     }
+
+    // Help is about the failure, not about the reader: whoever may only look reads the same, with who it is for, and may still do none of it.
+    [Fact]
+    public async Task WhoMayOnlyLook_ReadsWhatHelps_AndForWhom()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var viewer = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.ProjectViewer, 1);
+        var command = await NewAppAsync();
+        var app = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        app.Status.ShouldBe(HttpStatusCode.OK, app.Raw);
+        await PushAsync(command.PackageId, "1.0.1");
+        command = command with { ProjectId = app.Data!["projectId"]!.GetValue<int>(), Version = "1.0.1" };
+        var started = await _api.PostAsync(publisher, Setups, command);
+        var path = $"{Setups}/{started.Data!["id"]}";
+        (await _api.GetAsync(viewer, path)).Data!.AsObject().ContainsKey("help").ShouldBeFalse("nothing failed yet");
+
+        await fixture.Run<IRepository>(r => r.Database.ExecuteSqlRawAsync("DELETE FROM builtin_package WHERE package_id = {0} AND version = '1.0.1'", command.PackageId));
+        await AdvanceAsync(started);
+
+        var read = await _api.GetAsync(viewer, path);
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+        read.Data!["help"]!.ToJsonString().ShouldBe("""{"actions":["new_version"],"who":"publisher"}""");
+        (await _api.PostAsync(viewer, Setups, command)).Status.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    // The whole way of a person who changed a step in Deploy: the next version is refused with the names, the app says what may be lost, a key cannot agree to it, and the run a person starts replaces them.
+    [Fact]
+    public async Task ChangedSteps_AreReplaced_OnlyAfterAPersonSaysSo()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 1);
+        var command = await NewAppAsync();
+        var app = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        app.Status.ShouldBe(HttpStatusCode.OK, app.Raw);
+        var projectId = app.Data!["projectId"]!.GetValue<int>();
+        await PushAsync(command.PackageId, "1.0.1");
+        await ChangeScriptOfOlderPlanAsync(projectId);
+        var next = command with { ProjectId = projectId, Version = "1.0.1" };
+
+        var refused = await _api.PostAsync(publisher, "/api/v2/apps/publish", next);
+        refused.Status.ShouldBe(HttpStatusCode.Conflict, refused.Raw);
+        JsonNode.Parse(refused.Raw)!["errorKind"]!.GetValue<string>().ShouldBe("steps_changed_by_hand");
+
+        var steps = await _api.GetAsync(publisher, $"/api/v2/apps/{projectId}/steps");
+        steps.Status.ShouldBe(HttpStatusCode.OK, steps.Raw);
+        steps.Data!["changed"]!.GetValue<bool>().ShouldBeTrue();
+        refused.Raw.ShouldContain(steps.Data["sha256"]!.GetValue<string>());
+        var agreed = next with { Steps = "replace", StepsSha256 = steps.Data["sha256"]!.GetValue<string>() };
+
+        (await _api.SendAsync(publisher, Credential.ApiKey, 1, HttpMethod.Post, Setups, agreed)).Status.ShouldBe(HttpStatusCode.Conflict);
+        var started = await _api.SendAsync(publisher, Credential.Jwt, 1, HttpMethod.Post, Setups, agreed);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        await AdvanceAsync(started);
+
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        StatusOf(waiting).ShouldBe("Waiting", waiting.Raw);
+        (await _api.GetAsync(publisher, $"/api/v2/apps/{projectId}/steps")).Data!["changed"]!.GetValue<bool>().ShouldBeFalse();
+
+        await EndDeploymentAsync(waiting, "Success");
+        await AdvanceAsync(started);
+    }
+
+    // An app that is online gets its first variable. Its version was published without any, so publishing that one directly is refused; the run a person starts publishes the same files as a version of their own.
+    [Fact]
+    public async Task TheFirstVariable_OfAVersionThatIsPublished_NeedsNoOtherUpload()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 1);
+        var command = await NewAppAsync(Program());
+        var app = await _api.PostAsync(publisher, "/api/v2/apps/publish", command);
+        app.Status.ShouldBe(HttpStatusCode.OK, app.Raw);
+        var again = command with { ProjectId = app.Data!["projectId"]!.GetValue<int>(), Variables = [new { name = "GREETING", value = "hello" }] };
+
+        var refused = await _api.PostAsync(publisher, "/api/v2/apps/publish", again);
+        refused.Status.ShouldBe(HttpStatusCode.BadRequest, refused.Raw);
+        JsonNode.Parse(refused.Raw)!["errorKind"]!.GetValue<string>().ShouldBe("release_without_settings");
+        var started = await _api.PostAsync(publisher, Setups, again);
+        started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+        started.Data!.AsObject().ContainsKey("copiedFrom").ShouldBeFalse();
+        await AdvanceAsync(started);
+
+        var waiting = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        StatusOf(waiting).ShouldBe("Waiting", waiting.Raw);
+        (waiting.Data!["version"]!.GetValue<string>(), waiting.Data["copiedFrom"]!.GetValue<string>()).ShouldBe(($"{command.Version}.1", command.Version));
+
+        await EndDeploymentAsync(waiting, "Success");
+        await AdvanceAsync(started);
+        StatusOf(await _api.GetAsync(publisher, $"{Setups}/{started.Data["id"]}")).ShouldBe("Succeeded");
+    }
+
+    // A site has no use for variables.
+    private static byte[] Program()
+    {
+        using var buffer = new MemoryStream();
+
+        using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        using (var writer = new StreamWriter(zip.CreateEntry("Dockerfile").Open()))
+            writer.Write("FROM busybox\nEXPOSE 8080\n");
+
+        return buffer.ToArray();
+    }
+
+    private Task ChangeScriptOfOlderPlanAsync(int projectId) => fixture.Run<IRepository>(async repository =>
+    {
+        await repository.Database.ExecuteSqlAsync($"UPDATE project SET json = replace(json, substring(json from '\"planHash\":\"([0-9a-f]+)\"'), 'older') WHERE id = {projectId}");
+        await repository.Database.ExecuteSqlAsync($"UPDATE deployment_action_property SET property_value = property_value || ' # mine' WHERE property_name = 'Squid.Action.Script.ScriptBody' AND action_id IN (SELECT a.id FROM deployment_action a JOIN deployment_step s ON s.id = a.step_id JOIN project p ON p.deployment_process_id = s.process_id WHERE p.id = {projectId})");
+    });
 
     [Theory]
     [InlineData("nobody")]
@@ -199,22 +335,22 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         return fixture.Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, state), CancellationToken.None));
     }
 
-    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null);
+    private sealed record AppBody(string Name, int MachineId, string PackageId, string Version, int? ProjectId = null, string Steps = null, string StepsSha256 = null, object[] Variables = null);
 
-    private async Task<AppBody> NewAppAsync()
+    private async Task<AppBody> NewAppAsync(byte[] files = null)
     {
         var packageId = $"Setup-{Guid.NewGuid():N}"[..20];
         var machineId = 0;
 
-        await PushAsync(packageId, "1.0.0");
+        await PushAsync(packageId, "1.0.0", files);
         await fixture.Run<IRepository>(async repository => machineId = await repository.QueryNoTracking<Machine>(m => m.Name == "web").Select(m => m.Id).SingleAsync());
 
         return new AppBody(packageId, machineId, packageId, "1.0.0");
     }
 
-    private Task PushAsync(string packageId, string version)
+    private Task PushAsync(string packageId, string version, byte[] files = null)
     {
-        var bytes = PackageFiles.Zip($"shop {version}");
+        var bytes = files ?? PackageFiles.Zip($"shop {version}");
 
         return fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.{version}.zip", Version = version, Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));
     }

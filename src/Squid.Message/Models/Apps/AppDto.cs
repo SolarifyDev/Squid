@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.Message.Models.Apps;
 
@@ -75,6 +76,10 @@ public class AppProblemDto
 
     /// <summary>The version it is about; null when it is about the server.</summary>
     public string Version { get; set; }
+
+    /// <summary>What helps now, for whoever may publish the app; left out for an older publish.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishHelpDto Help { get; set; }
 }
 
 public static class AppProblemCodes
@@ -113,6 +118,10 @@ public class AppDetailDto : AppDto
 
     /// <summary>The page given to check it by; null when its package's own is used.</summary>
     public string HealthPath { get; set; }
+
+    /// <summary>The parts it runs as, the public one with the port and the page that are used now; left out for an app that is one program.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AppPart> Parts { get; set; }
 
     /// <summary>Its publishes in this environment, newest first, up to a fixed number.</summary>
     public List<AppVersionDto> Versions { get; set; } = new();
@@ -157,6 +166,17 @@ public class AppVersionOriginDto
     /// <summary>The name of who sent it; left out when that person is gone or Squid did it itself.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string UploadedBy { get; set; }
+
+    /// <summary>The repository Squid fetched it from; left out, with the two below, for a file somebody sent.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Repository { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Reference { get; set; }
+
+    /// <summary>The folder of the repository; left out for all of it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Folder { get; set; }
 
     /// <summary>The commit it was built from; left out when none was given.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

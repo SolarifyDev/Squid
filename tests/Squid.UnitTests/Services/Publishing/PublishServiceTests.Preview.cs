@@ -11,10 +11,12 @@ using Squid.Message.Models.Deployments.ActionTypes;
 using Squid.Core.Services.Machines;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Models.Deployments.Deployment;
+using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Models.Publishing;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
@@ -45,8 +47,13 @@ public partial class PublishServiceTests
         _actions.Setup(a => a.GetDeploymentActionsByStepIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _storedActions);
         _actionProperties.Setup(a => a.GetDeploymentActionPropertiesByActionIdsAsync(It.IsAny<List<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _storedProperties);
 
-        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object, _snapshots.Object);
+        _runningParts.Setup(p => p.FindLeftAloneAsync(It.IsAny<Project>(), It.IsAny<DeploymentProcessSnapshotDataDto>(), It.IsAny<PartsDestination>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _partsLeftAloneOn);
+
+        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object, _snapshots.Object, _channels.Object, _storedScripts.Object, _runningParts.Object);
     }
+
+    private readonly Mock<IRunningParts> _runningParts = new();
+    private List<string> _partsLeftAloneOn = [];
 
     private PlanApplicationPreview _previewed;
 

@@ -1,4 +1,5 @@
 using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Publishing;
 using Squid.Message.Models.Apps;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
@@ -14,11 +15,14 @@ public interface IAppPackageGuard : IScopedDependency
     /// <summary>As <see cref="GetOwnPackageAsync"/>, and nothing else in the space uses it.</summary>
     Task<string> GetExclusivePackageAsync(ProjectEntity app, CancellationToken ct);
 
+    /// <summary>For a new app: throws <see cref="AppAlreadyExistsException"/> when the package is an app already, with its name when the caller may see it.</summary>
+    Task EnsureIsNoAppAsync(int spaceId, string packageId, CancellationToken ct);
+
     /// <summary>Why a version cannot be uploaded through the app, one of <see cref="AppUploadRefusals"/>; null when it can.</summary>
     Task<string> FindRefusalAsync(ProjectEntity app, CancellationToken ct);
 }
 
-public sealed class AppPackageGuard(IAppPackageDataProvider data) : IAppPackageGuard
+public sealed class AppPackageGuard(IAppPackageDataProvider data, IPublishedProjectDataProvider publishedProjects, IResourceScopeFilter scopeFilter) : IAppPackageGuard
 {
     public async Task<string> GetOwnPackageAsync(ProjectEntity app, CancellationToken ct) => (await FindOwnAsync(app, ct).ConfigureAwait(false)).PackageId;
 
@@ -30,6 +34,17 @@ public sealed class AppPackageGuard(IAppPackageDataProvider data) : IAppPackageG
             throw new AppUploadRefusedException(app.Name, AppUploadRefusals.UsedElsewhere);
 
         return packageId;
+    }
+
+    public async Task EnsureIsNoAppAsync(int spaceId, string packageId, CancellationToken ct)
+    {
+        var existing = await publishedProjects.FindByPackageAsync(spaceId, packageId?.Trim(), ct).ConfigureAwait(false);
+
+        if (existing == null) return;
+
+        var visible = await scopeFilter.FilterAsync([existing], ct).ConfigureAwait(false);
+
+        throw new AppAlreadyExistsException(packageId, visible.SingleOrDefault()?.Name);
     }
 
     public async Task<string> FindRefusalAsync(ProjectEntity app, CancellationToken ct)

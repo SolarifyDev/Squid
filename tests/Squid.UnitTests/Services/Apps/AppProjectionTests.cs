@@ -17,7 +17,7 @@ public class AppProjectionTests
 
     private readonly Machine _server = AppServerRulesTests.Server(ServerId);
 
-    private static AppPublish Publish(int id, string version, string state, PublishOutcome outcome = null) => new(id, 7, 5, id * 10, version, id * 100, state, outcome == null ? null : PublishOutcomeJson.With(null, outcome), OnThatServer, DateTimeOffset.UnixEpoch.AddDays(id));
+    private static AppPublish Publish(int id, string version, string state, PublishOutcome outcome = null) => new(id, 7, 5, id * 10, version, id * 100, state, outcome == null ? null : PublishOutcomeJson.With(null, outcome), OnThatServer, DateTimeOffset.UnixEpoch.AddDays(id), null);
 
     private static PublishOutcome AnsweringOn(int port, string host = "10.0.0.8") => new() { MachineId = ServerId, Port = port, Host = host };
 
@@ -44,6 +44,15 @@ public class AppProjectionTests
             a => a.Kind.ShouldBe("static-site"),
             a => a.Slug.ShouldBe("shop"),
             a => a.CanPublish.ShouldBeTrue());
+    }
+
+    // Within one environment only the newest is read; an app in two environments has one of each.
+    [Fact]
+    public void OfTwoThatAreStillToEnd_TheNewerDescribesTheApp()
+    {
+        AppPublish[] publishes = [Publish(1, "1.0.0", TaskState.Pending), Publish(2, "1.0.1", TaskState.Pending) with { EnvironmentId = 6 }, Publish(3, "1.0.2", TaskState.Success)];
+
+        AppProjection.LatestOf(publishes).Version.ShouldBe("1.0.1");
     }
 
     [Theory]

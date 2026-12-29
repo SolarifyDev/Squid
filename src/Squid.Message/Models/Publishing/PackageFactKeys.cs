@@ -25,6 +25,9 @@ public static class PackageFactKeys
     // Dockerfile
     public const string DockerfileExposePort = "dockerfile.expose.port";
 
+    /// <summary>The project's files name the variable PORT, so it expects to be told where to listen. Absent when they do not, and from a package pushed before this was recorded.</summary>
+    public const string PortNamed = "port.named";
+
     // Node
     public const string NodePackageJson = "node.package-json";
     public const string NodeBuildScript = "node.build-script";
@@ -35,6 +38,10 @@ public static class PackageFactKeys
     public const string NodePackageManager = "node.package-manager";
     /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
     public const string NodeLockFile = "node.lock-file";
+    /// <summary>The start script runs a program of the development packages, or another script that may, so an image without them would not start.</summary>
+    public const string NodeStartNeedsDevelopmentPackages = "node.start.needs-development-packages";
+    /// <summary>The start script, or one it runs, calls bun. An app Squid builds runs with Node, in an image without bun.</summary>
+    public const string NodeStartRunsBun = "node.start.runs-bun";
 
     // squid.yaml
     public const string SquidRecipe = "squid.recipe";
@@ -42,7 +49,13 @@ public static class PackageFactKeys
     public const string SquidRunCommand = "squid.run.command";
     public const string SquidHealthPath = "squid.health.path";
     public const string SquidError = "squid.error";
+    /// <summary>What is wrong with <c>parts</c> in squid.yaml. No parts are suggested then: what the author meant is not guessed.</summary>
+    public const string SquidPartsError = "squid.parts.error";
 
     // An inspector that threw: this prefix followed by the inspector's type name, valued with the error message.
     public const string InspectorFailedPrefix = "inspector.failed.";
+
+    /// <summary>The PreDeploy and PostDeploy scripts at the top of the package, separated by ", ", or <see cref="NoPackageScripts"/>. Absent for a version stored before Squid looked for them.</summary>
+    public const string PackageScripts = "package.scripts";
+    public const string NoPackageScripts = "none";
 }

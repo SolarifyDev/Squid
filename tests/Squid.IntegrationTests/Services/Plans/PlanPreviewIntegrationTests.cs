@@ -375,6 +375,28 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
     }
 
     [Fact]
+    public async Task AutoDeployWithAllEnvironments_ReportsProtectedEnvironmentsInTheProjectSpace()
+    {
+        var world = await SeedAsync();
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id IN ({world.Environment}, {world.Scoped}, {world.Foreign})");
+        var command = new CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "Auto-deploy",
+            TriggerType = ProjectTriggerTypes.DeploymentTarget,
+            ActionType = ProjectTriggerActions.AutoDeploy,
+            Configuration = JsonSerializer.SerializeToElement(new DeploymentTargetTriggerConfiguration { SchemaVersion = 1, EnvironmentIds = [] }, TriggerConfigurationJson)
+        };
+
+        var plan = await PreviewAsync(Allowed, new FixtureBinder(new() { ["trigger"] = () => new BoundOperation(command, "POST", null, [], []) }), null, "trigger");
+
+        var operation = plan.Operations.Single();
+        operation.Blockers.ShouldBeEmpty();
+        operation.RiskReasons.Select(r => r.EnvironmentId).ShouldBe([world.Environment, world.Scoped], ignoreOrder: true);
+        operation.RiskReasons.ShouldAllBe(r => r.Code == PlanRiskReasonDto.ProtectedEnvironment);
+    }
+
+    [Fact]
     public async Task AnUnprotectedEnvironment_IsNoRiskReason()
     {
         var world = await SeedAsync();

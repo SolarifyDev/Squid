@@ -1,4 +1,5 @@
 using Squid.Core.Services.Deployments.Releases.Exceptions;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Models.Deployments.Release;
 using Squid.Message.Response;
@@ -24,6 +25,7 @@ public partial class ReleaseService
         await DescribeLifecycleAsync(draft.Preview, cancellationToken).ConfigureAwait(false);
         await CollectChannelRuleRefusalAsync(draft, completed, cancellationToken).ConfigureAwait(false);
         await CollectVersionRefusalAsync(draft.Preview, completed, cancellationToken).ConfigureAwait(false);
+        await CollectPublicValueRefusalAsync(draft, completed, options, cancellationToken).ConfigureAwait(false);
 
         return draft.Preview;
     }
@@ -59,6 +61,23 @@ public partial class ReleaseService
         catch (ReleaseDuplicateVersionException ex)
         {
             preview.Problems.Add(ProblemOf(ex));
+        }
+    }
+
+    // Versions an earlier operation decides are looked at when the plan is applied.
+    private async Task CollectPublicValueRefusalAsync(ReleaseDraft draft, CreateReleaseCommand completed, ReleaseDraftOptions options, CancellationToken cancellationToken)
+    {
+        if (draft.Preview.PackagesFromEarlierOperation) return;
+
+        try
+        {
+            await _publicValues.EnsureConfirmedAsync(draft.Project, completed, options?.AskedPackageSha256, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is PublicValuesNotConfirmedException or RecipeInputInvalidException or ReleaseBuiltVersionUnknownException)
+        {
+            var kind = ex is PublicValuesNotConfirmedException ? ReleasePreviewProblemKind.PublicValuesNotConfirmed : ReleasePreviewProblemKind.Rejected;
+
+            draft.Preview.Problems.Add(new ReleasePreviewProblemDto { Kind = kind, Field = nameof(CreateReleaseCommand.SelectedPackages), Message = ex.Message });
         }
     }
 

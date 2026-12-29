@@ -41,6 +41,29 @@ BuiltInPackageVersionListRequest | in Other | b : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 BuiltInPackageVersionListRequest | in no space | a : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space | b : ValidationException
+CheckPackageAdviceAccessRequest | naming nothing : aaaaaaaaabbbabbababaaaab
+CheckPackageAdviceAccessRequest | naming nothing | a : answered
+CheckPackageAdviceAccessRequest | naming nothing | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | Shop in Test : aaaaaabaabbbabbababaabab
+CheckPackageAdviceAccessRequest | Shop in Test | a : answered
+CheckPackageAdviceAccessRequest | Shop in Test | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | Billing in Production : aabbabaaabbbbbbababbabab
+CheckPackageAdviceAccessRequest | Billing in Production | a : answered
+CheckPackageAdviceAccessRequest | Billing in Production | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | the other space : abbbbbbbacccbccacbccbbac
+CheckPackageAdviceAccessRequest | the other space | a : answered
+CheckPackageAdviceAccessRequest | the other space | b : ResourceInUngrantedSpaceException
+CheckPackageAdviceAccessRequest | the other space | c : PermissionDeniedException
+CheckPackageAdviceAccessRequest | a deleted project : aabbabbbabbbbbbababbaaab
+CheckPackageAdviceAccessRequest | a deleted project | a : answered
+CheckPackageAdviceAccessRequest | a deleted project | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | a deleted project of the other space : abbbbbbbacccbccacbccbbac
+CheckPackageAdviceAccessRequest | a deleted project of the other space | a : answered
+CheckPackageAdviceAccessRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+CheckPackageAdviceAccessRequest | a deleted project of the other space | c : PermissionDeniedException
+CheckPackageAdviceAccessRequest | ids that do not exist : aaaaaaaaabbbabbababaaaab
+CheckPackageAdviceAccessRequest | ids that do not exist | a : answered
+CheckPackageAdviceAccessRequest | ids that do not exist | b : PermissionDeniedException
 CreatePlanRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 CreatePlanRequest | in Main | a : ValidationException
 CreatePlanRequest | in Other : aaaaaaaaaaaaaaaaaaaaaaaa
@@ -149,6 +172,52 @@ GetAppSetupRequest | a deleted project of the other space | c : PermissionDenied
 GetAppSetupRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetAppSetupRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetAppSetupRequest | ids that do not exist | b : PermissionDeniedException
+GetAppStepsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetAppStepsRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | naming nothing | b : PermissionDeniedException
+GetAppStepsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetAppStepsRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | Shop in Test | b : PermissionDeniedException
+GetAppStepsRequest | Billing in Production : aabbabaaaabbbababaababab
+GetAppStepsRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | Billing in Production | b : PermissionDeniedException
+GetAppStepsRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetAppStepsRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppStepsRequest | the other space | c : PermissionDeniedException
+GetAppStepsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetAppStepsRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | a deleted project | b : PermissionDeniedException
+GetAppStepsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetAppStepsRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppStepsRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAppStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetAppStepsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | ids that do not exist | b : PermissionDeniedException
+GetAppVariablesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetAppVariablesRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | naming nothing | b : PermissionDeniedException
+GetAppVariablesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetAppVariablesRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | Shop in Test | b : PermissionDeniedException
+GetAppVariablesRequest | Billing in Production : aabbabaaaabbbababaababab
+GetAppVariablesRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | Billing in Production | b : PermissionDeniedException
+GetAppVariablesRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetAppVariablesRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppVariablesRequest | the other space | c : PermissionDeniedException
+GetAppVariablesRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetAppVariablesRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | a deleted project | b : PermissionDeniedException
+GetAppVariablesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetAppVariablesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppVariablesRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAppVariablesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetAppVariablesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | ids that do not exist | b : PermissionDeniedException
 GetAppsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetAppsRequest | in Main | a : Data(Items[] TotalCount=0)
 GetAppsRequest | in Main | b : PermissionDeniedException
@@ -837,6 +906,15 @@ GetOctopusImportStatusRequest | in Other | b : PermissionDeniedException
 GetOctopusImportStatusRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetOctopusImportStatusRequest | in no space | a : PermissionDeniedException
 GetOctopusImportStatusRequest | in no space | b : UnauthorizedAccessException
+GetPackageAdviceRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetPackageAdviceRequest | in Main | a : BuiltInPackageNotFoundException
+GetPackageAdviceRequest | in Main | b : PermissionDeniedException
+GetPackageAdviceRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetPackageAdviceRequest | in Other | a : BuiltInPackageNotFoundException
+GetPackageAdviceRequest | in Other | b : PermissionDeniedException
+GetPackageAdviceRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetPackageAdviceRequest | in no space | a : PermissionDeniedException
+GetPackageAdviceRequest | in no space | b : BuiltInFeedNotFoundException
 GetPackageNotesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetPackageNotesRequest | naming nothing | a : Data(Packages[0])
 GetPackageNotesRequest | naming nothing | b : PermissionDeniedException

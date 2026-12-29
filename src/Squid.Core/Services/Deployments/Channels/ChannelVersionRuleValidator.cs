@@ -55,6 +55,9 @@ public class ChannelVersionRuleValidator : IChannelVersionRuleValidator
         return result;
     }
 
+    internal static bool AllowsPreRelease(IReadOnlyList<ChannelVersionRule> rules, string actionName) =>
+        FindApplicableRules(rules, actionName).Any(r => !string.IsNullOrWhiteSpace(r.PreReleaseTag));
+
     internal static bool SatisfiesRule(string version, ChannelVersionRule rule)
     {
         if (!TryParseVersion(version, out var parsed)) return true;

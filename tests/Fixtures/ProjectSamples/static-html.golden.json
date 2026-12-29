@@ -4,7 +4,8 @@
     "archive.root": "",
     "files.count": "2",
     "marker.index-html": "true",
-    "marker.index-html.dir": "."
+    "marker.index-html.dir": ".",
+    "package.scripts": "none"
   },
   "Plans": [
     {

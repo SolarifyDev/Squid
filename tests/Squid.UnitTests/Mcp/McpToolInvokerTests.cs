@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Squid.Api.Mcp;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Services.DeploymentExecution.Handlers;
@@ -380,6 +381,17 @@ public class McpToolInvokerTests
         ((TextContentBlock)result.Content[0]).Text.Length.ShouldBe(50);
         Structured(result)["truncated"]!.GetValue<bool>().ShouldBeTrue();
         Structured(result)["totalChars"]!.GetValue<int>().ShouldBeGreaterThan(500);
+    }
+
+    [Fact]
+    public async Task CrossSpaceRefusal_IsForbiddenAsOnCanonicalRest()
+    {
+        _host.Mediator.Throw = new CrossSpaceAccessDeniedException(7, 3);
+
+        var result = await _host.CallAsync(McpTools.ListEnvironments, new { spaceId = 3 });
+
+        result.IsError.ShouldBe(true);
+        Structured(result)["code"]!.GetValue<int>().ShouldBe(403);
     }
 
     // REST writes the status as its number; so does MCP. Every other enum, errorKind included, is a name.

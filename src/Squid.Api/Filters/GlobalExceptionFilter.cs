@@ -1,10 +1,8 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Serilog;
 using Squid.Api.Errors;
 using Squid.Api.Routing;
 using Squid.Core.Middlewares.DryRun;
-using Squid.Core.Middlewares.SpaceScope;
 using Squid.Message.Response;
 
 namespace Squid.Api.Filters;
@@ -45,18 +43,10 @@ public class GlobalExceptionFilter : IExceptionFilter
         context.ExceptionHandled = true;
     }
 
+    // Legacy routes keep the shared mapping as it is.
     private static SquidResponse ResponseFor(ExceptionContext context)
     {
-        if (CanonicalRouteMetadata.IsCanonical(context.HttpContext))
-            return CanonicalErrorRule.From(context.Exception);
-
-        var response = SquidErrorResponses.From(context.Exception);
-
-        // Legacy REST keeps its original envelope code for cross-space denials.
-        if (context.Exception is CrossSpaceAccessDeniedException)
-            response.Code = HttpStatusCode.InternalServerError;
-
-        return response;
+        return CanonicalRouteMetadata.IsCanonical(context.HttpContext) ? CanonicalErrorRule.From(context.Exception) : SquidErrorResponses.From(context.Exception);
     }
 
     private static void WriteRetryAfter(ExceptionContext context)

@@ -19,6 +19,28 @@ internal sealed class ComposeService(string name, int line)
     /// <summary>The folder it is built from, as the file writes it, or null when it is not built.</summary>
     public string BuildFolder { get; set; }
 
+    /// <summary>The Dockerfile, as the file writes it, relative to <see cref="BuildFolder"/>; null when it names none.</summary>
+    public string Dockerfile { get; set; }
+
+    /// <summary>The Dockerfile is written in the Compose file itself.</summary>
+    public bool HasDockerfileInside { get; set; }
+
+    public string BuildStage { get; set; }
+
+    /// <summary>What it is started with, word by word when the file writes a list.</summary>
+    public List<string> Command { get; } = [];
+
+    /// <summary>The start is given in a way that is not read: an entrypoint, an alias, or with a variable of Compose in it.</summary>
+    public bool StartNotRead { get; set; }
+
+    /// <summary>The ports it opens on the machine, as the file writes them.</summary>
+    public List<string> Ports { get; } = [];
+
+    public List<string> InnerPorts { get; } = [];
+
+    /// <summary>It belongs to a profile, so it is not started unless somebody asks.</summary>
+    public bool OnlyWhenAsked { get; set; }
+
     public List<ExampleVariable> Environment { get; } = [];
 
     /// <summary>Where the service takes variables from that are not read: the file, when it names one, and the line that says so.</summary>
@@ -87,6 +109,28 @@ internal sealed record ComposeFile(string Path, IReadOnlyList<ComposeService> Se
                 break;
             case "build.dockerfile":
                 service.BuildFolder ??= ".";
+                service.Dockerfile = scalar.Value;
+                break;
+            case "build.dockerfile_inline":
+                service.HasDockerfileInside = true;
+                break;
+            case "build.target":
+                service.BuildStage = scalar.Value;
+                break;
+            case "command" when !scalar.IsAlias && !scalar.Value.Contains('$'):
+                service.Command.Add(scalar.InList ? Quoted(scalar.Value) : scalar.Value);
+                break;
+            case "command" or "entrypoint":
+                service.StartNotRead = true;
+                break;
+            case "ports" or "ports.target" when !scalar.IsAlias:
+                service.Ports.Add(scalar.Value);
+                break;
+            case "expose" when !scalar.IsAlias:
+                service.InnerPorts.Add(scalar.Value);
+                break;
+            case "profiles":
+                service.OnlyWhenAsked = true;
                 break;
             case "environment" when scalar.InList:
                 service.Environment.Add(Assignment(scalar));
@@ -96,6 +140,9 @@ internal sealed record ComposeFile(string Path, IReadOnlyList<ComposeService> Se
                 break;
         }
     }
+
+    // One word of a command, so that it stays one when the words are written in a line.
+    private static string Quoted(string word) => word.Length > 0 && word.All(c => char.IsAsciiLetterOrDigit(c) || "-_./:=@%+,".Contains(c)) ? word : $"'{word.Replace("'", "'\\''")}'";
 
     // "NAME=value", or only "NAME" for one that is handed on from outside.
     private static ExampleVariable Assignment(YamlScalar scalar)

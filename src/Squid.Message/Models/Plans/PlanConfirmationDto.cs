@@ -14,6 +14,9 @@ public class PlanConfirmationDto
 
     public DateTimeOffset ExpiresAt { get; set; }
 
+    /// <summary>The plan holds a decision only a person can take: a <c>confirmedPlanId</c> does not count, only an approval of this plan in Squid itself. After it, the same apply is sent again.</summary>
+    public bool OnlyInSquid { get; set; }
+
     public List<PlanOperationSummaryDto> Operations { get; set; } = [];
 }
 

@@ -35,6 +35,7 @@ internal static class PackageInstallOptionProperties
     public const string RetentionCount = "Squid.Action.Package.RetentionCount";
     public const string UseCurrentPointer = "Squid.Action.Package.UseCurrentPointer";
     public const string RollbackOnFailure = "Squid.Action.Package.RollbackOnFailure";
+    public const string RunPackageScripts = "Squid.Action.Package.RunPackageScripts";
 }
 
 internal static class PackageInstallationCoordinator
@@ -568,6 +569,9 @@ internal static class PackageInstallationCoordinator
     {
         var engine = request.ScriptEngine ?? new ScriptEngine();
         var variables = request.Variables ?? new VariableSet();
+
+        if (!variables.GetFlag(PackageInstallOptionProperties.RunPackageScripts, defaultValue: true))
+            return;
 
         await RunOneConventionAsync(engine, variables, finalDir, ConventionScriptNames.PreDeploy, request.PreferredSyntax, ct)
             .ConfigureAwait(false);

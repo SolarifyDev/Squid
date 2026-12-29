@@ -13,7 +13,7 @@ public class AgentContractVersionTests
     [Fact]
     public void TheCurrentVersion_IsTheNewestInTheChangelog()
     {
-        AgentContextDto.CurrentContractVersion.ShouldBe(7);
+        AgentContextDto.CurrentContractVersion.ShouldBe(8);
         AgentContextDto.ContractChanges.Keys.Max().ShouldBe(AgentContextDto.CurrentContractVersion);
         AgentContextDto.ContractChanges.Keys.Order().ShouldBe(Enumerable.Range(1, AgentContextDto.CurrentContractVersion));
     }
@@ -64,6 +64,12 @@ public class AgentContractVersionTests
     public void Version7_AddsTheTriggerListAndCreationPreview()
     {
         AgentContextDto.ContractChanges[7].ShouldBe(["squid_list_triggers", "squid_plan_create_trigger"]);
+    }
+
+    [Fact]
+    public void Version8_AddsGitRepositoryTriggers()
+    {
+        AgentContextDto.ContractChanges[8].ShouldBe(["Git repository discovery with ProjectTrigger_GetGitTriggerSources and GitRepository triggers on squid_plan_create_trigger"]);
     }
 
     [Fact]

@@ -8,7 +8,8 @@
     "node.start-script": "true",
     "node.engines": ">=20.9",
     "node.package-manager": "pnpm",
-    "node.lock-file": "pnpm-lock.yaml"
+    "node.lock-file": "pnpm-lock.yaml",
+    "package.scripts": "none"
   },
   "Findings": [
     {
@@ -104,7 +105,7 @@
     },
     {
       "Name": "NEXTAUTH_URL",
-      "Kind": "Platform",
+      "Kind": "Person",
       "Secret": false,
       "BuildTime": false,
       "NamesLocalhost": true,
@@ -155,5 +156,14 @@
       "NeedsPerson": true
     }
   ],
-  "Plans": []
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 5,
+      "Reasons": [
+        "The package is a project without a Dockerfile, and Squid cannot build this one"
+      ],
+      "Problem": "The input 'package' is missing or invalid: Squid cannot build with pnpm yet. Add a Dockerfile to the project, then it works"
+    }
+  ]
 }

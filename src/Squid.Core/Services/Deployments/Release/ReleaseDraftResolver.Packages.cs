@@ -17,7 +17,7 @@ public sealed partial class ReleaseDraftResolver
     {
         var selections = _ctx.Command.SelectedPackages ?? [];
 
-        if (_ctx.Command.IsHistoricalImport || _ctx.Channel == null)
+        if (_ctx.Command.IsHistoricalImport || _ctx.Options.UseFrozenPackageSelections || _ctx.Channel == null)
         {
             _ctx.Preview.Packages.AddRange(selections.Select(s => Selected(s, null)));
             _ctx.Preview.PackagesFromEarlierOperation = _ctx.Channel == null && !_ctx.Command.IsHistoricalImport;
@@ -96,7 +96,7 @@ public sealed partial class ReleaseDraftResolver
     // A pre-release is a candidate only when a rule of the channel names a pre-release tag for the step; the rule then decides which tags match.
     private static List<string> Candidates(PackageReferenceDto reference, List<string> versioned, List<ChannelVersionRule> channelRules)
     {
-        var preReleaseAllowed = ChannelVersionRuleValidator.FindApplicableRules(channelRules, reference.ActionName).Any(r => !string.IsNullOrWhiteSpace(r.PreReleaseTag));
+        var preReleaseAllowed = ChannelVersionRuleValidator.AllowsPreRelease(channelRules, reference.ActionName);
 
         return versioned.Where(v => preReleaseAllowed || !IsPreRelease(v)).ToList();
     }

@@ -119,6 +119,7 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
                 PermissionDeniedException => "Source check authorization was denied.",
                 GitSourceException git => git.Message,
                 TriggerActionRejectedException rejected => rejected.Message,
+                InvalidOperationException or ArgumentException when definition.TriggerType == ProjectTriggerTypes.ExternalFeed && !string.IsNullOrWhiteSpace(ex.Message) => ex.Message,
                 _ => "Source check failed."
             };
             var outcome = new TriggerEvaluation(cursor, [], reason,

@@ -112,6 +112,7 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         var rows = await ReadRows(page, includeConfiguration: true, createReleaseConfigurationOnly: true).ToListAsync(ct).ConfigureAwait(false);
 
         await ApplyChannelSummaryAsync(project, rows, ct).ConfigureAwait(false);
+        ApplySourceSummary(rows);
 
         return new PagedResult<ProjectTriggerSummaryDto>
         {
@@ -146,6 +147,62 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         {
             if (names.TryGetValue(id, out var name)) row.Model.ChannelName = name;
         }
+    }
+
+    /// <summary>List rows carry only the source bindings the list page renders; the full configuration stays on the detail endpoint.</summary>
+    private static void ApplySourceSummary(List<ReadRow> rows)
+    {
+        foreach (var row in rows)
+        {
+            if (row.Model.TriggerType != ProjectTriggerTypes.ExternalFeed
+                || row.Model.ActionType != ProjectTriggerActions.CreateRelease)
+                continue;
+
+            row.Model.Sources = ReadSources(row.ConfigurationJson);
+        }
+    }
+
+    private static List<ProjectTriggerSourceSummaryDto> ReadSources(string configurationJson)
+    {
+        if (string.IsNullOrWhiteSpace(configurationJson)) return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(configurationJson);
+            var root = document.RootElement;
+
+            if (root.ValueKind != JsonValueKind.Object) return null;
+
+            if (root.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array)
+                return sources.EnumerateArray().Select(ReadSource).OfType<ProjectTriggerSourceSummaryDto>().ToList();
+
+            // Older single-source payloads still render; saving upgrades them to sources[].
+            if (root.TryGetProperty("actionName", out var action) && action.ValueKind == JsonValueKind.String)
+            {
+                var single = ReadSource(root);
+                return single == null ? null : new List<ProjectTriggerSourceSummaryDto> { single };
+            }
+        }
+        catch (JsonException)
+        {
+            // An unreadable configuration is surfaced through isAvailable/configuration on the detail endpoint.
+        }
+
+        return null;
+    }
+
+    private static ProjectTriggerSourceSummaryDto ReadSource(JsonElement source)
+    {
+        if (source.ValueKind != JsonValueKind.Object
+            || !source.TryGetProperty("actionName", out var action) || action.ValueKind != JsonValueKind.String)
+            return null;
+
+        return new ProjectTriggerSourceSummaryDto
+        {
+            ActionName = action.GetString(),
+            PackageReferenceName = source.TryGetProperty("packageReferenceName", out var reference)
+                && reference.ValueKind == JsonValueKind.String ? reference.GetString() : string.Empty
+        };
     }
 
     private static int? ReadChannelId(string configurationJson)

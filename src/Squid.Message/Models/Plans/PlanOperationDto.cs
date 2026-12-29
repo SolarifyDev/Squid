@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Squid.Message.Attributes;
 
 namespace Squid.Message.Models.Plans;
 
@@ -15,5 +16,7 @@ public class PlanOperationDto
 
     public Dictionary<string, JsonElement> RouteValues { get; set; }
 
+    /// <summary>Not logged: it is JSON without a type, so nothing in it can say that it is a secret. Each operation that is applied is logged as its own message, which can.</summary>
+    [NotLogged]
     public JsonElement? Body { get; set; }
 }
