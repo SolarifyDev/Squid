@@ -1,5 +1,7 @@
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
+using Squid.Core.Services.Publishing.Recipes;
 using Squid.Message.Models.Publishing;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
@@ -22,7 +24,7 @@ public sealed partial class PublishService
         if (!isAsked && !string.IsNullOrEmpty(here)) _ctx.Inputs[PlanInputNames.KeepFolder] = folder = here;
 
         _ctx.KeepsFolderHere = !string.IsNullOrWhiteSpace(folder);
-        _ctx.KeptFolderHere = here != null;
+        _ctx.FolderBefore = here;
         _ctx.KeepsFiles = _ctx.KeepsFolderHere || stored?.Any(v => v.Key != _ctx.Command.EnvironmentId && !string.IsNullOrEmpty(v.Value)) == true;
     }
 
@@ -32,6 +34,51 @@ public sealed partial class PublishService
         if (!_ctx.KeepsFolderHere || _ctx.Recipe.Declaration.Inputs.Any(i => i.Name == PlanInputNames.KeepFolder)) return;
 
         throw new RecipeInputInvalidException(PlanInputNames.KeepFolder, $"the recipe '{_ctx.Recipe.Kind}' cannot keep a folder of the app. Choose a recipe that runs it in a container on a Docker host, or give an empty value to stop keeping the folder");
+    }
+
+    // Each server would have files of its own, and what is written on one is not on the others.
+    private void EnsureFilesAreOnOneServer(List<Machine> placed)
+    {
+        if (!_ctx.KeepsFolderHere || placed.Count < 2) return;
+
+        throw new RecipeInputInvalidException(PlanInputNames.KeepFolder, $"the app would run on {placed.Count} servers ({string.Join(", ", placed.Select(m => m.Name).Order(StringComparer.OrdinalIgnoreCase))}), and each would have files of its own. Publish it to a role only one server has, or give an empty value to keep no folder");
+    }
+
+    private PublishPreviewKeptFilesDto DescribeKeptFiles()
+    {
+        var before = string.IsNullOrEmpty(_ctx.FolderBefore) ? null : _ctx.FolderBefore;
+        var folder = _ctx.InputValues.GetValueOrDefault(PlanInputNames.KeepFolder);
+
+        if (string.IsNullOrEmpty(folder)) folder = null;
+
+        var written = WrittenFilesNobodyDecidedAbout();
+
+        if (folder == null && before == null && written == null) return null;
+
+        return new PublishPreviewKeptFilesDto { Folder = folder, FolderBefore = before, LimitMegabytes = KeptFiles.LimitMegabytes, OnlyOnServers = _ctx.FilesElsewhere, Written = written };
+    }
+
+    // Also for an app that is online already: it was published before Squid asked, or before the app wrote any.
+    private PublishPreviewWrittenFilesDto WrittenFilesNobodyDecidedAbout()
+    {
+        if (_ctx.FolderBefore != null || _ctx.Inputs.ContainsKey(PlanInputNames.KeepFolder) || _ctx.Recipe.Declaration.Inputs.All(i => i.Name != PlanInputNames.KeepFolder)) return null;
+
+        var found = (_ctx.Facts.Findings ?? []).Where(f => f.Key == PackageFindingKeys.WritesFiles).ToList();
+
+        return found.Count == 0 ? null : new PublishPreviewWrittenFilesDto { File = found[0].Source?.File, Folders = found.Select(f => f.Value).Where(v => v != null).Distinct().ToList() };
+    }
+
+    // Only said: the script on the target decides, because it also sees files Squid was never told of.
+    private async Task FindFilesElsewhereAsync(CancellationToken ct)
+    {
+        if (!_ctx.KeepsFolderHere || _ctx.Previewed.ProjectId is not { } projectId) return;
+
+        var folder = _ctx.InputValues[PlanInputNames.KeepFolder];
+        var known = (await readers.Volumes.FindFilesAsync(projectId, ct).ConfigureAwait(false)).Where(v => v.EnvironmentId == _ctx.Command.EnvironmentId && v.Folder == folder).ToList();
+
+        if (known.Count == 0 || known.Any(v => _ctx.Targets.Any(t => t.Id == v.MachineId))) return;
+
+        _ctx.FilesElsewhere = known.Select(v => v.MachineName).Distinct().ToList();
     }
 
     // Its script would start the app with empty files beside the kept ones.

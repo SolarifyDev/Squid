@@ -81,6 +81,38 @@ public class PublishPackagePreviewerTests
         PublishPackagePreviewer.DetailsOf(publish).Count(l => l.Contains("own Dockerfile is not used") && l.Contains("\"recipe: dockerfile\" in squid.yaml")).ShouldBe(left ? 1 : 0);
     }
 
+    [Theory]
+    [InlineData(null, null, "")]
+    [InlineData("/data", null, "copy no-backup")]
+    [InlineData("/data", "/data", "copy no-backup")]
+    [InlineData("/data", "/old", "copy no-backup left")]
+    [InlineData(null, "/old", "left")]
+    public void TheDetails_SayWhatBecomesOfTheKeptFiles(string folder, string before, string expected)
+    {
+        var publish = Sample();
+        if (folder != null || before != null) publish.KeptFiles = new PublishPreviewKeptFilesDto { Folder = folder, FolderBefore = before, LimitMegabytes = 1024 };
+
+        var details = PublishPackagePreviewer.DetailsOf(publish).ToList();
+        var said = new List<string>();
+        if (details.Any(l => l.StartsWith("The new version gets a copy of the files in /data, made while the app is offline. With more than 1024 MB"))) said.Add("copy");
+        if (details.Any(l => l.Contains("does not bring earlier files back. This is no backup"))) said.Add("no-backup");
+        if (details.Contains("The files kept in /old until now stay on the server, but the app no longer has them")) said.Add("left");
+
+        string.Join(' ', said).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void TheDetails_SayWhereTheFilesAre_AndThatNobodyKeepsThoseTheAppWrites()
+    {
+        var publish = Sample();
+        publish.KeptFiles = new PublishPreviewKeptFilesDto { OnlyOnServers = ["office"], Written = new PublishPreviewWrittenFilesDto { File = "Dockerfile", Folders = ["/data"] } };
+
+        var details = PublishPackagePreviewer.DetailsOf(publish).ToList();
+
+        details.ShouldContain(l => l.Contains("files are on office and on none of the targets, so the deployment will stop there"));
+        details.ShouldContain(l => l.Contains("write files while it runs (Dockerfile: /data)") && l.Contains("inputs.keepFolder"));
+    }
+
     [Fact]
     public void TheDetails_NameEachOfTheAppsVariables_AndWhatHappensToIt()
     {

@@ -1,6 +1,9 @@
 using System.Linq;
+using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Snapshots;
@@ -14,9 +17,11 @@ public partial class PublishServiceTests
 
     private void Keeps(params (int Environment, string Folder)[] stored) => _data.Setup(d => d.FindEnvironmentVariableValuesAsync(71, KeepVariable, It.IsAny<CancellationToken>())).ReturnsAsync(stored.ToDictionary(s => s.Environment, s => s.Folder));
 
-    private static PublishPackageCommand Keeping(string folder, string recipe = null)
+    // Files are kept on one server, and the other tests have two.
+    private PublishPackageCommand Keeping(string folder, string recipe = null)
     {
         var command = Command(recipe);
+        _targets = [Server(1)];
 
         if (folder != null) command.Inputs["keepFolder"] = folder;
 
@@ -63,6 +68,102 @@ public partial class PublishServiceTests
         await Service().PublishAsync(Keeping("/data/"), CancellationToken.None);
 
         _applications.Single().InputValues["keepFolder"].ShouldBe("/data");
+    }
+
+    private static Machine Server(int id) => new() { Id = id, Name = $"web-0{id}", SpaceId = SpaceId };
+
+    [Theory]
+    [InlineData("/data", null, true)]
+    [InlineData(null, "/data", true)]     // a second server got the role since
+    [InlineData("", "/data", false)]
+    [InlineData(null, null, false)]
+    public async Task OnSeveralServers_NoFolderIsKept_AsEachWouldHaveFilesOfItsOwn(string given, string stored, bool refused)
+    {
+        GivenAnAppThatKeeps(stored == null ? [] : [(5, stored)]);
+        PreviewsAsANewProject();
+        var command = Keeping(given);
+        _targets = [Server(2), Server(1), new Machine { Id = 3, Name = "elsewhere", SpaceId = SpaceId + 1 }];
+
+        foreach (var act in new Func<Task>[] { () => Service().PublishAsync(command, CancellationToken.None), () => Service().PreviewAsync(command, CancellationToken.None) })
+        {
+            var thrown = await Record.ExceptionAsync(act);
+
+            if (!refused) thrown.ShouldBeNull();
+            else thrown.ShouldBeOfType<RecipeInputInvalidException>().ShouldSatisfyAllConditions(r => r.Input.ShouldBe("keepFolder"), r => r.Reason.ShouldContain("2 servers (web-01, web-02)"));
+        }
+    }
+
+    // The page chose the server of the app; others may have the same role.
+    [Fact]
+    public async Task AnAppPlacedOnOneServer_CanKeepAFolder_WhoeverElseHasItsRole()
+    {
+        GivenAnAppThatKeeps();
+        var command = Keeping("/data");
+        _targets = [Server(1), Server(2)];
+
+        await Service().PublishAsync(command, new PublishPlacement([2]), CancellationToken.None);
+
+        _applications.Single().InputValues["keepFolder"].ShouldBe("/data");
+    }
+
+    [Theory]
+    [InlineData(null, null, null, null)]
+    [InlineData("/data", null, "/data", null)]
+    [InlineData(null, "/data", "/data", "/data")]
+    [InlineData("/data", "/old", "/data", "/old")]
+    [InlineData("", "/old", null, "/old")]
+    [InlineData(null, "", null, null)]     // it stopped long ago
+    public async Task ThePreview_SaysWhichFilesAreKept_AndWhichWereUntilNow(string given, string stored, string folder, string before)
+    {
+        GivenAnAppThatKeeps(stored == null ? [] : [(5, stored)]);
+        PreviewsAsANewProject();
+
+        var kept = (await Service().PreviewAsync(Keeping(given), CancellationToken.None)).KeptFiles;
+
+        (kept?.Folder, kept?.FolderBefore, kept?.LimitMegabytes).ShouldBe((folder, before, folder == null && before == null ? null : 1024));
+    }
+
+    private readonly Mock<IServerVolumeStore> _volumes = new();
+
+    private void PreviewsAsTheApp() => _applier.Setup(a => a.PreviewAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).ReturnsAsync((PlanApplication a, CancellationToken _) => new PlanApplicationPreview { ProjectId = 70, ProjectName = a.ProjectName, LifecycleId = 22, Process = PublishProcessChange.Rebuild, Plan = a.Plan });
+
+    private void WritesFiles()
+    {
+        var facts = DockerfileOnly();
+        facts.Findings = [new PackageFinding { Key = PackageFindingKeys.WritesFiles, Value = "/data", Source = new PackageFindingSource { File = "Dockerfile", Line = 3 } }];
+
+        StoredPackage(facts);
+    }
+
+    [Theory]
+    [InlineData(9, 5, "/data", true)]
+    [InlineData(1, 5, "/data", false)]     // on the target
+    [InlineData(9, 6, "/data", false)]     // of another environment
+    [InlineData(9, 5, "/other", false)]
+    public async Task ThePreview_NamesTheServerThatHasTheFiles_WhenTheTargetHasNone(int machine, int environment, string folder, bool isSaid)
+    {
+        GivenAnAppThatKeeps((5, "/data"));
+        PreviewsAsTheApp();
+        _volumes.Setup(v => v.FindFilesAsync(70, It.IsAny<CancellationToken>())).ReturnsAsync([new ServerVolume { MachineId = machine, MachineName = "office", EnvironmentId = environment, Folder = folder, Volume = "v" }]);
+
+        (await Service().PreviewAsync(Keeping(null), CancellationToken.None)).KeptFiles.OnlyOnServers.ShouldBe(isSaid ? ["office"] : null);
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(null, "", false)]          // a person said no before
+    [InlineData(null, "/data", false)]
+    [InlineData("", null, false)]
+    [InlineData("/data", null, false)]
+    public async Task ThePreviewOfAnAppThatIsOnline_AsksAboutFilesItWrites_UntilSomebodyAnswered(string given, string stored, bool isAsked)
+    {
+        GivenAnAppThatKeeps(stored == null ? [] : [(5, stored)]);
+        PreviewsAsTheApp();
+        WritesFiles();
+
+        var written = (await Service().PreviewAsync(Keeping(given), CancellationToken.None)).KeptFiles?.Written;
+
+        (written?.File, written?.Folders.Single()).ShouldBe(isAsked ? ("Dockerfile", "/data") : (null, null));
     }
 
     [Fact]
@@ -194,6 +295,7 @@ public partial class PublishServiceTests
         _person.Setup(p => p.IsThere).Returns(true);
         if (kept != null) Keeps((5, kept));
         _data.Setup(d => d.FindEnvironmentVariableValueAsync(71, KeepVariable, 5, It.IsAny<CancellationToken>())).ReturnsAsync(kept);
+        _targets = [Server(1)];
         var command = Answer("keep");
         if (asked != null) command.Inputs["keepFolder"] = asked;
 
