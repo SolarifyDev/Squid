@@ -140,7 +140,11 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         var userId = await AddUserAsync("pending-ttl");
 
         var firstSetup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
-            service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
+            service.StartSelfEnrollmentAsync(userId, new StartSelfMfaEnrollmentCommand
+            {
+                CurrentPassword = DefaultTestPassword,
+                FactorType = MfaFactorTypes.Totp
+            }));
 
         // Advance past pending enrollment lifetime (ChallengeLifetimeSeconds = 300s).
         Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.DefaultChallengeLifetimeSeconds + 10));
@@ -154,7 +158,11 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
 
         // Starting again after expiry must regenerate a fresh secret instead of reusing the stale one.
         var secondSetup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
-            service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
+            service.StartSelfEnrollmentAsync(userId, new StartSelfMfaEnrollmentCommand
+            {
+                CurrentPassword = DefaultTestPassword,
+                FactorType = MfaFactorTypes.Totp
+            }));
         secondSetup.ManualEntryKey.ShouldNotBe(firstSetup.ManualEntryKey);
 
         // Simulate a real V3 ciphertext encrypted under a retired/unavailable key -> exercises Decrypt failure recovery.
@@ -177,7 +185,11 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             s => s.SetProperty(m => m.PendingSecretCiphertext, retiredV3Ciphertext)));
 
         var recoveredSetup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
-            service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
+            service.StartSelfEnrollmentAsync(userId, new StartSelfMfaEnrollmentCommand
+            {
+                CurrentPassword = DefaultTestPassword,
+                FactorType = MfaFactorTypes.Totp
+            }));
         recoveredSetup.ManualEntryKey.ShouldNotBe(secondSetup.ManualEntryKey);
 
         // Advance past TTL again and verify PurgeExpiredRecordsAsync cleans up stale un-enabled pending row.
@@ -480,7 +492,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             "INSERT INTO authentication_settings (id, require_two_factor, two_factor_policy_version) VALUES (1, false, 0) ON CONFLICT (id) DO NOTHING"));
 
         var aliceId = await AddUserAsync("toctou-alice", plainPassword: "CurrentPassword123!");
-        var aliceSecret = await EnrollSelfAsync(aliceId);
+        var aliceSecret = await EnrollSelfAsync(aliceId, "CurrentPassword123!");
         var timestepBefore = await Run<IRepository, long?>(r => r
             .QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == aliceId)
             .Select(m => m.LastAcceptedTimestep)
@@ -688,8 +700,8 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         var normalId = await AddUserAsync("policy-override-normal");
 
         var adminSecret = await EnrollSelfAsync(adminId);
-        var includedSecret = await EnrollSelfAsync(includedId);
-        var excludedSecret = await EnrollSelfAsync(excludedId);
+        var includedSecret = await EnrollSelfAsync(includedId, "IncludedPassword123!");
+        var excludedSecret = await EnrollSelfAsync(excludedId, "ExcludedPassword123!");
 
         // 1) Global OFF + IncludedUserIds=[includedId], ExcludedUserIds=[excludedId]
         Clock.Advance(TimeSpan.FromSeconds(35));
@@ -1033,6 +1045,24 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         await Run<IRepository>(r => r.ExecuteDeleteAsync<AuthenticationSettings>(_ => true));
     }
 
+    private const string DefaultTestPassword = "IntegrationTestPassword123!";
+
+    [Fact]
+    public async Task StartSelfEnrollment_WrongCurrentPassword_RejectsWithoutCreatingPendingRow()
+    {
+        var userId = await AddUserAsync("self-enroll-pwd-guard", plainPassword: "RealPassword123!");
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s =>
+            s.StartSelfEnrollmentAsync(userId, new StartSelfMfaEnrollmentCommand
+            {
+                CurrentPassword = "WrongPassword123!",
+                FactorType = MfaFactorTypes.Totp
+            })));
+
+        var hasPending = await Run<IRepository, bool>(r => r.AnyAsync<UserAccountMfa>(m => m.UserAccountId == userId));
+        hasPending.ShouldBeFalse();
+    }
+
     private async Task<int> AddUserAsync(string prefix, string plainPassword = null)
     {
         var user = new UserAccount
@@ -1040,13 +1070,12 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
             UserName = $"{prefix}-{Guid.NewGuid():N}",
             NormalizedUserName = string.Empty,
             DisplayName = prefix,
-            PasswordHash = "integration-test-password",
+            PasswordHash = string.Empty,
             CreatedDate = Clock.GetUtcNow(),
             LastModifiedDate = Clock.GetUtcNow()
         };
         user.NormalizedUserName = user.UserName.ToUpperInvariant();
-        if (plainPassword != null)
-            user.PasswordHash = new PasswordHasher<UserAccount>().HashPassword(user, plainPassword);
+        user.PasswordHash = new PasswordHasher<UserAccount>().HashPassword(user, plainPassword ?? DefaultTestPassword);
 
         await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
         {
@@ -1057,10 +1086,14 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         return user.Id;
     }
 
-    private async Task<string> EnrollSelfAsync(int userId)
+    private async Task<string> EnrollSelfAsync(int userId, string plainPassword = null)
     {
         var setup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s =>
-            s.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
+            s.StartSelfEnrollmentAsync(userId, new StartSelfMfaEnrollmentCommand
+            {
+                CurrentPassword = plainPassword ?? DefaultTestPassword,
+                FactorType = MfaFactorTypes.Totp
+            }));
         await Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(s =>
             s.ConfirmSelfEnrollmentAsync(userId, new ConfirmSelfMfaEnrollmentCommand
             {

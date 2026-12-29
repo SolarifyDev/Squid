@@ -76,6 +76,8 @@ public class VerifyMfaChallengeResponse : SquidResponse<LoginResponseData>
 [NoIdempotency]
 public class StartSelfMfaEnrollmentCommand : ICommand
 {
+    [SecretField] public string CurrentPassword { get; set; }
+
     public string FactorType { get; set; }
 }
 

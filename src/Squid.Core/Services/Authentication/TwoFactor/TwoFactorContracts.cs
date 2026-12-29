@@ -214,7 +214,7 @@ public interface IMfaEnrollmentService : IScopedDependency
 
     Task<MfaEnrollmentConfirmData> ConfirmEnrollmentAsync(ConfirmMfaEnrollmentCommand command, CancellationToken ct = default);
 
-    Task<MfaEnrollmentSetupDto> StartSelfEnrollmentAsync(int userId, string factorType, CancellationToken ct = default);
+    Task<MfaEnrollmentSetupDto> StartSelfEnrollmentAsync(int userId, StartSelfMfaEnrollmentCommand command, CancellationToken ct = default);
 
     Task<MfaEnrollmentConfirmData> ConfirmSelfEnrollmentAsync(int userId, ConfirmSelfMfaEnrollmentCommand command, CancellationToken ct = default);
 }

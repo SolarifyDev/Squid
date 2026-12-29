@@ -222,9 +222,9 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     [Fact]
     public async Task SelfEnrollment_RateLimitResetFails_LeavesFactorAndRecoveryCodesUnchanged()
     {
-        var setup = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
-        setup.Status.ShouldBe(HttpStatusCode.OK, setup.Raw);
-        var command = new ConfirmSelfMfaEnrollmentCommand { Code = ComputeTotp(setup.Data["manualEntryKey"]!.GetValue<string>()) };
+        var setup = await _fixture.Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
+            service.StartSelfEnrollmentAsync(_alice.Id, new StartSelfMfaEnrollmentCommand { CurrentPassword = Password }));
+        var command = new ConfirmSelfMfaEnrollmentCommand { Code = ComputeTotp(setup.ManualEntryKey) };
         var failure = new IOException("Account rate limit reset failed");
 
         var error = await Should.ThrowAsync<IOException>(() =>
@@ -460,7 +460,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _alice.Jwt);
             request.Headers.Add("Idempotency-Key", key);
-        }, HttpMethod.Post, $"{path}/start", new { });
+        }, HttpMethod.Post, $"{path}/start", new { currentPassword = Password });
         var initial = await StartAsync();
         initial.Status.ShouldBe(HttpStatusCode.OK, initial.Raw);
         var secret = initial.Data["manualEntryKey"]!.GetValue<string>();
@@ -529,9 +529,15 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         (await SendApiKeyAsync(aliceApiKey, HttpMethod.Get, "/api/v2/users/me"))
             .Status.ShouldBe(HttpStatusCode.OK);
 
-        // 3. Admin self-enrollment (with idempotency check) -> pre-enrollment JWT revoked immediately.
+        // 3. Admin self-enrollment requires current password (and is idempotent within the same session) -> pre-enrollment JWT revoked immediately.
         var adminPwdJwt = _admin.Jwt;
-        var adminStart1 = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        var adminMissingPwd = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        adminMissingPwd.Status.ShouldBe(HttpStatusCode.BadRequest, adminMissingPwd.Raw);
+
+        var adminWrongPwd = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = "WrongPassword123!" });
+        adminWrongPwd.Status.ShouldBe(HttpStatusCode.Unauthorized, adminWrongPwd.Raw);
+
+        var adminStart1 = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = Password });
         adminStart1.Status.ShouldBe(HttpStatusCode.OK, adminStart1.Raw);
         var adminSecret = adminStart1.Data["manualEntryKey"]!.GetValue<string>();
         var adminOtpAuthUri = adminStart1.Data["otpAuthUri"]!.GetValue<string>();
@@ -540,7 +546,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         adminOtpAuthUri.ShouldContain(adminSecret);
 
         // Repeated start call is idempotent and returns the exact same pending secret and URI.
-        var adminStart2 = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        var adminStart2 = await SendJwtAsync(adminPwdJwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = Password });
         adminStart2.Status.ShouldBe(HttpStatusCode.OK, adminStart2.Raw);
         adminStart2.Data["manualEntryKey"]!.GetValue<string>().ShouldBe(adminSecret);
         adminStart2.Data["otpAuthUri"]!.GetValue<string>().ShouldBe(adminOtpAuthUri);
@@ -1025,7 +1031,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
     public async Task SelfPasswordChange_AfterDisablingMfa_DoesNotReMintMfaClaims()
     {
         // Alice enrolls MFA while policy is OFF, gets an MFA JWT, then disables MFA.
-        var start = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        var start = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = Password });
         start.Status.ShouldBe(HttpStatusCode.OK, start.Raw);
         var secret = start.Data["manualEntryKey"]!.GetValue<string>();
 
@@ -1092,7 +1098,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
 
     private async Task<(string AdminSecret, string AdminMfaJwt)> EnrollAdminAndEnableGlobalTwoFactorAsync()
     {
-        var start = await SendJwtAsync(_admin.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        var start = await SendJwtAsync(_admin.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = Password });
         start.Status.ShouldBe(HttpStatusCode.OK, start.Raw);
         var adminSecret = start.Data["manualEntryKey"]!.GetValue<string>();
 
@@ -1301,7 +1307,7 @@ public class MfaMissingMasterKeyE2ETests : IClassFixture<MissingMasterKeyApiHost
         settings.Body["data"]!["masterKeyReady"]!.GetValue<bool>().ShouldBeFalse();
         settings.Body["data"]!["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
 
-        var startEnrollment = await SendJwtAsync(HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { });
+        var startEnrollment = await SendJwtAsync(HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = Password });
         startEnrollment.Status.ShouldBe(HttpStatusCode.Conflict, startEnrollment.Raw);
         startEnrollment.Body["errorKind"]!.GetValue<string>().ShouldBe(MfaMasterKeyRequiredException.ErrorKind);
 

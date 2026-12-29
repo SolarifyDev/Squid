@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
@@ -214,6 +215,33 @@ internal static class MfaServiceSupport
             await rateLimiter.RecordAnonymousIpFailureAsync(clientIp, ct).ConfigureAwait(false);
             throw;
         }
+    }
+
+    public static async Task VerifyCurrentPasswordAsync(
+        PasswordHasher<UserAccount> passwordHasher,
+        UserAccount user,
+        string currentPassword,
+        IMfaRateLimiter rateLimiter,
+        IMfaClientIpResolver clientIpResolver,
+        IEventService eventService,
+        IUnitOfWork unitOfWork,
+        CancellationToken ct)
+    {
+        var accountSubject = AccountSubject(user.Id);
+        var clientIp = clientIpResolver.ResolveClientIp();
+
+        await rateLimiter.EnsureAllowedAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+        await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+
+        if (string.IsNullOrEmpty(currentPassword) ||
+            passwordHasher.VerifyHashedPassword(user, user.PasswordHash, currentPassword) == PasswordVerificationResult.Failed)
+        {
+            await TryAuditAccountLockoutAsync(rateLimiter, eventService, unitOfWork, user.Id, user.UserName).ConfigureAwait(false);
+            throw new UnauthorizedAccessException("Current password is incorrect");
+        }
+
+        // Password matched; refund the password-check slot so any subsequent factor check owns the single attempt.
+        await rateLimiter.RefundAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
     }
 
     public static async Task TryAuditAccountLockoutAsync(

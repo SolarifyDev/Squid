@@ -55,7 +55,7 @@ public class StartSelfMfaEnrollmentCommandHandler(IMfaEnrollmentService enrollme
     public async Task<StartSelfMfaEnrollmentResponse> Handle(IReceiveContext<StartSelfMfaEnrollmentCommand> context, CancellationToken cancellationToken)
     {
         var userId = currentUser.Id ?? throw new InteractiveSessionRequiredException(nameof(StartSelfMfaEnrollmentCommand));
-        var data = await enrollmentService.StartSelfEnrollmentAsync(userId, context.Message.FactorType, cancellationToken).ConfigureAwait(false);
+        var data = await enrollmentService.StartSelfEnrollmentAsync(userId, context.Message, cancellationToken).ConfigureAwait(false);
 
         return new StartSelfMfaEnrollmentResponse { Data = data };
     }

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Squid.Core.Persistence.Db;
@@ -33,7 +34,11 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
         var userId = await AddUserAsync();
 
         var setup = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(service =>
-            service.StartSelfEnrollmentAsync(userId, MfaFactorTypes.Totp));
+            service.StartSelfEnrollmentAsync(userId, new StartSelfMfaEnrollmentCommand
+            {
+                CurrentPassword = TestPassword,
+                FactorType = MfaFactorTypes.Totp
+            }));
         var enrollment = await Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(service =>
             service.ConfirmSelfEnrollmentAsync(userId, new ConfirmSelfMfaEnrollmentCommand
             {
@@ -144,6 +149,8 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
     private Task<bool> ConsumeRecoveryCodeAsync(int userId, string recoveryCode) => Run<IMfaRecoveryCodeStore, bool>(store =>
         store.TryConsumeAsync(userId, recoveryCode));
 
+    private const string TestPassword = "IntegrationPassword123!";
+
     private async Task<int> AddUserAsync()
     {
         var user = new UserAccount
@@ -151,12 +158,13 @@ public sealed class MfaStateTransitionsIntegrationTests : IntegrationTestBase<Mf
             UserName = $"mfa-{Guid.NewGuid():N}",
             NormalizedUserName = string.Empty,
             DisplayName = "MFA integration user",
-            PasswordHash = "integration-test-password",
+            PasswordHash = string.Empty,
             CreatedDate = DateTimeOffset.UtcNow,
             LastModifiedDate = DateTimeOffset.UtcNow
         };
 
         user.NormalizedUserName = user.UserName.ToUpperInvariant();
+        user.PasswordHash = new PasswordHasher<UserAccount>().HashPassword(user, TestPassword);
         await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
             await repository.InsertAsync(user);
