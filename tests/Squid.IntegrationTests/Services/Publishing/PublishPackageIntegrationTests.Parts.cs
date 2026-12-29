@@ -62,6 +62,19 @@ public partial class PublishPackageIntegrationTests
         (await StoredPartsAsync(first.ProjectId)).ShouldBeEmpty("it had parts, and whatever runs it next has to know that");
     }
 
+    // What is stored for the environment wins on the server, so the list has to reach it.
+    [Fact]
+    public async Task ThePortOfThePublicPart_IsTheOneOfTheEnvironment_AlsoWhenTheListChangesIt()
+    {
+        var space = await SetUpAsync();
+        for (var i = 0; i < 2; i++) await PushAsync(space.SpaceId, DockerfileApp($"{i}"), $"1.0.{i}");
+
+        await PublishPartsAsync(space, "1.0.0", [Api, Worker]);
+        await PublishPartsAsync(space, "1.0.1", [Api with { Port = 9000 }, Worker]);
+
+        (await QueryAsync(r => r.QueryNoTracking<Variable>(v => v.Name == PlanInputVariables.Name(PlanInputNames.ContainerPort)).Select(v => v.Value).ToListAsync())).ShouldBe(["9000"]);
+    }
+
     // The steps, the marker and the release are one transaction.
     [Fact]
     public async Task ARefusedChange_LeavesPartsStepsAndReleasesAsTheyWere()
