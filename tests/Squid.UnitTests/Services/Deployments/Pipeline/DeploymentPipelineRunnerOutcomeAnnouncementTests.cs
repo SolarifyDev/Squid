@@ -8,6 +8,7 @@ using Squid.Core.Services.DeploymentExecution.Pipeline;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.UnitTests.Services.Deployments.Pipeline;
@@ -25,7 +26,7 @@ public class DeploymentPipelineRunnerOutcomeAnnouncementTests
     private readonly TaskCancellationRegistry _registry = new();
     private readonly Mock<IServerTaskDataProvider> _taskDataProvider = new();
 
-    public enum EndOfRun { Success, FailedBatch, RegistryCancel, Error, Suspended, Transient, TimeoutResumable, TimeoutFailFast }
+    public enum EndOfRun { Success, FailedBatch, RegistryCancel, Error, Suspended, Transient, TimeoutResumable, TimeoutFailFast, Overtaken }
 
     public enum Reported { AsIntended, Cancelled, NotRecorded }
 
@@ -51,6 +52,8 @@ public class DeploymentPipelineRunnerOutcomeAnnouncementTests
     [InlineData(EndOfRun.TimeoutResumable, Reported.NotRecorded, null)]
     [InlineData(EndOfRun.TimeoutFailFast, Reported.AsIntended, typeof(DeploymentTimedOutEvent))]
     [InlineData(EndOfRun.TimeoutFailFast, Reported.Cancelled, typeof(DeploymentCancelledEvent))]
+    [InlineData(EndOfRun.Overtaken, Reported.AsIntended, typeof(DeploymentCancelledEvent))]
+    [InlineData(EndOfRun.Overtaken, Reported.NotRecorded, null)]
     public async Task TheRunAnnouncesTheOutcomeThatWasWritten(EndOfRun end, Reported reported, Type expected)
     {
         ReportFromEveryCallback(end, reported);
@@ -93,6 +96,7 @@ public class DeploymentPipelineRunnerOutcomeAnnouncementTests
         _completion.Setup(c => c.OnCancelledAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(outcome);
         _completion.Setup(c => c.OnPausedAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(outcome);
         _completion.Setup(c => c.OnTimedOutAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<Exception>(), It.IsAny<CancellationToken>())).ReturnsAsync(outcome);
+        _completion.Setup(c => c.OnOvertakenAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<PublishOvertakenException>(), It.IsAny<CancellationToken>())).ReturnsAsync(outcome);
         _completion.Setup(c => c.OnTransientPauseAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<Exception>(), It.IsAny<CancellationToken>())).ReturnsAsync(outcome);
     }
 
@@ -100,7 +104,7 @@ public class DeploymentPipelineRunnerOutcomeAnnouncementTests
     {
         EndOfRun.Success => DeploymentOutcome.Succeeded,
         EndOfRun.FailedBatch or EndOfRun.Error or EndOfRun.TimeoutFailFast => DeploymentOutcome.Failed,
-        EndOfRun.RegistryCancel => DeploymentOutcome.Cancelled,
+        EndOfRun.RegistryCancel or EndOfRun.Overtaken => DeploymentOutcome.Cancelled,
         _ => DeploymentOutcome.Paused
     };
 
@@ -129,6 +133,7 @@ public class DeploymentPipelineRunnerOutcomeAnnouncementTests
                 {
                     case EndOfRun.FailedBatch: ctx.FailureEncountered = true; break;
                     case EndOfRun.RegistryCancel: _registry.TryCancel(1); break;
+                    case EndOfRun.Overtaken: throw new PublishOvertakenException("1.0.1");
                     case EndOfRun.Error: throw new InvalidOperationException("boom");
                     case EndOfRun.Suspended: throw new DeploymentSuspendedException(1);
                     case EndOfRun.Transient: throw new HalibutClientException("connection reset by peer");

@@ -7,6 +7,7 @@ using Squid.Core.Services.Deployments.ServerTask.Cancel;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline;
@@ -157,6 +158,10 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
                 () => completion.OnPausedAsync(ctx, CancellationToken.None),
                 DeploymentOutcome.Paused,
                 new DeploymentPausedEvent(new DeploymentEventContext { PauseReason = suspended.OperatorReason }));
+        }
+        catch (PublishOvertakenException ex)
+        {
+            await SafeCompleteAsync(ctx, () => completion.OnOvertakenAsync(ctx, ex, CancellationToken.None), DeploymentOutcome.Cancelled, new DeploymentCancelledEvent(new DeploymentEventContext { Message = ex.Message }));
         }
         catch (OperationCanceledException) when (HasLostLease(ctx))
         {

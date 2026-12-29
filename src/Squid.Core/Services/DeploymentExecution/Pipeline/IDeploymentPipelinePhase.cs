@@ -1,3 +1,4 @@
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Enums.Deployments;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline;
@@ -15,6 +16,8 @@ public interface IDeploymentCompletionHandler : IScopedDependency
     Task<DeploymentOutcome> OnSuccessAsync(DeploymentTaskContext ctx, CancellationToken ct);
     Task<DeploymentOutcome> OnFailureAsync(DeploymentTaskContext ctx, Exception ex, CancellationToken ct);
     Task<DeploymentOutcome> OnCancelledAsync(DeploymentTaskContext ctx, CancellationToken ct);
+    /// <summary>Ends a publish that a newer one overtook as <c>Cancelled</c>, with the reason. Nothing of it was started.</summary>
+    Task<DeploymentOutcome> OnOvertakenAsync(DeploymentTaskContext ctx, PublishOvertakenException reason, CancellationToken ct);
     Task<DeploymentOutcome> OnPausedAsync(DeploymentTaskContext ctx, CancellationToken ct);
     Task<DeploymentOutcome> OnTimedOutAsync(DeploymentTaskContext ctx, Exception ex, CancellationToken ct);
 

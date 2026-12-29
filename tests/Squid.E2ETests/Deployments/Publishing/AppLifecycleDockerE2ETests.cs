@@ -178,7 +178,7 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
     }
 
     [Fact]
-    public async Task TwoVersionsPublishedAtOnce_LeaveOneOfThemOnline_AndThePageSaysWhich()
+    public async Task TwoVersionsPublishedAtOnce_LeaveTheNewerOneOnline()
     {
         if (!DockerHost.IsUsable()) return;
 
@@ -208,8 +208,10 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         app = await AppAsync(first.ProjectId, "after the one that waited");
 
         app.Status.ShouldBe(AppStatus.Online);
-        app.Versions.ShouldAllBe(v => v.State == TaskState.Success, "neither publish may be lost");
-        (await Http.GetStringAsync(app.Address)).ShouldBe(app.Version == "1.0.1" ? "version two" : "version three");
+        app.Version.ShouldBe("1.0.2", "whichever of the two waited");
+        app.Versions.Single(v => v.Version == "1.0.2").State.ShouldBe(TaskState.Success);
+        app.Versions.Single(v => v.Version == "1.0.1").ShouldSatisfyAllConditions(v => (v.State == TaskState.Success || v.Problem.Code == AppSetupResultCodes.Superseded).ShouldBeTrue($"it ran before the newer one, or was left out for it: {v.State}"));
+        (await Http.GetStringAsync(app.Address)).ShouldBe("version three");
         Lines(Run("docker", "ps", "-a", "--format", "{{.Names}}", "--filter", $"name={ContainerAppPlan.ContainerNameBase(_packageId)}")).Length.ShouldBe(1, "no copy of the other version is left running");
     }
 

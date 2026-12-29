@@ -33,6 +33,17 @@ public class DeploymentCancellationPauseLoggingTests
     }
 
     [Fact]
+    public async Task DeploymentCancelledForAReason_LogsTheReason()
+    {
+        var (lifecycle, logs, _, _) = CreateLifecycleHarness();
+        lifecycle.Initialize(CreateBaseContext());
+
+        await lifecycle.EmitAsync(new DeploymentCancelledEvent(new DeploymentEventContext { Message = "Left out: version 2 is online" }), CancellationToken.None);
+
+        logs.Where(l => l.Category == ServerTaskLogCategory.Warning).Select(l => l.Message).ShouldBe(["Left out: version 2 is online"]);
+    }
+
+    [Fact]
     public async Task DeploymentPaused_LogsInfoMessage()
     {
         var (lifecycle, logs, _, _) = CreateLifecycleHarness();

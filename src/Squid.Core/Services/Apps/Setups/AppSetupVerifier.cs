@@ -24,12 +24,20 @@ public sealed class AppSetupVerifier(IAppSetupStore store, IAppSetupDataProvider
         if (task == null || !await data.AppExistsAsync(state.Run.SpaceId, projectId, ct).ConfigureAwait(false)) return AppSetupOutcome.Failed(AppSetupResultCodes.AppDeleted);
 
         if (task.State == TaskState.Success) return new AppSetupOutcome(AppSetupStatus.Succeeded);
-        if (task.State == TaskState.Cancelled) return new AppSetupOutcome(AppSetupStatus.Cancelled);
+        if (task.State == TaskState.Cancelled) return OfCancelled(task);
         if (TaskState.IsTerminal(task.State)) return await OfFailureAsync(state, claim, task, ct).ConfigureAwait(false);
 
         await store.WaitForDeploymentAsync(state.Run.Id, claim, new AppSetupDeployment(projectId, state.Attempt.DeploymentId.GetValueOrDefault(), task.Id), ct).ConfigureAwait(false);
 
         return null;
+    }
+
+    // Cancelled by a person, or by Squid because a newer publish went online while this one waited.
+    private static AppSetupOutcome OfCancelled(ServerTaskEntity task)
+    {
+        var overtaken = PublishOutcomeJson.Read(task.JSON).FirstOrDefault(o => o.FailureCode == AppSetupResultCodes.Superseded);
+
+        return overtaken == null ? new AppSetupOutcome(AppSetupStatus.Cancelled) : AppSetupOutcome.Failed(overtaken.FailureCode, overtaken.FailureDetail);
     }
 
     private async Task<AppSetupOutcome> OfFailureAsync(AppSetupState state, int claim, ServerTaskEntity task, CancellationToken ct)

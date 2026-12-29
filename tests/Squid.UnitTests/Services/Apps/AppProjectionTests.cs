@@ -75,6 +75,16 @@ public class AppProjectionTests
     }
 
     [Theory]
+    [InlineData(TaskState.Cancelled, AppSetupResultCodes.Superseded, AppSetupResultCodes.Superseded)]
+    [InlineData(TaskState.Cancelled, PublishFailureCodes.NoAnswer, AppProblemCodes.Cancelled)]
+    public void ACancelledPublish_SaysWhenANewerOneOvertookIt(string state, string reported, string expected)
+    {
+        var problem = AppProjection.ProblemOf(Publish(1, "1.0.0", state, FailedWith(reported, "1.0.1")));
+
+        (problem.Code, problem.Detail, problem.Version).ShouldBe((expected, "1.0.1", "1.0.0"));
+    }
+
+    [Theory]
     [InlineData(TaskState.Pending, AppStatus.Publishing, null)]
     [InlineData(TaskState.Executing, AppStatus.Publishing, null)]
     [InlineData(TaskState.Cancelling, AppStatus.Publishing, null)]
