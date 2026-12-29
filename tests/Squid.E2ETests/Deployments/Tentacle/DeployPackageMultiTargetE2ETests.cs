@@ -167,7 +167,7 @@ public class DeployPackageMultiTargetE2ETests
     }
 
     /// <summary>
-    /// Proves the atomic <c>mkdir</c> PreDeploy lock admits exactly one of two concurrent targets.
+    /// Proves the PreDeploy lock admits exactly one of two concurrent targets.
     /// Tier: high fidelity (real server pipeline, real Halibut polling + listening tentacle stubs, real bash PreDeploy).
     ///
     /// <para>Each target installs into its OWN directory (a machine-scoped variable), so the two never race in
@@ -203,13 +203,15 @@ public class DeployPackageMultiTargetE2ETests
             perTargetInstallDirs: true).ConfigureAwait(false);
 
         await ExecutePipelineAsync(serverTaskId).ConfigureAwait(false);
+
+        // Before the task's state: a lock that admitted both also ends in Success, and only these files tell it from a failure that was not reported.
+        File.Exists(Path.Combine(lockRoot, "lock")).ShouldBeTrue("the PreDeploy lock file must exist: no target reached PreDeploy.");
+        Directory.GetFiles(lockRoot, "refused-*").Length.ShouldBe(1,
+            "exactly one target must be refused by the lock (0 = the lock admitted both targets, 2 = it refused both).");
+
         await AssertTaskStateAsync(serverTaskId, TaskState.Failed).ConfigureAwait(false);
 
         _fixture.LogSink.ContainsMessage("Package acquired:").ShouldBeTrue();
-
-        Directory.Exists(Path.Combine(lockRoot, "lock")).ShouldBeTrue("the PreDeploy lock directory must exist: no target reached PreDeploy.");
-        Directory.GetFiles(lockRoot, "refused-*").Length.ShouldBe(1,
-            "exactly one target must be refused by the atomic mkdir lock (0 = the lock admitted both targets, 2 = it refused both).");
 
         // PreDeploy runs after commit, so BOTH targets committed their own directory before the lock decided. This also proves
         // the machine-scoped install dirs were applied (a shared dir would have raced in CommitDirectory instead).
@@ -224,12 +226,13 @@ public class DeployPackageMultiTargetE2ETests
     }
 
     // The targets run concurrently, so the lock must be taken atomically: a test-then-create file lets both see "no lock" and both
-    // succeed. mkdir either creates the lock or fails (one winner). The loser records itself BEFORE exiting so the test can count it.
+    // succeed. With noclobber bash itself creates the file or fails (one winner); some versions of the mkdir program can succeed for both.
+    // The loser records itself BEFORE exiting so the test can count it.
     private static string BuildAtomicLockPreDeploy(string lockRoot) =>
         "#!/usr/bin/env bash\n" +
         "set -euo pipefail\n" +
         $"LOCKROOT='{lockRoot}'\n" +
-        "if ! mkdir \"$LOCKROOT/lock\" 2>/dev/null; then\n" +
+        "if ! (set -o noclobber; : > \"$LOCKROOT/lock\") 2>/dev/null; then\n" +
         "  : > \"$LOCKROOT/refused-$$-$RANDOM\"\n" +
         "  echo intentional-second-target-predeploy-failure\n" +
         "  exit 1\n" +

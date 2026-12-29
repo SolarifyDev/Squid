@@ -17,6 +17,9 @@ public class RecipeDeclaration
     /// <summary>The inputs every plan the recipe renders asks for.</summary>
     public IReadOnlyList<PlanInput> Inputs { get; init; } = [];
 
+    /// <summary>Inputs only some of its plans ask for, after the others. The plan says which: an app can take a port where a site has none to choose.</summary>
+    public IReadOnlyList<PlanInput> InputsOfSome { get; init; } = [];
+
     /// <summary>Whether the rendered steps hand the app its own variables. An app that has some is not published with a recipe that would leave them out.</summary>
     public bool PassesVariables { get; init; }
 

@@ -59,6 +59,12 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     /// </summary>
     public List<AppVariableModel> Variables { get; set; } = new();
 
+    /// <summary>
+    /// Optional: the parts the app runs as from now on, all of them; an empty list makes it one program again. Left out, it keeps those it has, or those of the version when it was published before. The port and the page of the public part
+    /// are <see cref="ContainerPort"/> and <see cref="HealthPath"/>, which win when both are given.
+    /// </summary>
+    public List<AppPart> Parts { get; set; }
+
     /// <summary>Publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it such a package is refused, once per app, and the scripts are named.</summary>
     public bool WithoutPackageScripts { get; set; }
 
