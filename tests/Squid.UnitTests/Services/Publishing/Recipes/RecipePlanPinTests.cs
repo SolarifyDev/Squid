@@ -17,8 +17,8 @@ public class RecipePlanPinTests
     [Theory]
     [InlineData("dockerfile-expose", "0223d5d8df4565e1674af0f612522d322bc20f22ae97c38dcefac3859bffe0ed", "3d5e48deddafdba8aaa8d4bc1f9155efecb419b8071630eb8e6372b08a4a3822")]
     [InlineData("dockerfile-yaml", "1b146204f6c7f6c1377a17050e80f9bd6056d85a0e7b55b4499ec5145fdcf10c", "00a266b4ab3277433c7c10ca83899dcd9a75210f876358d6492fe8686cdde7df")]
-    [InlineData("static-root", "dfbe4ae28d6b46b9aeafee82ef68dbe22591a0a41cf126415e13ae9f872fde58", "5d8af6e7d84d827fb8c88188aabedb9f690d6a8fb81ab762e20e4f6934502e1d")]
-    [InlineData("static-dist", "2129f88cad4960823e62302bf43c539e7715a36e4290c7015051df824e8272d7", "0be2546e606e33994944832df4a0599ba6f073b9758c0aec48f6fe8689c29648")]
+    [InlineData("static-root", "2c6d06256cf4f40561c902b0cf64c6d4c92ba2f78a20a10ed3917b7cca9c0b7f", "021479fe98f8d50abac61b9d237371a982ea87fde5ea36414f20db4465b87a32")]
+    [InlineData("static-dist", "e948760386b9cdfa2c897e196f15b3534aaafc976b384a1f4edc5323a51aa004", "229b94bbbfc192ad10471fc11690220c9568efc7c3e37128bf3fa182b4ce7ba6")]
     public async Task TheRenderedPlan_IsByteIdentical(string fixture, string fingerprint, string planSha)
     {
         var plan = await RenderAsync(fixture);

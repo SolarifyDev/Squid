@@ -321,6 +321,15 @@ public abstract class PublishRecipeDockerTest
 
         private string _standInImage;
 
+        public string ServerImage => _standInImage ?? StaticSiteRecipe.ServerImage;
+
+        public async Task<HttpStatusCode> StatusAsync(string path)
+        {
+            using var response = await Http.GetAsync($"http://127.0.0.1:{HostPort}{path}");
+
+            return response.StatusCode;
+        }
+
         private static bool TryRun(string file, IEnumerable<string> arguments, TimeSpan timeout)
         {
             try
