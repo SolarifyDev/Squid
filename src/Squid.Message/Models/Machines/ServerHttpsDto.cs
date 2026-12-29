@@ -17,7 +17,7 @@ public class ServerHttpsDto
 
     public DateTimeOffset? ChangedDate { get; set; }
 
-    /// <summary>The names of its apps, which stop to lead anywhere when it is turned off.</summary>
+    /// <summary>The names of its apps, which lead nowhere once it is turned off. All of them, also of apps the caller may not see: they are public, and whoever turns it off has to know.</summary>
     public List<string> Names { get; set; } = new();
 
     /// <summary>Why it cannot be turned on now; null when it can.</summary>
