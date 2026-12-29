@@ -60,6 +60,9 @@ public static class BuildDescriptionKinds
     /// <summary>An app that runs with Python.</summary>
     public const string Python = "python";
 
+    /// <summary>An app that runs with .NET.</summary>
+    public const string DotNet = "dotnet";
+
     /// <summary>A folder of files, shown by a web server.</summary>
     public const string Static = "static";
 
@@ -80,6 +83,10 @@ public sealed class BuildChoice
 
     /// <summary>Null when nothing in the project says it and Squid chose its default.</summary>
     public PackageFindingSource Source { get; set; }
+
+    /// <summary>The day (<c>yyyy-MM-dd</c>) from which its maker repairs no security faults of this version any more. Left out while it does.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string SupportEnded { get; set; }
 }
 
 public static class BuildChoiceNames
@@ -89,6 +96,9 @@ public static class BuildChoiceNames
 
     /// <summary>The version of Python, such as 3.12.</summary>
     public const string Python = "python";
+
+    /// <summary>The version of .NET, such as 10.0.</summary>
+    public const string DotNet = "dotnet";
 
     public const string PackageManager = "package-manager";
 

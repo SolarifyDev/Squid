@@ -8,7 +8,9 @@ public sealed class PythonBuild : IBuildKind
     // Settings with a login, and folders a person's own computer made. pip and Poetry would take a login from the first ones.
     private static readonly string[] NeverBuilt = ["**/.venv", "**/venv", "**/__pycache__", "**/pip.conf", "**/pip.ini", "**/poetry.toml", "**/.netrc", "**/.pypirc"];
 
-    public string Language => "Python";
+    public string Language => "python";
+
+    public string Title => "Python";
 
     public bool Owns(PackageFacts facts) => facts.Findings?.Exists(f => f.Key == PackageFindingKeys.Language && f.Value == "python") == true;
 

@@ -14,7 +14,7 @@ public sealed record BuildDraft
     /// <summary>The whole text. No word of the project may be in it: only what the kind chose from its own lists.</summary>
     public string Dockerfile { get; init; }
 
-    /// <summary>The file that has to be in the folder that is built, from a fixed list.</summary>
+    /// <summary>The file that has to be in the folder that is built, from a fixed list. Null when the build itself looks for it.</summary>
     public string ProjectFile { get; init; }
 
     /// <summary>What of the project never reaches the build, beside what is left out for every kind: lines of a <c>.dockerignore</c>.</summary>

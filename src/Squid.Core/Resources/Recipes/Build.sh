@@ -51,7 +51,7 @@ open_build_folder() {
   BUILD_DIR="${INSTALL_DIR%/}"
   if [ -n "$BUILD_SUB_PATH" ]; then BUILD_DIR="$BUILD_DIR/$BUILD_SUB_PATH"; fi
 
-  [ -f "$BUILD_DIR/$PROJECT_FILE" ] || fail "No $PROJECT_FILE was found in the build folder; the package was not extracted where the recipe expected."
+  [ -z "$PROJECT_FILE" ] || [ -f "$BUILD_DIR/$PROJECT_FILE" ] || fail "No $PROJECT_FILE was found in the build folder; the package was not extracted where the recipe expected."
 
   top="$(cd "${INSTALL_DIR%/}" && pwd -P)"
   folder="$(cd "$BUILD_DIR" && pwd -P)"
@@ -60,15 +60,26 @@ open_build_folder() {
 
 # Lists of packages are needed for the build and cannot be cut, so one with a login stops it. Only the file is named: the line holds the password.
 refuse_logins_of_packages() {
-  local file address='https?://[^/[:space:]"'"'"']*@' quote='["'"'"']?'
+  local file
 
   if [ -z "$REFUSES_LOGINS_OF_PACKAGES" ]; then return 0; fi
 
   while IFS= read -r -d '' file; do
-    if grep -Ei -e "^[[:space:]]*(-i|-f|--index-url|--extra-index-url|--find-links)[[:space:]=]+$quote$address" -e "(git\+|hg\+|svn\+|bzr\+|@[[:space:]]*|^[[:space:]]*(-e[[:space:]]+)?$quote)$address" -e "(url|links|registry|git)$quote[[:space:]]*=.*$address" "$file" | grep -Eqiv '^[[:space:]]*#|https?://git@'; then
+    if holds_login_for_packages "$file"; then
       file="${file#"$BUILD_DIR/"}"
       case "$file" in *[!A-Za-z0-9._/-]*) file="A list of packages" ;; esac
       fail "$file holds a login for packages, and Squid cannot give the build a password yet. Add a Dockerfile to the project."
     fi
-  done < <(find "$BUILD_DIR" \( -name .venv -o -name venv -o -name node_modules -o -name .git \) -prune -o -type f \( -name '*.txt' -o -name '*.in' -o -name '*.toml' -o -name '*.lock' -o -name '*.pip' -o -name '*.list' -o -name '*.cfg' -o -name 'requirements*' -o -name setup.py -o -name Pipfile \) -print0)
+  done < <(find "$BUILD_DIR" \( -name .venv -o -name venv -o -name node_modules -o -name .git \) -prune -o -type f \( -name '*.txt' -o -name '*.in' -o -name '*.toml' -o -name '*.lock' -o -name '*.pip' -o -name '*.list' -o -name '*.cfg' -o -name 'requirements*' -o -name setup.py -o -name Pipfile -o -iname nuget.config -o -name '*.csproj' -o -name '*.props' -o -name '*.targets' \) -print0)
+}
+
+holds_login_for_packages() {
+  local address='https?://[^/[:space:]"'"'"']*@' quote='["'"'"']?' value="value[[:space:]]*=[[:space:]]*[\"']([^%\"']|%[^%\"']*[\"']|%[^%\"']*%[^\"'])"
+
+  # One tag on each line. A name between two % is one of a variable, and an address with a name alone is how some hosts of Git write it.
+  case "$1" in
+    *.[Cc][Oo][Nn][Ff][Ii][Gg]) tr -d '\000' < "$1" | tr '\r\n>' '  \n' | grep -Eqi -e "$address" -e "password[\"'][^<]*$value" -e "$value[^<]*password[\"']" ;;
+    *.csproj|*.props|*.targets) tr -d '\000' < "$1" | grep -Eqi 'https?://[^/@[:space:]"]*:[^/@[:space:]"]*@' ;;
+    *) grep -Ei -e "^[[:space:]]*(-i|-f|--index-url|--extra-index-url|--find-links)[[:space:]=]+$quote$address" -e "(git\+|hg\+|svn\+|bzr\+|@[[:space:]]*|^[[:space:]]*(-e[[:space:]]+)?$quote)$address" -e "(url|links|registry|git)$quote[[:space:]]*=.*$address" "$1" | grep -Eqiv '^[[:space:]]*#|https?://git@' ;;
+  esac
 }

@@ -10,6 +10,7 @@ using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.DotNet;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Message.Commands.Deployments.Release;
@@ -143,7 +144,7 @@ public class ReleasePublicValuesTests
 
     private static CreateReleaseCommand Command(params (string Version, string Name)[] selected) => new() { SelectedPackages = selected.Select(s => new CreateReleaseSelectedPackageDto { ActionName = "extract", FeedId = 9, PackageReferenceName = s.Name, Version = s.Version }).ToList() };
 
-    private static DeployRecipeRegistry Registry() => new([new BuildRecipe([new NodeBuild(), new PythonBuild()]), new DockerfileRecipe()]);
+    private static DeployRecipeRegistry Registry() => new([new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]), new DockerfileRecipe()]);
 
     private static T Strict<T>() where T : class => new Mock<T>(MockBehavior.Strict).Object;
 }

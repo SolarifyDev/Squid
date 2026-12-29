@@ -1,5 +1,6 @@
 using Shouldly;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.DotNet;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Message.Models.Publishing;
@@ -26,22 +27,23 @@ public class DockerHostTests
         var ofNode = builds.SelectMany(i => i).Append("busybox:latest").Distinct().ToList();
         var pulled = ValuesOfTheWorkflow("images: ").Select(images => images.Split(' ')).ToList();
 
-        pulled.Count.ShouldBe(3);
+        pulled.Count.ShouldBe(4);
         pulled[0].ShouldBe(ofNode, ignoreOrder: true);
         pulled[1].ShouldBe(["busybox:latest", PythonDockerfile.ImageOf(PythonVersionChoice.Default)], ignoreOrder: true);
-        pulled[2].ShouldBe(ofNode, ignoreOrder: true);
+        pulled[2].ShouldBe(["busybox:latest", .. DotNetDockerfile.ImagesOf(new DotNetBuildChoices())], ignoreOrder: true);
+        pulled[3].ShouldBe(ofNode, ignoreOrder: true);
     }
 
     // The last job names the opposite of every other: whatever is added later runs in one of them, and in no more than one.
     [Fact]
     public void TheWorkflowRunsEveryTestInOneOfItsJobs()
     {
-        string[] named = [".PublishRecipeParts", ".PublishRecipePython"];
+        string[] named = [".PublishRecipeParts", ".PublishRecipePython", ".PublishRecipeDotNet"];
         var classes = GetType().Assembly.GetTypes().Where(t => t.GetCustomAttributesData().Any(a => a.AttributeType == typeof(TraitAttribute) && "PublishRecipeDockerE2E".Equals(a.ConstructorArguments[1].Value))).ToList();
 
         ValuesOfTheWorkflow("where: ").ShouldBe([.. named.Select(n => $"FullyQualifiedName~{n}"), string.Join('&', named.Select(n => $"FullyQualifiedName!~{n}"))]);
         LinesOfTheWorkflow().Single(l => l.Contains("--filter")).ShouldContain("--filter \"Category=PublishRecipeDockerE2E&${{ matrix.where }}\" ");
-        classes.Select(c => Array.FindIndex(named, n => c.FullName!.Contains(n))).Distinct().Count().ShouldBe(3, "every job has tests; a job whose filter finds none is green and says nothing");
+        classes.Select(c => Array.FindIndex(named, n => c.FullName!.Contains(n))).Distinct().Count().ShouldBe(4, "every job has tests; a job whose filter finds none is green and says nothing");
     }
 
     private static List<string> ValuesOfTheWorkflow(string key) => LinesOfTheWorkflow().Select(l => l.Trim()).Where(l => l.StartsWith(key, StringComparison.Ordinal)).Select(l => l[key.Length..]).ToList();

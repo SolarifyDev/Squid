@@ -42,8 +42,11 @@ jobs:
           - tests: Python
             where: FullyQualifiedName~.PublishRecipePython
             images: busybox:latest python:3.12.16
+          - tests: .NET
+            where: FullyQualifiedName~.PublishRecipeDotNet
+            images: busybox:latest mcr.microsoft.com/dotnet/sdk:10.0.405 mcr.microsoft.com/dotnet/aspnet:10.0.16
           - tests: everything else
-            where: FullyQualifiedName!~.PublishRecipeParts&FullyQualifiedName!~.PublishRecipePython
+            where: FullyQualifiedName!~.PublishRecipeParts&FullyQualifiedName!~.PublishRecipePython&FullyQualifiedName!~.PublishRecipeDotNet
             images: busybox:latest caddy:2.11.9 node:22.24.0 node:24.24.0 oven/bun:1.5.0
 
     env:

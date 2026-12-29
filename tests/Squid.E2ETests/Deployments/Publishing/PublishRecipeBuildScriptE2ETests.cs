@@ -1,5 +1,6 @@
 using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.DotNet;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Message.Models.Publishing;
@@ -254,6 +255,15 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     [InlineData("requirements.txt", "--index-url https://pip.example/simple\nshop @ git+https://git@git.example/shop.git\na@b.example", false)]
     [InlineData("requirements.txt", "--index-url https://pip.example/simple/@acme/", false)]
     [InlineData("pyproject.toml", "authors = [{ email = \"a@b.example\" }]\nhomepage = \"https://b.example/@a\"", false)]
+    [InlineData("nuget.config", "<packageSourceCredentials><acme><add key=\"Username\" value=\"x\" /><add key=\"ClearTextPassword\" value=\"private-1\" /></acme></packageSourceCredentials>", true)]
+    [InlineData("NuGet.Config", "<add key='Password'\r\n     value='private-1' />", true)]
+    [InlineData("src/nuget.config", "<add value=\"private-1\" key=\"ClearTextPassword\" />", true)]
+    [InlineData("nuget.config", "<add key=\"a\" value=\"https://private-1@nuget.example/v3\" />", true)]
+    [InlineData("nuget.config", "<add key=\"ClearTextPassword\" value=\"%private-1\" />", true)]
+    [InlineData("nuget.config", "<add key=\"ClearTextPassword\" value=\"%TOKEN%\" /><add key=\"Username\" value=\"private-1\" />", false)]
+    [InlineData("nuget.config", "<add key=\"ClearTextPassword\" value=\"\" /><add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" />", false)]
+    [InlineData("Shop.csproj", "<RestoreSources>https://robot:private-1@nuget.example/v3</RestoreSources>", true)]
+    [InlineData("Shop.csproj", "<RepositoryUrl>https://acme@dev.azure.example/acme/_git/shop</RepositoryUrl>", false)]
     [InlineData("README.md", "pip install --index-url https://robot:private-1@pip.example/simple", false)]
     [InlineData(".venv/requirements.txt", "--index-url https://robot:private-1@pip.example/simple", false)]
     public void ALoginForPackages_StopsTheBuild_AndIsNotSaid(string file, string content, bool stops)
@@ -332,6 +342,90 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
 
         output.ShouldContain("'manage.py collectstatic' failed, so the app was not started");
         output.ShouldNotContain("shop.wsgi");
+    }
+
+    // The build and the start of the image, run by this computer's own .NET instead of the one in the image: everything else is what a server runs.
+    [Fact]
+    public async Task ADotNetSolution_IsPublishedAndStarted_WhateverItsFilesAreCalled()
+    {
+        const string web = "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks><AssemblyName>the shop</AssemblyName><RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>true</SelfContained><PublishSingleFile>true</PublishSingleFile><PublishAot>true</PublishAot></PropertyGroup><ItemGroup><ProjectReference Include=\"../Tool/Tool.csproj\" /></ItemGroup></Project>";
+
+        Write("project/global.json", "{ \"sdk\": { \"version\": \"9.0.1\", \"rollForward\": \"disable\" } }");
+        Write("project/src/My $(id) Shop/My 'Shop'.csproj", web);
+        Write("project/src/My $(id) Shop/Program.cs", "var app = Microsoft.AspNetCore.Builder.WebApplication.CreateSlimBuilder(args).Build(); Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGet(app, \"/\", () => Tool.Name + System.Environment.Version.Major); app.Run();");
+        Write("project/src/Tool/Tool.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>");
+        Write("project/src/Tool/Tool.cs", "public static class Tool { public static string Name = \"net \"; public static void Main() { } }");
+        Write("project/tests/Tests.csproj", web.Replace("<PropertyGroup>", "<PropertyGroup><IsTestProject>true</IsTestProject>"));
+
+        var (build, start) = ScriptsOfDotNet();
+        var built = Run("/bin/bash", ["-c", build], null, TimeSpan.FromMinutes(5));
+
+        built.ExitCode.ShouldBe(0, built.Describe("the solution must be published"));
+
+        var port = FreePort();
+
+        using var app = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/bin/bash", ["-c", start]) { WorkingDirectory = Path.Combine(_folder, "out"), Environment = { ["PORT"] = $"{port}", ["ASPNETCORE_HTTP_PORTS"] = "" } })!;
+
+        try
+        {
+            (await AnswerAsync($"http://127.0.0.1:{port}/")).ShouldBe("net 9");
+        }
+        finally
+        {
+            app.Kill(entireProcessTree: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("a/A.csproj b/B.csproj", "has 2 web projects")]
+    [InlineData("node_modules/x/A.csproj", "has 0 web projects")]
+    public void WithoutExactlyOneWebProject_NothingIsBuilt(string files, string said)
+    {
+        foreach (var file in files.Split(' ')) Write("project/" + file, "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+
+        var built = Run("/bin/bash", ["-c", ScriptsOfDotNet().Build], null, TimeSpan.FromMinutes(1));
+
+        built.ExitCode.ShouldBe(1);
+        built.Output.ShouldContain(said);
+    }
+
+    private (string Build, string Start) ScriptsOfDotNet()
+    {
+        Directory.CreateDirectory(Path.Combine(_folder, "project"));
+
+        var lines = DotNetDockerfile.Write(new DotNetBuildChoices { Target = DotNetRelease.DotNet9, Sdk = DotNetRelease.DotNet9 }).Split('\n');
+        var (build, start) = (ScriptIn(lines.Single(l => l.StartsWith("RUN [", StringComparison.Ordinal))), ScriptIn(lines.Single(l => l.StartsWith("CMD ", StringComparison.Ordinal))));
+
+        return (build.Replace("find /src ", $"find '{_folder}/project' ").Replace("-o /app ", $"-o '{_folder}/out' ").Replace("> /app/", $"> '{_folder}/out/'"), start);
+    }
+
+    private static string ScriptIn(string line) => System.Text.Json.JsonSerializer.Deserialize<string[]>(line[line.IndexOf('[')..])[2];
+
+    private static int FreePort()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+
+        listener.Start();
+
+        return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static async Task<string> AnswerAsync(string address)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        var until = DateTime.UtcNow.AddSeconds(30);
+
+        while (true)
+        {
+            try
+            {
+                return await http.GetStringAsync(address);
+            }
+            catch (HttpRequestException) when (DateTime.UtcNow < until)
+            {
+                await Task.Delay(200);
+            }
+        }
     }
 
     // The start command of the image in the project's folder, with stand-ins that tell what they were started with.

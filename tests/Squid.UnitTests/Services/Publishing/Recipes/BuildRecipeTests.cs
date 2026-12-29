@@ -3,6 +3,7 @@ using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.DotNet;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Message.Models.Publishing;
 
@@ -20,7 +21,7 @@ public class BuildRecipeTests
     [InlineData("notes.txt", 0)]
     public async Task AProjectInSource_FitsAlsoWhenItCannotBeBuilt(string files, int score)
     {
-        new BuildRecipe([new NodeBuild(), new PythonBuild()]).Match(await FactsOf(files)).Score.ShouldBe(score);
+        new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]).Match(await FactsOf(files)).Score.ShouldBe(score);
     }
 
     [Theory]
@@ -33,7 +34,7 @@ public class BuildRecipeTests
     {
         var facts = await FactsOf(files);
 
-        var rendering = () => new BuildRecipe([new NodeBuild(), new PythonBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None);
+        var rendering = () => new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None);
 
         if (reason == null) (await rendering()).Build.Kind.ShouldBe("node");
         else (await Should.ThrowAsync<RecipeInputInvalidException>(rendering)).Message.ShouldContain(reason);
@@ -66,7 +67,9 @@ public class BuildRecipeTests
 
     private sealed class OneKind(bool owns, BuildDraft draft) : IBuildKind
     {
-        public string Language => "Cobol";
+        public string Language => "cobol";
+
+        public string Title => "Cobol";
 
         public bool Owns(PackageFacts facts) => owns;
 
@@ -91,8 +94,8 @@ public class BuildRecipeTests
 
         facts.Findings = null;
 
-        new DeployRecipeRegistry([new BuildRecipe([new NodeBuild(), new PythonBuild()])]).Select(facts).Candidates.Single().Score.ShouldBe(BuildRecipe.CannotBuildScore);
-        (await Should.ThrowAsync<RecipeInputInvalidException>(() => new BuildRecipe([new NodeBuild(), new PythonBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain("Upload it again");
+        new DeployRecipeRegistry([new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()])]).Select(facts).Candidates.Single().Score.ShouldBe(BuildRecipe.CannotBuildScore);
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain("Upload it again");
     }
 
     [Theory]
@@ -100,7 +103,7 @@ public class BuildRecipeTests
     [InlineData(false, BuildDescriptionKinds.Node, "node package-manager start")]
     public async Task ThePlan_ShowsHowTheProjectIsBuilt(bool site, string kind, string choices)
     {
-        var plan = await new BuildRecipe([new NodeBuild(), new PythonBuild()]).RenderAsync(RecipeFacts.Context(RecipeFacts.Node(site)), CancellationToken.None);
+        var plan = await new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]).RenderAsync(RecipeFacts.Context(RecipeFacts.Node(site)), CancellationToken.None);
 
         plan.Build.Kind.ShouldBe(kind);
         string.Join(' ', plan.Build.Choices.Select(c => c.Name)).ShouldBe(choices);
@@ -116,7 +119,7 @@ public class BuildRecipeTests
 
         if (hasOne) facts.Values[PackageFactKeys.MarkerDockerfile] = "true";
 
-        var build = (await new BuildRecipe([new NodeBuild(), new PythonBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None)).Build;
+        var build = (await new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None)).Build;
 
         build.LeavesOwnDockerfile.ShouldBe(hasOne);
         System.Text.Json.JsonSerializer.Serialize(build).Contains(nameof(BuildDescription.LeavesOwnDockerfile)).ShouldBe(hasOne);

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Squid.Core.Services.Publishing.Inspectors.Python;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.DotNet;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Message.Models.Publishing;
 
@@ -161,7 +162,7 @@ public class PythonBuildTests
     [InlineData("requirements.txt=black\nProcfile=web: python x.py", "Python")]
     public async Task AProjectWithTwoLanguages_BelongsToTheOneOfItsFirstFramework(string files, string language)
     {
-        var match = new Squid.Core.Services.Publishing.Recipes.Build.BuildRecipe([new NodeBuild(), new PythonBuild()]).Match(await FactsOf(files));
+        var match = new Squid.Core.Services.Publishing.Recipes.Build.BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]).Match(await FactsOf(files));
 
         match.Reasons.Single().ShouldBe($"The package is a {language} project without a Dockerfile, which Squid can build");
     }

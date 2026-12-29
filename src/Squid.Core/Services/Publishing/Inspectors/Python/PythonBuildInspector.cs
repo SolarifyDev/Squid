@@ -38,9 +38,10 @@ public sealed class PythonBuildInspector : IPackageInspector
     {
         if (!context.HasFile(PythonFiles.Requirements) && !context.HasFile(PythonFiles.Project) && !context.HasFile(Pipfile)) return Task.CompletedTask;
 
+        // First, so that a file this cannot read leaves a project that is not built, and never one whose indexes nobody looked at.
+        RecordIndexes(context);
         RecordInstaller(context);
         RecordStart(context);
-        RecordIndexes(context);
 
         return Task.CompletedTask;
     }

@@ -3,6 +3,8 @@
     "archive.wrapped": "false",
     "archive.root": "",
     "files.count": "7",
+    "dotnet.web-projects": "1",
+    "dotnet.project": "Shop.Host/Shop.Host.csproj",
     "package.scripts": "none"
   },
   "Findings": [
@@ -119,7 +121,7 @@
       "Reasons": [
         "The package is a project without a Dockerfile, and Squid cannot build this one"
       ],
-      "Problem": "The input 'package' is missing or invalid: Squid cannot build a project in dotnet yet. Add a Dockerfile to the project, then it works"
+      "Problem": "The input 'package' is missing or invalid: Squid did not find which .NET Shop.Host/Shop.Host.csproj is for. Write <TargetFramework>net10.0</TargetFramework> into that file, then upload the project again"
     }
   ]
 }
