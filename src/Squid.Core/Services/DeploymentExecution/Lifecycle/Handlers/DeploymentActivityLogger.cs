@@ -390,6 +390,8 @@ public sealed class DeploymentActivityLogger : DeploymentLifecycleHandlerBase
         return LogWarningAsync(ctx.Message, SystemSource, ct, stepNodeId);
     }
 
+    protected override Task OnActionPreparationNoteAsync(DeploymentEventContext ctx, CancellationToken ct) => LogInfoAsync(ctx.Message, SystemSource, ct, LookupStepNode(ctx.StepDisplayOrder));
+
     // === Actions (execution) ===
 
     protected override async Task OnActionExecutingAsync(DeploymentEventContext ctx, CancellationToken ct)

@@ -39,6 +39,7 @@ public abstract class DeploymentLifecycleHandlerBase : IDeploymentLifecycleHandl
         ActionRunningEvent e => OnActionRunningAsync(e.Context, ct),
         ActionPreparationFailedEvent e => OnActionPreparationFailedAsync(e.Context, ct),
         ActionPreparationWarningEvent e => OnActionPreparationWarningAsync(e.Context, ct),
+        ActionPreparationNoteEvent e => OnActionPreparationNoteAsync(e.Context, ct),
         ActionExecutingEvent e => OnActionExecutingAsync(e.Context, ct),
         ActionSucceededEvent e => OnActionSucceededAsync(e.Context, ct),
         ActionFailedEvent e => OnActionFailedAsync(e.Context, ct),
@@ -98,6 +99,7 @@ public abstract class DeploymentLifecycleHandlerBase : IDeploymentLifecycleHandl
     protected virtual Task OnActionRunningAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;
     protected virtual Task OnActionPreparationFailedAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;
     protected virtual Task OnActionPreparationWarningAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;
+    protected virtual Task OnActionPreparationNoteAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;
 
     // === Actions (execution) ===
     protected virtual Task OnActionExecutingAsync(DeploymentEventContext ctx, CancellationToken ct) => Task.CompletedTask;

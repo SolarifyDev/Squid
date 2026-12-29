@@ -1,4 +1,5 @@
 using System.Net;
+using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Shouldly;
 using Xunit;
@@ -100,7 +101,9 @@ public class PublishRecipeSiteFilesDockerE2ETests : PublishRecipeDockerTest
         using var app = new PublishedApp();
 
         await app.UseServerImageAsync();
-        (await app.DeployAsync(new StaticSiteRecipe(), [("index.html", "one")])).ExitCode.ShouldBe(0);
+        var first = await app.DeployAsync(new StaticSiteRecipe(), [("index.html", "one")]);
+
+        first.ExitCode.ShouldBe(0, first.Describe("the version that has to stay online"));
 
         var before = app.StartedAt();
         var image = await BuildServerThatKeepsFilesAsync(app, tool, exitCode);
@@ -120,6 +123,29 @@ public class PublishRecipeSiteFilesDockerE2ETests : PublishRecipeDockerTest
         {
             Run("docker", ["rmi", "-f", image], null, TimeSpan.FromSeconds(60));
         }
+    }
+
+    [Theory]
+    [InlineData("1.9.11")]
+    [InlineData("1.9.17")]
+    public async Task GoingBackToAVersionOfAnEarlierSquid_ServesItsVisibleFilesOnly(string squid)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        await app.UseServerImageAsync();
+        (await app.DeployAsync(new StaticSiteRecipe(), [("index.html", "two")], "1.0.1")).ExitCode.ShouldBe(0);
+
+        app.ScriptOfRelease = ReleasedSiteScript.Exchange(ReleasedSiteScripts.Read(squid));
+        app.Constants["CONTAINER_NAME_BASE"] = $"'{ContainerAppPlan.ContainerNameBase(app.PackageId)}'";
+
+        var run = await app.DeployAsync(new StaticSiteRecipe(), [("index.html", "one"), ("a/page.html", "deep"), (".well-known/page.txt", "known"), (".hidden", "left out"), ("a/.folder/page.html", "left out"), (".well-known/.hidden", "left out")]);
+
+        run.ExitCode.ShouldBe(0, run.Describe("a release of an earlier Squid still has to be deployed"));
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+        foreach (var (path, content) in new[] { ("/", "one"), ("/a/page.html", "deep"), ("/.well-known/page.txt", "known") }) (await app.GetAsync(path)).ShouldBe(content, path);
+        foreach (var path in new[] { "/.hidden", "/a/.folder/page.html", "/.well-known/.hidden" }) (await app.StatusAsync(path)).ShouldBe(HttpStatusCode.NotFound, path);
     }
 
     private static async Task<string> BuildServerThatKeepsFilesAsync(PublishedApp app, string tool, int exitCode)
