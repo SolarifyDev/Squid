@@ -42,7 +42,7 @@ public class HttpsProxyOnServerTests : IDisposable
           "exec squid-proxy") case "$3" in sh) [ -f certificate ] ;; cat) cat domain 2>/dev/null ;; *) echo reloaded ;; esac ;;
           "exec -i") case "$*" in *squid-domain*) cat > domain ;; *) cat > caddyfile-real ;; esac ;;
           "logs --tail") cat logs 2>/dev/null ;;
-          "inspect --format") if [ -f stopped ]; then echo false; else echo true; fi ;;
+          "inspect --format") case "$3" in *Status*) if [ -f stopped ]; then echo exited; else echo running; fi ;; *) if [ -f stopped ]; then echo false; else echo true; fi ;; esac ;;
           *) echo "not expected: $*" >&2; exit 9 ;;
         esac
         """;
@@ -50,6 +50,7 @@ public class HttpsProxyOnServerTests : IDisposable
     private readonly string _server = Directory.CreateTempSubdirectory("https-proxy-").FullName;
     private readonly Mock<ITargetScriptRunner> _scripts = new();
     private readonly Machine _machine = new() { Id = 41, Name = "web-01" };
+    private readonly Mock<TimeProvider> _time = new();
     private readonly HttpsProxySetting _setting = new() { CertificatePatience = TimeSpan.FromSeconds(1) };
 
     public HttpsProxyOnServerTests()
@@ -73,7 +74,11 @@ public class HttpsProxyOnServerTests : IDisposable
 
     private bool IsThere(string file) => File.Exists(Path.Combine(_server, file));
 
-    private HttpsProxyOnServer Server() => new(_scripts.Object, new ServiceMessageParser(), Mock.Of<IInstallation>(i => i.GetIdAsync(It.IsAny<CancellationToken>()) == Task.FromResult("me")), _setting);
+    private HttpsProxyOnServer Server() => new(_scripts.Object, new ServiceMessageParser(), Mock.Of<IInstallation>(i => i.GetIdAsync(It.IsAny<CancellationToken>()) == Task.FromResult("me")), _setting, _time.Object);
+
+    private Task<HttpsAppsAnswer> ApplyAsync() => Server().ApplyAppsAsync(_machine, new HttpsApps("apps.example.com", 1, [], null), CancellationToken.None);
+
+    private static string B64(string text) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
 
     private Task<HttpsProxyAnswer> TurnOnAsync() => Server().TurnOnAsync(_machine, "apps.example.com", CancellationToken.None);
 
@@ -101,7 +106,6 @@ public class HttpsProxyOnServerTests : IDisposable
     public async Task OfEachName_TheLastWordCounts_AndOnlyWhatIsKnownIsBelieved()
     {
         static string Line(string name, string state, string code = "") => $"##squid[httpsApp name=\"{B64(name)}\" state=\"{B64(state)}\" code=\"{B64(code)}\"]";
-        static string B64(string text) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
 
         _scripts.Setup(s => s.RunAsync(_machine, It.IsAny<string>(), ScriptSyntax.Bash, It.IsAny<CancellationToken>())).ReturnsAsync(new ScriptExecutionResult { Success = true, LogLines = [Line("a", "waiting"), Line("a", "ready"), Line("b", "failed", "limit_reached"), Line("c", "failed", "nonsense"), Line("d", "nonsense"), Line("", "ready"), Line("e", "failed", "app_not_there"), $"##squid[httpsAnswer state=\"{B64("on")}\"]"] });
 
@@ -109,6 +113,45 @@ public class HttpsProxyOnServerTests : IDisposable
 
         answer.Server.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On));
         answer.Apps.OrderBy(a => a.Key).Select(a => (a.Key, a.Value.State, a.Value.Code)).ShouldBe([("a", "ready", null), ("b", "failed", "limit_reached"), ("c", "failed", "unknown"), ("e", "failed", "app_not_there")]);
+    }
+
+    // Of a certificate for 90 days, with 23 or 22 days left.
+    [Theory]
+    [InlineData(67, "ready", null)]
+    [InlineData(68, "ready", "certificate_ending")]
+    [InlineData(91, "ready", "certificate_ending")]
+    [InlineData(68, "waiting", null)]       // it does not work yet, so there is nothing that ends
+    public async Task ACertificateThatShouldHaveBeenRenewed_IsSaidOfItsApp_AndOfNoOther(int day, string state, string code)
+    {
+        var from = new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        using var key = System.Security.Cryptography.ECDsa.Create();
+        using var certificate = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=a", key, System.Security.Cryptography.HashAlgorithmName.SHA256).CreateSelfSigned(from, from.AddDays(90));
+        _time.Setup(t => t.GetUtcNow()).Returns(from.AddDays(day));
+        _scripts.Setup(s => s.RunAsync(_machine, It.IsAny<string>(), ScriptSyntax.Bash, It.IsAny<CancellationToken>())).ReturnsAsync(new ScriptExecutionResult { Success = true, LogLines = [
+            $"##squid[httpsCertificate name=\"{B64("a")}\" certificate=\"{B64(certificate.ExportCertificatePem())}\"]", $"##squid[httpsApp name=\"{B64("a")}\" state=\"{B64(state)}\"]",
+            $"##squid[httpsCertificate name=\"{B64("b")}\" certificate=\"{B64("not one")}\"]", $"##squid[httpsApp name=\"{B64("b")}\" state=\"{B64("ready")}\"]", $"##squid[httpsAnswer state=\"{B64("on")}\"]"] });
+
+        (await ApplyAsync()).Apps.OrderBy(a => a.Key).Select(a => a.Value).ShouldBe([new HttpsAppState(state, code), new HttpsAppState("ready")]);
+    }
+
+    [Theory]
+    [InlineData("web_server_gone", null)]
+    [InlineData("web_server_stopped", null, "stopped")]
+    [InlineData("port_taken", "80", "stopped", "answers-80")]
+    [InlineData("port_taken", "443 nginx", "stopped", "listening-443")]
+    public async Task AWebServerThatIsNotThereAnyMore_IsSaidWithItsReason_AndNothingIsStarted(string code, string detail, params string[] files)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await TurnOnAsync();
+        (await ApplyAsync()).Server.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On));
+        if (files.Length == 0) File.Delete(Path.Combine(_server, "container/squid-proxy"));
+        foreach (var file in files) Write(file, file.StartsWith("listening") ? "LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=7,fd=6))" : "");
+        Write("calls", "");
+
+        (await ApplyAsync()).Server.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.Failed, code, detail));
+
+        Read("calls").ShouldSatisfyAllConditions(c => c.ShouldNotContain("rm "), c => c.ShouldNotContain("run "), c => c.ShouldNotContain("start"), c => c.ShouldNotContain("exec"));
     }
 
     [Fact]

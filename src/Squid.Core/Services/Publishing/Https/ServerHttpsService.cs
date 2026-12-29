@@ -128,6 +128,14 @@ public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServ
 
     private bool IsLost(ServerHttps https) => ServerHttpsStore.Working.Contains(https.State) && https.ChangedDate < Now - setting.LostAfter;
 
+    // While it is on, what the last look found counts, not how it was turned on.
+    private (string State, string Code, string Detail) NowOf(ServerHttps https)
+    {
+        if (IsLost(https)) return (ServerHttpsStates.Failed, ServerHttpsProblems.Interrupted, https.ResultDetail);
+
+        return https.State == ServerHttpsStates.On ? (https.State, https.WebServerCode, https.WebServerDetail) : (https.State, https.ResultCode, https.ResultDetail);
+    }
+
     private async Task<ServerHttpsDto> DescribeAsync(Machine machine, CancellationToken ct)
     {
         var https = await store.FindAsync(machine.Id, ct).ConfigureAwait(false);
@@ -135,11 +143,11 @@ public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServ
 
         if (https == null) return new ServerHttpsDto { State = ServerHttpsStates.Off, Refusal = refusal };
 
-        var (state, code) = IsLost(https) ? (ServerHttpsStates.Failed, ServerHttpsProblems.Interrupted) : (https.State, https.ResultCode);
+        var (state, code, detail) = NowOf(https);
 
         var apps = await names.FindOnServerAsync(machine.Id, ct).ConfigureAwait(false);
 
-        return new ServerHttpsDto { State = state, Names = apps.Select(a => a.Host).Order(StringComparer.Ordinal).ToList(), BaseDomain = https.BaseDomain, Code = code, Message = ServerHttpsWords.Of(code, https.ResultDetail, https.BaseDomain), ChangedDate = https.ChangedDate, Refusal = refusal };
+        return new ServerHttpsDto { State = state, Names = apps.Select(a => a.Host).Order(StringComparer.Ordinal).ToList(), BaseDomain = https.BaseDomain, Code = code, Message = ServerHttpsWords.Of(code, detail, https.BaseDomain), ChangedDate = https.ChangedDate, CheckedDate = https.CheckedDate, Refusal = refusal };
     }
 
     private static RecordEventRequest ChangedEvent(Machine machine, string domain, string state) => new()

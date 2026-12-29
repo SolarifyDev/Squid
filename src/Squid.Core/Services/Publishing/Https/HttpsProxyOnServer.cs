@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Script;
@@ -29,7 +31,7 @@ public sealed record HttpsApps(string Domain, long Revision, IReadOnlyList<Https
 /// <summary>What an app is called on the network of the web server, its container, and its name.</summary>
 public sealed record HttpsApp(string Alias, string Container, string Host);
 
-/// <summary>One of <see cref="AppHttpsStates"/>, and why it failed: <see cref="AppHttpsProblems"/> or <see cref="ServerHttpsProblems"/>.</summary>
+/// <summary>One of <see cref="AppHttpsStates"/>, and why it failed, or will: <see cref="AppHttpsProblems"/> or <see cref="ServerHttpsProblems"/>.</summary>
 public sealed record HttpsAppState(string State, string Code = null);
 
 /// <summary>How it went as a whole, and what the server said of each name.</summary>
@@ -38,11 +40,12 @@ public sealed record HttpsAppsAnswer(HttpsProxyAnswer Server, IReadOnlyDictionar
 /// <summary>How it ended: <see cref="ServerHttpsStates.On"/>, <see cref="ServerHttpsStates.Off"/>, or <see cref="ServerHttpsStates.Failed"/> with one of <see cref="ServerHttpsProblems"/>.</summary>
 public sealed record HttpsProxyAnswer(string State, string Code = null, string Detail = null);
 
-public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMessageParser parser, IInstallation installation, HttpsProxySetting setting) : IHttpsProxyOnServer
+public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMessageParser parser, IInstallation installation, HttpsProxySetting setting, TimeProvider time = null) : IHttpsProxyOnServer
 {
     private const string Shared = "HttpsProxy";
     private const string Verb = "httpsAnswer";
     private const string AppVerb = "httpsApp";
+    private const string CertificateVerb = "httpsCertificate";
     private const int MaxDetailLength = 300;
 
     public async Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct) => (await RunAsync(machine, owner => OnScript(owner, baseDomain, setting), ServerHttpsStates.On, setting.Patience, ct).ConfigureAwait(false)).Server;
@@ -114,11 +117,29 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
     private Dictionary<string, HttpsAppState> ReadApps(ScriptExecutionResult result)
     {
         var said = new Dictionary<string, HttpsAppState>(StringComparer.Ordinal);
+        var messages = parser.ParseMessages(result.LogLines ?? []).ToList();
+        var ending = messages.Where(m => m.Verb == CertificateVerb && EndsSoon(m.GetAttribute("certificate"))).Select(m => m.GetAttribute("name")).ToHashSet(StringComparer.Ordinal);
 
-        foreach (var message in parser.ParseMessages(result.LogLines ?? []).Where(m => m.Verb == AppVerb))
-            if (message.GetAttribute("name") is { Length: > 0 } name && StateOf(message.GetAttribute("state"), message.GetAttribute("code")) is { } state) said[name] = state;
+        foreach (var message in messages.Where(m => m.Verb == AppVerb))
+            if (message.GetAttribute("name") is { Length: > 0 } name && StateOf(message.GetAttribute("state"), message.GetAttribute("code")) is { } state) said[name] = state.State == AppHttpsStates.Ready && ending.Contains(name) ? state with { Code = AppHttpsProblems.CertificateEnding } : state;
 
         return said;
+    }
+
+    // A share of its time, not a number of days: how long they last gets shorter from year to year. One that cannot be read says nothing.
+    private bool EndsSoon(string pem)
+    {
+        try
+        {
+            using var certificate = X509Certificate2.CreateFromPem(pem);
+            var (from, to) = (certificate.NotBefore.ToUniversalTime(), certificate.NotAfter.ToUniversalTime());
+
+            return to - (time ?? TimeProvider.System).GetUtcNow().UtcDateTime < (to - from) / 4;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static HttpsAppState StateOf(string state, string code) => state switch

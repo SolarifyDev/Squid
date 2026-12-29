@@ -133,16 +133,17 @@ public sealed class AppAddresses(IServerHttpsStore https, IAppAddressStore store
 
         var again = isDeploying || answer.Server.State == ServerHttpsStates.Failed || states.Any(s => s.State.State == AppHttpsStates.Waiting);
 
+        await https.RecordLookAsync(server.Id, apps.Revision, answer.Server, ct).ConfigureAwait(false);
         await schedule.EndAsync(server.Id, apps.Revision, again, ct).ConfigureAwait(false);
     }
 
     private async Task<List<HttpsApp>> AppsOnAsync(int machineId, CancellationToken ct) => (await store.FindOnServerAsync(machineId, ct).ConfigureAwait(false)).Select(a => new HttpsApp($"app-p{a.ProjectId}-e{a.EnvironmentId}", a.Container, a.Host)).ToList();
 
-    // When the server failed and said nothing of an app, only the one that was just deployed is known to be without its address: its container is a new one.
+    // When the server failed and said nothing of an app, only the one that was just deployed is known to be without its address: its container is a new one. Without its web server all of them are.
     private static HttpsAppState StateOf(string host, HttpsAppsAnswer answer, string waitFor)
     {
         if (answer.Apps.TryGetValue(host, out var said)) return said;
 
-        return host == waitFor && answer.Server.State == ServerHttpsStates.Failed ? new HttpsAppState(AppHttpsStates.Failed, answer.Server.Code ?? ServerHttpsProblems.Unknown) : null;
+        return answer.Server.State == ServerHttpsStates.Failed && (host == waitFor || ServerHttpsProblems.OfTheWebServer.Contains(answer.Server.Code ?? string.Empty)) ? new HttpsAppState(AppHttpsStates.Failed, answer.Server.Code ?? ServerHttpsProblems.Unknown) : null;
     }
 }

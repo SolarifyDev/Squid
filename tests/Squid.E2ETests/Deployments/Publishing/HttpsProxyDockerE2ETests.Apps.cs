@@ -1,4 +1,6 @@
 using System.Net.Http;
+using Moq;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Shouldly;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -108,6 +110,34 @@ public sealed partial class HttpsProxyDockerE2ETests
         seen.Select(v => v.Answer).Distinct().ShouldBe(["one", "two"]);
         _output.WriteLine($"{seen.Count} visits, the longest took {seen.Max(v => v.Took).TotalSeconds:0.0} s");
         (await app.GetAsync("/")).ShouldBe("two", "its other address stays");
+    }
+
+    [Fact]
+    public async Task HowTheWebServerIs_IsSeen_AndNothingIsStarted()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+        await PublishAsync(app, "one");
+        StartWebServer();
+        var address = await DeployedAsync(app, "looked at");
+        address.ProblemCode.ShouldBeNull(_server.LastOutput);
+
+        // The certificates it makes itself are for some hours.
+        var later = new Mock<TimeProvider>();
+        later.Setup(t => t.GetUtcNow()).Returns(DateTimeOffset.UtcNow.AddHours(11));
+        var apps = new HttpsApps(Domain, 1_000, [new HttpsApp($"app-p{app.ProjectId}-e{app.EnvironmentId}", app.ContainerName, address.Host)], null);
+        var ending = await new HttpsProxyOnServer(_server, new ServiceMessageParser(), new ThisInstallation(), _setting, later.Object).ApplyAppsAsync(_machine, apps, CancellationToken.None);
+        ending.Apps[address.Host].ShouldBe(new HttpsAppState(AppHttpsStates.Ready, AppHttpsProblems.CertificateEnding), _server.LastOutput);
+
+        DockerWorks("stop", "squid-proxy");
+        (await Proxy.ApplyAppsAsync(_machine, apps, CancellationToken.None)).Server.Code.ShouldBeOneOf(ServerHttpsProblems.WebServerStopped, ServerHttpsProblems.PortTaken);
+        Docker("inspect", "--format", "{{.State.Status}}", "squid-proxy").Output.Trim().ShouldBe("exited");
+
+        DockerWorks("rm", "squid-proxy");
+        (await Proxy.ApplyAppsAsync(_machine, apps, CancellationToken.None)).Server.Code.ShouldBe(ServerHttpsProblems.WebServerGone);
+        IsThere("container", "squid-proxy").ShouldBeFalse();
+        (await app.GetAsync("/")).ShouldBe("one", "its other address stays");
     }
 
     [Fact]
@@ -290,6 +320,8 @@ public sealed partial class HttpsProxyDockerE2ETests
         public Task<int?> BeginAsync(ServerHttps wanted, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<bool> EndAsync(int machineId, int attempt, HttpsProxyAnswer answer, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task RecordLookAsync(int machineId, long revision, HttpsProxyAnswer answer, CancellationToken ct) => Task.CompletedTask;
     }
 
     private sealed class NamesInAList : IAppAddressStore

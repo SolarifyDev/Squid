@@ -23,8 +23,23 @@ read_optional_squid_var WAIT_FOR "the name to wait for" {{WaitForB64}}
 
 in_proxy() { docker exec "$PROXY" "$@"; }
 
+# Only looked at: whoever took the ports keeps them, and starting it again is for a person to say.
 require_proxy() {
-  if ! is_there container "$PROXY" || [ "$(docker inspect --format '{{.State.Running}}' "$PROXY" 2>/dev/null)" != "true" ]; then refuse unknown "" "The web server '$PROXY' does not run on this server."; fi
+  local port holder
+
+  if ! is_there container "$PROXY"; then refuse web_server_gone "" "The web server '$PROXY' is not on this server any more."; fi
+
+  if [ "$(docker inspect --format '{{.State.Status}}' "$PROXY" 2>/dev/null)" != "running" ]; then
+    for port in 80 443; do
+      if port_answers "$port" || [ -n "$(listeners "$port")" ]; then
+        holder="$(holder_of "$port")"
+        refuse port_taken "$port${holder:+ $holder}" "The web server '$PROXY' does not run, and port $port is used${holder:+ by $holder}."
+      fi
+    done
+
+    refuse web_server_stopped "" "The web server '$PROXY' does not run on this server."
+  fi
+
   if [ "$(in_proxy cat /etc/caddy/squid-domain 2>/dev/null)" != "$DOMAIN" ]; then refuse unknown "" "The web server is not set up for $DOMAIN."; fi
 }
 
@@ -143,6 +158,14 @@ let_go() {
 
 has_certificate() { in_proxy sh -c 'ls /data/caddy/certificates/*/"$1"/"$1".crt' - "$1" >/dev/null 2>&1; }
 
+# What a visitor is shown; Squid reads from it how long it lasts. The first in the file is the name's own.
+show_certificate() {
+  local certificate
+
+  certificate="$(in_proxy sh -c 'for file in /data/caddy/certificates/*/"$1"/"$1".crt; do sed "/END CERTIFICATE/q" "$file"; break; done' - "$1" 2>/dev/null)" || return 0
+  report httpsCertificate name "$1" certificate "$certificate"
+}
+
 is_reached() { in_proxy nc -z -w 3 "$1" "$2" >/dev/null 2>&1; }
 
 # tell NAME ALIAS PORT: ready only after the app answered at its name.
@@ -150,6 +173,8 @@ tell() {
   local problem
 
   if has_certificate "$1"; then
+    show_certificate "$1"
+
     case "$(in_proxy sh -c "$ASK" - "$1" 2>/dev/null || true)" in
       # Also what the web server says when it does not reach the app.
       HTTP/*' 502 '*|HTTP/*' 503 '*|HTTP/*' 504 '*) if is_reached "$2" "$3"; then say "$1" ready; else say "$1" failed app_not_there; fi ;;

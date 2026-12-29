@@ -40,20 +40,6 @@ make() {
   docker "$1" create --label "squid.https=$OWNER" "$2" >/dev/null || refuse unknown "" "Docker did not make the $1 '$2'."
 }
 
-port_answers() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
-
-listeners() { if command -v ss >/dev/null 2>&1; then ss -Hltnp "sport = :$1" 2>/dev/null || true; fi; }
-
-# Who has the port, as far as it can be told: a container by its name, a program by its own.
-holder_of() {
-  local name
-
-  name="$(docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | head -n 1 || true)"
-  if [ -z "$name" ]; then name="$(listeners "$1" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1)"; fi
-
-  printf '%s' "$name" | tr -cd 'A-Za-z0-9._ -'
-}
-
 refuse_port() {
   local holder
   holder="$(holder_of "$1")"

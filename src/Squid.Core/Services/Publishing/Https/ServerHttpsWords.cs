@@ -19,6 +19,8 @@ public static class ServerHttpsWords
         ServerHttpsProblems.LimitReached => "Let's Encrypt has had too many requests for this domain. Try again in an hour.",
         ServerHttpsProblems.NoCertificate => "No certificate arrived in time. Check that the server reaches the internet, then try again.",
         ServerHttpsProblems.ServerDidNotAnswer => $"The server did not say how it went{(string.IsNullOrEmpty(detail) ? string.Empty : $": {detail.TrimEnd('.')}")}. {MayBeOpen}",
+        ServerHttpsProblems.WebServerGone => "The web server that gives the apps their https addresses is not on the server any more. The apps are still at their other address. Turn https on again, or give back the ports.",
+        ServerHttpsProblems.WebServerStopped => "The web server that gives the apps their https addresses does not run. The apps are still at their other address. Turn https on again, or give back the ports; 'docker logs squid-proxy' on the server says why it stopped.",
         ServerHttpsProblems.Interrupted => $"Squid stopped before this was done. {MayBeOpen}",
         _ => "It did not work. Try again; if it keeps happening, look at Docker on the server."
     };
@@ -31,6 +33,8 @@ public static class ServerHttpsWords
         ServerHttpsProblems.NotReachable => $"The server cannot be reached from the internet at {host}, so it cannot get a certificate. Ask whoever looks after the server.",
         ServerHttpsProblems.NotAllowedByDomain => "The domain does not allow certificates of Let's Encrypt. Ask whoever looks after the domain.",
         ServerHttpsProblems.LimitReached => "Let's Encrypt has had too many requests for this domain. The address can come by itself in some hours.",
+        ServerHttpsProblems.WebServerGone or ServerHttpsProblems.WebServerStopped or ServerHttpsProblems.PortTaken or ServerHttpsProblems.NotOurs or ServerHttpsProblems.NoDocker => "The web server that gives the app this address does not run. Ask whoever looks after the server; publishing again does not help.",
+        AppHttpsProblems.CertificateEnding => $"The address works now, but its certificate ends soon and was not renewed. Whoever looks after the server should check that {host} still leads to it and that ports 80 and 443 are open.",
         AppHttpsProblems.AppNotThere => "The server did not find the app as Squid left it. Publish it again.",
         _ => "The server could not set the address up. Publish the app again; if that does not help, ask whoever looks after the server."
     };
