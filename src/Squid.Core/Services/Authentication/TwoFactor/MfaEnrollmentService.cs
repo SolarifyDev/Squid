@@ -78,31 +78,40 @@ public sealed class MfaEnrollmentService(
         if (mfa.UpdatedAt <= MfaServiceSupport.PendingEnrollmentCutoff(setting, now))
             throw new MfaChallengeExpiredException();
 
-        var reserved = await challengeStore.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, ct).ConfigureAwait(false);
-
-        if (!reserved)
-            await MfaServiceSupport.ThrowReservationFailureAsync(challengeStore, challenge.Id, MfaChallengePurposes.Enrollment, now, ct).ConfigureAwait(false);
-
+        // Acquire the rate-limit slot before consuming a per-challenge attempt so 429 bursts never burn challenge guesses.
         await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
-        var expectedPendingCiphertext = mfa.PendingSecretCiphertext;
-        var rawSecret = secretProtector.Unprotect(expectedPendingCiphertext, user.Id);
-        var provider = providerRegistry.GetRequired(mfa.FactorType);
-        var result = MfaServiceSupport.VerifyCode(provider, rawSecret, command.Code, now, lastAcceptedTimestep: null);
+        try
+        {
+            var reserved = await challengeStore.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.Enrollment, ct).ConfigureAwait(false);
 
-        if (!result.IsValid)
-            throw new MfaVerificationFailedException();
+            if (!reserved)
+                await MfaServiceSupport.ThrowReservationFailureAsync(challengeStore, challenge.Id, MfaChallengePurposes.Enrollment, now, ct).ConfigureAwait(false);
 
-        return await ActivateEnrollmentAndIssueSessionAsync(
-            user,
-            mfa.FactorType,
-            expectedPendingCiphertext,
-            result.MatchedTimestep,
-            now,
-            accountSubject,
-            clientIp,
-            challengeId: challenge.Id,
-            ct).ConfigureAwait(false);
+            var expectedPendingCiphertext = mfa.PendingSecretCiphertext;
+            var rawSecret = secretProtector.Unprotect(expectedPendingCiphertext, user.Id);
+            var provider = providerRegistry.GetRequired(mfa.FactorType);
+            var result = MfaServiceSupport.VerifyCode(provider, rawSecret, command.Code, now, lastAcceptedTimestep: null);
+
+            if (!result.IsValid)
+                throw new MfaVerificationFailedException();
+
+            return await ActivateEnrollmentAndIssueSessionAsync(
+                user,
+                mfa.FactorType,
+                expectedPendingCiphertext,
+                result.MatchedTimestep,
+                now,
+                accountSubject,
+                clientIp,
+                challengeId: challenge.Id,
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not MfaVerificationFailedException)
+        {
+            await MfaServiceSupport.TryRefundAttemptOnNonVerificationErrorAsync(rateLimiter, accountSubject, clientIp).ConfigureAwait(false);
+            throw;
+        }
     }
 
     public async Task<MfaEnrollmentSetupDto> StartSelfEnrollmentAsync(int userId, string factorType, CancellationToken ct = default)
@@ -142,24 +151,32 @@ public sealed class MfaEnrollmentService(
 
         await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
-        var expectedPendingCiphertext = mfa.PendingSecretCiphertext;
-        var rawSecret = secretProtector.Unprotect(expectedPendingCiphertext, user.Id);
-        var provider = providerRegistry.GetRequired(mfa.FactorType);
-        var result = MfaServiceSupport.VerifyCode(provider, rawSecret, command.Code, now, lastAcceptedTimestep: null);
+        try
+        {
+            var expectedPendingCiphertext = mfa.PendingSecretCiphertext;
+            var rawSecret = secretProtector.Unprotect(expectedPendingCiphertext, user.Id);
+            var provider = providerRegistry.GetRequired(mfa.FactorType);
+            var result = MfaServiceSupport.VerifyCode(provider, rawSecret, command.Code, now, lastAcceptedTimestep: null);
 
-        if (!result.IsValid)
-            throw new MfaVerificationFailedException();
+            if (!result.IsValid)
+                throw new MfaVerificationFailedException();
 
-        return await ActivateEnrollmentAndIssueSessionAsync(
-            user,
-            mfa.FactorType,
-            expectedPendingCiphertext,
-            result.MatchedTimestep,
-            now,
-            accountSubject,
-            clientIp,
-            challengeId: null,
-            ct).ConfigureAwait(false);
+            return await ActivateEnrollmentAndIssueSessionAsync(
+                user,
+                mfa.FactorType,
+                expectedPendingCiphertext,
+                result.MatchedTimestep,
+                now,
+                accountSubject,
+                clientIp,
+                challengeId: null,
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not MfaVerificationFailedException)
+        {
+            await MfaServiceSupport.TryRefundAttemptOnNonVerificationErrorAsync(rateLimiter, accountSubject, clientIp).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task<MfaEnrollmentSetupDto> StartEnrollmentForUserAsync(UserAccount user, string factorType, bool isChallengeFlow, CancellationToken ct)
@@ -345,28 +362,40 @@ public sealed class MfaEnrollmentService(
                     : new MfaChallengeInvalidException("Two-factor enrollment state changed. Please start enrollment again.");
             }
 
+            var lockedUser = challengeId.HasValue
+                ? await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(repository, user.Id, allowMustChangePassword: false, ct).ConfigureAwait(false)
+                : await MfaServiceSupport.LoadInteractiveUserForSelfAsync(repository, user.Id, ct).ConfigureAwait(false);
+
             // Generate recovery codes before bumping SignInVersion so the UserAccount concurrency check
             // runs cleanly and maps conflicts to 409 UserAccountConcurrentChangeException.
-            var generatedCodes = await recoveryCodeStore.GenerateAndReplaceAsync(user.Id, ct).ConfigureAwait(false);
+            var generatedCodes = await recoveryCodeStore.GenerateAndReplaceAsync(lockedUser.Id, ct).ConfigureAwait(false);
 
             // Increment sign_in_version without full-row overwrite and revoke remaining challenges so any
             // pre-enrollment password-only JWTs are invalidated immediately.
-            await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, user, user.Id, now.UtcDateTime, ct).ConfigureAwait(false);
-            await challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
+            await MfaServiceSupport.BumpUserSignInVersionAsync(
+                repository,
+                unitOfWork,
+                lockedUser,
+                lockedUser.Id,
+                now.UtcDateTime,
+                ct,
+                requireActiveInteractiveAccount: true,
+                expectedSignInVersion: user.SignInVersion).ConfigureAwait(false);
+            await challengeStore.RevokeUserChallengesAsync(lockedUser.Id, ct).ConfigureAwait(false);
 
             await eventService.RecordAsync(new RecordEventRequest
             {
                 Category = EventCategory.UserTwoFactorEnrolled,
                 SpaceId = 0,
-                DocumentId = user.Id,
-                ActorUserId = user.Id,
-                ActorUsername = user.UserName,
+                DocumentId = lockedUser.Id,
+                ActorUserId = lockedUser.Id,
+                ActorUsername = lockedUser.UserName,
                 PreferRequestActor = challengeId.HasValue,
                 References = new DocumentEventReferences
                 {
                     DocumentType = nameof(UserAccount),
-                    Name = user.UserName,
-                    DocumentId = user.Id
+                    Name = lockedUser.UserName,
+                    DocumentId = lockedUser.Id
                 }
             }, ct).ConfigureAwait(false);
 
@@ -375,7 +404,7 @@ public sealed class MfaEnrollmentService(
             // Only the hashes are stored. Prepare the complete response before committing the new codes.
             await rateLimiter.ReleaseSuccessAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
-            var token = userTokenService.GenerateMfaToken(user, new VerifiedMfaSession(factorType, now));
+            var token = userTokenService.GenerateMfaToken(lockedUser, new VerifiedMfaSession(factorType, now));
 
             return new MfaEnrollmentConfirmData
             {
@@ -383,7 +412,7 @@ public sealed class MfaEnrollmentService(
                 FactorType = factorType,
                 AccessToken = token.AccessToken,
                 ExpiresAtUtc = token.ExpiresAtUtc,
-                UserAccount = MfaServiceSupport.ToDto(user),
+                UserAccount = MfaServiceSupport.ToDto(lockedUser),
                 RecoveryCodes = generatedCodes
             };
         }, ct).ConfigureAwait(false);

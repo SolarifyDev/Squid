@@ -1176,7 +1176,6 @@ PublishPackageCommand | Shop in Production                                      
 PublishPackageCommand | Billing in Production                                    : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
 PublishPackageCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 PublishPackageCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
-PurgeExpiredMfaRecordsCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PublishRunbookCommand | naming nothing                                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 PublishRunbookCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 PublishRunbookCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
@@ -1185,6 +1184,7 @@ PublishRunbookCommand | the other space                                         
 PublishRunbookCommand | a deleted project                                        : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
 PublishRunbookCommand | a deleted project of the other space                     : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 PublishRunbookCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+PurgeExpiredMfaRecordsCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PurgeIdempotencyRecordsCommand | in Main                                         : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PurgeSecretSlotsCommand | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PushAppVersionCommand | naming nothing                                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
@@ -1340,8 +1340,6 @@ SetPackageVersionRuleCommand | naming nothing                                   
 SetPackageVersionRuleCommand | Shop in Test                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 SetPackageVersionRuleCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x -YxxY-
 SetPackageVersionRuleCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
-StartMfaEnrollmentCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
-StartSelfMfaEnrollmentCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 StartAppSetupCommand | naming nothing                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 StartAppSetupCommand | Shop in Test                                              : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 StartAppSetupCommand | Shop in Production                                        : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
@@ -1350,6 +1348,8 @@ StartAppSetupCommand | the other space                                          
 StartAppSetupCommand | a deleted project                                         : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
 StartAppSetupCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 StartAppSetupCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StartMfaEnrollmentCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+StartSelfMfaEnrollmentCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 SubmitInterruptionCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 SubmitInterruptionCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
 SubmitInterruptionCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-

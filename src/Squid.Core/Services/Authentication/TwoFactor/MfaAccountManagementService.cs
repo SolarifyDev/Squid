@@ -228,9 +228,6 @@ public sealed class MfaAccountManagementService(
 
     private async Task<int> PurgeStalePendingEnrollmentsAsync(DateTimeOffset pendingCutoff, CancellationToken ct)
     {
-        const int batchSize = 5000;
-        const int maxBatches = 100;
-
         if (repository.Database == null || !repository.Database.IsRelational())
         {
             return await repository.ExecuteDeleteAsync<UserAccountMfa>(
@@ -239,7 +236,7 @@ public sealed class MfaAccountManagementService(
         }
 
         var totalDeleted = 0;
-        for (var batch = 0; batch < maxBatches; batch++)
+        for (var batch = 0; batch < MfaServiceSupport.MaxPurgeBatches; batch++)
         {
             var deleted = await repository.Database.ExecuteSqlInterpolatedAsync($"""
                 DELETE FROM user_account_mfa
@@ -249,13 +246,13 @@ public sealed class MfaAccountManagementService(
                       AND secret_ciphertext IS NULL
                       AND reenrollment_required = false
                       AND updated_at <= {pendingCutoff}
-                    LIMIT {batchSize}
+                    LIMIT {MfaServiceSupport.PurgeBatchSize}
                 )
                 """, ct).ConfigureAwait(false);
 
             totalDeleted += deleted;
 
-            if (deleted < batchSize)
+            if (deleted < MfaServiceSupport.PurgeBatchSize)
                 break;
         }
 
@@ -293,6 +290,7 @@ public sealed class MfaAccountManagementService(
         var accountSubject = MfaServiceSupport.AccountSubject(user.Id);
         var clientIp = clientIpResolver.ResolveClientIp();
 
+        await rateLimiter.EnsureAllowedAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
         await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(currentPassword) ||

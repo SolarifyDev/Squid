@@ -1776,6 +1776,115 @@ public class MfaServiceTests
         challengeStore.Verify(c => c.RevokeUserChallengesAsync(2, It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
+    [Fact]
+    public async Task ConfirmEnrollment_WhenRateLimitedAtAcquire_DoesNotBurnChallengeAttempt()
+    {
+        var user = CreateUser(1, "alice");
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.Enrollment, ExpiresAt = FixedNow.AddMinutes(5) };
+        var pending = new UserAccountMfa { UserAccountId = 1, FactorType = MfaFactorTypes.Totp, PendingSecretCiphertext = "ENC:PENDING", UpdatedAt = FixedNow };
+
+        SetupUsers(user);
+        SetupUserMfas(pending);
+        _challengeStore.Setup(s => s.ValidateActiveAsync("tok", MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>())).ReturnsAsync(challenge);
+        _rateLimiter.Setup(r => r.AcquireAttemptAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MfaRateLimitedException(60));
+
+        await Should.ThrowAsync<MfaRateLimitedException>(() => _enrollment.ConfirmEnrollmentAsync(new ConfirmMfaEnrollmentCommand
+        {
+            ChallengeToken = "tok",
+            Code = "123456"
+        }));
+
+        _challengeStore.Verify(s => s.TryReserveAttemptAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyLoginChallenge_WhenChallengeReservationFails_RefundsRateLimitSlot()
+    {
+        var user = CreateUser(1, "alice");
+        var challenge = new MfaAuthChallenge { Id = Guid.NewGuid(), UserAccountId = 1, Purpose = MfaChallengePurposes.LoginVerify, ExpiresAt = FixedNow.AddMinutes(5) };
+
+        SetupUsers(user);
+        SetupUserMfas(CreateEnabledMfa(1));
+        _challengeStore.Setup(s => s.ValidateActiveAsync("tok", MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>())).ReturnsAsync(challenge);
+        _challengeStore.Setup(s => s.TryReserveAttemptAsync(challenge.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _challengeStore.Setup(s => s.GetByIdAsync(challenge.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new MfaAuthChallenge
+        {
+            Id = challenge.Id,
+            Purpose = MfaChallengePurposes.LoginVerify,
+            ExpiresAt = FixedNow.AddMinutes(5),
+            FailedAttempts = 5
+        });
+
+        await Should.ThrowAsync<MfaChallengeLockedException>(() => _loginChallenge.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+        {
+            ChallengeToken = "tok",
+            Code = "123456"
+        }));
+
+        _rateLimiter.Verify(r => r.RefundAttemptAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task FactorVerification_WhenActionThrowsNonVerificationConflict_RefundsRateLimitSlot()
+    {
+        var mfa = CreateEnabledMfa(1);
+        SetupUserMfas(mfa);
+        SetupMfaExecuteUpdate(mfa);
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW");
+        _totpProvider.Setup(p => p.Verify("RAW", "123456", FixedNow, null)).Returns(TwoFactorVerificationResult.Matched(100));
+
+        await Should.ThrowAsync<MfaDisableForbiddenByPolicyException>(() =>
+            _factorVerification.ExecuteWithVerifiedActiveFactorAsync(1, "123456", _ => Task.FromException(new MfaDisableForbiddenByPolicyException())));
+
+        _rateLimiter.Verify(r => r.RefundAttemptAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+        _rateLimiter.Verify(r => r.ReleaseSuccessAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FactorVerification_WhenCodeIsInvalid_DoesNotRefundRateLimitSlot()
+    {
+        var mfa = CreateEnabledMfa(1);
+        SetupUserMfas(mfa);
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", 1)).Returns("RAW");
+        _totpProvider.Setup(p => p.Verify("RAW", "000000", FixedNow, null)).Returns(TwoFactorVerificationResult.Invalid);
+
+        await Should.ThrowAsync<MfaVerificationFailedException>(() =>
+            _factorVerification.ExecuteWithVerifiedActiveFactorAsync(1, "000000", _ => Task.CompletedTask));
+
+        _rateLimiter.Verify(r => r.RefundAttemptAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CompletePasswordChangeChallenge_OversizedPassword_ThrowsArgumentException()
+    {
+        await Should.ThrowAsync<ArgumentException>(() => _loginChallenge.CompletePasswordChangeChallengeAsync(new CompletePasswordChangeChallengeCommand
+        {
+            ChallengeToken = "tok",
+            NewPassword = new string('A', 1025)
+        }));
+    }
+
+    [Fact]
+    public void ProviderRegistry_Empty_HasNullDefaultAndThrowsOnGetRequired()
+    {
+        var empty = new TwoFactorFactorProviderRegistry([]);
+
+        empty.SupportedFactorTypes.ShouldBeEmpty();
+        empty.DefaultFactorType.ShouldBeNull();
+        Should.Throw<MfaUnsupportedFactorException>(() => empty.GetRequired(null));
+    }
+
+    [Fact]
+    public async Task RateLimiter_WithoutRelationalDatabase_ThrowsClearInvalidOperationException()
+    {
+        var keyProvider = new Mock<IMfaRateLimitKeyProvider>();
+        keyProvider.Setup(k => k.GetKey()).Returns(new byte[32]);
+        var limiter = new MfaRateLimiter(_repository.Object, _setting, keyProvider.Object, _time);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => limiter.AcquireAttemptAsync("user:1", "198.51.100.10"));
+    }
+
     #endregion
 
     #region Helpers

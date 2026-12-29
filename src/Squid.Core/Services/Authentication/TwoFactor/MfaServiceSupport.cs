@@ -10,7 +10,25 @@ namespace Squid.Core.Services.Authentication.TwoFactor;
 
 internal static class MfaServiceSupport
 {
+    public const int PurgeBatchSize = 5000;
+    public const int MaxPurgeBatches = 100;
+
     public static string AccountSubject(int userId) => $"user:{userId}";
+
+    public static async Task TryRefundAttemptOnNonVerificationErrorAsync(
+        IMfaRateLimiter rateLimiter,
+        string accountSubject,
+        string clientIp)
+    {
+        try
+        {
+            await rateLimiter.RefundAttemptAsync(accountSubject, clientIp, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to refund MFA rate-limit attempt slot after a non-verification error.");
+        }
+    }
 
     public static DateTimeOffset PendingEnrollmentCutoff(TwoFactorAuthenticationSetting setting, DateTimeOffset now) =>
         now.AddSeconds(-setting.ChallengeLifetimeSeconds);
@@ -239,19 +257,36 @@ internal static class MfaServiceSupport
         UserAccount user,
         int actorUserId,
         DateTime nowUtc,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool requireActiveInteractiveAccount = false,
+        int? expectedSignInVersion = null)
     {
-        var expectedVersion = user.SignInVersion;
+        var expectedVersion = expectedSignInVersion ?? user.SignInVersion;
+        if (user.SignInVersion != expectedVersion)
+            throw new UserAccountConcurrentChangeException(user.Id);
+
         var nextVersion = expectedVersion + 1;
 
         if (repository.Database != null && repository.Database.IsRelational())
         {
-            var updated = await repository.ExecuteUpdateAsync<UserAccount>(
-                u => u.Id == user.Id && u.SignInVersion == expectedVersion,
-                s => s.SetProperty(u => u.SignInVersion, nextVersion)
-                    .SetProperty(u => u.LastModifiedDate, nowUtc)
-                    .SetProperty(u => u.LastModifiedBy, actorUserId),
-                ct).ConfigureAwait(false);
+            var updated = requireActiveInteractiveAccount
+                ? await repository.ExecuteUpdateAsync<UserAccount>(
+                    u => u.Id == user.Id
+                        && u.SignInVersion == expectedVersion
+                        && !u.IsDisabled
+                        && !u.IsService
+                        && !u.IsSystem
+                        && !u.MustChangePassword,
+                    s => s.SetProperty(u => u.SignInVersion, nextVersion)
+                        .SetProperty(u => u.LastModifiedDate, nowUtc)
+                        .SetProperty(u => u.LastModifiedBy, actorUserId),
+                    ct).ConfigureAwait(false)
+                : await repository.ExecuteUpdateAsync<UserAccount>(
+                    u => u.Id == user.Id && u.SignInVersion == expectedVersion,
+                    s => s.SetProperty(u => u.SignInVersion, nextVersion)
+                        .SetProperty(u => u.LastModifiedDate, nowUtc)
+                        .SetProperty(u => u.LastModifiedBy, actorUserId),
+                    ct).ConfigureAwait(false);
 
             if (updated != 1)
                 throw new UserAccountConcurrentChangeException(user.Id);

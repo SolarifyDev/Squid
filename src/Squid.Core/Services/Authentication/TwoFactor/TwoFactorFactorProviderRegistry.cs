@@ -31,7 +31,7 @@ public sealed class TwoFactorFactorProviderRegistry : ITwoFactorFactorProviderRe
 
         _defaultFactorType = _providers.TryGetValue(MfaFactorTypes.Totp, out var totp)
             ? totp.FactorType.Trim()
-            : _supportedFactorTypes.FirstOrDefault() ?? MfaFactorTypes.Totp;
+            : _supportedFactorTypes.FirstOrDefault();
     }
 
     public IReadOnlyList<string> SupportedFactorTypes => _supportedFactorTypes;
@@ -44,9 +44,9 @@ public sealed class TwoFactorFactorProviderRegistry : ITwoFactorFactorProviderRe
             ? _defaultFactorType
             : factorType.Trim();
 
-        if (_providers.TryGetValue(normalized, out var provider))
+        if (!string.IsNullOrEmpty(normalized) && _providers.TryGetValue(normalized, out var provider))
             return provider;
 
-        throw new MfaUnsupportedFactorException(normalized);
+        throw new MfaUnsupportedFactorException(normalized ?? string.Empty);
     }
 }

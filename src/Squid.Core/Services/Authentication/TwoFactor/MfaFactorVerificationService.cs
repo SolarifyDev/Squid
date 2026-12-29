@@ -66,32 +66,40 @@ public sealed class MfaFactorVerificationService(
         // Atomically reserve an attempt slot before decryption/verification to prevent concurrent burst bypasses.
         await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
-        var now = _time.GetUtcNow();
-        var rawSecret = secretProtector.Unprotect(mfa.SecretCiphertext, userId);
-        var provider = providerRegistry.GetRequired(mfa.FactorType);
-        var result = MfaServiceSupport.VerifyCode(provider, rawSecret, code, now, mfa.LastAcceptedTimestep);
-
-        if (!result.IsValid)
-            throw new MfaVerificationFailedException();
-
-        var lockUserIds = BuildLockUserIds(userId, additionalLockUserIds);
-
-        return await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
+        try
         {
-            await MfaServiceSupport.LockUserAccountsAsync(repository, lockUserIds, ct).ConfigureAwait(false);
+            var now = _time.GetUtcNow();
+            var rawSecret = secretProtector.Unprotect(mfa.SecretCiphertext, userId);
+            var provider = providerRegistry.GetRequired(mfa.FactorType);
+            var result = MfaServiceSupport.VerifyCode(provider, rawSecret, code, now, mfa.LastAcceptedTimestep);
 
-            var factorSnapshotMatches = await MfaServiceSupport.TryConfirmFactorSnapshotAsync(
-                repository, userId, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep, now, ct).ConfigureAwait(false);
-
-            if (!factorSnapshotMatches)
+            if (!result.IsValid)
                 throw new MfaVerificationFailedException();
 
-            var outcome = await action(ct).ConfigureAwait(false);
+            var lockUserIds = BuildLockUserIds(userId, additionalLockUserIds);
 
-            await rateLimiter.ReleaseSuccessAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+            return await MfaServiceSupport.ExecuteInTransactionAsync(repository, async () =>
+            {
+                await MfaServiceSupport.LockUserAccountsAsync(repository, lockUserIds, ct).ConfigureAwait(false);
 
-            return outcome;
-        }, ct).ConfigureAwait(false);
+                var factorSnapshotMatches = await MfaServiceSupport.TryConfirmFactorSnapshotAsync(
+                    repository, userId, mfa.FactorType, mfa.SecretCiphertext, result.MatchedTimestep, now, ct).ConfigureAwait(false);
+
+                if (!factorSnapshotMatches)
+                    throw new MfaVerificationFailedException();
+
+                var outcome = await action(ct).ConfigureAwait(false);
+
+                await rateLimiter.ReleaseSuccessAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
+
+                return outcome;
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not MfaVerificationFailedException)
+        {
+            await MfaServiceSupport.TryRefundAttemptOnNonVerificationErrorAsync(rateLimiter, accountSubject, clientIp).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static IEnumerable<int> BuildLockUserIds(int userId, IReadOnlyCollection<int> additionalLockUserIds)

@@ -625,6 +625,54 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         }, b => b.RegisterInstance(setting));
     }
 
+    [Fact]
+    public async Task FactorVerification_NonVerificationConflicts_RefundRateLimitSlotsInsteadOfLockingUser()
+    {
+        var userId = await AddUserAsync("refund-conflict-user");
+        var secret = await EnrollSelfAsync(userId);
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            RateLimitWindowSeconds = 120,
+            RateLimitBlockSeconds = 60,
+            RateLimitMaxAccountAttempts = 3,
+            RateLimitMaxIpAttempts = 30
+        };
+        var clientIp = "203.0.113.88";
+
+        // Repeat 4 post-verification policy conflicts (exceeding RateLimitMaxAccountAttempts=3):
+        // each valid TOTP verification that hits a non-verification conflict must refund its slot.
+        for (var i = 0; i < 4; i++)
+        {
+            Clock.Advance(TimeSpan.FromSeconds(35));
+            await Should.ThrowAsync<MfaDisableForbiddenByPolicyException>(() =>
+                Run<IMfaFactorVerificationService>(s =>
+                    s.ExecuteWithVerifiedActiveFactorAsync(userId, ComputeTotp(secret), _ =>
+                        Task.FromException(new MfaDisableForbiddenByPolicyException())),
+                    b =>
+                    {
+                        b.RegisterInstance(setting);
+                        b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
+                    }));
+        }
+
+        // Next valid verification still succeeds immediately (not locked out with 429).
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var executed = false;
+        await Run<IMfaFactorVerificationService>(s =>
+            s.ExecuteWithVerifiedActiveFactorAsync(userId, ComputeTotp(secret), _ =>
+            {
+                executed = true;
+                return Task.CompletedTask;
+            }),
+            b =>
+            {
+                b.RegisterInstance(setting);
+                b.RegisterInstance<IMfaClientIpResolver>(new FixedIpResolver(clientIp));
+            });
+
+        executed.ShouldBeTrue();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private async Task<NpgsqlConnection> OpenConnectionAsync()
