@@ -430,7 +430,7 @@ public partial class AppSetupIntegrationTests
             trusted.Add("localhost");
         }
 
-        (await StateAsync(run.Id)).Run.ResultDetail.ShouldBe("Squid found no public address for localhost. If it is inside your network, an administrator can list it in GitSource:TrustedHosts.");
+        (await StateAsync(run.Id)).Run.ResultDetail.ShouldBe("Squid found no public address for localhost. If it is inside your network, or this server gets an address of a proxy for every host, an administrator can list it in GitSource:TrustedHosts.");
     });
 
     [Theory]

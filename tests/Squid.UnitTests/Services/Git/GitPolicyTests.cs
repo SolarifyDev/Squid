@@ -158,6 +158,12 @@ public class GitPolicyTests
     [InlineData("https://github.com/acme/shop/tree/main/packages/@acme/my%20app", "https://github.com/acme/shop", "main/packages/@acme/my app")]
     [InlineData("https://gitee.com/acme/shop/tree/feature%2Fone/web", "https://gitee.com/acme/shop", "feature/one/web")]
     [InlineData("https://bitbucket.org/acme/shop/src/main/web", "https://bitbucket.org/acme/shop", "main/web")]
+    [InlineData("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/web/?at=feature%2Fone", "https://bitbucket.org/acme/shop", "feature/one/web")]
+    [InlineData("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/?at=main", "https://bitbucket.org/acme/shop", "main")]
+    [InlineData("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/web", "https://bitbucket.org/acme/shop", "0123456789abcdef0123456789abcdef01234567/web")]
+    [InlineData("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/web?at=", "https://bitbucket.org/acme/shop", "0123456789abcdef0123456789abcdef01234567/web")]
+    [InlineData("https://bitbucket.org/acme/shop/src/main/web?at=other", "https://bitbucket.org/acme/shop", "main/web")]
+    [InlineData("https://github.com/acme/shop/tree/0123456789abcdef0123456789abcdef01234567?at=main", "https://github.com/acme/shop", "0123456789abcdef0123456789abcdef01234567")]
     [InlineData("https://gitlab.com/group/sub/shop/-/tree/main/web?ref_type=heads", "https://gitlab.com/group/sub/shop", "main/web")]
     [InlineData("https://git.example.com:8443/group/shop/-/tree/v1", "https://git.example.com:8443/group/shop", "v1")]
     [InlineData("https://git.example.com/a/b/tree/c", "https://git.example.com/a/b/tree/c", null)]
@@ -171,6 +177,18 @@ public class GitPolicyTests
         address.ShouldBe(new GitAddress(url, path));
     }
 
+    // The kept address is read again for the next version, so it has to name the branch too.
+    [Fact]
+    public void TheKeptAddress_NamesTheBranch_AndMeansTheSame()
+    {
+        var kept = GitAddress.Clean("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/my%20app?at=feature%2Fone%23two");
+
+        kept.ShouldBe("https://bitbucket.org/acme/shop/src/feature/one%23two/my%20app");
+        GitAddress.TryRead(kept, out var address).ShouldBeTrue();
+        address.Path.ShouldBe("feature/one#two/my app");
+        GitAddress.Clean(kept).ShouldBe(kept);
+    }
+
     [Theory]
     [InlineData("https://github.com/acme")]
     [InlineData("https://github.com/acme/shop/tree")]
@@ -179,6 +197,8 @@ public class GitPolicyTests
     [InlineData("https://gitlab.com/acme/shop/-/issues/7")]
     [InlineData("https://gitlab.com/acme/shop/-")]
     [InlineData("https://github.com/acme/shop/tree/main/..%2F..%2Fetc")]
+    [InlineData("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/web?at=..%2F..%2Fother%2Frepo")]
+    [InlineData("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/web?at=a%252e%00b")]
     [InlineData("https://github.com/acme/shop/tree/main/a%00b")]
     [InlineData("https://github.com/acme/shop/tree/main%2F%2Fa")]
     [InlineData("https://github.com\\@evil.example/a/b")]
@@ -230,7 +250,7 @@ public class GitPolicyTests
         var inside = await Should.ThrowAsync<GitSourceException>(() => PreparePublicAsync(new GitSourceSetting(), "10.0.0.5"));
         var unknown = await Should.ThrowAsync<GitSourceException>(() => GitConnectionPolicy.PrepareAsync(new Uri("https://git.example.com/a"), true, new GitSourceSetting(), (_, _) => throw new SocketException(), CancellationToken.None));
 
-        inside.Message.ShouldBe("Squid found no public address for git.example.com. If it is inside your network, an administrator can list it in GitSource:TrustedHosts.");
+        inside.Message.ShouldBe("Squid found no public address for git.example.com. If it is inside your network, or this server gets an address of a proxy for every host, an administrator can list it in GitSource:TrustedHosts.");
         unknown.Message.ShouldBe(inside.Message);
         unknown.Kind.ShouldBe(inside.Kind);
     }
