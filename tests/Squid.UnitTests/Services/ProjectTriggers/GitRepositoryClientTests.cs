@@ -119,16 +119,19 @@ public class GitRepositoryClientTests(GitHttpsServer server)
 
         var baseline = await client.ReadAsync(request, null, default);
         Assert.Equal(repository.Git("rev-parse", "HEAD"), baseline.Commit);
-        Assert.Empty(baseline.ChangedPaths);
+        Assert.False(baseline.HasMatchingChanges);
         Assert.False(baseline.BaselineReset);
 
         repository.Git("mv", "--", "old name.txt", "new name.txt");
         repository.Git("rm", "--", "deleted.txt");
         var head = repository.CommitIndex("second");
 
+        var paths = new List<string>();
+        request = request with { MatchPath = path => { paths.Add(path); return path == "old name.txt"; } };
         var changed = await client.ReadAsync(request, baseline.Commit, default);
         Assert.Equal(head, changed.Commit);
-        Assert.Equal(new[] { "deleted.txt", "new name.txt", "old name.txt" }, changed.ChangedPaths);
+        Assert.True(changed.HasMatchingChanges);
+        Assert.Equal(new[] { "deleted.txt", "new name.txt", "old name.txt" }, paths);
         Assert.False(changed.BaselineReset);
     }
 
@@ -168,7 +171,7 @@ public class GitRepositoryClientTests(GitHttpsServer server)
 
         var change = await client.ReadAsync(request, baseline.Commit, default);
         Assert.Equal(next, change.Commit);
-        Assert.Equal(new[] { "file.txt" }, change.ChangedPaths);
+        Assert.True(change.HasMatchingChanges);
         Assert.False(change.BaselineReset);
 
         repository.Git("branch", "-D", "deploy");
@@ -187,7 +190,7 @@ public class GitRepositoryClientTests(GitHttpsServer server)
         var snapshot = await CreateHttpsClient().ReadAsync(request, unrelated.Git("rev-parse", "HEAD"), default);
 
         Assert.Equal(repository.Git("rev-parse", "HEAD"), snapshot.Commit);
-        Assert.Empty(snapshot.ChangedPaths);
+        Assert.False(snapshot.HasMatchingChanges);
         Assert.True(snapshot.BaselineReset);
     }
 

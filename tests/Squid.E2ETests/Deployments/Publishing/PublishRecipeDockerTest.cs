@@ -572,16 +572,9 @@ public abstract class PublishRecipeDockerTest
         {
             var pid = _process.Id.ToString();
 
-            if (signal == "KILL")
-            {
-                // Killing the paused command first lets bash run its rollback trap before we kill it.
-                _process.Kill(entireProcessTree: true);
-            }
-            else
-            {
-                Run("/bin/kill", ["-TERM", pid], null, TimeSpan.FromSeconds(10));
-                if (children) Run("/usr/bin/pkill", ["-TERM", "-P", pid], null, TimeSpan.FromSeconds(10));
-            }
+            if (signal == "TERM") Run("/bin/kill", ["-TERM", pid], null, TimeSpan.FromSeconds(10));
+            if (children) Run("/usr/bin/pkill", [$"-{signal}", "-P", pid], null, TimeSpan.FromSeconds(10));
+            if (signal == "KILL") Run("/bin/kill", ["-KILL", pid], null, TimeSpan.FromSeconds(10));
 
             if (!_process.WaitForExit(120_000)) throw new TimeoutException($"The script did not end after SIG{signal}. Output:\n{Output}");
 

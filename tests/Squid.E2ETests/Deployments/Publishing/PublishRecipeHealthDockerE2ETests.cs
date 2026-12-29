@@ -35,7 +35,7 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
 
         using var app = new PublishedApp();
 
-        await DeployFirstVersionAsync(app);
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
 
         var failed = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", command: "[\"sh\",\"-c\",\"echo boom-from-the-new-version; exit 1\"]"), version: "2.0.0");
 
@@ -52,7 +52,7 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
 
         using var app = new PublishedApp();
 
-        await DeployFirstVersionAsync(app);
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
 
         var failed = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", healthPath: "/never-served"), version: "2.0.0", healthTimeoutSeconds: 4);
 
@@ -70,8 +70,8 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
         using var occupier = new PublishedApp();
         using var app = new PublishedApp();
 
-        await DeployFirstVersionAsync(occupier, "occupier");
-        await DeployFirstVersionAsync(app);
+        (await occupier.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("occupier"))).ExitCode.ShouldBe(0);
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
 
         var previousPort = app.HostPort;
 
@@ -142,7 +142,7 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
 
         using var app = new PublishedApp();
 
-        await DeployFirstVersionAsync(app);
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
 
         var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two", Shell(Serve + "if [ $SHIM_RUN = 2 ]; then exit 5; fi; exec sleep 600")), app.NewShim(_ => { }), "2.0.0");
         var ended = await running.WaitForExitAsync();
@@ -166,7 +166,7 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
         var first = new Dictionary<string, string> { ["MODE"] = "first", ["ONLY_FIRST"] = "s3cret\nof two lines" };
         app.Variables = first;
 
-        await DeployFirstVersionAsync(app);
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
 
         app.Variables = new Dictionary<string, string> { ["MODE"] = "second", ["ONLY_SECOND"] = "s3cret\nof the new one" };
 
@@ -246,7 +246,7 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
         using var occupier = new PublishedApp();
         using var app = new PublishedApp();
 
-        await DeployFirstVersionAsync(occupier, "occupier");
+        (await occupier.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("occupier"))).ExitCode.ShouldBe(0);
 
         var broken = await app.DeployAsync(new DockerfileRecipe(), [("Dockerfile", $"FROM {BuiltImage}\nEXPOSE 8080\nRUN exit 1\n")]);
 
@@ -257,18 +257,5 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
         var taken = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("x"));
 
         Outcome(taken).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.PortTaken), o => o.FailureDetail.ShouldBe(occupier.HostPort.ToString()));
-    }
-
-    private static async Task DeployFirstVersionAsync(PublishedApp app, string content = "version-one")
-    {
-        // A port picked before the build can be taken while the candidate is being checked.
-        app.AutomaticPort = true;
-        var first = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp(content));
-
-        first.ExitCode.ShouldBe(0, first.Describe("the first version must be serving before testing its replacement"));
-
-        // Keep subsequent deployments on the actual port, including tests that deliberately request a taken port.
-        app.HostPort = Outcome(first).Port!.Value;
-        app.AutomaticPort = false;
     }
 }

@@ -101,7 +101,8 @@ public class ProjectTriggerObserverTests
             source.Setup(s => s.PollAsync(It.IsAny<ProjectTriggerDefinition>(), null, now, It.IsAny<CancellationToken>()))
                 .Returns(() => id == 1 ? git.Task : Task.FromResult(new TriggerObservation(Key, "{}", now)));
             data.Setup(d => d.FindDueSourcesAsync(type, Key, now, 2, default)).ReturnsAsync(new List<ProjectTriggerDueSource> { new(id, now) });
-            var snapshot = new ProjectTriggerSourceSnapshot(trigger, null);
+            var snapshot = new ProjectTriggerSourceSnapshot(trigger, new ProjectTriggerState { NextDueAt = now });
+            data.Setup(d => d.TryClaimPollAsync(snapshot, Key, _clock, It.IsAny<TimeSpan>(), default)).ReturnsAsync(snapshot.State);
             data.Setup(d => d.ReadSnapshotAsync(id, Key, default)).ReturnsAsync(snapshot);
             data.Setup(d => d.CommitObservationAsync(snapshot, Key, It.IsAny<TriggerObservation>(), It.IsAny<TriggerEvaluation>(), _clock, default))
                 .Callback(() => { if (id == 2) scheduled.TrySetResult(); })
@@ -128,6 +129,7 @@ public class ProjectTriggerObserverTests
         var snapshot = new ProjectTriggerSourceSnapshot(trigger, new ProjectTriggerState { Cursor = "last", NextDueAt = _clock.GetUtcNow() });
         var data = new Mock<IProjectTriggerRunDataProvider>();
         data.Setup(d => d.ReadSnapshotAsync(1, Key, ct)).ReturnsAsync(snapshot);
+        data.Setup(d => d.TryClaimPollAsync(snapshot, Key, _clock, TimeSpan.FromSeconds(140), ct)).ReturnsAsync(snapshot.State);
         data.Setup(d => d.CommitObservationAsync(snapshot, Key, It.IsAny<TriggerObservation>(), It.IsAny<TriggerEvaluation>(), _clock, ct))
             .Callback<ProjectTriggerSourceSnapshot, string, TriggerObservation, TriggerEvaluation, TimeProvider, CancellationToken>(
                 (_, _, _, result, _, _) => _committed = result)

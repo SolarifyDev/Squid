@@ -5,8 +5,12 @@ using Squid.Message.Enums;
 
 namespace Squid.Core.Services.ProjectTriggers.GitRepositories;
 
-public record GitRepositoryReadRequest(string Url, string Branch, int? AccountId, int SpaceId);
-public record GitRepositorySnapshot(string Commit, string[] ChangedPaths, bool BaselineReset = false);
+public record GitRepositoryReadRequest(string Url, string Branch, int? AccountId, int SpaceId)
+{
+    public Func<string, bool> MatchPath { get; init; }
+}
+
+public record GitRepositorySnapshot(string Commit, bool HasMatchingChanges, bool BaselineReset = false);
 
 public interface IGitRepositoryClient : IScopedDependency
 {
@@ -17,7 +21,6 @@ public interface IGitRepositoryClient : IScopedDependency
 public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialResolver credentials, GitSourceSetting setting) : IGitRepositoryClient
 {
     private const int HistoryDepth = 128;
-    private const int MaxChangedPathsBytes = 1024 * 1024;
     private readonly SemaphoreSlim _credentialGate = new(1);
 
     public async Task ValidateAsync(GitRepositoryReadRequest request, CancellationToken ct)
@@ -40,7 +43,7 @@ public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialR
         var revision = await reader.ResolveAsync(source, ct).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(previousCommit) || string.Equals(revision.Commit, previousCommit, StringComparison.OrdinalIgnoreCase))
-            return new GitRepositorySnapshot(revision.Commit, []);
+            return new GitRepositorySnapshot(revision.Commit, false);
 
         using var repository = await reader.FetchAsync(source, HistoryDepth, ct).ConfigureAwait(false);
         var head = repository.Revision.Commit;
@@ -48,10 +51,18 @@ public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialR
 
         var exists = await repository.TryRunAsync(["cat-file", "-e", previousCommit + "^{commit}"], 1024, ct).ConfigureAwait(false);
         if (exists.ExitCode != 0)
-            return new GitRepositorySnapshot(head, [], BaselineReset: true);
+            return new GitRepositorySnapshot(head, false, BaselineReset: true);
 
-        var paths = await repository.RunAsync(["diff", "--name-only", "-z", "--no-renames", previousCommit, head, "--"], MaxChangedPathsBytes, ct).ConfigureAwait(false);
-        return new GitRepositorySnapshot(head, paths.Split('\0', StringSplitOptions.RemoveEmptyEntries));
+        if (request.MatchPath != null)
+            return new GitRepositorySnapshot(head,
+                await repository.HasMatchingPathAsync(previousCommit, head, request.MatchPath, ct).ConfigureAwait(false));
+
+        // A tree comparison skips empty commits without enumerating any filenames.
+        var trees = await repository.RunAsync(["rev-parse", previousCommit + "^{tree}", head + "^{tree}"], 1024, ct)
+            .ConfigureAwait(false);
+        var ids = trees.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (ids.Length != 2) throw new GitSourceException(GitSourceErrorKind.Failed);
+        return new GitRepositorySnapshot(head, ids[0] != ids[1]);
     }
 
     private void ValidateRequest(GitRepositoryReadRequest request)

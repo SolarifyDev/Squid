@@ -29,6 +29,9 @@ public interface IProjectTriggerRunDataProvider : IScopedDependency
 
     Task<ProjectTriggerSourceSnapshot> ReadSnapshotAsync(int triggerId, string sourceKey, CancellationToken ct);
 
+    Task<ProjectTriggerState> TryClaimPollAsync(ProjectTriggerSourceSnapshot snapshot, string sourceKey,
+        TimeProvider time, TimeSpan lease, CancellationToken ct);
+
     Task<ProjectTriggerObservationCommit> CommitObservationAsync(
         ProjectTriggerSourceSnapshot snapshot,
         string sourceKey,

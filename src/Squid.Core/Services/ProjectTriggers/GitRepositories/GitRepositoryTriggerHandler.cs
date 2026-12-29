@@ -52,8 +52,9 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
             try
             {
-                var snapshot = await client.ReadAsync(Request(repository, definition), commit, read.Token).ConfigureAwait(false);
-                return new RepositoryObservation(identity, repository.Branch, snapshot.Commit, snapshot.ChangedPaths, snapshot.BaselineReset);
+                var request = Request(repository, definition) with { MatchPath = GitPathFilter.CreateMatcher(repository) };
+                var snapshot = await client.ReadAsync(request, commit, read.Token).ConfigureAwait(false);
+                return new RepositoryObservation(identity, repository.Branch, snapshot.Commit, snapshot.HasMatchingChanges, snapshot.BaselineReset);
             }
             catch (GitSourceException ex)
             {
@@ -100,7 +101,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
                 failures.Add(configuration.Repositories.Length == 1 ? reason : $"Repository #{index + 1}: {reason}");
                 continue;
             }
-            if (!GitNames.IsCommit(found.Commit) || found.ChangedPaths == null)
+            if (!GitNames.IsCommit(found.Commit) || found.HasMatchingChanges == null)
                 throw new ArgumentException("Invalid Git commit observation.");
             next.Add(identity, found.Commit);
             if (old == null || string.Equals(old, found.Commit, StringComparison.OrdinalIgnoreCase)) continue;
@@ -120,8 +121,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
                     SkipReason: "The previous commit is outside the fetched branch history. The Git baseline was reset."));
                 continue;
             }
-            var matches = GitPathFilter.Matches(repository, found.ChangedPaths);
-            if (!matches)
+            if (!found.HasMatchingChanges.Value)
             {
                 occurrences.Add(new TriggerOccurrence(key, evidence, SkipReason: "No changed file matched the path filters."));
                 continue;
@@ -194,6 +194,6 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
 
     private static Dictionary<string, string> ReadCursor(string cursor) => string.IsNullOrEmpty(cursor)
         ? new(StringComparer.Ordinal) : JsonSerializer.Deserialize<Dictionary<string, string>>(cursor) ?? throw new ArgumentException("Invalid Git cursor.");
-    private sealed record RepositoryObservation(string Identity, string Branch, string Commit = null, string[] ChangedPaths = null,
+    private sealed record RepositoryObservation(string Identity, string Branch, string Commit = null, bool? HasMatchingChanges = null,
         bool BaselineReset = false, GitSourceErrorKind? Failure = null, bool AccessDenied = false);
 }

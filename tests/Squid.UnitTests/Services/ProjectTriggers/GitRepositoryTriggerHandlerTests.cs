@@ -120,7 +120,7 @@ public class GitRepositoryTriggerHandlerTests
         var definition = Definition(repository);
         var cursor = await Baseline(definition);
         _client.Setup(x => x.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), First, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GitRepositorySnapshot(Second, [], BaselineReset: true));
+            .ReturnsAsync(new GitRepositorySnapshot(Second, false, BaselineReset: true));
 
         var reset = await Observe(definition, cursor);
 
@@ -297,7 +297,8 @@ public class GitRepositoryTriggerHandlerTests
 
     private void Read(string url, string previous, string commit, params string[] paths) =>
         _client.Setup(x => x.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Url == url), previous, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GitRepositorySnapshot(commit, paths));
+            .ReturnsAsync((GitRepositoryReadRequest request, string _, CancellationToken _) =>
+                new GitRepositorySnapshot(commit, request.MatchPath == null ? paths.Length > 0 : paths.Any(request.MatchPath)));
 
     private static GitRepositoryTriggerRepository Repository(string url = "https://example.com/app.git") => new()
         { Url = url, Branch = "main", AccountId = 19 };

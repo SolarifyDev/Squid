@@ -60,11 +60,13 @@ public sealed class GitRepositoryTriggerRepository
 
 internal static class GitPathFilter
 {
-    internal static bool Matches(GitRepositoryTriggerRepository repository, IEnumerable<string> paths)
+    internal static Func<string, bool> CreateMatcher(GitRepositoryTriggerRepository repository)
     {
+        if (repository.IncludePaths.Length == 0 && repository.ExcludePaths.Length == 0) return null;
+
         var includes = repository.IncludePaths.Select(Compile).ToArray();
         var excludes = repository.ExcludePaths.Select(Compile).ToArray();
-        return paths.Any(path => (includes.Length == 0 || includes.Any(p => p.IsMatch(path))) && !excludes.Any(p => p.IsMatch(path)));
+        return path => (includes.Length == 0 || includes.Any(p => p.IsMatch(path))) && !excludes.Any(p => p.IsMatch(path));
     }
 
     internal static Regex Compile(string pattern)

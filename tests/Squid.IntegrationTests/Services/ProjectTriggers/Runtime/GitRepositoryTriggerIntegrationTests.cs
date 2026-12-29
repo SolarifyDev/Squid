@@ -37,6 +37,120 @@ public class GitRepositoryTriggerIntegrationTests(GitHttpsServer server) : Integ
     private bool _useHttpsServer;
 
     [Fact]
+    public async Task OverlappingScansClaimEachGitTriggerOnceAndDoNotBlockHealthyPeers()
+    {
+        var slow = await SeedAsync();
+        var healthy = await SeedAsync(repositories: [new() { Url = Url, Branch = "healthy" }]);
+        var blocked = new TaskCompletionSource<GitRepositorySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkedPeer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _client.Setup(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Branch == Branch), null, It.IsAny<CancellationToken>()))
+            .Callback(() => started.TrySetResult()).Returns(blocked.Task);
+        _client.Setup(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Branch == "healthy"), null, It.IsAny<CancellationToken>()))
+            .Callback(() => checkedPeer.TrySetResult()).ReturnsAsync(new GitRepositorySnapshot(BaselineCommit, false));
+
+        var first = PollAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var scans = new[] { first, PollAsync(), PollAsync() };
+        try
+        {
+            await checkedPeer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.WhenAll(scans.Skip(1)).WaitAsync(TimeSpan.FromSeconds(5));
+            first.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            blocked.TrySetResult(new GitRepositorySnapshot(BaselineCommit, false));
+            await Task.WhenAll(scans);
+        }
+
+        (await Task.WhenAll(scans)).Sum().ShouldBe(2);
+        _client.Verify(c => c.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        await Run<SquidDbContext>(async db =>
+        {
+            var states = await db.Set<ProjectTriggerState>().AsNoTracking().ToListAsync();
+            states.Select(s => s.TriggerId).ShouldBe(new[] { slow.TriggerId, healthy.TriggerId }, ignoreOrder: true);
+            states.ShouldAllBe(s => s.NextDueAt == _clock.GetUtcNow().AddMinutes(3));
+        });
+    }
+
+    [Fact]
+    public async Task ExpiredGitPollCannotOverwriteTheNewOwnersCursor()
+    {
+        await SeedAsync();
+        var blocked = new TaskCompletionSource<GitRepositorySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _client.Setup(c => c.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), null, It.IsAny<CancellationToken>()))
+            .Callback(() => started.TrySetResult()).Returns(blocked.Task);
+
+        var first = PollAsync();
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            _clock.Advance();
+            _clock.Advance();
+            _client.Setup(c => c.ReadAsync(It.IsAny<GitRepositoryReadRequest>(), null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new GitRepositorySnapshot(ChangedCommit, false));
+            (await PollAsync()).ShouldBe(1);
+        }
+        finally
+        {
+            blocked.TrySetResult(new GitRepositorySnapshot(BaselineCommit, false));
+            await first;
+        }
+
+        (await first).ShouldBe(0);
+        await Run<SquidDbContext>(async db =>
+        {
+            AssertCursor(await db.Set<ProjectTriggerState>().AsNoTracking().SingleAsync(), ChangedCommit);
+            (await db.Set<ProjectTriggerRun>().AnyAsync()).ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task LargeDiffMatchesOnlyIncludedPathsAndDoesNotBlockTheNextCommit()
+    {
+        _useHttpsServer = true;
+        var name = $"large-{Guid.NewGuid():N}";
+        var repository = server.Create(name, ("first", "initial"));
+        var url = $"{server.Url}/{name}.git";
+        await SeedAsync(repositories:
+        [
+            new() { Url = url, Branch = Branch, IncludePaths = ["src/**"] },
+            new() { Url = url, Branch = "all" },
+            new() { Url = url, Branch = "late", IncludePaths = ["zzz/**"] }
+        ]);
+        repository.Git("branch", "all");
+        repository.Git("branch", "late");
+        (await PollAsync()).ShouldBe(1);
+
+        var padding = new string('x', 210);
+        var large = repository.Commit("large", Enumerable.Range(0, 5000)
+            .Select(i => ($"docs/{padding}{i}.txt", "same content")).Append(("zzz/late.cs", "after limit")).ToArray());
+        repository.Git("branch", "-f", "all", large);
+        repository.Git("branch", "-f", "late", large);
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+        await Run<SquidDbContext>(async db =>
+        {
+            var state = await db.Set<ProjectTriggerState>().AsNoTracking().SingleAsync();
+            JsonSerializer.Deserialize<Dictionary<string, string>>(state.Cursor).Values.ShouldAllBe(commit => commit == large);
+            (await db.Set<ProjectTriggerRun>().CountAsync(r => r.Status == ProjectTriggerRunStatuses.Pending)).ShouldBe(2);
+            (await db.Set<ProjectTriggerRun>().CountAsync(r => r.Status == ProjectTriggerRunStatuses.Skipped)).ShouldBe(1);
+        });
+
+        var next = repository.Commit("small", ("src/changed.cs", "after"));
+        _clock.Advance();
+        (await PollAsync()).ShouldBe(1);
+        await Run<SquidDbContext>(async db =>
+        {
+            var runs = await db.Set<ProjectTriggerRun>().Where(r => r.Status == ProjectTriggerRunStatuses.Pending).ToListAsync();
+            runs.Count.ShouldBe(3);
+            runs.ShouldContain(r => r.OccurrenceKey.EndsWith(next));
+        });
+    }
+
+    [Fact]
     public async Task RealGit_IndependentRepositoriesPreserveTheFailedHeadAndRecoverWithoutDuplicateReleases()
     {
         _useHttpsServer = true;
@@ -270,7 +384,7 @@ public class GitRepositoryTriggerIntegrationTests(GitHttpsServer server) : Integ
         (await PollAsync()).ShouldBe(1);
 
         var error = new GitSourceException(GitSourceErrorKind.ReferenceNotFound);
-        _client.Setup(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), BaselineCommit, It.IsAny<CancellationToken>()))
+        _client.Setup(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Url == Url && r.Branch == Branch && r.AccountId == null && r.SpaceId == 1), BaselineCommit, It.IsAny<CancellationToken>()))
             .ThrowsAsync(error);
 
         _clock.Advance();
@@ -348,13 +462,14 @@ public class GitRepositoryTriggerIntegrationTests(GitHttpsServer server) : Integ
     }
 
     private void SetupRead(string previous, string commit, string[] paths, int? accountId = null) => _client
-        .Setup(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, accountId, 1), previous, It.IsAny<CancellationToken>()))
-        .ReturnsAsync(new GitRepositorySnapshot(commit, paths));
+        .Setup(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Url == Url && r.Branch == Branch && r.AccountId == accountId && r.SpaceId == 1), previous, It.IsAny<CancellationToken>()))
+        .ReturnsAsync((GitRepositoryReadRequest request, string _, CancellationToken _) =>
+                new GitRepositorySnapshot(commit, request.MatchPath == null ? paths.Length > 0 : paths.Any(request.MatchPath)));
 
     private void VerifyReads(int accountChecks, params string[] previousCommits)
     {
         foreach (var previous in previousCommits)
-            _client.Verify(c => c.ReadAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), previous, It.IsAny<CancellationToken>()), Times.Once);
+            _client.Verify(c => c.ReadAsync(It.Is<GitRepositoryReadRequest>(r => r.Url == Url && r.Branch == Branch && r.AccountId == null && r.SpaceId == 1), previous, It.IsAny<CancellationToken>()), Times.Once);
         _client.Verify(c => c.ValidateAsync(new GitRepositoryReadRequest(Url, Branch, null, 1), It.IsAny<CancellationToken>()), Times.Exactly(accountChecks));
         _client.VerifyNoOtherCalls();
     }

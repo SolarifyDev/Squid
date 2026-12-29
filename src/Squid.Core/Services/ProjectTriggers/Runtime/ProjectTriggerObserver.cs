@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Management;
+using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Runtime;
 
@@ -61,33 +62,44 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
 
             initial ??= snapshot.Trigger;
 
-            var check = await EvaluateAsync(scope, dataProvider, snapshot, key, input, pollingType, ct).ConfigureAwait(false);
+            await using var actor = ProjectTriggerExecutionUser.BeginScope(scope, snapshot.Trigger.ExecutionUserId);
+            var source = pollingType == null ? null : actor.Resolve<IEnumerable<IProjectTriggerPollingSource>>()
+                .Single(s => s.TriggerType == pollingType && s.SourceKey == key);
+            var budget = source == null ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(20) + source.AdditionalReadBudget;
+            if (pollingType == ProjectTriggerTypes.GitRepository)
+            {
+                // Leave time for cancellation and commit. A crashed poll becomes due again after the lease.
+                var claimed = await dataProvider.TryClaimPollAsync(snapshot, key, _time, budget + TimeSpan.FromSeconds(30), ct)
+                    .ConfigureAwait(false);
+                if (claimed == null) return null;
+                snapshot = snapshot with { State = claimed };
+            }
+
+            var check = await EvaluateAsync(actor, dataProvider, snapshot, key, input, source, budget, ct).ConfigureAwait(false);
             var result = await dataProvider.CommitObservationAsync(
                 snapshot, key, check.Observation, check.Evaluation, _time, ct).ConfigureAwait(false);
 
             if (!result.CursorChanged) return result.Added;
+            if (pollingType == ProjectTriggerTypes.GitRepository) return null;
         }
 
         throw new InvalidOperationException("The trigger source cursor changed repeatedly. Retry the observation.");
     }
 
     private async Task<(TriggerObservation Observation, TriggerEvaluation Evaluation)> EvaluateAsync(
-        ILifetimeScope scope,
+        ILifetimeScope actor,
         IProjectTriggerRunDataProvider dataProvider,
         ProjectTriggerSourceSnapshot snapshot,
         string key,
         TriggerObservation input,
-        string pollingType,
+        IProjectTriggerPollingSource source,
+        TimeSpan budget,
         CancellationToken ct)
     {
         var definition = Definition(snapshot.Trigger);
         var cursor = snapshot.State?.Cursor;
         var now = _time.GetUtcNow();
 
-        await using var actor = ProjectTriggerExecutionUser.BeginScope(scope, snapshot.Trigger.ExecutionUserId);
-        var source = pollingType == null ? null : actor.Resolve<IEnumerable<IProjectTriggerPollingSource>>()
-            .Single(s => s.TriggerType == pollingType && s.SourceKey == key);
-        var budget = source == null ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(20) + source.AdditionalReadBudget;
         using var timeout = new CancellationTokenSource(budget, _time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
@@ -110,9 +122,9 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
                 _ => "Source check failed."
             };
             var outcome = new TriggerEvaluation(cursor, [], reason,
-                pollingType == null ? snapshot.State?.NextDueAt : _time.GetUtcNow().AddMinutes(1));
+                source == null ? snapshot.State?.NextDueAt : _time.GetUtcNow().AddMinutes(1));
 
-            if (pollingType != null) return (failed, outcome);
+            if (source != null) return (failed, outcome);
 
             await dataProvider.CommitObservationAsync(snapshot, key, failed, outcome, _time, ct).ConfigureAwait(false);
 
