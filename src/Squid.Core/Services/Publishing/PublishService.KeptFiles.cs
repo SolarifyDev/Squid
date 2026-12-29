@@ -28,10 +28,12 @@ public sealed partial class PublishService
         _ctx.KeepsFiles = _ctx.KeepsFolderHere || stored?.Any(v => v.Key != _ctx.Command.EnvironmentId && !string.IsNullOrEmpty(v.Value)) == true;
     }
 
-    // An empty folder is somebody's answer. When nobody gave one there is nothing to store, and Squid goes on asking about files the app writes.
+    // An empty folder is somebody's answer, and so is an empty database. When nobody gave one there is nothing to store, and Squid goes on asking about files the app writes and the database it needs.
     private Dictionary<string, string> OnlyWhatWasDecided(Dictionary<string, string> values)
     {
         if (_ctx.FolderBefore == null && !_ctx.Inputs.ContainsKey(PlanInputNames.KeepFolder)) values.Remove(PlanInputNames.KeepFolder);
+        if (_ctx.DatabaseBefore == null && !_ctx.Inputs.ContainsKey(PlanInputNames.Database)) values.Remove(PlanInputNames.Database);
+        if (_ctx.ConnectionBefore == null && !_ctx.HasDatabaseHere) values.Remove(PlanInputNames.DatabaseVariable);
 
         return values;
     }

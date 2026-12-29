@@ -5,6 +5,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.Publishing.Databases;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Inspectors.Parts;
 using Squid.Core.Services.Publishing.Recipes;
@@ -39,6 +40,9 @@ public sealed record PublishTarget(int EnvironmentId, int? ProjectGroupId, bool 
 
     /// <summary>Those of them the app did not have before.</summary>
     public IReadOnlyList<string> NewParts { get; init; } = [];
+
+    /// <summary>The variable the app had its database in until now, and the one it gets it in; null for none.</summary>
+    public DatabaseConnectionChange Database { get; init; } = new(null, null);
 }
 
 public sealed class AppVariableService(IAppVariableDataProvider data, IResourceScopeGuard scopeGuard, IAuthorizationService authorization, ICurrentUser currentUser) : IAppVariableService
@@ -75,12 +79,13 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
 
         var stored = project == null ? [] : await data.GetAsync(project.VariableSetId, ct).ConfigureAwait(false);
         var planned = given.Select(g => PlanOne(g, stored, target.EnvironmentId) with { Part = PartOf(g), AlsoOnVariablesPage = stored.Any(v => IsFor(v, g) && v.AppliesIn(target.EnvironmentId) && !v.IsOwnedIn(target.EnvironmentId)) }).ToList();
-        var plan = Summarize(planned, stored, target, await StoredForPartsAsync(project, spaceId, target, given, stored, ct).ConfigureAwait(false));
+        var mayChange = target.CallerWillOwnIt || planned.All(p => p.Change == AppVariableChange.Keep);
 
         // The owner of a project may change its variables: whoever becomes it with this publish could do so right after it.
-        if (plan.ChangesAnything && !target.CallerWillOwnIt) await EnsureMayAsync(Permission.VariableEdit, spaceId, ScopeOf(project, target), "You may publish this app but not change its variables. Publish without them and it keeps the ones it has, or ask somebody who may edit the project's variables.", ct).ConfigureAwait(false);
+        if (!mayChange) await EnsureMayAsync(Permission.VariableEdit, spaceId, ScopeOf(project, target), "You may publish this app but not change its variables. Publish without them and it keeps the ones it has, or ask somebody who may edit the project's variables.", ct).ConfigureAwait(false);
 
-        return plan;
+        // Added after that question: these are Squid's own, and whoever may publish the app may have a database made for it.
+        return Summarize(DatabaseVariables.AddTo(planned, stored, target.EnvironmentId, target.Database), stored, target, await StoredForPartsAsync(project, spaceId, target, given, stored, ct).ConfigureAwait(false));
     }
 
     public async Task<bool> ApplyAsync(int variableSetId, int environmentId, AppVariablePlan plan, CancellationToken ct)
@@ -223,7 +228,7 @@ public sealed class AppVariableService(IAppVariableDataProvider data, IResourceS
         var leftHere = left.Where(v => v.AppliesIn(target.EnvironmentId)).ToList();
         var here = added.Select(p => p.Part).Concat(leftHere.Select(v => v.Part)).Select(part => part == null ? AppVariableNames.Prefix : AppVariableNames.PartPrefix).Distinct().ToList();
 
-        return new AppVariablePlan { Variables = planned, StoredForParts = storedForParts, HasAny = added.Count > 0 || left.Count > 0, HasAnyInEnvironment = here.Count > 0, PrefixesInEnvironment = here };
+        return new AppVariablePlan { Variables = planned, StoredForParts = storedForParts, HasAny = added.Count > 0 || left.Count > 0, HasAnyInEnvironment = here.Count > 0, PrefixesInEnvironment = here, NamesInEnvironment = added.Where(p => p.Part == null).Select(p => p.Name).Concat(leftHere.Where(v => v.Part == null).Select(v => v.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase) };
 
         bool ReachesTheApp(StoredAppVariable variable) => variable.Part == null || target.Parts.Contains(variable.Part);
     }

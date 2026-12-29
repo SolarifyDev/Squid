@@ -9,6 +9,7 @@ using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing.AppVariables;
+using Squid.Core.Services.Publishing.Databases;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
@@ -42,7 +43,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, IOwnStepsGuard ownSteps, IKeptFolderGuard keptFolder, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, IOwnStepsGuard ownSteps, IKeptFolderGuard keptFolder, AppDatabases databases, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -70,9 +71,11 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
         await ChooseKeptFolderAsync(isPreview: false, ct).ConfigureAwait(false);
+        await ChooseDatabaseAsync(isPreview: false, ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
         EnsureRecipeKeepsFiles();
+        EnsureRecipeMakesDatabase();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
@@ -85,6 +88,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LeaveScriptsOutOfKeptStepsAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await StoreVariablesAsync(ct).ConfigureAwait(false);
+        await StoreDatabasePasswordAsync(ct).ConfigureAwait(false);
         await EnsureReleaseAsync(ct).ConfigureAwait(false);
         await EnsureDeployableAsync(ct).ConfigureAwait(false);
         await EnsureNothingNewerAsync(ct).ConfigureAwait(false);
@@ -158,6 +162,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var found = placed.Select(m => TargetKinds.Of(m.Endpoint)).OfType<ActionTargetKind>().Distinct().Order().ToList();
 
         EnsureFilesAreOnOneServer(placed);
+        EnsureDatabaseIsOnOneServer(placed);
 
         if (found.Count == 0 || RunsOn(_ctx.Recipe, found)) return;
 
@@ -175,7 +180,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var project = _ctx.Project;
         var projectGroupId = _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false);
         var willOwnIt = project == null && _ctx.Command.Variables is { Count: > 0 } && GivesNewAppToItsPublisher && await ownership.WillOwnAsync(_ctx.Package.SpaceId, projectGroupId, _ctx.Command.EnvironmentId, ct).ConfigureAwait(false);
-        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt) { Parts = PartNames(_ctx.Parts), PartsElsewhere = _ctx.ExistingRelease == null ? [] : PartNames(_ctx.PartsBefore), NewParts = PartNames(_ctx.Parts).Except(PartNames(_ctx.PartsBefore)).ToList() };
+        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt) { Parts = PartNames(_ctx.Parts), PartsElsewhere = _ctx.ExistingRelease == null ? [] : PartNames(_ctx.PartsBefore), NewParts = PartNames(_ctx.Parts).Except(PartNames(_ctx.PartsBefore)).ToList(), Database = new DatabaseConnectionChange(_ctx.ConnectionBefore, ConnectionNow()) };
 
         _ctx.Variables = await appVariables.PlanAsync(project, _ctx.Package.SpaceId, target, _ctx.Command.Variables, ct).ConfigureAwait(false);
 
@@ -190,7 +195,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Inputs, PassesVariables = _ctx.Variables.HasAny, KeepsFiles = _ctx.KeepsFiles, Parts = _ctx.Parts };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Inputs, PassesVariables = _ctx.Variables.HasAny, KeepsFiles = _ctx.KeepsFiles, HasDatabase = _ctx.HasDatabase, Parts = _ctx.Parts };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
     }
@@ -264,7 +269,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     }
 
     // Also with nothing changed here: a value corrected on the Variables page is meant for the next publish, whichever version it is. A release may also still name a folder the app kept before.
-    private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment || _ctx.FolderBefore != null;
+    private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment || _ctx.FolderBefore != null || _ctx.DatabaseBefore != null;
 
     // The checks a deployment makes when it is created (the lifecycle lets this release go to the environment, the roles have targets), made before the commit so a refusal keeps nothing.
     private async Task EnsureDeployableAsync(CancellationToken ct)
@@ -366,6 +371,12 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
         // The servers with its files, when none of its targets has any.
         public List<string> FilesElsewhere { get; set; }
+
+        public bool HasDatabase { get; set; }
+        public bool HasDatabaseHere { get; set; }
+        public string DatabaseBefore { get; set; }
+        public string ConnectionBefore { get; set; }
+        public string DatabaseElsewhere { get; set; }
 
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }

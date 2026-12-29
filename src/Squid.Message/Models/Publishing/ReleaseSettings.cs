@@ -12,6 +12,9 @@ public static class ReleaseSettings
     /// <summary>It was made when the app kept no folder, so it would start without the kept files.</summary>
     public const string Files = "files";
 
+    /// <summary>It was made when the app had no database, so it would start without it.</summary>
+    public const string Database = "database";
+
     /// <summary>It was made with other steps than the ones to be kept, or with the ones to be replaced.</summary>
     public const string Steps = "steps";
 }

@@ -40,11 +40,11 @@ public static class PlanInputs
 
     /// <summary>
     /// Whether a value says what is stored already. An empty one says the same as none, so nothing is added for an optional input nobody gave.
-    /// Not for the folder an app keeps: there it is somebody's answer, and Squid would go on asking.
+    /// Not for the folder an app keeps, nor for its database: there it is somebody's answer, and Squid would go on asking.
     /// </summary>
     public static bool SaysTheSame(string variable, string stored, string value)
     {
-        if (variable == KeptFilesOfRelease.Variable) return stored == value;
+        if (variable == KeptFilesOfRelease.Variable || variable == KeptFilesOfRelease.DatabaseVariable) return stored == value;
 
         return (stored ?? string.Empty) == (value ?? string.Empty);
     }

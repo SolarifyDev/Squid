@@ -75,6 +75,9 @@ public static class AppDatabase
         return plan;
     }
 
+    /// <summary>The volume the script puts the database's files in.</summary>
+    public static string VolumeOf(string packageId, int projectId, int environmentId) => $"{ContainerAppPlan.ContainerNameBase(packageId)}-p{projectId}-e{environmentId}-database-data";
+
     internal static string Script(string packageId, int version = Version)
     {
         return RecipeScript.RenderAlone(Template, new Dictionary<string, string>(StringComparer.Ordinal)

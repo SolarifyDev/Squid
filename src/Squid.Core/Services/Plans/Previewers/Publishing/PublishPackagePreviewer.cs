@@ -117,6 +117,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
 
         foreach (var line in KeptFilesLines(publish.KeptFiles)) yield return line;
 
+        foreach (var line in DatabaseLines(publish.Database)) yield return line;
+
         foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.Part == null ? string.Empty : $" of the part {V(variable.Part)}")}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead" : string.Empty)}";
 
         foreach (var part in publish.Parts ?? []) yield return PartLine(part);
@@ -142,6 +144,24 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         if (files?.Written is { } written) yield return $"The app seems to write files while it runs ({V(written.File)}{(written.Folders.Count == 0 ? string.Empty : $": {Join(written.Folders)}")}). They are lost with every new version, unless inputs.keepFolder names their folder in the container";
 
         if (files?.FolderBefore != null && files.FolderBefore != files.Folder) yield return $"The files kept in {V(files.FolderBefore)} until now stay on the server, but the app no longer has them";
+    }
+
+    private static IEnumerable<string> DatabaseLines(PublishPreviewDatabaseDto database)
+    {
+        if (database?.Kind != null)
+        {
+            yield return $"{(database.KindBefore == null ? "Make" : "Keep")} a {V(database.Kind)} database for the app on the same server, which only the app reaches. The app finds it with {Join(database.Variables)}";
+
+            if (database.KindBefore == null) yield return "Its data stays there over new versions. Going back to an earlier version does not bring earlier data back. This is no backup";
+        }
+
+        if (database?.Migrations is { } migrations) yield return $"The project changes its tables with {V(migrations)}. If the app does so when it starts, that happens before the new version replaces the running one, and going back to an earlier version does not undo it";
+
+        if (database?.OnlyOnServer is { } server) yield return $"The data of the app is on {V(server)} and on none of the targets, so the deployment will stop there and change nothing. Publish to that server";
+
+        if (database?.Needed is { } needed) yield return $"The app seems to need a {V(needed.Kind)} database ({V(needed.File)}), and nothing gives it one. inputs.database = {V(needed.Kind)} has Squid make one on the same server, or give the address of one in the variable {V(needed.Variable)}";
+
+        if (database is { Kind: null, KindBefore: not null }) yield return $"The app no longer gets its {V(database.KindBefore)} database. The data stays on the server";
     }
 
     // Whoever approves the plan reads what is built, started and opened, and for a changed part what it was. A value is never cut short: its end would be approved unseen.

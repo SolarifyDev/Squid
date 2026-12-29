@@ -59,6 +59,20 @@ public class StepsAnswerRulesTests
         foreach (var command in news) command.PersonsDecisions.Count.ShouldBe(ofANewApp);
     }
 
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData("", 1)]
+    [InlineData("postgresql", 1)]
+    public void ADatabase_IsAPersonsDecision_AlsoForANewApp(string kind, int decisions)
+    {
+        var package = new PublishPackageCommand();
+        if (kind != null) package.Inputs["DATABASE"] = kind;
+
+        ITakesPersonsDecision[] commands = [package, new PublishAppCommand { Database = kind }, new PublishAppCommand { ProjectId = 7, Database = kind }, new StartAppSetupCommand { Database = kind }];
+
+        foreach (var command in commands) command.PersonsDecisions.Count.ShouldBe(decisions);
+    }
+
     private static List<string>[] ErrorsOf(string steps, string sha) =>
     [
         Names(new PublishPackageCommandValidator().Validate(new PublishPackageCommand { Steps = steps, StepsSha256 = sha })),

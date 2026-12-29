@@ -199,6 +199,16 @@
           "Name": "keepFolder",
           "Type": "ContainerFolder",
           "Optional": true
+        },
+        {
+          "Name": "database",
+          "Type": "DatabaseKind",
+          "Optional": true
+        },
+        {
+          "Name": "databaseVariable",
+          "Type": "VariableName",
+          "Optional": true
         }
       ]
     },

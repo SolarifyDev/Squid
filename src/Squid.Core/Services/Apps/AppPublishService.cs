@@ -157,8 +157,10 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
         await KeepInputAsync(PlanInputNames.ContainerPort, _ctx.Command.ContainerPort?.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
         await KeepInputAsync(PlanInputNames.HealthPath, _ctx.Command.HealthPath, ct).ConfigureAwait(false);
 
-        // Publishing itself remembers this one, because an empty value means something there.
+        // Publishing itself remembers these, because an empty value means something there.
         if (_ctx.Command.KeepFolder != null) _ctx.Inputs[PlanInputNames.KeepFolder] = _ctx.Command.KeepFolder;
+        if (_ctx.Command.Database != null) _ctx.Inputs[PlanInputNames.Database] = _ctx.Command.Database;
+        if (_ctx.Command.DatabaseVariable != null) _ctx.Inputs[PlanInputNames.DatabaseVariable] = _ctx.Command.DatabaseVariable;
     }
 
     private async Task KeepInputAsync(string name, string given, CancellationToken ct)

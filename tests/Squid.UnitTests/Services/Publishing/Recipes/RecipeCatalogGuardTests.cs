@@ -53,7 +53,9 @@ public class RecipeCatalogGuardTests
         [PlanInputType.ContainerImage] = "registry.example.com/shop:1.2.0",
         [PlanInputType.KubernetesNamespace] = "apps",
         [PlanInputType.HttpPath] = "/healthz",
-        [PlanInputType.ContainerFolder] = "/app/data"
+        [PlanInputType.ContainerFolder] = "/app/data",
+        [PlanInputType.DatabaseKind] = "postgresql",
+        [PlanInputType.VariableName] = "DATABASE_URL"
     };
 
     internal static IReadOnlyList<IDeployRecipe> Recipes() => typeof(IDeployRecipe).Assembly.GetTypes()

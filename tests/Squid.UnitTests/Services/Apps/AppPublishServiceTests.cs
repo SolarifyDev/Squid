@@ -88,10 +88,12 @@ public class AppPublishServiceTests
         command.ContainerPort = 3000;
         command.HealthPath = "/healthz";
         command.KeepFolder = "/data";
+        command.Database = "postgresql";
+        command.DatabaseVariable = "DB_URL";
 
         await PublishAsync(command);
 
-        _published.Inputs.ShouldBe(new Dictionary<string, string> { ["containerPort"] = "3000", ["healthPath"] = "/healthz", ["keepFolder"] = "/data" }, ignoreOrder: true);
+        _published.Inputs.ShouldBe(new Dictionary<string, string> { ["containerPort"] = "3000", ["healthPath"] = "/healthz", ["keepFolder"] = "/data", ["database"] = "postgresql", ["databaseVariable"] = "DB_URL" }, ignoreOrder: true);
     }
 
     // Publishing remembers the folder; an empty one is an answer of its own.
@@ -102,12 +104,13 @@ public class AppPublishServiceTests
     {
         ExistingApp();
         var command = NewVersion();
-        command.KeepFolder = given;
+        command.KeepFolder = command.Database = given;
 
         await PublishAsync(command);
 
         _published.Inputs.TryGetValue("keepFolder", out var passed).ShouldBe(said);
         passed.ShouldBe(given);
+        _published.Inputs.ContainsKey("database").ShouldBe(said);
     }
 
     [Fact]

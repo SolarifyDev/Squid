@@ -4,6 +4,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Databases;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Settings.Apps;
@@ -28,7 +29,7 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IKeptFolderGuard keptFolder, IPublishedProjectDataProvider publishedProjects, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IKeptFolderGuard keptFolder, IAppDatabaseGuard databaseGuard, IPublishedProjectDataProvider publishedProjects, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
@@ -64,6 +65,21 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         foreach (var before in kept.Values) keptFolder.EnsureMayChange(before, command.KeepFolder);
 
         return command.KeepFolder;
+    }
+
+    // Of a new app too: making one is for a person to decide.
+    private async Task<string> CheckedDatabaseAsync(StartAppSetupCommand command, CancellationToken ct)
+    {
+        if (command.Database == null) return null;
+
+        var app = command.ProjectId is { } projectId ? await apps.FindAppAsync(command.SpaceId.GetValueOrDefault(), projectId, ct).ConfigureAwait(false) : null;
+        var stored = app == null ? [] : await publishedProjects.FindEnvironmentVariableValuesAsync(app.VariableSetId, KeptFilesOfRelease.DatabaseVariable, ct).ConfigureAwait(false);
+
+        if (stored.Count == 0) databaseGuard.EnsureMayChange(null, command.Database);
+
+        foreach (var before in stored.Values) databaseGuard.EnsureMayChange(before, command.Database);
+
+        return command.Database;
     }
 
     // There is no file to ask about before the repository is read, and none of the files a build takes public values from is taken from one. Publishing asks again, whatever the version holds.
@@ -102,6 +118,8 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         ContainerPort = command.ContainerPort,
         HealthPath = command.HealthPath,
         KeepFolder = await CheckedKeepFolderAsync(command, ct).ConfigureAwait(false),
+        Database = await CheckedDatabaseAsync(command, ct).ConfigureAwait(false),
+        DatabaseVariable = command.DatabaseVariable,
         PackageSha256 = command.PackageSha256,
         WithoutPackageScripts = command.WithoutPackageScripts,
         Steps = await CheckedStepsAnswerAsync(command, ct).ConfigureAwait(false),

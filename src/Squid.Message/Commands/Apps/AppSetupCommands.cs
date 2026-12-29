@@ -60,6 +60,15 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     public string KeepFolder { get; set; }
 
     /// <summary>
+    /// Optional: <c>postgresql</c> has Squid make a database for the app on its server, which only the app reaches. Left out, it stays as it is for the app; an empty text stops giving it to the app, and its data stays on the
+    /// server. Only a person decides either.
+    /// </summary>
+    public string Database { get; set; }
+
+    /// <summary>Optional: the variable the app reads the address of that database from, when it is not the one its package names. Left out, it stays as it is.</summary>
+    public string DatabaseVariable { get; set; }
+
+    /// <summary>
     /// Optional: the variables the app itself runs with, where it is published to. One that is not named here keeps what it has. For a new app whoever publishes it may give them, as they become its owner;
     /// otherwise it needs the permission to edit the project's variables.
     /// </summary>
@@ -86,7 +95,7 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     /// <summary>With <c>replace</c>: the steps that may be lost, by the <c>stepsSha256</c> of the refusal. When they are others by now, it is asked again.</summary>
     public string StepsSha256 { get; set; }
 
-    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps), .. KeepFolderAnswer.DecisionsOf(KeepFolder, isNewApp: ProjectId == null)];
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps), .. KeepFolderAnswer.DecisionsOf(KeepFolder, isNewApp: ProjectId == null), .. DatabaseAnswer.DecisionsOf(Database)];
 }
 
 public class StartAppSetupResponse : SquidResponse<AppSetupDto>

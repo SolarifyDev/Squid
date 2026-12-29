@@ -39,7 +39,11 @@ public sealed partial class PublishService
         if (_ctx.KeepsFolderHere && !_ctx.OwnSteps.Mention(KeptFilesOfRelease.Variable))
             throw new RecipeInputInvalidException(PlanInputNames.KeepFolder, $"the app's steps were changed by hand and do not take along the files in '{_ctx.Inputs[PlanInputNames.KeepFolder].Trim()}', so the app would start without them. Let Squid make the steps again, or give an empty value to stop keeping the folder");
 
-        foreach (var (name, value) in _ctx.InputValues)
+        if (_ctx.HasDatabaseHere && !_ctx.OwnSteps.Mention(KeptFilesOfRelease.DatabaseVariable))
+            throw new RecipeInputInvalidException(PlanInputNames.Database, "the app's steps were changed by hand and do not start its database, so the app would not reach it. Let Squid make the steps again, or give an empty value to go on without the database");
+
+        // Which variable the address is in is no matter of the steps.
+        foreach (var (name, value) in _ctx.InputValues.Where(i => i.Key != PlanInputNames.DatabaseVariable))
             if (await IsNewAsync(name, value, ct).ConfigureAwait(false) && !_ctx.OwnSteps.Mention(PlanInputVariables.Name(name)))
                 throw new RecipeInputInvalidException(name, $"the app's steps were changed by hand and do not use this value. {AddItToTheSteps}");
     }

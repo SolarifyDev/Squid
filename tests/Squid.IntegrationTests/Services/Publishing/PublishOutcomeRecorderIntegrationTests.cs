@@ -87,6 +87,29 @@ public class PublishOutcomeRecorderIntegrationTests : IntegrationTestBase<Publis
         (await FilesAsync()).Select(v => v.MachineName).ShouldBe([machines[1].Name, machines[0].Name], ignoreOrder: true, "the files are still on it");
     }
 
+    [Fact]
+    public async Task ADatabase_IsKnownBeforeItsRun_AndHasToBeThereOnlyOnceTheServerSaidSo()
+    {
+        const string volume = "squid-shop-p7-e3-database-data";
+        var machine = await InsertMachineAsync("db-1");
+        ServerVolume Row() => new() { SpaceId = 1, MachineId = machine.Id, MachineName = machine.Name, Volume = volume, Kind = ServerVolumeKinds.Database, ProjectId = 7, EnvironmentId = 3, AppName = "Shop", EnvironmentName = "Test", IsMade = false };
+        async Task<ServerVolume> KnownAsync() => (await Run<IServerVolumeStore, List<ServerVolume>>(s => s.FindDatabasesAsync(7, CancellationToken.None))).ShouldHaveSingleItem();
+
+        await Run<IServerVolumeStore>(s => s.ExpectDatabaseAsync(Row(), CancellationToken.None));
+        await Run<IServerVolumeStore>(s => s.ExpectDatabaseAsync(Row(), CancellationToken.None));
+        (await KnownAsync()).ShouldSatisfyAllConditions(v => v.IsMade.ShouldBeFalse(), v => v.Version.ShouldBeNull());
+
+        await Run<IDeploymentLifecycle>(async lifecycle =>
+        {
+            lifecycle.Initialize(new DeploymentTaskContext { AllTargets = [machine], Project = new Project { Id = 7, SpaceId = 1, Name = "Shop" }, Environment = new Squid.Core.Persistence.Entities.Deployments.Environment { Id = 3, Name = "Test" }, Deployment = new Deployment { Id = 1 } });
+
+            await lifecycle.EmitAsync(Output(machine.Name, Line("databaseVolume", ("volume", volume), ("version", "17"))), CancellationToken.None);
+        });
+
+        (await KnownAsync()).ShouldSatisfyAllConditions(v => v.IsMade.ShouldBeTrue(), v => v.Version.ShouldBe(17));
+        (await FilesAsync()).ShouldBeEmpty("a database is no kept folder: nothing that lists or deletes those may touch it");
+    }
+
     // The app is online by then.
     [Fact]
     public async Task FilesThatCannotBeRecorded_AreNoFailureOfTheDeployment()
