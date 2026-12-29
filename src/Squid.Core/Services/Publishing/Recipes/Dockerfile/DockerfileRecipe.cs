@@ -20,7 +20,7 @@ public sealed class DockerfileRecipe : IDeployRecipe
     {
         ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
         TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
-        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerPortInput(), ContainerAppPlan.KeepFolderInput()],
+        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerPortInput(), ContainerAppPlan.KeepFolderInput(), .. ContainerAppPlan.DatabaseInputs()],
         PassesVariables = true,
         RunsParts = true
     };
@@ -43,11 +43,12 @@ public sealed class DockerfileRecipe : IDeployRecipe
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
 
         AppVariables.AddValues(context, values);
+        AppDatabase.AddValues(context, values);
         KeptFiles.AddValues(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, AppVariables.ScriptParts(context)));
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, [.. AppVariables.ScriptParts(context), .. AppDatabase.ScriptParts(context)]));
 
-        return Task.FromResult(AppVariables.AskFor(context, plan));
+        return Task.FromResult(AppDatabase.AddStep(context, AppVariables.AskFor(context, plan)));
     }
 
     // The port the package declares. When it declares none the request has to give one, which the script reads at deploy time; the process then holds no port at all.

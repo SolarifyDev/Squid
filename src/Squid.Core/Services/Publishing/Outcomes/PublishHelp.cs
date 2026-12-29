@@ -40,6 +40,10 @@ public static class PublishHelp
         [PublishFailureCodes.KeptFilesGone] = new(Server, OpenLog, Retry),
         [PublishFailureCodes.KeptFilesElsewhere] = new(Server, OpenLog, Retry),
         [PublishFailureCodes.KeptFilesTooLarge] = new(Publisher, ChangeField, OpenLog, Retry) { Fields = ["keepFolder"] },
+        [PublishFailureCodes.DatabaseFilesGone] = new(Server, OpenLog, Retry),
+        [PublishFailureCodes.DatabaseElsewhere] = new(Server, OpenLog, Retry),
+        [PublishFailureCodes.DatabaseNotReady] = new(Server, OpenLog, Retry),
+        [PublishFailureCodes.DatabasePasswordWrong] = new(Publisher, OpenDeploy, OpenLog, Retry),
         [PublishFailureCodes.Unknown] = new(Publisher, OpenLog, Retry),
 
         // How a run ended

@@ -84,6 +84,42 @@ public abstract class PublishRecipeDockerTest
 
         public string ServerName { get; set; }
 
+        /// <summary>The kind of database Squid makes for it; null for an app that has none, empty for one that has none here but does in another environment.</summary>
+        public string Database { get; set; }
+
+        public string DatabasePassword { get; set; } = Guid.NewGuid().ToString("N");
+
+        /// <summary>The volume Squid remembers on this server.</summary>
+        public string KnownDatabase { get; set; }
+
+        public string DatabaseElsewhere { get; set; }
+
+        public string DatabaseContainer => $"{ContainerName}-database";
+
+        /// <summary>The step before the app's, as the plan has it. Another version of PostgreSQL than the plan's is for a machine that has only that one.</summary>
+        public async Task<ScriptRun> RunDatabaseStepAsync(int version = AppDatabase.Version) => Run("/bin/bash", [await PrepareDatabaseStepAsync(version)], null, TimeSpan.FromMinutes(5), _root);
+
+        public async Task<RunningScript> StartDatabaseStepAsync(int version, DockerShim shim) => RunningScript.Start(await PrepareDatabaseStepAsync(version), shim, _root);
+
+        private async Task<string> PrepareDatabaseStepAsync(int version)
+        {
+            var context = new RecipeRenderContext { PackageId = PackageId, Facts = new PackageFacts { Values = { [PackageFactKeys.DockerfileExposePort] = "8080" } }, TargetRoles = ["web"], HasDatabase = true };
+            var action = (await new DockerfileRecipe().RenderAsync(context, CancellationToken.None)).Steps.Single(s => s.Name == AppDatabase.StepName).Actions[0];
+            var script = action.Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptBody];
+            var prefix = action.Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix];
+            var path = Path.Combine(_root, $"database-{++_deployments}.sh");
+
+            script.ShouldBe(AppDatabase.Script(PackageId));
+
+            if (version != AppDatabase.Version) script = AppDatabase.Script(PackageId, version);
+
+            await File.WriteAllTextAsync(path, Substitute(script, "/not-used-by-this-step", "1.0.0", null, false));
+
+            if (!WithoutVariablesFile) File.WriteAllBytes(VariablesFile, ScriptVariablesFile.Build(prefix, [new() { Name = AppDatabase.PasswordVariable, Value = DatabasePassword }]).Content);
+
+            return path;
+        }
+
         /// <summary>The parts it runs as; null for an app that never had any.</summary>
         public List<AppPart> Parts { get; set; }
 
@@ -122,7 +158,7 @@ public abstract class PublishRecipeDockerTest
         {
             if (!HasVariables || WithoutVariablesFile) return;
 
-            var prefix = plan.Steps[1].Actions[0].Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix];
+            var prefix = plan.Steps[^1].Actions[0].Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix];
             var named = (Variables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key), v.Value)).Concat((PartVariables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key.Name, v.Key.Part), v.Value)));
             var variables = named.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = v.Name, Value = v.Value }).ToList();
 
@@ -214,8 +250,8 @@ public abstract class PublishRecipeDockerTest
             AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, KeepsFiles = KeepFolder != null, Parts = Parts }, CancellationToken.None);
-            var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, KeepsFiles = KeepFolder != null, HasDatabase = Database != null, Parts = Parts }, CancellationToken.None);
+            var script = UseStandInServer(Substitute(plan.Steps[^1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
             foreach (var (name, value) in Constants) script = SetConstant(script, name, value);
@@ -246,6 +282,9 @@ public abstract class PublishRecipeDockerTest
             if (KeepFolder != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.KeepFolder), KeepFolder);
             if (KnownFiles != null) variables.Set(KeptFiles.KnownVariable, KnownFiles);
             if (FilesElsewhere != null) variables.Set(KeptFiles.ElsewhereVariable, FilesElsewhere);
+            if (Database != null) variables.Set(PlanInputVariables.Name(PlanInputNames.Database), Database);
+            if (KnownDatabase != null) variables.Set(AppDatabase.KnownVariable, KnownDatabase);
+            if (DatabaseElsewhere != null) variables.Set(AppDatabase.ElsewhereVariable, DatabaseElsewhere);
             if (ServerName != null) variables.Set(KeptFiles.ServerVariable, ServerName);
 
             if (!keepIdTokens)
@@ -410,6 +449,8 @@ public abstract class PublishRecipeDockerTest
             Run("docker", ["network", "rm", ContainerName], null, TimeSpan.FromSeconds(60));
 
             foreach (var volume in KeepFolder == null ? [] : Volumes()) Run("docker", ["volume", "rm", volume], null, TimeSpan.FromSeconds(60));
+
+            foreach (var volume in Database == null ? [] : new[] { "data", "backups" }) Run("docker", ["volume", "rm", $"{DatabaseContainer}-{volume}"], null, TimeSpan.FromSeconds(60));
 
             foreach (var image in Run("docker", ["images", "--filter", $"reference={ContainerName}.*", "--format", "{{.Repository}}:{{.Tag}}"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 Run("docker", ["rmi", "-f", image], null, TimeSpan.FromSeconds(60));

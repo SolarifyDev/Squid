@@ -23,7 +23,7 @@ public static class BuildPlan
     {
         ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
         TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
-        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerAppPlan.KeepFolderInput()],
+        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerAppPlan.KeepFolderInput(), .. ContainerAppPlan.DatabaseInputs()],
         PassesVariables = true,
         ChangesOnlyWhenNamed = true,
         Builds = true
@@ -43,11 +43,12 @@ public static class BuildPlan
         values["LeastFreeDiskMegabytes"] = Number(LeastFreeDiskMegabytes);
 
         AppVariables.AddValues(context, values);
+        AppDatabase.AddValues(context, values);
         KeptFiles.AddValues(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, AppVariables.ScriptParts(context)));
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, [.. AppVariables.ScriptParts(context), .. AppDatabase.ScriptParts(context)]));
 
-        return AppVariables.AskFor(context, plan);
+        return AppDatabase.AddStep(context, AppVariables.AskFor(context, plan));
     }
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);

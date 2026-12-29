@@ -77,7 +77,13 @@ public enum PlanInputType
     HttpPath = 4,
 
     /// <summary>The absolute path of a folder in the app's container, one its files are kept in. Never a folder of the server.</summary>
-    ContainerFolder = 5
+    ContainerFolder = 5,
+
+    /// <summary>One of <see cref="AppDatabaseKinds"/>.</summary>
+    DatabaseKind = 6,
+
+    /// <summary>The name of a variable of the app: letters, digits and underscores, not starting with a digit.</summary>
+    VariableName = 7
 }
 
 /// <summary>The names recipes declare their inputs under.</summary>
@@ -91,9 +97,19 @@ public static class PlanInputNames
 
     public const string KeepFolder = "keepFolder";
 
+    public const string Database = "database";
+
+    public const string DatabaseVariable = "databaseVariable";
+
     public const string Image = "image";
 
     public const string Namespace = "namespace";
+}
+
+/// <summary>The databases Squid can make for an app.</summary>
+public static class AppDatabaseKinds
+{
+    public const string PostgreSql = "postgresql";
 }
 
 /// <summary>The project variable an input is stored in.</summary>
