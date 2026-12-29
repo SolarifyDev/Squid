@@ -20,6 +20,9 @@ public interface IAppSourceStore : ISingletonDependency
     /// <summary>The host refused this remembered token. It is kept: a host can be wrong for a while.</summary>
     Task MarkRefusedAsync(string protectedToken, CancellationToken ct);
 
+    /// <summary>The host let this remembered token in, so an earlier refusal no longer counts.</summary>
+    Task MarkAcceptedAsync(string protectedToken, CancellationToken ct);
+
     /// <returns>Whether there was one, kept or with an open run.</returns>
     Task<bool> RemoveTokenAsync(int spaceId, int projectId, CancellationToken ct);
 
@@ -88,6 +91,8 @@ public sealed class AppSourceStore(AssistantDb db) : IAppSourceStore
     private const string DeleteOthersSql = "DELETE FROM app_source s USING app_setup_run r WHERE r.id = $1 AND r.project_id IS NOT NULL AND s.project_id IS NULL AND s.space_id = r.space_id AND lower(s.package_id) = lower(r.package_id)";
 
     private const string MarkRefusedSql = "UPDATE app_source SET access_token_refused_date = COALESCE(access_token_refused_date, now()) WHERE protected_access_token = $1";
+
+    private const string MarkAcceptedSql = "UPDATE app_source SET access_token_refused_date = NULL WHERE protected_access_token = $1 AND access_token_refused_date IS NOT NULL";
 
     private const string RemoveTokenSql = """
         WITH kept AS (
@@ -164,6 +169,8 @@ public sealed class AppSourceStore(AssistantDb db) : IAppSourceStore
     }
 
     public Task MarkRefusedAsync(string protectedToken, CancellationToken ct) => db.ExecuteAsync(MarkRefusedSql, [protectedToken], ct);
+
+    public Task MarkAcceptedAsync(string protectedToken, CancellationToken ct) => db.ExecuteAsync(MarkAcceptedSql, [protectedToken], ct);
 
     public async Task<bool> RemoveTokenAsync(int spaceId, int projectId, CancellationToken ct) => (await db.QueryAsync(RemoveTokenSql, [spaceId, projectId], r => r.GetInt32(0), ct).ConfigureAwait(false)).Count > 0;
 

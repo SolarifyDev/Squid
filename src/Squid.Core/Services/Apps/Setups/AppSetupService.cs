@@ -59,7 +59,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
     // Two starts at the same moment may find the same name free. One gets it; the other looks again, unless it is the same address, and then it is refused as any second start is.
     private async Task<int> AddAsync(AppSetupRun run, StartAppSetupCommand command, IReadOnlyList<PublicValueConfirmation> confirmed, CancellationToken ct)
     {
-        var limits = new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace, setting.MaxFetchingPerPerson, setting.MaxFetchingPerSpace, setting.MaxFetching);
+        var limits = AppSetupLimits.Of(setting);
         var extras = new AppSetupExtras(variables.Protect(command.Variables, run.SpaceId), tokens.Protect(command.AccessToken, command.AccessTokenUser), confirmed);
 
         while (true)

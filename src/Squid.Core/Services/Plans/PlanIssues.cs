@@ -1,6 +1,7 @@
 using FluentValidation;
 using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Common.Exceptions;
@@ -160,7 +161,7 @@ public static class PlanIssues
     public static PlanIssueDto PreviewFailed(string message) => new() { Code = PlanIssueCodes.PreviewFailed, Message = $"The checks of {message} could not run; it cannot be planned until they can. The server log has the details." };
 
     /// <summary>The one issue of an exception that is not a validation failure: its code by kind (<see cref="PlanIssueCodes.Rejected"/> when no kind fits) and its message.</summary>
-    public static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = MessageOf(exception) };
+    public static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), Field = (exception as AppSourcePublishRefusedException)?.Field, ErrorKind = ErrorKindOf(exception), Message = MessageOf(exception) };
 
     // Keep missing-resource plan issues indistinguishable from cross-space ResourceNotFoundException so plans cannot act as an existence oracle.
     private static string MessageOf(Exception exception) => exception switch
@@ -181,6 +182,7 @@ public static class PlanIssues
         Secrets.Exceptions.RevealNeedsAPersonException => PlanIssueCodes.RevealNeedsAPerson,
         AssistantOperationNotAllowedException => PlanIssueCodes.AssistantOperationNotAllowed,
         AssistantProtectedEnvironmentException => PlanIssueCodes.AssistantProtectedEnvironment,
+        AppSourcePublishRefusedException refused => refused.Code,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
         ResourceNotFoundException or IResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,

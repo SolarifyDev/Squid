@@ -113,6 +113,19 @@ public class AppController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>
+    /// Publishes a commit of the repository the app was last published from, with the access token kept for it when there is one. It returns once the deployment is queued. Refused with 409 when the repository is at another
+    /// commit than <c>seenCommit</c>, takes too long to read, or a person has to answer something first; <c>errorKind</c> says which.
+    /// </summary>
+    [CanonicalRoute("POST", "{projectId:int}/source/publish")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PublishAppSourceResponse))]
+    public async Task<IActionResult> PublishAppSourceAsync([FromBody] PublishAppSourceCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<PublishAppSourceCommand, PublishAppSourceResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>Forgets the access token kept for the app's private repository. The version online stays; the next publish from there needs a token again.</summary>
     [CanonicalRoute("DELETE", "{projectId:int}/source/access-token")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RemoveAppAccessTokenResponse))]

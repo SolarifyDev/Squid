@@ -229,7 +229,23 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantLocalEnginesDisabledException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
+        { typeof(Squid.Core.Services.Apps.Exceptions.AppSourcePublishRefusedException), HttpStatusCode.Conflict },
     };
+
+    // Clients branch on these codes, as an error kind here and as the code of a plan's issue: renaming one is a breaking change.
+    [Theory]
+    [InlineData(Squid.Core.Services.Apps.Exceptions.AppSourcePublishRefusedException.NoSource, "source_not_set", null)]
+    [InlineData(Squid.Core.Services.Apps.Exceptions.AppSourcePublishRefusedException.CommitNeeded, "source_commit_needed", "seenCommit")]
+    [InlineData(Squid.Core.Services.Apps.Exceptions.AppSourcePublishRefusedException.CommitMoved, "source_commit_moved", "seenCommit")]
+    [InlineData(Squid.Core.Services.Apps.Exceptions.AppSourcePublishRefusedException.TookTooLong, "source_took_too_long", null)]
+    [InlineData(Squid.Core.Services.Apps.Exceptions.AppSourcePublishRefusedException.TooManyReads, "source_too_many_reads", null)]
+    public void ACommitThatIsNotPublished_SaysWhy_TheSameWayInBothPlaces(string code, string expected, string field)
+    {
+        var refused = new Squid.Core.Services.Apps.Exceptions.AppSourcePublishRefusedException(code, "why");
+        var issue = Squid.Core.Services.Plans.PlanIssues.Single(refused);
+
+        (code, SquidErrorResponses.From(refused).ErrorKind, issue.Code, issue.Field, issue.Message).ShouldBe((expected, expected, expected, field, "why"));
+    }
 
     [Fact]
     public void ValuesNobodyConfirmed_AreNamedOneByOne()

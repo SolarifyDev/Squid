@@ -44,6 +44,9 @@ public sealed class GitHttpsServer : IAsyncLifetime
     /// <summary>Answers "not found" instead of "not allowed", as GitHub does for a token that may not read the repository.</summary>
     public bool HidesPrivate { get; set; }
 
+    /// <summary>Runs before a request for <c>private/</c> is answered.</summary>
+    public Func<Task> BeforeAnswer { get; set; }
+
     /// <summary>Every path that was asked for with a credential.</summary>
     public ConcurrentBag<string> AskedWithCredential { get; } = [];
 
@@ -107,6 +110,8 @@ public sealed class GitHttpsServer : IAsyncLifetime
         ReceivedAuthorization = context.Request.Headers.Authorization;
 
         if (!string.IsNullOrEmpty(ReceivedAuthorization)) AskedWithCredential.Add(path);
+
+        if (path.StartsWith("/private/") && BeforeAnswer is { } before) await before();
 
         if (path.StartsWith("/private/") && ReceivedAuthorization != "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(Accepts)))
         {

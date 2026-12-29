@@ -99,7 +99,7 @@ public class McpToolTableTests
         schema["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldBe(["projectId"]);
         properties.ShouldNotContain("packageId");
         new[] { "version", "sizeBytes", "sha256", "mode", "spaceId", "idempotencyKey" }.ShouldBeSubsetOf(properties);
-        foreach (var said in new[] { "curl", "mode \"page\"", McpTools.WaitUpload, McpTools.PreviewPlan, "App_PublishApp", "A service account's key" }) tool.ProtocolTool.Description.ShouldContain(said);
+        foreach (var said in new[] { "curl", "mode \"page\"", McpTools.WaitUpload, McpTools.PreviewPlan, "App_PublishApp", "App_PublishAppSource", "seenCommit", "A service account's key" }) tool.ProtocolTool.Description.ShouldContain(said);
     }
 
     // Only a Low change can be a direct tool: a Medium or High one cannot be annotated, so such a row stops the host from starting.

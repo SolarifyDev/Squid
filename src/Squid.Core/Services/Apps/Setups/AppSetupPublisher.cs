@@ -26,7 +26,7 @@ public interface IAppSetupPublisher : IScopedDependency
     Task<AppSetupOutcome> PublishAsync(AppSetupState state, int claim, CancellationToken ct);
 }
 
-public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, IAppSetupVariables variables, IAppSetupRepairer repairer, IAppSourceService appSources, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
+public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IActingPersonRunner people, IAppSetupVariables variables, IAppSetupRepairer repairer, IAppSourceService appSources, IAppDeploymentStarter deployments, AppSetupSetting setting) : IAppSetupPublisher
 {
     private const int MaxNames = 5;
 
@@ -138,7 +138,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
 
     private async Task<AppSetupOutcome> FollowAsync(AppSetupState state, int claim, int projectId, AppSetupRival own, CancellationToken ct)
     {
-        await EnsureStartedAsync(own.TaskId.Value, ct).ConfigureAwait(false);
+        await deployments.EnsureStartedAsync(own.TaskId.Value, ct).ConfigureAwait(false);
 
         // Published by hand meanwhile, without what Squid was about to change: that change is nobody's, so the run neither claims it nor goes on.
         if (!await repairer.HasChangeAsync(state, projectId, own.EnvironmentId, ct).ConfigureAwait(false)) return AppSetupOutcome.Failed(AppSetupResultCodes.Superseded, own.Version);
@@ -148,21 +148,6 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
             await WaitAsync(state, claim, new AppSetupDeployment(projectId, own.DeploymentId, own.TaskId.Value), ct).ConfigureAwait(false);
 
         return null;
-    }
-
-    // Squid stopped after it stored the deployment and before it queued it: nothing else would ever start it. One planned for later still starts then.
-    // Queueing one that is queued already does no harm, only the first job to come gets the task.
-    private async Task EnsureStartedAsync(int taskId, CancellationToken ct)
-    {
-        var task = await tasks.GetServerTaskByIdNoTrackingAsync(taskId, ct).ConfigureAwait(false);
-
-        if (task?.State != TaskState.Pending || !string.IsNullOrEmpty(task.JobId)) return;
-
-        var jobId = task.QueueTime > DateTimeOffset.UtcNow
-            ? jobs.Schedule<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None), task.QueueTime)
-            : jobs.Enqueue<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
-
-        await tasks.SetJobIdAsync(taskId, jobId, ct).ConfigureAwait(false);
     }
 
     // Starting the run was refused unless a person said that the steps may be replaced.

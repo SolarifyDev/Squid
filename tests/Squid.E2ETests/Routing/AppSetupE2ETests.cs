@@ -2,11 +2,15 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Mediator.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Client;
 using Shouldly;
+using Squid.Api.Mcp;
+using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -314,6 +318,115 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
 
             return answer;
         }
+    }
+
+    // An AI agent brings the next commit of a private repository online, with a key of its own and the token a person gave: a person approves one commit, and only that one is published, once.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAiAgent_PublishesTheCommitAPersonApproved(bool overMcp)
+    {
+        var logs = new CapturingLogSink();
+        MultiplexCapturingSink.Instance.Register(logs);
+        await using var git = await GitHost.StartAsync();
+        var repository = git.Server.Create("private/shop", ("index.html", "one"));
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var started = await _api.PostAsync(publisher, Setups, new { name = $"Shop {Guid.NewGuid():N}"[..20], machineId = (await NewAppAsync()).MachineId, sourceAddress = $"{git.Server.Url}/private/shop", accessToken = GitHttpsServer.Token });
+        await AdvanceAsync(started);
+        var first = await _api.GetAsync(publisher, $"{Setups}/{started.Data!["id"]}");
+        StatusOf(first).ShouldBe("Waiting", first.Raw);
+        var projectId = first.Data!["projectId"]!.GetValue<int>();
+        await EndDeploymentAsync(first, "Success");
+        await AdvanceAsync(started);
+
+        var key = (await _api.PostAsync(publisher, "/api/v2/users/me/api-keys", new { purpose = "agent", kind = (int)Squid.Message.Enums.Account.ApiKeyKind.AiAgent })).Data!["apiKey"]!.GetValue<string>();
+        await using var client = overMcp ? await ConnectAgentAsync(key) : null;
+        var agent = new DeliveryCaller(null, key);
+        var two = repository.Commit("two", ("index.html", "two"));
+
+        (await _api.SendAsync(agent, Credential.ApiKey, 1, HttpMethod.Post, $"/api/v2/apps/{projectId}/source/publish", new { seenCommit = two })).Status.ShouldBe(HttpStatusCode.PreconditionRequired, "not without a plan");
+
+        var asked = (await PreviewAsync(null))["data"]!;
+        var missing = asked["operations"]![0]!["blockers"]!.AsArray().ShouldHaveSingleItem()!;
+        (missing["code"]!.GetValue<string>(), missing["field"]!.GetValue<string>(), asked["token"]).ShouldBe(("source_commit_needed", "seenCommit", null));
+        missing["message"]!.GetValue<string>().ShouldContain(two);
+
+        // Approved, and then the repository moves on.
+        var (approved, details) = await ApproveAsync(two);
+        details.ShouldBe([$"Publish commit {two} of {git.Server.Url}/private/shop as a new version of the app \"{await NameOfAsync()}\" (#{projectId})", "From main", "Read it with the access token Squid keeps for this app"], ignoreOrder: false, details[^1]);
+        var three = repository.Commit("three", ("index.html", "three"));
+        var error = (await ApplyAsync(approved))["data"]!["operations"]![0]!["errors"]!.AsArray().ShouldHaveSingleItem()!;
+        error["code"]!.GetValue<string>().ShouldBe("source_commit_moved", error.ToJsonString());
+        error["message"]!.GetValue<string>().ShouldContain(three);
+        (await CountsAsync()).ShouldBe((1, 1), "nothing was stored or deployed");
+
+        // The new one, and the same plan a second time.
+        var (again, _) = await ApproveAsync(three);
+        var published = (await ApplyAsync(again))["data"]!["operations"]![0]!;
+        published["data"]!["commit"]!.GetValue<string>().ShouldBe(three, published.ToJsonString());
+        (await ApplyAsync(again))["data"]!["operations"]![0]!["data"]!["deploymentId"]!.GetValue<int>().ShouldBe(published["data"]!["deploymentId"]!.GetValue<int>());
+        (await CountsAsync()).ShouldBe((2, 2));
+
+        var history = await ReadAsync<string>($"SELECT event::text AS \"Value\" FROM event WHERE project_id = {projectId} AND event::text LIKE '%PublishedCommit%'");
+        history.ShouldHaveSingleItem().ShouldContain($"{three} of {git.Server.Url}/private/shop, by an AI agent for ");
+
+        // Without the token only a person can go on.
+        (await _api.SendAsync(publisher, Credential.Jwt, 1, HttpMethod.Delete, $"/api/v2/apps/{projectId}/source/access-token")).Status.ShouldBe(HttpStatusCode.OK);
+        (await PreviewAsync(three))["data"]!["operations"]![0]!["blockers"]![0]!["code"]!.GetValue<string>().ShouldBe("source_needs_token");
+        MultiplexCapturingSink.Instance.Unregister(logs);
+        logs.ContainsMessage(GitHttpsServer.Token).ShouldBeFalse();
+
+        Task<JsonNode> PreviewAsync(string commit) => CallAsync(McpTools.PreviewPlan, "/api/v2/plans", new { operations = Operations(commit) });
+
+        async Task<(JsonObject Approved, List<string> Details)> ApproveAsync(string commit)
+        {
+            var plan = await PreviewAsync(commit);
+            var apply = new JsonObject { ["operations"] = JsonSerializer.SerializeToNode(Operations(commit)), ["token"] = plan["data"]!["token"]?.GetValue<string>() ?? throw new InvalidOperationException(plan.ToJsonString()) };
+            if (plan["applyWith"] is { } with) apply = with.DeepClone().AsObject();
+
+            var unconfirmed = await ApplyAsync(apply);
+            unconfirmed["errorKind"]!.GetValue<string>().ShouldBe("ConfirmationRequired", unconfirmed.ToJsonString());
+            apply["confirmedPlanId"] = unconfirmed["data"]!["planId"]!.GetValue<string>();
+            if (!overMcp) apply["confirmationMethod"] = "harness-prompt";
+
+            return (apply, unconfirmed["data"]!["operations"]![0]!["details"]!.AsArray().Select(d => d!.GetValue<string>()).Where(d => !d.StartsWith("Deploy it to ")).ToList());
+        }
+
+        Task<JsonNode> ApplyAsync(JsonObject apply) => CallAsync(McpTools.ApplyPlan, "/api/v2/plans/apply", apply);
+
+        object[] Operations(string commit) => [new { @ref = "publish", operationId = "App_PublishAppSource", routeValues = new { projectId }, body = commit == null ? (object)new { } : new { seenCommit = commit } }];
+
+        async Task<JsonNode> CallAsync(string tool, string path, object arguments)
+        {
+            string raw;
+
+            if (overMcp) raw = (await client.CallToolAsync(tool, JsonSerializer.SerializeToNode(arguments)!.AsObject().ToDictionary(a => a.Key, a => (object)a.Value))).StructuredContent!.Value.GetRawText();
+            else raw = (await _api.SendAsync(agent, Credential.ApiKey, 1, HttpMethod.Post, path, arguments)).Raw;
+
+            raw.ShouldNotContain(GitHttpsServer.Token);
+
+            return JsonNode.Parse(raw)!;
+        }
+
+        async Task<string> NameOfAsync() => (await ReadAsync<string>($"SELECT name AS \"Value\" FROM project WHERE id = {projectId}")).Single();
+
+        async Task<(int Versions, int Deployments)> CountsAsync() => ((await ReadAsync<int>($"SELECT count(*)::int AS \"Value\" FROM builtin_package WHERE package_id = (SELECT package_id FROM app_source WHERE project_id = {projectId})")).Single(), (await ReadAsync<int>($"SELECT count(*)::int AS \"Value\" FROM deployment WHERE project_id = {projectId}")).Single());
+    }
+
+    private async Task<List<T>> ReadAsync<T>(FormattableString sql)
+    {
+        List<T> found = null;
+
+        await fixture.Run<SquidDbContext>(async db => found = await db.Database.SqlQuery<T>(sql).ToListAsync());
+
+        return found;
+    }
+
+    private Task<McpClient> ConnectAgentAsync(string key)
+    {
+        var options = new HttpClientTransportOptions { Endpoint = new Uri(fixture.Client.BaseAddress!, McpEndpoint.Path), TransportMode = HttpTransportMode.StreamableHttp, AdditionalHeaders = new Dictionary<string, string> { ["X-API-KEY"] = key, ["X-Space-Id"] = "1" } };
+
+        return McpClient.CreateAsync(new HttpClientTransport(options, fixture.Client));
     }
 
     // The mistake is named, never the value: a refusal is written to the log and shown on the page.
