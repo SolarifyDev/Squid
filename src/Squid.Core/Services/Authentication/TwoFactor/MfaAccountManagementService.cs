@@ -302,22 +302,7 @@ public sealed class MfaAccountManagementService(
         return MfaServiceSupport.IsTwoFactorRequiredForUser(globalRequired, userPolicyMode);
     }
 
-    private async Task VerifyCurrentPasswordAsync(UserAccount user, string currentPassword, CancellationToken ct)
-    {
-        var accountSubject = MfaServiceSupport.AccountSubject(user.Id);
-        var clientIp = clientIpResolver.ResolveClientIp();
-
-        await rateLimiter.EnsureAllowedAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-        await rateLimiter.AcquireAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-
-        if (string.IsNullOrEmpty(currentPassword) ||
-            _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, currentPassword) == PasswordVerificationResult.Failed)
-        {
-            await MfaServiceSupport.TryAuditAccountLockoutAsync(rateLimiter, eventService, unitOfWork, user.Id, user.UserName).ConfigureAwait(false);
-            throw new UnauthorizedAccessException("Current password is incorrect");
-        }
-
-        // Password matched; refund the password-check slot so the subsequent factor verification owns the single attempt.
-        await rateLimiter.RefundAttemptAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
-    }
+    private Task VerifyCurrentPasswordAsync(UserAccount user, string currentPassword, CancellationToken ct) =>
+        MfaServiceSupport.VerifyCurrentPasswordAsync(
+            _passwordHasher, user, currentPassword, rateLimiter, clientIpResolver, eventService, unitOfWork, ct);
 }

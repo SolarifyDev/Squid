@@ -68,8 +68,10 @@ public class CompletePasswordChangeChallengeCommandValidatorTests
         verifyValidator.Validate(new VerifyMfaChallengeCommand { ChallengeToken = "tok", RecoveryCode = "ABCD-EFGH-IJKL-MNOP" }).IsValid.ShouldBeTrue();
         verifyValidator.Validate(new VerifyMfaChallengeCommand { ChallengeToken = "tok", RecoveryCode = new string('R', 65) }).IsValid.ShouldBeFalse();
 
-        new StartSelfMfaEnrollmentCommandValidator().Validate(new StartSelfMfaEnrollmentCommand { FactorType = "totp" }).IsValid.ShouldBeTrue();
-        new StartSelfMfaEnrollmentCommandValidator().Validate(new StartSelfMfaEnrollmentCommand { FactorType = "bad\r\nheader" }).IsValid.ShouldBeFalse();
+        new StartSelfMfaEnrollmentCommandValidator().Validate(new StartSelfMfaEnrollmentCommand { CurrentPassword = "", FactorType = "totp" }).IsValid.ShouldBeFalse();
+        new StartSelfMfaEnrollmentCommandValidator().Validate(new StartSelfMfaEnrollmentCommand { CurrentPassword = "   ", FactorType = "totp" }).IsValid.ShouldBeFalse();
+        new StartSelfMfaEnrollmentCommandValidator().Validate(new StartSelfMfaEnrollmentCommand { CurrentPassword = "pass", FactorType = "totp" }).IsValid.ShouldBeTrue();
+        new StartSelfMfaEnrollmentCommandValidator().Validate(new StartSelfMfaEnrollmentCommand { CurrentPassword = "pass", FactorType = "bad\r\nheader" }).IsValid.ShouldBeFalse();
 
         new ConfirmSelfMfaEnrollmentCommandValidator().Validate(new ConfirmSelfMfaEnrollmentCommand { Code = "" }).IsValid.ShouldBeFalse();
         new ConfirmSelfMfaEnrollmentCommandValidator().Validate(new ConfirmSelfMfaEnrollmentCommand { Code = "123456" }).IsValid.ShouldBeTrue();

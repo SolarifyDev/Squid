@@ -86,6 +86,13 @@ public class StartSelfMfaEnrollmentCommandValidator : FluentMessageValidator<Sta
 {
     public StartSelfMfaEnrollmentCommandValidator()
     {
+        RuleFor(c => c.CurrentPassword)
+            .Cascade(CascadeMode.Stop)
+            .Must(password => !string.IsNullOrWhiteSpace(password))
+            .WithMessage("Current password is required")
+            .MaximumLength(MfaValidationLimits.MaxPasswordLength)
+            .WithMessage($"Current password must not exceed {MfaValidationLimits.MaxPasswordLength} characters");
+
         RuleFor(c => c.FactorType)
             .Cascade(CascadeMode.Stop)
             .MaximumLength(MfaValidationLimits.MaxFactorTypeLength)

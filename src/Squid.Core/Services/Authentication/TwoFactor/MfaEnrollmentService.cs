@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Squid.Core.Persistence.Db;
@@ -33,6 +34,7 @@ public sealed class MfaEnrollmentService(
     IHttpContextAccessor httpContextAccessor = null) : IMfaEnrollmentService
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
     public async Task<MfaEnrollmentSetupDto> StartEnrollmentAsync(StartMfaEnrollmentCommand command, CancellationToken ct = default)
     {
@@ -127,15 +129,18 @@ public sealed class MfaEnrollmentService(
         }
     }
 
-    public async Task<MfaEnrollmentSetupDto> StartSelfEnrollmentAsync(int userId, string factorType, CancellationToken ct = default)
+    public async Task<MfaEnrollmentSetupDto> StartSelfEnrollmentAsync(int userId, StartSelfMfaEnrollmentCommand command, CancellationToken ct = default)
     {
-        secretProtector.EnsureMasterKeyReady();
+        ArgumentNullException.ThrowIfNull(command);
 
-        await rateLimiter.EnsureAllowedAsync(MfaServiceSupport.AccountSubject(userId), clientIpResolver.ResolveClientIp(), ct).ConfigureAwait(false);
+        secretProtector.EnsureMasterKeyReady();
 
         var user = await MfaServiceSupport.LoadInteractiveUserForSelfAsync(repository, userId, ct).ConfigureAwait(false);
 
-        return await StartEnrollmentForUserAsync(user, factorType, ResolveSelfEnrollmentScope(user), isChallengeFlow: false, ct).ConfigureAwait(false);
+        await MfaServiceSupport.VerifyCurrentPasswordAsync(
+            _passwordHasher, user, command.CurrentPassword, rateLimiter, clientIpResolver, eventService, unitOfWork, ct).ConfigureAwait(false);
+
+        return await StartEnrollmentForUserAsync(user, command.FactorType, ResolveSelfEnrollmentScope(user), isChallengeFlow: false, ct).ConfigureAwait(false);
     }
 
     public async Task<MfaEnrollmentConfirmData> ConfirmSelfEnrollmentAsync(int userId, ConfirmSelfMfaEnrollmentCommand command, CancellationToken ct = default)

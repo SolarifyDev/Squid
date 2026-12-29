@@ -1302,7 +1302,8 @@ public class MfaServiceTests
         var serviceUser = CreateUser(2, "ci-bot", isService: true);
         SetupUsers(serviceUser);
 
-        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _enrollment.StartSelfEnrollmentAsync(2, MfaFactorTypes.Totp));
+        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _enrollment.StartSelfEnrollmentAsync(
+            2, new StartSelfMfaEnrollmentCommand { CurrentPassword = "Password123!", FactorType = MfaFactorTypes.Totp }));
     }
 
     [Fact]
@@ -1311,7 +1312,23 @@ public class MfaServiceTests
         var user = CreateUser(1, "alice", mustChangePassword: true);
         SetupUsers(user);
 
-        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _enrollment.StartSelfEnrollmentAsync(1, MfaFactorTypes.Totp));
+        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _enrollment.StartSelfEnrollmentAsync(
+            1, new StartSelfMfaEnrollmentCommand { CurrentPassword = "Password123!", FactorType = MfaFactorTypes.Totp }));
+    }
+
+    [Fact]
+    public async Task StartSelfEnrollment_WrongCurrentPassword_ThrowsUnauthorizedWithoutCreatingPendingSecret()
+    {
+        var user = CreateUser(1, "alice", password: "Password123!");
+        SetupUsers(user);
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => _enrollment.StartSelfEnrollmentAsync(
+            1, new StartSelfMfaEnrollmentCommand { CurrentPassword = "WrongPassword!", FactorType = MfaFactorTypes.Totp }));
+
+        _rateLimiter.Verify(r => r.AcquireAttemptAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
+        _rateLimiter.Verify(r => r.RefundAttemptAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _totpProvider.Verify(p => p.CreateEnrollment(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _repository.Verify(r => r.InsertAsync(It.IsAny<UserAccountMfa>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -2095,10 +2112,12 @@ public class MfaServiceTests
             .Returns(new TwoFactorEnrollmentMaterial("SESSION_B_RAW", "MANUAL_B", "otpauth://totp/Squid:alice?secret=SESSION_B_RAW"));
         _secretProtector.Setup(p => p.Protect("SESSION_B_RAW", 1)).Returns("ENC:SESSION_B");
 
-        var setup = await sessionBoundEnrollment.StartSelfEnrollmentAsync(1, MfaFactorTypes.Totp);
+        var setup = await sessionBoundEnrollment.StartSelfEnrollmentAsync(
+            1, new StartSelfMfaEnrollmentCommand { CurrentPassword = "Password123!", FactorType = MfaFactorTypes.Totp });
 
         setup.ManualEntryKey.ShouldBe("MANUAL_B");
         _totpProvider.Verify(p => p.CreateEnrollment("Squid", "alice"), Times.Once);
+        _rateLimiter.Verify(r => r.RefundAttemptAsync("user:1", "198.51.100.10", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
