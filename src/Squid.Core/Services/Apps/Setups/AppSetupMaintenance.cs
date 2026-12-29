@@ -26,6 +26,7 @@ public sealed class AppSetupMaintenance(IAppSetupStore store, IAppSetupDataProvi
     {
         await store.EndInterruptedAsync(setting.MaxFailures, ct).ConfigureAwait(false);
         await store.WakeAllAsync(ct).ConfigureAwait(false);
+        await sources.EmptyFinishedAsync(ct).ConfigureAwait(false);
         await sources.DeleteUnusedAsync(setting.KeepUnusedSource, ct).ConfigureAwait(false);
 
         foreach (var runId in await store.FindDueAsync(DuePerSweep, ct).ConfigureAwait(false)) queue.Continue(runId);

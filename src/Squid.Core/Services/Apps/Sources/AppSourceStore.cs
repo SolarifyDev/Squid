@@ -22,6 +22,9 @@ public interface IAppSourceStore : ISingletonDependency
     /// <returns>Whether there was one, kept or with an open run.</returns>
     Task<bool> RemoveTokenAsync(int spaceId, int projectId, CancellationToken ct);
 
+    /// <summary>Empties the token of every run that is over. A run empties its own when it ends, but one that a server without tokens ended, during an upgrade, still holds it.</summary>
+    Task EmptyFinishedAsync(CancellationToken ct);
+
     /// <summary>Deletes what publishes left that made no app.</summary>
     Task DeleteUnusedAsync(TimeSpan after, CancellationToken ct);
 }
@@ -78,6 +81,8 @@ public sealed class AppSourceStore(AssistantDb db) : IAppSourceStore
         SELECT id FROM kept UNION ALL SELECT id FROM given
         """;
 
+    private const string EmptyFinishedSql = "UPDATE app_setup_run SET protected_access_token = NULL WHERE finished_date IS NOT NULL AND protected_access_token IS NOT NULL";
+
     private const string DeleteUnusedSql = "DELETE FROM app_source WHERE project_id IS NULL AND updated_date < now() - make_interval(secs => $1)";
 
     public async Task<(bool IsHeld, AppSourceToken Token)> FindTokenAsync(int runId, int claim, string repository, CancellationToken ct)
@@ -121,6 +126,8 @@ public sealed class AppSourceStore(AssistantDb db) : IAppSourceStore
     public Task MarkRefusedAsync(string protectedToken, CancellationToken ct) => db.ExecuteAsync(MarkRefusedSql, [protectedToken], ct);
 
     public async Task<bool> RemoveTokenAsync(int spaceId, int projectId, CancellationToken ct) => (await db.QueryAsync(RemoveTokenSql, [spaceId, projectId], r => r.GetInt32(0), ct).ConfigureAwait(false)).Count > 0;
+
+    public Task EmptyFinishedAsync(CancellationToken ct) => db.ExecuteAsync(EmptyFinishedSql, [], ct);
 
     public Task DeleteUnusedAsync(TimeSpan after, CancellationToken ct) => db.ExecuteAsync(DeleteUnusedSql, [after.TotalSeconds], ct);
 

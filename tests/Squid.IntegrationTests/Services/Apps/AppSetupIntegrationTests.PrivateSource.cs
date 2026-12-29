@@ -224,6 +224,20 @@ public partial class AppSetupIntegrationTests
         (await SourcesAsync()).ShouldHaveSingleItem().ProjectId.ShouldBe(projectId);
     });
 
+    [Fact]
+    public Task ATokenLeftInARunThatIsOver_IsEmptied_AndOneOfAnOpenRunStays() => WithPrivateRepositoryAsync(async p =>
+    {
+        var over = await StartAsync(p.World, p.Person, c => (c.PackageId, c.Version, c.SourceAddress, c.AccessToken) = (null, null, p.Address, GitHttpsServer.Token));
+        await SqlAsync($"UPDATE app_setup_run SET status = 'Failed', finished_date = now() WHERE id = {over.Id}");
+        var open = await StartAsync(p.World, p.Person, c => (c.PackageId, c.Version, c.SourceAddress, c.AccessToken) = (null, null, p.Address, GitHttpsServer.Token));
+        (await TokenWithRunAsync(over.Id)).ShouldNotBeNull("as a server that knows of no tokens leaves it");
+
+        await SweepAsync();
+
+        (await TokenWithRunAsync(over.Id)).ShouldBeNull();
+        (await TokenWithRunAsync(open.Id)).ShouldNotBeNull();
+    });
+
     // ── Only for this repository ──────────────────────────
 
     [Fact]
