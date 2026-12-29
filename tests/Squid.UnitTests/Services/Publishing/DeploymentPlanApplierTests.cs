@@ -234,6 +234,19 @@ public partial class DeploymentPlanApplierTests
     }
 
     [Fact]
+    public async Task WithNewSteps_WhatTheAppIsBuiltWith_IsRememberedToo()
+    {
+        var project = NewProject((new PublishedProjectMarker("Acme.Web", "static-site", "another plan") { Runtime = "node 22" }).ToJson());
+        _published.Setup(p => p.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(project);
+        var application = Application(Plan());
+        application.Runtime = "node 24";
+
+        (await Applier().ApplyAsync(application, CancellationToken.None)).ProcessUpdated.ShouldBeTrue();
+
+        PublishedProjectMarker.TryParse(project.Json).Runtime.ShouldBe("node 24");
+    }
+
+    [Fact]
     public async Task TheRecipesInputs_AreStoredAsVariablesScopedToTheEnvironmentBeingPublished()
     {
         CaptureUpserts();
