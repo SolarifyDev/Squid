@@ -47,6 +47,7 @@ public enum EventCategory : short
     UserTwoFactorReset = 43,
     UserRecoveryCodesRotated = 44,
     UserRecoveryCodeUsed = 45,
+    UserTwoFactorRateLimited = 46,
 
     // ── Imported history ─────────────────────────────────────────────────────
     // An Octopus event with no matching Squid category; its original Octopus

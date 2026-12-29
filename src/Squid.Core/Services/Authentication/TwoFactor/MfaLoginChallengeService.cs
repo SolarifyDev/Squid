@@ -124,7 +124,6 @@ public sealed class MfaLoginChallengeService(
             throw new ArgumentException($"New password must not exceed {MfaValidationLimits.MaxPasswordLength} characters");
 
         var clientIp = clientIpResolver.ResolveClientIp();
-        await rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
         var challenge = await MfaServiceSupport.ValidateActiveChallengeOrRecordIpFailureAsync(
             challengeStore, rateLimiter, command.ChallengeToken, MfaChallengePurposes.PasswordChange, clientIp, ct).ConfigureAwait(false);
@@ -163,7 +162,6 @@ public sealed class MfaLoginChallengeService(
         ArgumentNullException.ThrowIfNull(command);
 
         var clientIp = clientIpResolver.ResolveClientIp();
-        await rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
         var challenge = await MfaServiceSupport.ValidateActiveChallengeOrRecordIpFailureAsync(
             challengeStore, rateLimiter, command.ChallengeToken, MfaChallengePurposes.LoginVerify, clientIp, ct).ConfigureAwait(false);
@@ -201,7 +199,12 @@ public sealed class MfaLoginChallengeService(
 
             return await VerifyLoginRecoveryCodeAsync(user, challenge, command.RecoveryCode, accountSubject, clientIp, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not MfaVerificationFailedException)
+        catch (MfaVerificationFailedException)
+        {
+            await MfaServiceSupport.TryAuditAccountLockoutAsync(rateLimiter, eventService, unitOfWork, user.Id, user.UserName, preferRequestActor: true).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception)
         {
             await MfaServiceSupport.TryRefundAttemptOnNonVerificationErrorAsync(rateLimiter, accountSubject, clientIp).ConfigureAwait(false);
             throw;

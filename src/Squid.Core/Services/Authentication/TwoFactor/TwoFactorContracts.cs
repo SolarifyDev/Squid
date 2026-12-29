@@ -18,7 +18,10 @@ internal static class MfaRateLimitScopes
 {
     public const string Account = "account";
     public const string Ip = "ip";
+    public const string AnonymousIp = "anonymous_ip";
 }
+
+public sealed record MfaAccountBlockState(DateTimeOffset BlockedUntil, int ConsecutiveBlocks);
 
 public sealed record TwoFactorEnrollmentMaterial(string RawSecret, string ManualEntryKey, string OtpAuthUri)
 {
@@ -113,6 +116,19 @@ public interface IMfaRecoveryCodeStore : IScopedDependency
 public interface IMfaRateLimiter : IScopedDependency
 {
     Task EnsureAllowedAsync(string accountSubject, string clientIp, CancellationToken ct = default);
+
+    /// <summary>
+    /// Checks the isolated anonymous-challenge IP rate-limit bucket so unauthenticated invalid-token
+    /// floods cannot block password-verified sign-ins or authenticated MFA operations behind a shared proxy.
+    /// </summary>
+    Task EnsureAnonymousIpAllowedAsync(string clientIp, CancellationToken ct = default);
+
+    Task RecordAnonymousIpFailureAsync(string clientIp, CancellationToken ct = default);
+
+    /// <summary>
+    /// Returns active lockout details for the given account bucket if it is currently blocked, or <c>null</c> otherwise.
+    /// </summary>
+    Task<MfaAccountBlockState> GetAccountBlockStateAsync(string accountSubject, CancellationToken ct = default);
 
     /// <summary>
     /// Atomically reserves a verification attempt slot for the given account and/or client IP before

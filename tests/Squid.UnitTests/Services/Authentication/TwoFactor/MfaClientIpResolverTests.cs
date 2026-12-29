@@ -25,6 +25,8 @@ public sealed class MfaClientIpResolverTests
         var resolver = CreateResolver(setting, "198.51.100.77", "203.0.113.10");
 
         resolver.ResolveClientIp().ShouldBe("198.51.100.77");
+        // Repeated requests still fall back cleanly to the proxy IP after the one-time warning has fired.
+        resolver.ResolveClientIp().ShouldBe("198.51.100.77");
     }
 
     [Fact]

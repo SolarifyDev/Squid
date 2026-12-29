@@ -47,6 +47,18 @@ Point `database.connectionString` at the existing database and put the existing 
 Without them the new install generates its own: registered agents stop trusting the server and
 encrypted variables can no longer be read.
 
+## Two-factor authentication
+
+When exposing Squid through an Ingress (`ingress.enabled=true`), configure `Authentication:TwoFactor:TrustedProxies` via `extraEnv` with your Ingress controller / proxy CIDR(s) so MFA IP rate limiting buckets real client IPs instead of the Ingress IP:
+
+```yaml
+extraEnv:
+  - name: Authentication__TwoFactor__TrustedProxies__0
+    value: "10.0.0.0/8"
+```
+
+Before enabling forced 2FA, enroll at least two `AdministerSystem` accounts and back up `master-key` (`Security:VariableEncryption:MasterKey`). For emergency lockout recovery steps, see [Two-Factor Authentication Operations & Recovery](https://github.com/SolarifyDev/Squid/blob/main/deploy/two-factor-authentication.md).
+
 {{ template "chart.requirementsSection" . }}
 
 {{ template "chart.valuesSection" . }}

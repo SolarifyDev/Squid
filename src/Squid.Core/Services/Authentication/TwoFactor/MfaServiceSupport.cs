@@ -3,8 +3,11 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
+using Squid.Core.Services.Events;
 using Squid.Core.Settings.Authentication;
+using Squid.Message.Enums.Events;
 using Squid.Message.Models.Account;
+using Squid.Message.Models.Events;
 
 namespace Squid.Core.Services.Authentication.TwoFactor;
 
@@ -109,6 +112,7 @@ internal static class MfaServiceSupport
     {
         mfa.SecretCiphertext = null;
         mfa.PendingSecretCiphertext = null;
+        mfa.PendingEnrollmentScope = null;
         mfa.EnabledAt = null;
         mfa.LastAcceptedTimestep = null;
         mfa.ReenrollmentRequired = reenrollmentRequired;
@@ -203,8 +207,66 @@ internal static class MfaServiceSupport
         }
         catch (Exception ex) when (ex is MfaChallengeInvalidException or MfaChallengeExpiredException or MfaChallengeLockedException)
         {
-            await rateLimiter.RecordFailureAsync(null, clientIp, ct).ConfigureAwait(false);
+            // Enforce and update the isolated anonymous-challenge IP bucket only on failed token lookups
+            // so unauthenticated garbage-token floods behind a shared proxy cannot lock out users holding
+            // genuine password-issued challenge tokens.
+            await rateLimiter.EnsureAnonymousIpAllowedAsync(clientIp, ct).ConfigureAwait(false);
+            await rateLimiter.RecordAnonymousIpFailureAsync(clientIp, ct).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    public static async Task TryAuditAccountLockoutAsync(
+        IMfaRateLimiter rateLimiter,
+        IEventService eventService,
+        IUnitOfWork unitOfWork,
+        int userId,
+        string userName,
+        bool preferRequestActor = false)
+    {
+        if (rateLimiter == null || eventService == null || unitOfWork == null || userId <= 0)
+            return;
+
+        try
+        {
+            var blockState = await rateLimiter.GetAccountBlockStateAsync(AccountSubject(userId), CancellationToken.None).ConfigureAwait(false);
+            if (blockState == null)
+                return;
+
+            await eventService.RecordAsync(new RecordEventRequest
+            {
+                Category = EventCategory.UserTwoFactorRateLimited,
+                SpaceId = 0,
+                DocumentId = userId,
+                ActorUserId = userId,
+                ActorUsername = userName ?? string.Empty,
+                PreferRequestActor = preferRequestActor,
+                References = new DocumentEventReferences
+                {
+                    DocumentType = nameof(UserAccount),
+                    Name = userName ?? string.Empty,
+                    DocumentId = userId,
+                    Changes =
+                    [
+                        new DocumentFieldChange
+                        {
+                            Field = "ConsecutiveBlocks",
+                            NewValue = blockState.ConsecutiveBlocks.ToString()
+                        },
+                        new DocumentFieldChange
+                        {
+                            Field = "BlockedUntilUtc",
+                            NewValue = blockState.BlockedUntil.UtcDateTime.ToString("O")
+                        }
+                    ]
+                }
+            }, CancellationToken.None).ConfigureAwait(false);
+
+            await unitOfWork.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to record audit event for MFA account rate-limit lockout on user {UserId}.", userId);
         }
     }
 

@@ -15,6 +15,7 @@ public class MfaRateLimitConfiguration : IEntityTypeConfiguration<MfaRateLimit>
         builder.Property(x => x.WindowStartedAt).IsRequired();
         builder.Property(x => x.Attempts).HasDefaultValue(0).IsRequired();
         builder.Property(x => x.BlockedUntil);
+        builder.Property(x => x.ConsecutiveBlocks).HasDefaultValue(0).IsRequired();
 
         builder.HasIndex(x => x.WindowStartedAt);
     }

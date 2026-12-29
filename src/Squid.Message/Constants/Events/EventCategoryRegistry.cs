@@ -49,6 +49,7 @@ public static class EventCategoryRegistry
         [EventCategory.UserTwoFactorReset] = new("Two-factor authentication reset", "Two-factor authentication was reset for {Document}"),
         [EventCategory.UserRecoveryCodesRotated] = new("Recovery codes rotated", "Two-factor recovery codes were rotated for {Document}"),
         [EventCategory.UserRecoveryCodeUsed] = new("Recovery code used", "A two-factor recovery code was used for {Document}"),
+        [EventCategory.UserTwoFactorRateLimited] = new("Two-factor authentication rate limited", "Two-factor authentication was temporarily blocked for {Document} after repeated failed attempts"),
 
         [EventCategory.ImportedOctopusEvent] = new("Imported Octopus event", "Octopus event imported for {Release} to {Environment}")
     };
