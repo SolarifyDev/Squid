@@ -21,6 +21,12 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     public PublishRecipeBuildScriptE2ETests() => Directory.CreateDirectory(_folder);
 
     [Theory]
+    [InlineData("pnpm-workspace.yaml", "tokenHelper: /bin/x\n")]
+    [InlineData(".yarnrc.yml", "npmAuthToken: x\n")]
+    // A long file after its login
+    public void ALoginAtTheTopOfALongFile_IsFound(string file, string login) => WhatIsKeptOf(file, login + string.Concat(Enumerable.Repeat("# a comment\n", 100_000))).ShouldBeNull();
+
+    [Theory]
     [InlineData("legacy-peer-deps=true", true)]
     [InlineData("  engine-strict = true ", true)]
     [InlineData("ignore-scripts", true)]
@@ -264,11 +270,14 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     [InlineData("nuget.config", "<add key=\"ClearTextPassword\" value=\"\" /><add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" />", false)]
     [InlineData("Shop.csproj", "<RestoreSources>https://robot:private-1@nuget.example/v3</RestoreSources>", true)]
     [InlineData("Shop.csproj", "<RepositoryUrl>https://acme@dev.azure.example/acme/_git/shop</RepositoryUrl>", false)]
+    [InlineData("nuget.config", "LONG<add key=\"ClearTextPassword\" value=\"private-1\" />\n", true)]
+    [InlineData("Shop.csproj", "LONG<RestoreSources>https://robot:private-1@nuget.example/v3</RestoreSources>\n", true)]
+    [InlineData("requirements.txt", "LONG--index-url https://robot:private-1@pip.example/simple\n", true)]
     [InlineData("README.md", "pip install --index-url https://robot:private-1@pip.example/simple", false)]
     [InlineData(".venv/requirements.txt", "--index-url https://robot:private-1@pip.example/simple", false)]
     public void ALoginForPackages_StopsTheBuild_AndIsNotSaid(string file, string content, bool stops)
     {
-        Write(file, content);
+        Write(file, content.StartsWith("LONG", StringComparison.Ordinal) ? string.Concat(Enumerable.Repeat(content[4..], 20_000)) : content);
 
         var ended = Functions(PythonBuild.DraftOf(new PythonBuildChoices(), "requirements.txt"), $"BUILD_DIR='{_folder}'; refuse_logins_of_packages; echo GOES ON");
 

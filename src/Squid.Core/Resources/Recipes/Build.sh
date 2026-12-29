@@ -78,8 +78,8 @@ holds_login_for_packages() {
 
   # One tag on each line. A name between two % is one of a variable, and an address with a name alone is how some hosts of Git write it.
   case "$1" in
-    *.[Cc][Oo][Nn][Ff][Ii][Gg]) tr -d '\000' < "$1" | tr '\r\n>' '  \n' | grep -Eqi -e "$address" -e "password[\"'][^<]*$value" -e "$value[^<]*password[\"']" ;;
-    *.csproj|*.props|*.targets) tr -d '\000' < "$1" | grep -Eqi 'https?://[^/@[:space:]"]*:[^/@[:space:]"]*@' ;;
-    *) grep -Ei -e "^[[:space:]]*(-i|-f|--index-url|--extra-index-url|--find-links)[[:space:]=]+$quote$address" -e "(git\+|hg\+|svn\+|bzr\+|@[[:space:]]*|^[[:space:]]*(-e[[:space:]]+)?$quote)$address" -e "(url|links|registry|git)$quote[[:space:]]*=.*$address" "$1" | grep -Eqiv '^[[:space:]]*#|https?://git@' ;;
+    *.[Cc][Oo][Nn][Ff][Ii][Gg]) tr -d '\000' < "$1" | tr '\r\n>' '  \n' | has_line -e "$address" -e "password[\"'][^<]*$value" -e "$value[^<]*password[\"']" ;;
+    *.csproj|*.props|*.targets) tr -d '\000' < "$1" | has_line 'https?://[^/@[:space:]"]*:[^/@[:space:]"]*@' ;;
+    *) grep -Ei -e "^[[:space:]]*(-i|-f|--index-url|--extra-index-url|--find-links)[[:space:]=]+$quote$address" -e "(git\+|hg\+|svn\+|bzr\+|@[[:space:]]*|^[[:space:]]*(-e[[:space:]]+)?$quote)$address" -e "(url|links|registry|git)$quote[[:space:]]*=.*$address" "$1" | has_line -v '^[[:space:]]*#|https?://git@' ;;
   esac
 }
