@@ -103,15 +103,14 @@ public sealed class RunningParts(IRepository repository, IMachineDataProvider ma
     // Newest first. A deployment whose task is gone counts as started: nobody can say that it was not.
     private Task<List<StartedDeployment>> StartedAsync(int projectId, PartsDestination destination, int page, CancellationToken ct)
     {
-        var started = from d in repository.QueryNoTracking<DeploymentEntity>(d => d.ProjectId == projectId && d.EnvironmentId == destination.EnvironmentId)
-                      join r in repository.QueryNoTracking<ReleaseEntity>() on d.ReleaseId equals r.Id
-                      join t in repository.QueryNoTracking<ServerTaskEntity>() on d.TaskId equals t.Id into tasks
-                      from t in tasks.DefaultIfEmpty()
-                      where t == null || t.StartTime != null
-                      orderby (t == null ? d.CreatedDate : t.StartTime.Value) descending, d.Id descending
-                      select new StartedDeployment(d.ProcessSnapshotId ?? r.ProjectDeploymentProcessSnapshotId, d.Json, t == null ? null : t.JSON);
+        var deployments = repository.QueryNoTracking<DeploymentEntity>(d => d.ProjectId == projectId && d.EnvironmentId == destination.EnvironmentId);
+        var runs = PublishOrder.WithTasks(deployments, repository.QueryNoTracking<ServerTaskEntity>()).Where(r => r.Task == null || r.Task.StartTime != null);
 
-        return started.Skip(page * PageSize).Take(PageSize).ToListAsync(ct);
+        var started = from s in runs.LastRunFirst().Skip(page * PageSize).Take(PageSize).LastRunFirst()
+                      join r in repository.QueryNoTracking<ReleaseEntity>() on s.Deployment.ReleaseId equals r.Id
+                      select new StartedDeployment(s.Deployment.ProcessSnapshotId ?? r.ProjectDeploymentProcessSnapshotId, s.Deployment.Json, s.Task == null ? null : s.Task.JSON);
+
+        return started.ToListAsync(ct);
     }
 
     private async Task<DeploymentProcessSnapshotDataDto> StepsAsync(int snapshotId, CancellationToken ct) => (await snapshots.LoadProcessSnapshotAsync(snapshotId, ct).ConfigureAwait(false)).Data;

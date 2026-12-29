@@ -17,7 +17,7 @@ public class AppProjectionTests
 
     private readonly Machine _server = AppServerRulesTests.Server(ServerId);
 
-    private static AppPublish Publish(int id, string version, string state, PublishOutcome outcome = null) => new(id, 7, 5, id * 10, version, id * 100, state, outcome == null ? null : PublishOutcomeJson.With(null, outcome), OnThatServer, DateTimeOffset.UnixEpoch.AddDays(id));
+    private static AppPublish Publish(int id, string version, string state, PublishOutcome outcome = null) => new(id, 7, 5, id * 10, version, id * 100, state, outcome == null ? null : PublishOutcomeJson.With(null, outcome), OnThatServer, DateTimeOffset.UnixEpoch.AddDays(id), null);
 
     private static PublishOutcome AnsweringOn(int port, string host = "10.0.0.8") => new() { MachineId = ServerId, Port = port, Host = host };
 
