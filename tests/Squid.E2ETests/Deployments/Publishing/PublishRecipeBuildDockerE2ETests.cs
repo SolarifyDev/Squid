@@ -18,6 +18,26 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
     private const string Server = "const fs = require('fs');\nrequire('http').createServer((q, s) => s.end(fs.readFileSync('seen.txt') + 'RUNS AS ' + process.getuid() + ' ' + (process.env.AT_RUN || ''))).listen(process.env.PORT);\n";
 
+    [Theory]
+    [InlineData("process.env.PORT", null, "PORT=5000")]
+    [InlineData("5000", null, "PORT=5000")]
+    [InlineData("process.env.PORT", "5000", "PORT=5000")]
+    [InlineData("5000", "4000", "PORT=4000")]
+    public async Task AnAppOnAnotherPort_IsReached_AndToldIt_UnlessAPersonGaveOne(string listensOn, string ofAPerson, string told)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp { ContainerPort = 5000 };
+
+        if (ofAPerson != null) app.Variables = new() { ["PORT"] = ofAPerson };
+
+        var run = await app.DeployAsync(new ChosenBuild(App), [("package.json", Package("echo built")), ("server.js", $"require('http').createServer((q, s) => s.end('here')).listen({listensOn});\n")]);
+
+        run.ExitCode.ShouldBe(0, run.Describe("the app listens on the port that was given"));
+        (await app.GetAsync("/")).ShouldBe("here");
+        app.Inspect("{{json .Config.Env}}").ShouldContain($"\"{told}\"");
+    }
+
     // Writes down every file the build got with its content, who it runs as and how willing Linux is to end it.
     private const string WriteWhatIsSeen = "const fs = require('fs'), out = ['BUILT AS ' + process.getuid(), 'SCORE ' + fs.readFileSync('/proc/self/oom_score_adj', 'utf8').trim()];\n" +
         "(function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = d + '/' + e.name; if (e.isDirectory()) walk(p); else if (!/\\.(js|json)$/.test(p) && !p.endsWith('.dockerignore')) out.push(p + ': ' + fs.readFileSync(p, 'utf8').trim()); } })('.');\n" +
@@ -91,6 +111,38 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         ended.ExitCode.ShouldBe(0, ended.Describe("links are left out, the app is built all the same"));
         (await app.GetAsync("/")).ShouldNotContain("private-10");
         (await File.ReadAllTextAsync(outside)).ShouldBe(content);
+    }
+
+    // The same request comes back when a release is deployed again, and must not build once more; a value for another version is not this one's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABuildThatWasAskedForAgain_IsDoneOnce(bool buildKit)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        const string build = "require('fs').writeFileSync('seen.txt', 'built at ' + process.hrtime.bigint() + '\\n');";
+        (string, string)[] files = [("package.json", Package()), ("build.js", build), ("server.js", Server)];
+        async Task<string> PublishAsync(string version, string again)
+        {
+            app.BuildAgain = again;
+            var run = await (await app.StartAsync(new ChosenBuild(App), files, app.NewShim(s => s.BuildKit = buildKit), version)).WaitForExitAsync();
+
+            run.ExitCode.ShouldBe(0, run.Describe($"version {version}, asked for with '{again}'"));
+
+            return await app.GetAsync("/");
+        }
+
+        var first = await PublishAsync("1.0.0", null);
+        (await PublishAsync("1.0.0", "2.0.0 00aa")).ShouldBe(first, "it was asked for another version");
+
+        var again = await PublishAsync("1.0.0", "1.0.0 00aa");
+        again.ShouldNotBe(first);
+        (await PublishAsync("1.0.0", "1.0.0 00aa")).ShouldBe(again, "that request was carried out");
+        (await PublishAsync("1.0.0", null)).ShouldBe(again, "the newest image of the version is used");
+        (await PublishAsync("1.0.0", "1.0.0 00bb")).ShouldNotBe(again);
     }
 
     [Theory]

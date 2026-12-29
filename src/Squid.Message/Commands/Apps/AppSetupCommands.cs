@@ -59,6 +59,12 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     /// </summary>
     public List<AppVariableModel> Variables { get; set; } = new();
 
+    /// <summary>
+    /// Optional, for an app Squid builds without a Dockerfile of the project: build its image anew, although this version was built from the same files before. Without it a version that comes back uses the image it had, as long as that is kept.
+    /// It counts for this publish only. Any other app is refused.
+    /// </summary>
+    public bool BuildAgain { get; set; }
+
     /// <summary>Publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it such a package is refused, once per app, and the scripts are named.</summary>
     public bool WithoutPackageScripts { get; set; }
 

@@ -50,6 +50,19 @@ public class PublishPackageCommand : ICommand, ISpaceScoped, ITakesPersonsDecisi
     public List<AppPart> Parts { get; set; }
 
     /// <summary>
+    /// Optional: a Dockerfile for the app, when its project has none. Left out, the app keeps the one it has; an empty text takes it away. It is checked, kept with the app and used from this version on. A Dockerfile the project
+    /// brings itself is always used instead. An app of several parts takes none.
+    /// </summary>
+    [NotLogged(WithSha256 = true)]
+    public string Dockerfile { get; set; }
+
+    /// <summary>
+    /// Optional, for an app Squid builds without a Dockerfile of the project: build its image anew, although this version was built from the same files before. Without it a version that comes back uses the image it had, as long as that is kept.
+    /// It counts for this publish only. Any other app is refused.
+    /// </summary>
+    public bool BuildAgain { get; set; }
+
+    /// <summary>
     /// Optional: publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it, the first publish that would leave them out is refused and names them; later ones are not.
     /// </summary>
     public bool WithoutPackageScripts { get; set; }

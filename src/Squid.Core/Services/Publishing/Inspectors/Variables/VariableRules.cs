@@ -17,6 +17,8 @@ internal static class VariableRules
     /// <summary>Prefixes with which a front-end build tool copies a variable into the files the browser gets.</summary>
     public static readonly string[] BuildTimePrefixes = ["NEXT_PUBLIC_", "NUXT_PUBLIC_", "EXPO_PUBLIC_", "REACT_APP_", "VUE_APP_", "GATSBY_", "VITE_", "PUBLIC_"];
 
+    public static readonly string[] Dockerfiles = ["Dockerfile", "*/Dockerfile"];
+
     /// <summary>The first rule whose pattern matches the whole name applies. A provider's own secret (<c>STRIPE_SECRET_KEY</c>) must not match a random one, so those are listed by exact name.</summary>
     public static readonly VariableNameRule[] Names =
     [

@@ -31,6 +31,9 @@ public class PlanApplication
     /// <summary>The app's parts, kept with the project (see <see cref="RecipeRenderContext.Parts"/>). A list that changed rebuilds the steps publishing owns.</summary>
     public IReadOnlyList<AppPart> Parts { get; set; }
 
+    /// <summary>The SHA-256 of the Dockerfile the app was given, kept with the project; the text itself is in the plan's steps. Null: the app never had one. Empty: it had one, and has none now.</summary>
+    public string DockerfileSha256 { get; set; }
+
     /// <summary>The steps publishing owns are rebuilt although the plan did not change, because a person's edit took something out of them this publish has to have.</summary>
     public bool RebuildSteps { get; set; }
 

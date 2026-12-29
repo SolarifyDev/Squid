@@ -1,3 +1,4 @@
+using Squid.Message.Attributes;
 using Squid.Message.Enums;
 
 namespace Squid.Message.Models.Plans;
@@ -43,5 +44,6 @@ public class PlanOperationSummaryDto
     public PlanDiffDto Diff { get; set; }
 
     /// <summary>What the operation will do, one line each, as its previewer describes it to a person (what a publish creates); empty when it gives none.</summary>
+    [NotLogged]
     public List<string> Details { get; set; } = [];
 }

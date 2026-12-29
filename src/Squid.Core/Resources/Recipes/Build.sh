@@ -11,6 +11,7 @@ LEAST_FREE_MEMORY_MB={{LeastFreeMemoryMegabytes}}
 LEAST_FREE_DISK_MB={{LeastFreeDiskMegabytes}}
 PUBLIC_PREFIXES={{PublicPrefixes}}
 NODE_TO_TELL={{NodeToTell}}
+BUILD_AGAIN=''
 WATCH_SECONDS=5
 
 read_squid_var DOCKERFILE "the Dockerfile" {{DockerfileB64}}
@@ -18,8 +19,10 @@ read_squid_var INSTALL_DIR "the folder the package was extracted into" {{Install
 read_squid_var PROJECT_ID "the project id" {{ProjectIdB64}}
 read_squid_var ENVIRONMENT_ID "the environment id" {{EnvironmentIdB64}}
 read_squid_var HOST_PORT "the host port" {{HostPortB64}}
+read_optional_squid_var CONTAINER_PORT "the port the app listens on" {{ContainerPortInputB64}}
 read_optional_squid_var HEALTH_PATH "the health check path" {{HealthPathInputB64}}
 read_squid_var RELEASE_VERSION "the release number" {{ReleaseVersionB64}}
+read_optional_squid_var BUILD_AGAIN "whether it is built again" {{BuildAgainB64}}
 
 prepare_image() {
   open_build_folder

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Squid.Message.Attributes;
 
 namespace Squid.Message.Models.Publishing;
 
@@ -8,8 +9,21 @@ public sealed class BuildDescription
     /// <summary>What comes out of the build: see <see cref="BuildDescriptionKinds"/>. Others may be added.</summary>
     public string Kind { get; set; }
 
-    /// <summary>The Dockerfile Squid writes for the project, as it is used.</summary>
+    /// <summary>The Dockerfile Squid writes for the project, as it is used, or the one the app was given.</summary>
+    [NotLogged(WithSha256 = true)]
     public string Dockerfile { get; set; }
+
+    /// <summary>Of <see cref="Dockerfile"/>, when the app was given it; left out for one Squid writes.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string DockerfileSha256 { get; set; }
+
+    /// <summary>The project brings a Dockerfile of its own, so that one is built, and <see cref="Dockerfile"/>, which the app was given, is only kept. Left out when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UsesOwnDockerfile { get; set; }
+
+    /// <summary>The Dockerfile the app was given says nowhere how the app starts, so the image it starts from decides that. Left out when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StartsAsItsImageDoes { get; set; }
 
     public List<BuildChoice> Choices { get; set; } = new();
 
@@ -45,6 +59,9 @@ public static class BuildDescriptionKinds
 
     /// <summary>A folder of files, shown by a web server.</summary>
     public const string Static = "static";
+
+    /// <summary>Whatever the Dockerfile the app was given makes.</summary>
+    public const string Dockerfile = "dockerfile";
 }
 
 /// <summary>One thing Squid decided about how a project is built, and what in the project made it decide so.</summary>

@@ -45,6 +45,46 @@ public class PublishRecipePartsDockerE2ETests : PublishRecipePartsDockerTest
         string[] EnvironmentOf(string container) => System.Text.Json.JsonSerializer.Deserialize<string[]>(Docker("inspect", "--format", "{{json .Config.Env}}", container).Output).Where(v => !v.StartsWith("PATH=")).Order(StringComparer.Ordinal).ToArray();
     }
 
+    [Theory]
+    [InlineData(null, null, null, "PORT=8080")]
+    [InlineData("web", "1234", null, "PORT=1234")]
+    [InlineData("worker", "1234", null, "PORT=8080")]
+    [InlineData(null, null, "web", "PORT=3000")]
+    [InlineData(null, null, "worker", "PORT=8080")]
+    public async Task OnlyThePublicPart_IsToldItsPort_UnlessItsImageSetsOne(string partWithItsOwn, string value, string imageWithItsOwn, string ofThePublicPart)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp("web", "worker");
+
+        if (partWithItsOwn != null) app.PartVariables = new() { [(partWithItsOwn, "PORT")] = value };
+
+        var files = FilesOf(app, "1.0.0").Select(f => f.Path == $"app/{imageWithItsOwn}/Dockerfile" ? (f.Path, f.Content + "ENV PORT=3000\n") : f);
+
+        await DeployedAsync(app, "1.0.0", [.. files, ("app/.env.example", "PORT=3000\n")]);
+
+        PortOf(app.ContainerName).ShouldBe([ofThePublicPart]);
+        PortOf(app.PartContainer("worker")).ShouldBe(partWithItsOwn == "worker" ? [$"PORT={value}"] : imageWithItsOwn == "worker" ? ["PORT=3000"] : []);
+
+        string[] PortOf(string container) => System.Text.Json.JsonSerializer.Deserialize<string[]>(Docker("inspect", "--format", "{{json .Config.Env}}", container).Output).Where(v => v.StartsWith("PORT=")).ToArray();
+    }
+
+    // Squid publishes again with the port that is named. It has to be the public part's, whatever the others listen on.
+    [Fact]
+    public async Task APublicPartOnAnotherPort_SaysItsOwnPort_AndTheOneItWasAskedOn()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp("web", "worker");
+        var files = FilesOf(app, "1.0.0").Select(f => f.Path == "app/web/Dockerfile" ? (f.Path, f.Content.Replace("8080", "3000")) : f).ToArray();
+        files.ShouldContain(f => f.Item1 == "app/web/Dockerfile" && f.Item2.Contains("3000"));
+
+        var failed = await DeployAsync(app, "1.0.0", files);
+
+        failed.ExitCode.ShouldNotBe(0);
+        Outcome(failed).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.PortMismatch), o => (o.FailureDetail, o.IsOnlyPort, o.AskedPort).ShouldBe(("3000", true, 8080)));
+    }
+
     [Fact]
     public async Task ANewVersion_ReplacesEveryPart_AddsNewOnes_AndTakesOldOnesAway()
     {

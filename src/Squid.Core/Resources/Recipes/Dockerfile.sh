@@ -30,7 +30,7 @@ prepare_image() {
   renew_file_times
 
   log "Building image $IMAGE"
-  shown docker build -t "$IMAGE" "$BUILD_DIR" || fail_because build_failed "" "docker build failed for $IMAGE."
+  shown docker build -t "$IMAGE" "$BUILD_DIR" || fail_because build_failed "" "docker build failed for $IMAGE."{{LookForPort}}
 }
 
 start_container() {

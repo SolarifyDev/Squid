@@ -56,6 +56,22 @@ public class PublishOutcomeTests
     }
 
     [Theory]
+    [InlineData("port_mismatch", "1", "3000", 3000)]
+    [InlineData("port_mismatch", null, "3000", null)]
+    [InlineData("no_answer", "1", "3000", null)]
+    [InlineData("port_mismatch", "1", null, null)]
+    [InlineData("port_mismatch", "1", "0", null)]
+    [InlineData("port_mismatch", "1", "70000", null)]
+    [InlineData("port_mismatch", "1", "$(id)", null)]
+    public void ThePortItWasAskedOn_IsAPort_AndOnlySaidWithTheOnlyOne(string code, string only, string asked, int? expected)
+    {
+        var line = Failure(code, "4000").Replace("]", $"{(only == null ? "" : $" only=\"{B64(only)}\"")}{(asked == null ? "" : $" asked=\"{B64(asked)}\"")}]");
+
+        PublishOutcomeMessages.Read(Parser, [line]).AskedPort.ShouldBe(expected);
+        PublishOutcomeJson.Read(PublishOutcomeJson.With(null, PublishOutcomeMessages.Read(Parser, [line]))).Single().AskedPort.ShouldBe(expected, "as it is kept with the task");
+    }
+
+    [Theory]
     [InlineData("port_mismatch", "1", true)]
     [InlineData("port_mismatch", "true", false)]
     [InlineData("port_mismatch", "", false)]

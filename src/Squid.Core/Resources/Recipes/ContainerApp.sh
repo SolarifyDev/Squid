@@ -225,19 +225,20 @@ explain_unhealthy() {
   fi
 }
 
-# With only="1" the port that is named is the only one anything in the container listens on. Of several, one on localhost included, which one is the app is not known.
+# With only="1" the port that is named is the only one anything in the container listens on. Of several, one on localhost included, which one is the app is not known. asked is the port it was expected on, wherever that came from.
 fail_unhealthy() {
-  if [ "$FAILURE_ONLY" = "1" ]; then fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1" only 1; fi
+  if [ "$FAILURE_ONLY" = "1" ]; then fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1" only 1 asked "$CONTAINER_PORT"; fi
 
   fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1"
 }
 
 # start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained. In a subshell: a script that is stopped here goes back with its output where this one's is,
-# and what it says of that belongs in the log.
+# and what it says of that belongs in the log. Its own trap makes a stop that reaches the script and this subshell, but not docker, wait until docker has ended: a container that comes later could
+# take the name the previous one is getting back.
 start_new() {
   local status=0 errors
   errors="$(mktemp)"
-  (start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
+  (trap 'exit 143' TERM; start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
   START_ERROR="$(cat "$errors")"
   rm -f "$errors"
 
@@ -492,7 +493,7 @@ swap_in() {
     SWAP_ACTIVE=0
     remove_container "$PREVIOUS_NAME"
     cleanup_images
-    report publishResult port "$HOST_PORT" host "$(machine_address)"
+    report publishResult port "$HOST_PORT" host "$(machine_address)"{{AlsoReported}}
     log "Deployed ${APP_NAME}: container '$CONTAINER_NAME' answers on port ${HOST_PORT}."
     return 0
   fi

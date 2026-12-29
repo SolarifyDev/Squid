@@ -4,16 +4,20 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Text;
 using Autofac;
+using Mediator.Net;
 using Microsoft.AspNetCore.Http;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps;
+using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Rollback;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Identity.Acting;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Publishing;
@@ -23,6 +27,7 @@ using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.PackageStorage;
+using Squid.Message.Enums.Apps;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
@@ -211,6 +216,78 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         app.Versions.ShouldAllBe(v => v.State == TaskState.Success, "neither publish may be lost");
         (await Http.GetStringAsync(app.Address)).ShouldBe(app.Version == "1.0.1" ? "version two" : "version three");
         Lines(Run("docker", "ps", "-a", "--format", "{{.Names}}", "--filter", $"name={ContainerAppPlan.ContainerNameBase(_packageId)}")).Length.ShouldBe(1, "no copy of the other version is left running");
+    }
+
+    // Nobody gives a port and the project's code has one of its own, whatever PORT says. Only who asks is replaced: the run, the publishes, the scripts and the build are the real ones.
+    [Fact]
+    public async Task AnAppWithAPortFixedInItsCode_GoesOnlineByItself()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        await SeedAsync();
+        UseRealScripts();
+        await PushAsync(Archive(("package.json", """{"name":"fixed","scripts":{"start":"node server.js"}}"""), ("server.js", "require('http').createServer((q, s) => s.end('up')).listen(4000, '0.0.0.0')")), "1.0.0");
+
+        var run = await AsRunAsync<IAppSetupService, AppSetupDto>(s => s.StartAsync(new StartAppSetupCommand { SpaceId = _spaceId, Name = "My shop", MachineId = _serverId, PackageId = _packageId, Version = "1.0.0" }, CancellationToken.None));
+
+        var first = await PublishedByAsync(run.Id);
+        await Should.ThrowAsync<DeploymentScriptException>(() => RunAsync(first.Attempt.TaskId!.Value));
+        await AdvanceAsync(run.Id);
+
+        var second = await PublishedByAsync(run.Id);
+        second.Attempt.Number.ShouldBe(2, $"{second.Run.ResultCode} {second.Run.ResultDetail}");
+        await RunAsync(second.Attempt.TaskId!.Value);
+        await AdvanceAsync(run.Id);
+
+        var over = AppSetupProjection.Describe(await StateAsync(run.Id));
+        over.Status.ShouldBe(AppSetupStatus.Succeeded, $"{over.ResultCode} {over.ResultDetail}");
+        over.Repairs.Select(r => (r.Changed, r.From, r.To)).ShouldBe([("container_port", "3000", "4000")]);
+
+        var app = await AppAsync(second.Run.ProjectId!.Value, "after the repair");
+        app.Status.ShouldBe(AppStatus.Online);
+        (await Http.GetStringAsync(app.Address)).ShouldBe("up");
+    }
+
+    // What the queue and the end of a deployment do on a server: the run goes on.
+    private async Task AdvanceAsync(int runId)
+    {
+        var state = await StateAsync(runId);
+
+        if (state.Attempt?.TaskId is { } taskId) await _fixture.Run<IAppSetupMaintenance>(m => m.ContinueAfterTaskAsync(taskId, CancellationToken.None));
+
+        await AsRunAsync<IAppSetupRunner, bool>(async r =>
+        {
+            await r.AdvanceAsync(runId, CancellationToken.None);
+
+            return true;
+        });
+    }
+
+    private async Task<AppSetupState> PublishedByAsync(int runId)
+    {
+        await AdvanceAsync(runId);
+
+        var state = await StateAsync(runId);
+        state.Run.Status.ShouldBe(AppSetupStatus.Waiting, $"{state.Run.ResultCode} {state.Run.ResultDetail}");
+
+        return state;
+    }
+
+    private Task<AppSetupState> StateAsync(int runId) => _fixture.Run<IAppSetupDataProvider, AppSetupState>(d => d.FindAsync(runId, CancellationToken.None));
+
+    private Task<TResult> AsRunAsync<TService, TResult>(Func<TService, Task<TResult>> work) => _fixture.Run(work, builder =>
+    {
+        builder.RegisterType<HttpContextAccessor>().As<IHttpContextAccessor>().SingleInstance();
+        builder.RegisterType<Squid.Api.Errors.SquidRefusalReader>().As<Squid.Core.Services.Errors.IRefusalReader>().SingleInstance();
+        builder.RegisterType<TheServerItself>().As<IActingPersonReader>().As<IActingPersonRunner>().InstancePerLifetimeScope();
+    });
+
+    // A run asks again who it is for before it publishes. The integration tests of the runs hold that; here there is no account.
+    private sealed class TheServerItself(IMediator mediator) : IActingPersonReader, IActingPersonRunner
+    {
+        public ActingPerson Current(int spaceId) => new(Squid.Message.Constants.CurrentUsers.InternalUser.Id, spaceId, null, 1);
+
+        public Task<T> RunAsync<T>(ActingPerson person, Func<IMediator, CancellationToken, Task<T>> work, CancellationToken ct) => work(mediator, ct);
     }
 
     private async Task GoesOnlineAsync(PublishAppCommand command, string what, string content)
