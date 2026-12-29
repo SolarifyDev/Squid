@@ -19,7 +19,7 @@ public interface IAppPlacementDataProvider : IScopedDependency
     /// <summary>The app's newest deployment, whatever came of it; null when it never had one.</summary>
     Task<Deployment> FindLastDeploymentAsync(int projectId, CancellationToken ct);
 
-    /// <summary>The variables, as they were taken for it, of the newest deployment there that succeeded: the version that is online. The snapshot is null when nothing is online, or when it is not known.</summary>
+    /// <summary>The variables, as they were taken for it, of the deployment there that succeeded last (<see cref="PublishOrder"/>): the version that is online. The snapshot is null when nothing is online, or when it is not known.</summary>
     Task<(bool IsOnline, int? VariableSnapshotId)> FindOnlineVariablesAsync(int projectId, int environmentId, CancellationToken ct);
 
     /// <summary>The target roles of the process steps publishing made.</summary>
@@ -47,12 +47,10 @@ public sealed class AppPlacementDataProvider(IRepository repository) : IAppPlace
 
     public async Task<(bool IsOnline, int? VariableSnapshotId)> FindOnlineVariablesAsync(int projectId, int environmentId, CancellationToken ct)
     {
-        var succeeded = from d in repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.EnvironmentId == environmentId)
-                        join t in repository.QueryNoTracking<ServerTaskEntity>(t => t.State == TaskState.Success) on d.TaskId equals t.Id
-                        orderby d.Id descending
-                        select new { d.VariableSetSnapshotId };
+        var deployments = repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.EnvironmentId == environmentId);
+        var succeeded = PublishOrder.WithTasks(deployments, repository.QueryNoTracking<ServerTaskEntity>()).Where(r => r.Task.State == TaskState.Success);
 
-        var online = await succeeded.FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        var online = await succeeded.LastRunFirst().Select(r => new { r.Deployment.VariableSetSnapshotId }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
         return (online != null, online?.VariableSetSnapshotId);
     }
