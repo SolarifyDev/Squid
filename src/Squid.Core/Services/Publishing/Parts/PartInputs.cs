@@ -23,6 +23,11 @@ internal static class PartInputs
         }
     }
 
+    /// <summary>
+    /// Whether a list was given, so that it alone says the port and the page: what is stored may be of a part that was public before, or of the parts an app had that is one program again. An empty list for an app without parts says nothing.
+    /// </summary>
+    public static bool SaysAll(IReadOnlyList<AppPart> given, IReadOnlyList<AppPart> before) => given != null && (given.Count > 0 || before != null);
+
     /// <summary>The parts with the port and the page that are used now.</summary>
     public static List<AppPart> AsUsed(IReadOnlyList<AppPart> parts, int? port, string healthPath) => parts.Select(p => p.Public ? p with { Port = port ?? p.Port, HealthPath = healthPath ?? p.HealthPath } : p).ToList();
 }

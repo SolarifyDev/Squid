@@ -158,7 +158,11 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
         GiveInput(PlanInputNames.HealthPath, _ctx.Command.HealthPath);
         PartInputs.AddTo(_ctx.Inputs, _ctx.Command.Parts);
 
-        foreach (var name in new[] { PlanInputNames.HostPort, PlanInputNames.ContainerPort, PlanInputNames.HealthPath }) await KeepInputAsync(name, ct).ConfigureAwait(false);
+        await KeepInputAsync(PlanInputNames.HostPort, ct).ConfigureAwait(false);
+
+        if (PartInputs.SaysAll(_ctx.Command.Parts, PublishedProjectMarker.TryParse(_ctx.App?.Json)?.Parts)) return;
+
+        foreach (var name in new[] { PlanInputNames.ContainerPort, PlanInputNames.HealthPath }) await KeepInputAsync(name, ct).ConfigureAwait(false);
     }
 
     private async Task KeepInputAsync(string name, CancellationToken ct)
