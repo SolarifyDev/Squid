@@ -60,7 +60,7 @@ public static class AppProjection
 
         var failure = PublishOutcomeJson.Read(publish.TaskJson).FirstOrDefault(o => o.FailureCode != null);
 
-        return new AppProblemDto { Code = CodeOf(publish.State, failure), Detail = failure?.FailureDetail, Version = publish.Version };
+        return new AppProblemDto { Code = CodeOf(publish.State, failure), Detail = failure?.FailureDetail, Part = failure?.Part, Version = publish.Version };
     }
 
     /// <summary>What may be said about where a stored version came from; null when nothing is known about the file it has now.</summary>

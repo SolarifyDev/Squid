@@ -71,7 +71,8 @@ public sealed class ServerTaskLiveSource(IServerTaskDataProvider tasks, IActivit
         Port = outcome.Port,
         Host = outcome.Host,
         FailureCode = outcome.FailureCode,
-        FailureDetail = outcome.FailureDetail
+        FailureDetail = outcome.FailureDetail,
+        Part = outcome.Part
     });
 
     private static LiveLine Line(ServerTaskLog log) => new(log.SequenceNumber, log.Id, new ServerTaskLiveLineDto

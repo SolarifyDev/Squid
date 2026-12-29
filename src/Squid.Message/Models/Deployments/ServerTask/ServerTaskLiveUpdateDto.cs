@@ -76,4 +76,8 @@ public class ServerTaskLiveOutputDto
     public string FailureCode { get; set; }
 
     public string FailureDetail { get; set; }
+
+    /// <summary>The part of the app it is about; left out when it is about the whole app.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string Part { get; set; }
 }

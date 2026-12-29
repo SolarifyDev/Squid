@@ -98,11 +98,12 @@ public class ServerTaskLiveSourceTests
     [Fact]
     public async Task Outputs_AreWhatTheScriptsReported_PerTarget()
     {
-        _task.JSON = PublishOutcomeJson.With(PublishOutcomeJson.With(null, new PublishOutcome { MachineId = 8, Port = 3000, Host = "10.0.0.8" }), new PublishOutcome { MachineId = 9, FailureCode = PublishFailureCodes.PortTaken, FailureDetail = "3000" });
+        _task.JSON = PublishOutcomeJson.With(PublishOutcomeJson.With(null, new PublishOutcome { MachineId = 8, Port = 3000, Host = "10.0.0.8" }), new PublishOutcome { MachineId = 9, Part = "web", FailureCode = PublishFailureCodes.PortTaken, FailureDetail = "3000" });
 
         var outputs = ItemsOf<ServerTaskLiveOutputDto>(await ReadAsync(), "outputs");
 
         outputs.Select(o => (o.Key, o.Value.Port, o.Value.Host, o.Value.FailureCode, o.Value.FailureDetail)).ShouldBe([(8, 3000, "10.0.0.8", null, null), (9, null, null, PublishFailureCodes.PortTaken, "3000")]);
+        outputs.Select(o => o.Value.Part).ShouldBe([null, "web"]);
     }
 
     [Theory]

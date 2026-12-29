@@ -69,6 +69,28 @@ public class PublishOutcomeTests
         PublishOutcomeJson.Read(PublishOutcomeJson.With(null, PublishOutcomeMessages.Read(Parser, [line]))).Single().IsOnlyPort.ShouldBe(expected, "as it is kept with the task");
     }
 
+    // An app's own output could print such a line, so only what can be a part's name is kept.
+    [Theory]
+    [InlineData("worker", "worker")]
+    [InlineData("mail-worker2", "mail-worker2")]
+    [InlineData("", null)]
+    [InlineData("Worker", null)]
+    [InlineData("worker\n<b>", null)]
+    [InlineData("the secret is horse", null)]
+    [InlineData("a-name-that-is-longer-than-thirty", null)]
+    [InlineData(null, null)]
+    public void ThePartThatFailed_IsKept_OnlyWhenItIsAName(string part, string expected)
+    {
+        var line = Failure("exited_at_start", "1").Replace("]", part == null ? "]" : $" part=\"{B64(part)}\"]");
+        var kept = PublishOutcomeJson.With(null, PublishOutcomeMessages.Read(Parser, [line]));
+
+        PublishOutcomeJson.Read(kept).Single().Part.ShouldBe(expected);
+        kept.Contains("part", StringComparison.OrdinalIgnoreCase).ShouldBe(expected != null, "an app of one program is kept as before");
+    }
+
+    [Fact]
+    public void AResult_NamesNoPart() => PublishOutcomeMessages.Read(Parser, [Result("8080", "10.0.0.5").Replace("]", $" part=\"{B64("worker")}\"]")]).Part.ShouldBeNull();
+
     [Fact]
     public void TheLastReportCounts_SoOneTheAppPrintedWhileBuildingDoesNot()
     {

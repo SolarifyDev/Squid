@@ -213,7 +213,7 @@ public class PublishRecipePartsRecoveryDockerE2ETests : PublishRecipePartsDocker
 
         failed.ExitCode.ShouldNotBe(0);
         failed.Output.ShouldContain($"The part 'worker' {words}", Case.Sensitive, failed.Describe("it names the part"));
-        failed.Output.ShouldContain($"part=\"{Convert.ToBase64String("worker"u8)}\"");
+        Outcome(failed).Part.ShouldBe("worker", failed.Describe("what its script says is read"));
         if (code != null) Outcome(failed).FailureCode.ShouldBe(code, failed.Describe("the reason"));
         ShouldBeOnline(app, "1.0.0", before.Skip(1).Select(p => p.Name).ToArray());
     }

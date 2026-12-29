@@ -1,13 +1,14 @@
 using System.Globalization;
 using System.Net;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
+using Squid.Core.Services.Publishing.Inspectors.Parts;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing.Outcomes;
 
 /// <summary>
 /// Reads the lines a container recipe's script reports its outcome with. An app's own build output reaches the same log and could print such a line, so nothing in one is
-/// trusted: the port is a number, the host an IP address, the code one of the known ones and the detail a number, or the value is dropped.
+/// trusted: the port is a number, the host an IP address, the code one of the known ones, the detail a number and the part a name a part can have, or the value is dropped.
 /// </summary>
 public static class PublishOutcomeMessages
 {
@@ -39,7 +40,8 @@ public static class PublishOutcomeMessages
         {
             FailureCode = code != null && PublishFailureCodes.All.Contains(code) ? code : PublishFailureCodes.Unknown,
             FailureDetail = Detail(code, message.GetAttribute("detail")),
-            IsOnlyPort = code == PublishFailureCodes.PortMismatch && message.GetAttribute("only") == "1"
+            IsOnlyPort = code == PublishFailureCodes.PortMismatch && message.GetAttribute("only") == "1",
+            Part = message.GetAttribute("part") is { } part && PartName.IsValid(part) ? part : null
         };
     }
 

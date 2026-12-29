@@ -22,6 +22,10 @@ public class PublishOutcome
     /// <summary>With <see cref="PublishFailureCodes.PortMismatch"/>: the port it names is the only one the app can be reached on from outside its container. False also when the script does not say.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsOnlyPort { get; set; }
+
+    /// <summary>The part of the app the failure is about; left out when it is about the app, or when the script does not say.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Part { get; set; }
 }
 
 /// <summary>The closed set of reasons a recipe's script can give for a failed publish. A code it does not know is recorded as <see cref="Unknown"/>.</summary>
