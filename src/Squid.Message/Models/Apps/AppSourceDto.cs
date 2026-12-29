@@ -9,6 +9,9 @@ public class AppSourceDto
     /// <summary>Squid keeps an access token for this repository. The token itself is never shown.</summary>
     public bool HasAccessToken { get; set; }
 
+    /// <summary>The name of whoever gave the token, also once their account is disabled; null without one. Everybody who may publish the app publishes with it.</summary>
+    public string AccessTokenGivenBy { get; set; }
+
     /// <summary>When the token was given; null without one.</summary>
     public DateTimeOffset? AccessTokenDate { get; set; }
 

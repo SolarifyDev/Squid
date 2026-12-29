@@ -63,6 +63,8 @@ public partial class AppSetupIntegrationTests
 
     private Task<AppSourceDto> ShownSourceAsync(int projectId) => Run<IAppSourceService, AppSourceDto>(s => s.FindAsync(projectId, CancellationToken.None));
 
+    private Task<string> NameOfAsync(Person person) => Run<SquidDbContext, string>(db => db.Database.SqlQuery<string>($"SELECT COALESCE(NULLIF(display_name, ''), user_name) AS \"Value\" FROM user_account WHERE id = {person.UserId}").SingleAsync());
+
     // Every column of every table, so that a place nobody thought of is found too.
     private Task<List<string>> TablesThatHoldAsync(string text) => Run<SquidDbContext, List<string>>(async db =>
     {
@@ -207,6 +209,27 @@ public partial class AppSetupIntegrationTests
         (await SourcesAsync()).ShouldHaveSingleItem().ProjectId.ShouldBe(run.ProjectId);
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task TwoPeopleWithOneNewName_EachHaveTheirOwnToken_AndThatOfWhoeverPublishesIsTheApps(bool firstPublishes) => WithPrivateRepositoryAsync(async p =>
+    {
+        var other = await AddPersonAsync(p.World.SpaceId, WhoMayAlsoPush);
+        await PublishFromAsync(p, GitHttpsServer.Token, address: p.Address + "x");
+        p.Server.Accepts = $"oauth2:{OtherToken}";
+        await PublishFromAsync(p, OtherToken, address: p.Address + "x", person: other);
+        (await SourcesAsync()).Select(s => s.UserId).ShouldBe([p.Person.UserId, other.UserId], ignoreOrder: true);
+
+        p.Server.Accepts = $"oauth2:{(firstPublishes ? GitHttpsServer.Token : OtherToken)}";
+        var run = await PublishFromAsync(p, person: firstPublishes ? p.Person : other);
+
+        run.Status.ShouldBe(AppSetupStatus.Waiting, $"{run.ResultCode} {run.ResultDetail}");
+        var source = (await SourcesAsync()).ShouldHaveSingleItem("what the other one gave is deleted");
+        (source.ProjectId, source.UserId).ShouldBe((run.ProjectId, firstPublishes ? p.Person.UserId : other.UserId));
+        source.AccessTokenDate.ShouldNotBeNull();
+        (await TokenOfAsync(source)).ShouldContain(firstPublishes ? GitHttpsServer.Token : OtherToken);
+    });
+
     [Fact]
     public Task ATokenThatFoundNoApp_IsDeletedAfterADay_AndOneOfAnAppStays() => WithPrivateRepositoryAsync(async p =>
     {
@@ -259,6 +282,23 @@ public partial class AppSetupIntegrationTests
         var source = (await SourcesAsync()).Single();
         (source.Repository, source.ProtectedAccessToken, source.AccessTokenDate).ShouldBe(($"{p.Server.Url}/open", null, null));
         p.Server.AskedWithCredential.ShouldBeEmpty();
+    });
+
+    // ── Whose it is ───────────────────────────────────────
+
+    [Fact]
+    public Task WhoeverMayChangeTheApp_SeesWhoGaveTheToken_AlsoOnceTheyAreGone() => WithPrivateRepositoryAsync(async p =>
+    {
+        var projectId = await PublishedAsync(p);
+        await SqlAsync($"UPDATE user_account SET is_disabled = true WHERE id = {p.Person.UserId}");
+
+        (await ShownSourceAsync(projectId)).AccessTokenGivenBy.ShouldBe(await NameOfAsync(p.Person));
+        var colleague = await AddPersonAsync(p.World.SpaceId, WhoMayAlsoPush);
+        (await PublishFromAsync(p, projectId: projectId, person: colleague)).Status.ShouldBe(AppSetupStatus.Waiting, "the token is the app's");
+        await EndRunsAsync();
+
+        await RemoveTokenAsync(p, projectId, colleague);
+        (await ShownSourceAsync(projectId)).AccessTokenGivenBy.ShouldBeNull();
     });
 
     // ── Taken away ────────────────────────────────────────
@@ -337,6 +377,39 @@ public partial class AppSetupIntegrationTests
         (await TokenWithRunAsync(run.Id)).ShouldBeNull();
     });
 
+    // A constraint no row meets stands for whatever the database can have against it.
+    [Fact]
+    public Task ATokenThatCannotBeKept_StopsNoPublish_AndThePersonIsTold() => WithPrivateRepositoryAsync(async p =>
+    {
+        await SqlAsync($"ALTER TABLE app_source ADD CONSTRAINT keeps_nothing CHECK (false) NOT VALID");
+
+        try
+        {
+            var run = await PublishFromAsync(p, GitHttpsServer.Token);
+
+            run.Status.ShouldBe(AppSetupStatus.Waiting, $"{run.ResultCode} {run.ResultDetail}");
+            AppSetupSources.Read(run.Source).AccessTokenNotKept.ShouldBeTrue();
+            (await TokenWithRunAsync(run.Id)).ShouldBeNull();
+            (await SourcesAsync()).ShouldBeEmpty();
+        }
+        finally
+        {
+            await SqlAsync($"ALTER TABLE app_source DROP CONSTRAINT keeps_nothing");
+        }
+    });
+
+    [Fact]
+    public Task ARunTakenOver_WhoseTokenCannotBeRead_SaysSo() => WithPrivateRepositoryAsync(async p =>
+    {
+        var run = await StartAsync(p.World, p.Person, c => (c.PackageId, c.Version, c.SourceAddress, c.AccessToken) = (null, null, p.Address, GitHttpsServer.Token));
+
+        await RunQueuedUntilTheServerStopsAsync("taken");
+        await SqlAsync($"UPDATE app_setup_run SET protected_access_token = 'SQUID_ENCRYPTED_V2:AAAA' WHERE id = {run.Id}");
+        await AnotherServerGoesOnAsync();
+
+        (await StateAsync(run.Id)).Run.ResultCode.ShouldBe(AppSetupResultCodes.SourceTokenRefused);
+    });
+
     // ── History and the key ───────────────────────────────
 
     [Fact]
@@ -349,8 +422,8 @@ public partial class AppSetupIntegrationTests
 
         var said = await SaidAsync();
         said.Count.ShouldBe(2);
-        said[0].ShouldContain($"access for {p.Server.Url}/private/shop given by user {p.Person.UserId}");
-        said[1].ShouldContain($"access removed by user {p.Person.UserId}");
+        said[0].ShouldContain($"access for {p.Server.Url}/private/shop given by {await NameOfAsync(p.Person)}");
+        said[1].ShouldContain($"access removed by {await NameOfAsync(p.Person)}");
 
         Task<List<string>> SaidAsync() => Run<SquidDbContext, List<string>>(db => db.Database.SqlQuery<string>($"SELECT event::text AS \"Value\" FROM event WHERE event::text LIKE '%PrivateRepository%' ORDER BY id").ToListAsync());
     });

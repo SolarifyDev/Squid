@@ -292,7 +292,40 @@ public class AppSetupTests
     [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b/c", false)]
     [InlineData("https://gitlab.com/a/b", "https://gitlab.com.evil.test/a/b", false)]
     [InlineData("https://github.com/a/b", "https://github.com/a/b/tree/main/web", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com//a///b//", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/%61/b%2Egit", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b.GIT", true)]
+    [InlineData("https://gitlab.com/a/my~shop", "https://gitlab.com/a/my%7Eshop", true)]
+    [InlineData("https://gitlab.com/a/caf%C3%A9", "https://gitlab.com/a/caf%c3%a9", true)]
+    [InlineData("https://gitlab.com/a/café", "https://gitlab.com/a/caf%C3%A9", true)]
+    [InlineData("https://gitlab.com/a/b(1)", "https://gitlab.com/a/b%281%29", true)]
+    [InlineData("https://bücher.example/a/b", "https://xn--bcher-kva.example/a/b", true)]
+    [InlineData("https://gitlab.com/a/b", "https://amy:x@gitlab.com/a/b?x=1#y", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/%42", false)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b%20", false)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b%2520", false)]
     public void AToken_IsForOneRepository(string one, string other, bool isSame) => (AppSourcePlace.Of(one).Repository == AppSourcePlace.Of(other).Repository).ShouldBe(isSame);
+
+    // Such an address does not say which repository it means, or not to everybody the same. Http is refused with it, so a token never leaves unencrypted, whichever hosts are trusted.
+    [Theory]
+    [InlineData("http://git.internal/a/b")]
+    [InlineData("HTTP://git.internal/a/b")]
+    [InlineData("https://gitlab.com/a/../c/b")]
+    [InlineData("https://gitlab.com/a/%2e%2E/c/b")]
+    [InlineData("https://gitlab.com/a/./b")]
+    [InlineData("https://gitlab.com/a/b/..")]
+    [InlineData("https://gitlab.com/a%2Fb")]
+    [InlineData("https://gitlab.com/a/b%2fc")]
+    [InlineData("https://gitlab.com/a/b%5Cc")]
+    [InlineData("https://github.com/a/b%2Fc/tree/main")]
+    public async Task AnAddressThatIsNotPlain_IsRefused_BeforeAnythingIsSent(string address)
+    {
+        AppSourcePlace.Of(address).ShouldBeNull();
+
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { SourceAddress = address, AccessToken = "abc", AccessTokenUser = "amy" });
+
+        start.Errors.ShouldHaveSingleItem().ErrorMessage.ShouldBe("This is not the https address of a repository or of a folder in it.");
+    }
 
     [Theory]
     [InlineData("https://github.com/a/b", "oauth2")]

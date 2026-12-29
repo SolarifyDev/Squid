@@ -25,7 +25,7 @@ public sealed record GitAddress(string Url, string Path)
 
         var segments = url.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
-        if (!TrySplit(GitNames.AsciiHost(url), segments, out var repository, out var page)) return false;
+        if (!TrySplit(GitNames.AsciiHost(url), segments, out var repository, out var page) || repository.Any(HasHiddenSeparator)) return false;
         if (!GitNames.TryParseUrl(url.GetLeftPart(UriPartial.Authority) + "/" + string.Join('/', repository), out var clone)) return false;
 
         address = new GitAddress(clone.AbsoluteUri, page.Length == 0 ? null : string.Join('/', page.Select(Uri.UnescapeDataString)));
@@ -43,12 +43,19 @@ public sealed record GitAddress(string Url, string Path)
         var candidate = text?.Trim();
 
         if (string.IsNullOrEmpty(candidate) || candidate.Length > GitNames.MaxUrlLength || candidate.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == '\\')) return false;
+        if (HasDots(candidate)) return false;
         if (!Uri.TryCreate(candidate, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeHttps || parsed.Host.Length == 0) return false;
 
         url = new UriBuilder(parsed) { UserName = string.Empty, Password = string.Empty, Query = string.Empty, Fragment = string.Empty }.Uri;
 
         return true;
     }
+
+    // Reading the address would quietly leave them out, and it would mean another repository than it seems to.
+    private static bool HasDots(string candidate) => candidate.Split('?', '#')[0].Split('/').Any(part => Uri.UnescapeDataString(part) is "." or "..");
+
+    // One host reads it as a separator and another as part of a name.
+    private static bool HasHiddenSeparator(string segment) => Uri.UnescapeDataString(segment).AsSpan().ContainsAny('/', '\\');
 
     private static bool TrySplit(string host, string[] segments, out string[] repository, out string[] page)
     {
