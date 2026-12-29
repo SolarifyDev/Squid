@@ -4,6 +4,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Enums;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Authorization;
@@ -51,6 +52,7 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         app.LastTaskId = facts.Latest?.TaskId;
         app.HealthPath = AppProjection.InputOf(facts, PlanInputNames.HealthPath);
         app.ContainerPort = int.TryParse(AppProjection.InputOf(facts, PlanInputNames.ContainerPort), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : null;
+        app.Parts = PublishedProjectMarker.TryParse(project.Json).Parts is { Count: > 0 } parts ? PartInputs.AsUsed(parts, app.ContainerPort, app.HealthPath) : null;
         app.Versions = await LoadVersionsAsync(facts, ct).ConfigureAwait(false);
 
         await DescribeUploadAsync(app, project, ct).ConfigureAwait(false);

@@ -52,6 +52,20 @@ public class KeptFilesTests
     }
 
     [Fact]
+    public async Task VariablesThePortAndTheFolder_AllReachTheContainer()
+    {
+        var context = Context(Of(Dockerfile(), (PackageFactKeys.DockerfileExposePort, "8080"), (PackageFactKeys.PortNamed, "true")));
+        (context.KeepsFiles, context.PassesVariables) = (true, true);
+
+        var script = ScriptOf(await new DockerfileRecipe().RenderAsync(context, CancellationToken.None));
+
+        script.ShouldContain("\n  docker_run_keeping -d --name ");
+        script.ShouldContain("docker_run_keeping() { docker_run_with_port ${FILES_MOUNT[@]+");
+        script.ShouldContain("\n  docker_run_app --env \"PORT=$CONTAINER_PORT\" \"$@\"");
+        InOrder(script, "\nprepare_image() {", "\n  look_for_port_of_image \"$IMAGE\"", "\nprepare_image\n", "\nuse_empty_folder\n");
+    }
+
+    [Fact]
     public async Task TheFolder_ReachesTheScriptEncoded_AndChangesNoProcess()
     {
         var script = await ScriptAsync(new DockerfileRecipe(), keeps: true);

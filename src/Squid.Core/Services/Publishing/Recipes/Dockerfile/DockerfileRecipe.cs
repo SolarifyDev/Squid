@@ -43,9 +43,10 @@ public sealed class DockerfileRecipe : IDeployRecipe
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
 
         AppVariables.AddValues(context, values);
+        AppPort.AddValues(context, values, "$IMAGE");
         KeptFiles.AddValues(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, AppVariables.ScriptParts(context)));
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, [.. AppVariables.ScriptParts(context), .. AppPort.ScriptParts(context)]));
 
         return Task.FromResult(AppVariables.AskFor(context, plan));
     }

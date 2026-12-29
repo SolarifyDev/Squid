@@ -68,6 +68,23 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
         In(app, "test ! -e /elsewhere");
     }
 
+    // The three things that change how the container is started, together: each version has all of them.
+    [Fact]
+    public async Task WithVariablesAndAPortOfItsOwn_TheAppKeepsItsFilesToo()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+        app.Variables = new() { ["LEVEL"] = "of the app" };
+        const string listensOnPort = "[\"sh\",\"-c\",\"echo $LEVEL $PORT >> /data/starts; exec httpd -f -p $PORT -h /www\"]";
+
+        await DeployedAsync(app, "1.0.0", App("1.0.0", command: listensOnPort));
+        await DeployedAsync(app, "2.0.0", App("2.0.0", command: listensOnPort));
+
+        In(app, "cat /data/starts").ShouldBe("of the app 8080\nof the app 8080");
+        app.Volumes().ShouldBe([Volume(app, 1), Volume(app, 2)]);
+    }
+
     [Fact]
     public async Task EveryVersion_HasAVolumeOfItsOwn_AndOnlyTheOneBeforeStays()
     {

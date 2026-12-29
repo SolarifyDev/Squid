@@ -15,11 +15,11 @@ public sealed partial class PublishService
         var stored = _ctx.Project == null ? null : await publishedProjects.FindEnvironmentVariableValuesAsync(_ctx.Project.VariableSetId, KeepFolderVariable, ct).ConfigureAwait(false);
         var here = stored?.GetValueOrDefault(_ctx.Command.EnvironmentId);
 
-        foreach (var (name, value) in _ctx.Command.Inputs ?? new()) _ctx.Inputs.TryAdd(name, value);
+        var given = _ctx.GivenInputs.FirstOrDefault(i => string.Equals(i.Key, PlanInputNames.KeepFolder, StringComparison.OrdinalIgnoreCase));
 
-        if (!_ctx.Inputs.TryGetValue(PlanInputNames.KeepFolder, out var folder) && !string.IsNullOrEmpty(here)) _ctx.Inputs[PlanInputNames.KeepFolder] = folder = here;
+        if (given.Key == null && !string.IsNullOrEmpty(here)) _ctx.GivenInputs[PlanInputNames.KeepFolder] = here;
 
-        _ctx.KeepsFolderHere = !string.IsNullOrWhiteSpace(folder);
+        _ctx.KeepsFolderHere = !string.IsNullOrWhiteSpace(given.Key == null ? here : given.Value);
         _ctx.KeptFolderHere = here != null;
         _ctx.KeepsFiles = _ctx.KeepsFolderHere || stored?.Any(v => v.Key != _ctx.Command.EnvironmentId && !string.IsNullOrEmpty(v.Value)) == true;
     }

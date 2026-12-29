@@ -187,14 +187,14 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Inputs, PassesVariables = _ctx.Variables.HasAny, KeepsFiles = _ctx.KeepsFiles, Parts = _ctx.Parts };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.GivenInputs, PassesVariables = _ctx.Variables.HasAny, KeepsFiles = _ctx.KeepsFiles, Parts = _ctx.Parts };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
     }
 
     private void ValidateInputs()
     {
-        _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Inputs);
+        _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.GivenInputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.GivenInputs);
     }
 
     // The version is held since before it was loaded, so what is looked at here is the file that is published.
@@ -354,7 +354,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public DeploymentPlan Plan { get; set; }
         public IReadOnlyList<AppPart> PartsBefore { get; set; }
         public List<AppPart> Parts { get; set; }
-        public Dictionary<string, string> Inputs { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> GivenInputs { get; set; }
         public bool KeepsFiles { get; set; }
         public bool KeepsFolderHere { get; set; }
         public bool KeptFolderHere { get; set; }

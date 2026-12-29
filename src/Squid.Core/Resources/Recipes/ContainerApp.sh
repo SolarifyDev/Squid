@@ -233,11 +233,12 @@ fail_unhealthy() {
 }
 
 # start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained. In a subshell: a script that is stopped here goes back with its output where this one's is,
-# and what it says of that belongs in the log.
+# and what it says of that belongs in the log. Its own trap makes a stop that reaches the script and this subshell, but not docker, wait until docker has ended: a container that comes later could
+# take the name the previous one is getting back.
 start_new() {
   local status=0 errors
   errors="$(mktemp)"
-  (start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
+  (trap 'exit 143' TERM; start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
   START_ERROR="$(cat "$errors")"
   rm -f "$errors"
 

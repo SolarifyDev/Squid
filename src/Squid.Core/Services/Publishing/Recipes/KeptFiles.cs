@@ -14,7 +14,7 @@ public static class KeptFiles
 
     private const string Template = "KeepFiles";
 
-    /// <summary>Fills in the placeholders of a template that starts its container with <c>{{DockerRun}}</c>. Comes after everything else that wraps it.</summary>
+    /// <summary>Fills in the placeholders of a template that starts its container with <c>{{DockerRun}}</c>. Comes after everything else that wraps it: the variables and the port.</summary>
     public static void AddValues(RecipeRenderContext context, Dictionary<string, string> values)
     {
         if (!context.KeepsFiles) return;
