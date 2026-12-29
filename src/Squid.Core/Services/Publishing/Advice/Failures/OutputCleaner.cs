@@ -59,9 +59,14 @@ internal static class OutputCleaner
         {
             if (rune.Value is '\t') text.Append('\t');
             else if (rune.Value is '\n' or '\r' or '\v' or '\f' or 0x85 or 0x2028 or 0x2029) text.Append('\n');
-            else if (Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format)) text.Append(rune);
+            else if (IsSeen(rune)) text.Append(rune);
         }
 
         return text.ToString();
     }
+
+    private static bool IsSeen(Rune rune) => Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format) && !IsIgnorable(rune.Value);
+
+    // What Unicode says is shown as nothing (Default_Ignorable_Code_Point) and is neither Control nor Format: joiners, fillers and variation selectors.
+    private static bool IsIgnorable(int value) => value is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or 0x2065 or 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFFA0 or (>= 0xFFF0 and <= 0xFFF8) or (>= 0xE0000 and <= 0xE0FFF);
 }

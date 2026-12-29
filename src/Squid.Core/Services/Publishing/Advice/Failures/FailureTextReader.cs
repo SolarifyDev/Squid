@@ -51,7 +51,7 @@ internal sealed class FailureTextReader(IFailedPublishDataProvider data, IVariab
 
             string CleanedLine(string line) => Cleaned([line], 1, setting.MaxOutputBytes).SingleOrDefault();
 
-            return new FailureParts(failed.Code, CleanedLine(failed.Detail), InputOf(there, PlanInputNames.ContainerPort), CleanedLine(InputOf(there, PlanInputNames.HealthPath)), NamesOf(there),
+            return new FailureParts(failed.Code, CleanedLine(failed.Detail), CleanedLine(InputOf(there, PlanInputNames.ContainerPort)), CleanedLine(InputOf(there, PlanInputNames.HealthPath)), NamesOf(there),
                 Cleaned(facts, setting.MaxFactLines, setting.MaxOutputBytes), Cleaned(EndOf(output), setting.MaxOutputLines, setting.MaxOutputBytes));
         }
         catch (Exception ex) when (ex is RedactionTimedOutException or RegexMatchTimeoutException)
@@ -94,9 +94,10 @@ internal sealed class FailureTextReader(IFailedPublishDataProvider data, IVariab
 
     private static Variable Row(VariableDto variable) => new() { VariableSetId = variable.VariableSetId, Name = variable.Name, Value = variable.Value, IsSensitive = variable.IsSensitive };
 
+    // One that somebody marked as sensitive is not said, not even that there is one: its row holds the encrypted value.
     private static string InputOf(IEnumerable<VariableDto> variables, string input)
     {
-        var value = variables.FirstOrDefault(v => string.Equals(v.Name, PlanInputVariables.Name(input), StringComparison.OrdinalIgnoreCase))?.Value;
+        var value = variables.FirstOrDefault(v => !v.IsSensitive && string.Equals(v.Name, PlanInputVariables.Name(input), StringComparison.OrdinalIgnoreCase))?.Value;
 
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
