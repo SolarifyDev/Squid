@@ -225,9 +225,9 @@ explain_unhealthy() {
   fi
 }
 
-# With only="1" the port that is named is the only one anything in the container listens on. Of several, one on localhost included, which one is the app is not known.
+# With only="1" the port that is named is the only one anything in the container listens on. Of several, one on localhost included, which one is the app is not known. asked is the port it was expected on, wherever that came from.
 fail_unhealthy() {
-  if [ "$FAILURE_ONLY" = "1" ]; then fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1" only 1; fi
+  if [ "$FAILURE_ONLY" = "1" ]; then fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1" only 1 asked "$CONTAINER_PORT"; fi
 
   fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1"
 }

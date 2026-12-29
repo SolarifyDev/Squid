@@ -37,7 +37,7 @@ public sealed class AppSetupRepairer(IAppSetupStore store, IAppSetupQueue queue,
     {
         if (AppSetupPortRule.PortToUse(outcomes) is not { } port || WasTried(state, outcomes[0])) return false;
         if (await FindRepeatableDeploymentAsync(state, outcomes, ct).ConfigureAwait(false) is not { } deployment) return false;
-        if (await FindPortInUseAsync(state, deployment, ct).ConfigureAwait(false) is not { } current || current == port) return false;
+        if (await FindPortInUseAsync(state, deployment, outcomes[0].AskedPort, ct).ConfigureAwait(false) is not { } current || current == port) return false;
 
         var repair = new AppSetupRepair(outcomes[0].FailureCode, outcomes[0].FailureDetail, current, port);
 
@@ -62,11 +62,15 @@ public sealed class AppSetupRepairer(IAppSetupStore store, IAppSetupQueue queue,
     }
 
     /// <summary>The port the failed publish used; null when it cannot be told, when the app's recipe takes none, or when a person keeps steps of their own, which need not use it.</summary>
-    private async Task<int?> FindPortInUseAsync(AppSetupState state, Deployment deployment, CancellationToken ct)
+    private async Task<int?> FindPortInUseAsync(AppSetupState state, Deployment deployment, int? asked, CancellationToken ct)
     {
         var app = await apps.FindAppAsync(state.Run.SpaceId, deployment.ProjectId, ct).ConfigureAwait(false);
 
-        if (app == null || !TakesAPort(app) || PublishedProjectMarker.TryParse(app.Json).KeepsSteps) return null;
+        if (app == null || PublishedProjectMarker.TryParse(app.Json).KeepsSteps) return null;
+        if (asked != null) return Takes(app, d => d.Inputs.Concat(d.InputsOfSome)) ? asked : null;
+
+        // The script of an older version does not say which port it was. For an app that Squid built, nothing else does.
+        if (!Takes(app, d => d.Inputs)) return null;
 
         var given = await FindGivenPortAsync(app, deployment.EnvironmentId, ct).ConfigureAwait(false);
 
@@ -88,7 +92,7 @@ public sealed class AppSetupRepairer(IAppSetupStore store, IAppSetupQueue queue,
         return app != null && await FindGivenPortAsync(app, environmentId, ct).ConfigureAwait(false) == state.Attempt.ChangedTo;
     }
 
-    private bool TakesAPort(ProjectEntity app) => recipes.Find(PublishedProjectMarker.TryParse(app.Json).Recipe)?.Declaration.Inputs.Any(i => i.Name == PlanInputNames.ContainerPort) == true;
+    private bool Takes(ProjectEntity app, Func<RecipeDeclaration, IEnumerable<PlanInput>> inputs) => recipes.Find(PublishedProjectMarker.TryParse(app.Json).Recipe)?.Declaration is { } declaration && inputs(declaration).Any(i => i.Name == PlanInputNames.ContainerPort);
 
     private async Task<int?> FindDeclaredPortAsync(AppSetupState state, CancellationToken ct)
     {
