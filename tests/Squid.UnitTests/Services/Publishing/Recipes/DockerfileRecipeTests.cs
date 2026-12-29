@@ -65,8 +65,10 @@ public class DockerfileRecipeTests
 
         without.ShouldNotContain("PORT=$CONTAINER_PORT");
         without.ShouldNotContain("docker_run_with_port");
+        without.ShouldNotContain("look_for_port_of_image");
         with.ShouldContain($"  {(variables ? "docker_run_app" : "docker run")} --env \"PORT=$CONTAINER_PORT\" \"$@\"\n");
         with.ShouldContain("\n  docker_run_with_port ");
+        with.ShouldContain($"\n  look_for_port_of_image \"{(parts ? "${PART_IMAGES[$PUBLIC_PART]}" : "$IMAGE")}\"\n");
         with.ShouldNotMatch(@"\{\{\w+\}\}");
 
         async Task<string> ScriptAsync(bool named)

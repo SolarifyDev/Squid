@@ -10,7 +10,7 @@ internal static class GivenBySquid
 {
     public static readonly string[] WhenItBuilds = [PortInspector.Name, "HOSTNAME", "NODE_ENV"];
 
-    /// <summary>In a Dockerfile of its own the project decides the rest.</summary>
+    /// <summary>In a Dockerfile of its own the project decides the rest, and also about this one when the image sets it. That is known only once it is built.</summary>
     public static readonly string[] ToItsOwnDockerfile = [PortInspector.Name];
 
     /// <summary>Any other variable of the kind is the person's to give. It stays without the example's value, which is of the developer's own machine, and is not asked for, as the app starts without it.</summary>

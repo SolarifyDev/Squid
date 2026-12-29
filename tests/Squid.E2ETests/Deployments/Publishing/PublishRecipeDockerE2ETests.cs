@@ -82,8 +82,8 @@ public class PublishRecipeDockerE2ETests : PublishRecipeDockerTest
     [InlineData(null, "LEVEL", "info", "PORT=8080")]
     [InlineData(null, "PORT", "1234", "PORT=1234")]
     [InlineData(null, "PORT", "", "PORT=")]
-    [InlineData(null, "Port", "1234", "PORT=3000", "Port=1234")]
-    [InlineData(null, "port", "12\n34", "PORT=3000", "port=12\n34")]
+    [InlineData(null, "Port", "1234", "Port=1234")]
+    [InlineData(null, "port", "12\n34", "port=12\n34")]
     public async Task AnAppThatNamesPort_IsToldWhereToListen_UnlessItWasGivenOne(int? asked, string name, string value, params string[] expected)
     {
         if (!DockerHost.IsUsable()) return;
@@ -92,11 +92,9 @@ public class PublishRecipeDockerE2ETests : PublishRecipeDockerTest
 
         if (name != null) app.Variables = new() { [name] = value };
 
-        // Where nobody gave a port the page only answers when the app got the published one; the project itself says 3000.
+        // Where nobody gave a port the page only answers when the app got the published one.
         var given = string.Equals(name, "PORT", StringComparison.OrdinalIgnoreCase);
         var files = PublishedApp.DockerfileApp("version-one", $"[\"sh\",\"-c\",\"exec httpd -f -p {(given ? "8080" : "$PORT")} -h /www\"]");
-
-        files[0].Content += "ENV PORT=3000\n";
 
         var run = await app.DeployAsync(new DockerfileRecipe(), files);
 
@@ -104,6 +102,69 @@ public class PublishRecipeDockerE2ETests : PublishRecipeDockerTest
         (await app.GetAsync("/")).ShouldBe("version-one");
         System.Text.Json.JsonSerializer.Deserialize<string[]>(app.Inspect("{{json .Config.Env}}")).Where(v => v.StartsWith("port=", StringComparison.OrdinalIgnoreCase)).ShouldBe(expected, ignoreOrder: true);
     }
+
+    // One server on the published port and one behind it on PORT, as nginx in front of Node: given the published port, the second one would take it from the first.
+    private const string TwoServers = "[\"sh\",\"-c\",\"mkdir -p /api && echo behind > /api/index.html && httpd -p $PORT -h /api && exec httpd -f -p 8080 -h /www\"]";
+
+    [Theory]
+    [InlineData("FROM {0}\nENV PORT=3000\n", null, "3000")]
+    [InlineData("FROM {0} AS base\nENV PORT=3000\nFROM base\n", null, "3000")]
+    [InlineData("FROM {0}\nENV PORT=3000\n", "4000", "4000")]
+    public async Task APortTheImageSets_StaysThatOfTheProject_UnlessAPersonGaveOne(string start, string given, string expected)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        if (given != null) app.Variables = new() { ["PORT"] = given };
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), WithStart(start, TwoServers));
+
+        run.ExitCode.ShouldBe(0, run.Describe("an image with two servers works as it did"));
+        run.Output.ShouldContain("The image sets PORT itself");
+        (await app.GetAsync("/")).ShouldBe("version-one");
+        Run("docker", ["exec", app.ContainerName, "wget", "-qO-", $"http://127.0.0.1:{expected}/"], null, TimeSpan.FromSeconds(30)).Output.Trim().ShouldBe("behind");
+        PortsOf(app).ShouldBe([$"PORT={expected}"]);
+    }
+
+    [Fact]
+    public async Task APortOnlyAnEarlierStageSets_IsNotThatOfTheImage()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), WithStart("FROM {0} AS build\nENV PORT=3000\nFROM {0}\nENV NAME=\"a PORT=1\"\n", "[\"sh\",\"-c\",\"exec httpd -f -p $PORT -h /www\"]"));
+
+        run.ExitCode.ShouldBe(0, run.Describe("the image has no PORT, so the app is told the published one"));
+        PortsOf(app).ShouldBe(["PORT=8080"]);
+    }
+
+    [Fact]
+    public async Task WhenDockerDoesNotSayWhatTheImageSets_TheAppIsNotToldAPort_AndTheLogSaysSo()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one", "[\"sh\",\"-c\",\"exec httpd -f -p ${PORT:-8080} -h /www\"]"), app.NewShim(s => s.HidesImageEnvironment = true));
+        var run = await running.WaitForExitAsync();
+
+        run.ExitCode.ShouldBe(0, run.Describe("not knowing it is no reason to fail"));
+        run.Output.ShouldContain("Docker did not say whether the image sets PORT");
+        PortsOf(app).ShouldBeEmpty();
+    }
+
+    private static (string Path, string Content)[] WithStart(string start, string command)
+    {
+        var files = PublishedApp.DockerfileApp("version-one", command);
+
+        files[0].Content = files[0].Content.Replace($"FROM {BuiltImage}\n", start.Replace("{0}", BuiltImage));
+
+        return files;
+    }
+
+    private static string[] PortsOf(PublishedApp app) => System.Text.Json.JsonSerializer.Deserialize<string[]>(app.Inspect("{{json .Config.Env}}")).Where(v => v.StartsWith("PORT=", StringComparison.Ordinal)).ToArray();
 
     [Fact]
     public async Task TheAppsVariables_ReachItExactly_AndNowhereElseOnTheHost()
