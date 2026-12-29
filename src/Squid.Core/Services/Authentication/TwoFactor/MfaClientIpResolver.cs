@@ -11,6 +11,7 @@ public sealed class MfaClientIpResolver : IMfaClientIpResolver
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly List<IPAddress> _trustedAddresses = [];
     private readonly List<IPNetwork> _trustedNetworks = [];
+    private int _untrustedProxyWarningLogged;
 
     public MfaClientIpResolver(
         TwoFactorAuthenticationSetting setting,
@@ -34,7 +35,21 @@ public sealed class MfaClientIpResolver : IMfaClientIpResolver
             return null;
 
         if (!IsTrustedProxy(remoteIp))
+        {
+            if (_trustedAddresses.Count == 0
+                && _trustedNetworks.Count == 0
+                && httpContext.Request?.Headers?.ContainsKey(ForwardedForHeader) == true
+                && Interlocked.Exchange(ref _untrustedProxyWarningLogged, 1) == 0)
+            {
+                Log.Warning(
+                    "Received {Header} header from {RemoteIp} while Authentication:TwoFactor:TrustedProxies is empty. " +
+                    "MFA IP rate limiting will bucket requests by the proxy address until TrustedProxies is configured.",
+                    ForwardedForHeader,
+                    remoteIp);
+            }
+
             return remoteIp.ToString();
+        }
 
         var forwardedEntries = ExtractForwardedEntries(httpContext);
         if (forwardedEntries.Count == 0)

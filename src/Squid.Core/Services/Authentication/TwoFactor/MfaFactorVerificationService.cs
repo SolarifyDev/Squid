@@ -1,6 +1,7 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
+using Squid.Core.Services.Events;
 
 namespace Squid.Core.Services.Authentication.TwoFactor;
 
@@ -10,7 +11,9 @@ public sealed class MfaFactorVerificationService(
     IMfaSecretProtector secretProtector,
     IMfaRateLimiter rateLimiter,
     IMfaClientIpResolver clientIpResolver,
-    TimeProvider time = null) : IMfaFactorVerificationService
+    TimeProvider time = null,
+    IEventService eventService = null,
+    IUnitOfWork unitOfWork = null) : IMfaFactorVerificationService
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -95,7 +98,13 @@ public sealed class MfaFactorVerificationService(
                 return outcome;
             }, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not MfaVerificationFailedException)
+        catch (MfaVerificationFailedException)
+        {
+            await MfaServiceSupport.TryAuditAccountLockoutAsync(
+                rateLimiter, eventService, unitOfWork, userId, userName: null, repository: repository).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception)
         {
             await MfaServiceSupport.TryRefundAttemptOnNonVerificationErrorAsync(rateLimiter, accountSubject, clientIp).ConfigureAwait(false);
             throw;

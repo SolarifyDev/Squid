@@ -313,6 +313,7 @@ public sealed class MfaAccountManagementService(
         if (string.IsNullOrEmpty(currentPassword) ||
             _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, currentPassword) == PasswordVerificationResult.Failed)
         {
+            await MfaServiceSupport.TryAuditAccountLockoutAsync(rateLimiter, eventService, unitOfWork, user.Id, user.UserName).ConfigureAwait(false);
             throw new UnauthorizedAccessException("Current password is incorrect");
         }
 

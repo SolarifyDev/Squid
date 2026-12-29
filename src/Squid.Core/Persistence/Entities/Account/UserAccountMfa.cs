@@ -12,6 +12,8 @@ public class UserAccountMfa : IEntity
 
     public string PendingSecretCiphertext { get; set; }
 
+    public string PendingEnrollmentScope { get; set; }
+
     public DateTimeOffset? EnabledAt { get; set; }
 
     public long? LastAcceptedTimestep { get; set; }

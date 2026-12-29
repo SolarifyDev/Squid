@@ -11,4 +11,6 @@ public class MfaRateLimit : IEntity
     public int Attempts { get; set; }
 
     public DateTimeOffset? BlockedUntil { get; set; }
+
+    public int ConsecutiveBlocks { get; set; }
 }

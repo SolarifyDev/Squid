@@ -108,6 +108,68 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         }
     }
 
+    public async Task EnsureAnonymousIpAllowedAsync(string clientIp, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(clientIp))
+            return;
+
+        var ipHash = ComputeSubjectHash(MfaRateLimitScopes.AnonymousIp, clientIp);
+        var now = _time.GetUtcNow();
+
+        var blockedUntil = await _repository
+            .QueryNoTracking<MfaRateLimit>(r => r.Scope == MfaRateLimitScopes.AnonymousIp && r.SubjectHash == ipHash)
+            .Select(r => r.BlockedUntil)
+            .FirstOrDefaultAsync(ct)
+            .ConfigureAwait(false);
+
+        if (blockedUntil.HasValue && blockedUntil.Value > now)
+        {
+            var retryAfter = Math.Max(1, (int)Math.Ceiling((blockedUntil.Value - now).TotalSeconds));
+            throw new MfaRateLimitedException(retryAfter);
+        }
+    }
+
+    public async Task RecordAnonymousIpFailureAsync(string clientIp, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(clientIp))
+            return;
+
+        var now = _time.GetUtcNow();
+        var windowCutoff = now.AddSeconds(-_setting.RateLimitWindowSeconds);
+        var backoffDecayCutoff = now.AddSeconds(-TwoFactorAuthenticationSetting.RateLimitBackoffDecaySeconds);
+
+        await IncrementBucketAsync(
+            MfaRateLimitScopes.AnonymousIp,
+            clientIp,
+            _setting.RateLimitMaxIpAttempts,
+            now,
+            windowCutoff,
+            backoffDecayCutoff,
+            _setting.RateLimitBlockSeconds,
+            _setting.RateLimitBlockSeconds,
+            ct).ConfigureAwait(false);
+    }
+
+    public async Task<MfaAccountBlockState> GetAccountBlockStateAsync(string accountSubject, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(accountSubject))
+            return null;
+
+        var accountHash = ComputeSubjectHash(MfaRateLimitScopes.Account, accountSubject);
+        var now = _time.GetUtcNow();
+
+        var row = await _repository
+            .QueryNoTracking<MfaRateLimit>(r => r.Scope == MfaRateLimitScopes.Account && r.SubjectHash == accountHash)
+            .Select(r => new { r.BlockedUntil, r.ConsecutiveBlocks })
+            .FirstOrDefaultAsync(ct)
+            .ConfigureAwait(false);
+
+        if (row?.BlockedUntil == null || row.BlockedUntil.Value <= now)
+            return null;
+
+        return new MfaAccountBlockState(row.BlockedUntil.Value, Math.Max(1, row.ConsecutiveBlocks));
+    }
+
     public async Task AcquireAttemptAsync(string accountSubject, string clientIp, CancellationToken ct = default)
     {
         var hasAccount = !string.IsNullOrWhiteSpace(accountSubject);
@@ -118,7 +180,8 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
 
         var now = _time.GetUtcNow();
         var windowCutoff = now.AddSeconds(-_setting.RateLimitWindowSeconds);
-        var blockUntil = now.AddSeconds(_setting.RateLimitBlockSeconds);
+        var backoffDecayCutoff = now.AddSeconds(-TwoFactorAuthenticationSetting.RateLimitBackoffDecaySeconds);
+        var accountMaxBackoffSeconds = Math.Max(_setting.RateLimitBlockSeconds, TwoFactorAuthenticationSetting.MaxRateLimitBackoffSeconds);
 
         if (hasIp)
         {
@@ -128,7 +191,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                 _setting.RateLimitMaxIpAttempts,
                 now,
                 windowCutoff,
-                blockUntil,
+                backoffDecayCutoff,
+                _setting.RateLimitBlockSeconds,
+                _setting.RateLimitBlockSeconds,
                 ct).ConfigureAwait(false);
         }
 
@@ -142,7 +207,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                     _setting.RateLimitMaxAccountAttempts,
                     now,
                     windowCutoff,
-                    blockUntil,
+                    backoffDecayCutoff,
+                    _setting.RateLimitBlockSeconds,
+                    accountMaxBackoffSeconds,
                     ct).ConfigureAwait(false);
             }
             catch (MfaRateLimitedException) when (hasIp)
@@ -177,7 +244,8 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
     {
         var now = _time.GetUtcNow();
         var windowCutoff = now.AddSeconds(-_setting.RateLimitWindowSeconds);
-        var blockUntil = now.AddSeconds(_setting.RateLimitBlockSeconds);
+        var backoffDecayCutoff = now.AddSeconds(-TwoFactorAuthenticationSetting.RateLimitBackoffDecaySeconds);
+        var accountMaxBackoffSeconds = Math.Max(_setting.RateLimitBlockSeconds, TwoFactorAuthenticationSetting.MaxRateLimitBackoffSeconds);
 
         if (!string.IsNullOrWhiteSpace(accountSubject))
         {
@@ -187,7 +255,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                 _setting.RateLimitMaxAccountAttempts,
                 now,
                 windowCutoff,
-                blockUntil,
+                backoffDecayCutoff,
+                _setting.RateLimitBlockSeconds,
+                accountMaxBackoffSeconds,
                 ct).ConfigureAwait(false);
         }
 
@@ -199,7 +269,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                 _setting.RateLimitMaxIpAttempts,
                 now,
                 windowCutoff,
-                blockUntil,
+                backoffDecayCutoff,
+                _setting.RateLimitBlockSeconds,
+                _setting.RateLimitBlockSeconds,
                 ct).ConfigureAwait(false);
         }
     }
@@ -220,11 +292,16 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
     {
         var now = _time.GetUtcNow();
         var cutoff = now.AddSeconds(-_setting.RateLimitWindowSeconds);
+        var backoffDecayCutoff = now.AddSeconds(-TwoFactorAuthenticationSetting.RateLimitBackoffDecaySeconds);
 
         if (_repository.Database == null || !_repository.Database.IsRelational())
         {
             return await _repository.ExecuteDeleteAsync<MfaRateLimit>(
-                r => r.WindowStartedAt <= cutoff && (r.BlockedUntil == null || r.BlockedUntil <= now),
+                r => r.WindowStartedAt <= cutoff
+                    && (r.BlockedUntil == null || r.BlockedUntil <= now)
+                    && (r.Scope != MfaRateLimitScopes.Account
+                        || r.ConsecutiveBlocks == 0
+                        || (r.WindowStartedAt <= backoffDecayCutoff && (r.BlockedUntil == null || r.BlockedUntil <= backoffDecayCutoff))),
                 ct).ConfigureAwait(false);
         }
 
@@ -237,6 +314,11 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                     SELECT ctid FROM mfa_rate_limit
                     WHERE window_started_at <= {cutoff}
                       AND (blocked_until IS NULL OR blocked_until <= {now})
+                      AND (
+                          scope <> {MfaRateLimitScopes.Account}
+                          OR consecutive_blocks = 0
+                          OR (window_started_at <= {backoffDecayCutoff} AND (blocked_until IS NULL OR blocked_until <= {backoffDecayCutoff}))
+                      )
                     LIMIT {MfaServiceSupport.PurgeBatchSize}
                 )
                 """, ct).ConfigureAwait(false);
@@ -252,7 +334,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
 
     internal string ComputeSubjectHash(string scope, string subject)
     {
-        var normalized = string.Equals(scope, MfaRateLimitScopes.Ip, StringComparison.Ordinal)
+        var isIpScope = string.Equals(scope, MfaRateLimitScopes.Ip, StringComparison.Ordinal)
+            || string.Equals(scope, MfaRateLimitScopes.AnonymousIp, StringComparison.Ordinal);
+        var normalized = isIpScope
             ? NormalizeIpSubject(subject)
             : subject.Trim().ToLowerInvariant();
         var payload = Encoding.UTF8.GetBytes($"{scope}:{normalized}");
@@ -287,10 +371,21 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         int maxAttempts,
         DateTimeOffset now,
         DateTimeOffset windowCutoff,
-        DateTimeOffset blockUntil,
+        DateTimeOffset backoffDecayCutoff,
+        int baseBlockSeconds,
+        int maxBackoffSeconds,
         CancellationToken ct)
     {
-        var affected = await IncrementBucketAsync(scope, subject, maxAttempts, now, windowCutoff, blockUntil, ct).ConfigureAwait(false);
+        var affected = await IncrementBucketAsync(
+            scope,
+            subject,
+            maxAttempts,
+            now,
+            windowCutoff,
+            backoffDecayCutoff,
+            baseBlockSeconds,
+            maxBackoffSeconds,
+            ct).ConfigureAwait(false);
         if (affected == 1)
             return;
 
@@ -317,6 +412,11 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         await _repository.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE mfa_rate_limit
             SET attempts = GREATEST(0, attempts - 1),
+                consecutive_blocks = CASE
+                    WHEN blocked_until IS NOT NULL AND GREATEST(0, attempts - 1) < {maxAttempts}
+                        THEN GREATEST(0, consecutive_blocks - 1)
+                    ELSE consecutive_blocks
+                END,
                 blocked_until = CASE
                     WHEN GREATEST(0, attempts - 1) < {maxAttempts} THEN NULL
                     ELSE blocked_until
@@ -329,21 +429,33 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
 
     // A blocked bucket affects zero rows. A rejected request must never consume another
     // reservation, otherwise a successful verification cannot release its slot.
+    // For account buckets, consecutive lockouts double the block duration up to maxBackoffSeconds
+    // until a successful verification or 24h of inactivity clears the escalation history.
     private Task<int> IncrementBucketAsync(
         string scope,
         string subject,
         int maxAttempts,
         DateTimeOffset now,
         DateTimeOffset windowCutoff,
-        DateTimeOffset blockUntil,
+        DateTimeOffset backoffDecayCutoff,
+        int baseBlockSeconds,
+        int maxBackoffSeconds,
         CancellationToken ct)
     {
         EnsureRelationalDatabase();
         var subjectHash = ComputeSubjectHash(scope, subject);
+        var initialBlockUntil = now.AddSeconds(baseBlockSeconds);
 
         return _repository.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO mfa_rate_limit AS bucket (scope, subject_hash, window_started_at, attempts, blocked_until)
-            VALUES ({scope}, {subjectHash}, {now}, 1, CASE WHEN 1 >= {maxAttempts} THEN {blockUntil} ELSE NULL END)
+            INSERT INTO mfa_rate_limit AS bucket (scope, subject_hash, window_started_at, attempts, blocked_until, consecutive_blocks)
+            VALUES (
+                {scope},
+                {subjectHash},
+                {now},
+                1,
+                CASE WHEN 1 >= {maxAttempts} THEN {initialBlockUntil} ELSE NULL END,
+                CASE WHEN 1 >= {maxAttempts} THEN 1 ELSE 0 END
+            )
             ON CONFLICT (scope, subject_hash) DO UPDATE SET
                 window_started_at = CASE
                     WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN {now}
@@ -353,9 +465,24 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                     WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN 1
                     ELSE bucket.attempts + 1
                 END,
+                consecutive_blocks = CASE
+                    WHEN (CASE WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN 1 ELSE bucket.attempts + 1 END) >= {maxAttempts}
+                        THEN (CASE WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}) THEN 0 ELSE bucket.consecutive_blocks END) + 1
+                    WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff})
+                        THEN 0
+                    ELSE bucket.consecutive_blocks
+                END,
                 blocked_until = CASE
-                    WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN EXCLUDED.blocked_until
-                    WHEN bucket.attempts + 1 >= {maxAttempts} THEN {blockUntil}
+                    WHEN (CASE WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN 1 ELSE bucket.attempts + 1 END) >= {maxAttempts}
+                        THEN {now} + (
+                            LEAST(
+                                {maxBackoffSeconds}::bigint,
+                                {baseBlockSeconds}::bigint * (POWER(2, LEAST(
+                                    CASE WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}) THEN 0 ELSE bucket.consecutive_blocks END,
+                                    10
+                                )))::bigint
+                            ) * interval '1 second'
+                        )
                     ELSE NULL
                 END
             WHERE bucket.blocked_until IS NULL OR bucket.blocked_until <= {now}

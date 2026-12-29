@@ -1,4 +1,7 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Squid.Core.Persistence.Db;
@@ -26,7 +29,8 @@ public sealed class MfaEnrollmentService(
     IMfaClientIpResolver clientIpResolver,
     IEventService eventService,
     TwoFactorAuthenticationSetting setting,
-    TimeProvider time = null) : IMfaEnrollmentService
+    TimeProvider time = null,
+    IHttpContextAccessor httpContextAccessor = null) : IMfaEnrollmentService
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -35,7 +39,6 @@ public sealed class MfaEnrollmentService(
         ArgumentNullException.ThrowIfNull(command);
 
         var clientIp = clientIpResolver.ResolveClientIp();
-        await rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
         var challenge = await MfaServiceSupport.ValidateActiveChallengeOrRecordIpFailureAsync(
             challengeStore, rateLimiter, command.ChallengeToken, MfaChallengePurposes.Enrollment, clientIp, ct).ConfigureAwait(false);
@@ -46,7 +49,7 @@ public sealed class MfaEnrollmentService(
         var user = await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(
             repository, challenge.UserAccountId, allowMustChangePassword: false, ct).ConfigureAwait(false);
 
-        return await StartEnrollmentForUserAsync(user, command.FactorType, isChallengeFlow: true, ct).ConfigureAwait(false);
+        return await StartEnrollmentForUserAsync(user, command.FactorType, ChallengeEnrollmentScope(challenge.Id), isChallengeFlow: true, ct).ConfigureAwait(false);
     }
 
     public async Task<MfaEnrollmentConfirmData> ConfirmEnrollmentAsync(ConfirmMfaEnrollmentCommand command, CancellationToken ct = default)
@@ -54,7 +57,6 @@ public sealed class MfaEnrollmentService(
         ArgumentNullException.ThrowIfNull(command);
 
         var clientIp = clientIpResolver.ResolveClientIp();
-        await rateLimiter.EnsureAllowedAsync(null, clientIp, ct).ConfigureAwait(false);
 
         var challenge = await MfaServiceSupport.ValidateActiveChallengeOrRecordIpFailureAsync(
             challengeStore, rateLimiter, command.ChallengeToken, MfaChallengePurposes.Enrollment, clientIp, ct).ConfigureAwait(false);
@@ -66,13 +68,18 @@ public sealed class MfaEnrollmentService(
 
         var user = await MfaServiceSupport.LoadInteractiveUserForChallengeAsync(
             repository, challenge.UserAccountId, allowMustChangePassword: false, ct).ConfigureAwait(false);
+        var enrollmentScope = ChallengeEnrollmentScope(challenge.Id);
         var mfa = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
 
         if (mfa?.EnabledAt != null)
             throw new MfaAlreadyEnrolledException();
 
-        if (mfa == null || string.IsNullOrWhiteSpace(mfa.PendingSecretCiphertext))
+        if (mfa == null
+            || string.IsNullOrWhiteSpace(mfa.PendingSecretCiphertext)
+            || !string.Equals(mfa.PendingEnrollmentScope, enrollmentScope, StringComparison.Ordinal))
+        {
             throw new MfaChallengeInvalidException();
+        }
 
         var now = _time.GetUtcNow();
         if (mfa.UpdatedAt <= MfaServiceSupport.PendingEnrollmentCutoff(setting, now))
@@ -100,6 +107,7 @@ public sealed class MfaEnrollmentService(
                 user,
                 mfa.FactorType,
                 expectedPendingCiphertext,
+                enrollmentScope,
                 result.MatchedTimestep,
                 now,
                 accountSubject,
@@ -107,7 +115,12 @@ public sealed class MfaEnrollmentService(
                 challengeId: challenge.Id,
                 ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not MfaVerificationFailedException)
+        catch (MfaVerificationFailedException)
+        {
+            await MfaServiceSupport.TryAuditAccountLockoutAsync(rateLimiter, eventService, unitOfWork, user.Id, user.UserName, preferRequestActor: true).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception)
         {
             await MfaServiceSupport.TryRefundAttemptOnNonVerificationErrorAsync(rateLimiter, accountSubject, clientIp).ConfigureAwait(false);
             throw;
@@ -122,7 +135,7 @@ public sealed class MfaEnrollmentService(
 
         var user = await MfaServiceSupport.LoadInteractiveUserForSelfAsync(repository, userId, ct).ConfigureAwait(false);
 
-        return await StartEnrollmentForUserAsync(user, factorType, isChallengeFlow: false, ct).ConfigureAwait(false);
+        return await StartEnrollmentForUserAsync(user, factorType, ResolveSelfEnrollmentScope(user), isChallengeFlow: false, ct).ConfigureAwait(false);
     }
 
     public async Task<MfaEnrollmentConfirmData> ConfirmSelfEnrollmentAsync(int userId, ConfirmSelfMfaEnrollmentCommand command, CancellationToken ct = default)
@@ -137,13 +150,18 @@ public sealed class MfaEnrollmentService(
         await rateLimiter.EnsureAllowedAsync(accountSubject, clientIp, ct).ConfigureAwait(false);
 
         var user = await MfaServiceSupport.LoadInteractiveUserForSelfAsync(repository, userId, ct).ConfigureAwait(false);
+        var enrollmentScope = ResolveSelfEnrollmentScope(user);
         var mfa = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
 
         if (mfa?.EnabledAt != null)
             throw new MfaAlreadyEnrolledException();
 
-        if (mfa == null || string.IsNullOrWhiteSpace(mfa.PendingSecretCiphertext))
+        if (mfa == null
+            || string.IsNullOrWhiteSpace(mfa.PendingSecretCiphertext)
+            || !string.Equals(mfa.PendingEnrollmentScope, enrollmentScope, StringComparison.Ordinal))
+        {
             throw new MfaChallengeInvalidException("Two-factor enrollment has not been started. Please start enrollment again.");
+        }
 
         var now = _time.GetUtcNow();
         if (mfa.UpdatedAt <= MfaServiceSupport.PendingEnrollmentCutoff(setting, now))
@@ -165,6 +183,7 @@ public sealed class MfaEnrollmentService(
                 user,
                 mfa.FactorType,
                 expectedPendingCiphertext,
+                enrollmentScope,
                 result.MatchedTimestep,
                 now,
                 accountSubject,
@@ -172,14 +191,19 @@ public sealed class MfaEnrollmentService(
                 challengeId: null,
                 ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not MfaVerificationFailedException)
+        catch (MfaVerificationFailedException)
+        {
+            await MfaServiceSupport.TryAuditAccountLockoutAsync(rateLimiter, eventService, unitOfWork, user.Id, user.UserName).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception)
         {
             await MfaServiceSupport.TryRefundAttemptOnNonVerificationErrorAsync(rateLimiter, accountSubject, clientIp).ConfigureAwait(false);
             throw;
         }
     }
 
-    private async Task<MfaEnrollmentSetupDto> StartEnrollmentForUserAsync(UserAccount user, string factorType, bool isChallengeFlow, CancellationToken ct)
+    private async Task<MfaEnrollmentSetupDto> StartEnrollmentForUserAsync(UserAccount user, string factorType, string enrollmentScope, bool isChallengeFlow, CancellationToken ct)
     {
         var provider = providerRegistry.GetRequired(factorType);
         var existing = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
@@ -192,8 +216,12 @@ public sealed class MfaEnrollmentService(
         var effectiveFactorType = provider.FactorType;
         TwoFactorEnrollmentMaterial material = null;
 
+        // Only reuse an unconfirmed secret when the exact same challenge or JWT session retries.
+        // A new sign-in or different session must always generate a fresh secret so an attacker
+        // who previously started enrollment with a leaked password cannot share the victim's secret.
         if (existing != null
             && !string.IsNullOrWhiteSpace(existing.PendingSecretCiphertext)
+            && string.Equals(existing.PendingEnrollmentScope, enrollmentScope, StringComparison.Ordinal)
             && string.Equals(existing.FactorType, provider.FactorType, StringComparison.OrdinalIgnoreCase)
             && existing.UpdatedAt > pendingReuseCutoff)
         {
@@ -203,7 +231,8 @@ public sealed class MfaEnrollmentService(
                 var refreshed = await repository.ExecuteUpdateAsync<UserAccountMfa>(
                     m => m.UserAccountId == user.Id
                         && m.EnabledAt == null
-                        && m.PendingSecretCiphertext == existing.PendingSecretCiphertext,
+                        && m.PendingSecretCiphertext == existing.PendingSecretCiphertext
+                        && m.PendingEnrollmentScope == enrollmentScope,
                     s => s.SetProperty(m => m.UpdatedAt, now),
                     ct).ConfigureAwait(false);
 
@@ -224,17 +253,20 @@ public sealed class MfaEnrollmentService(
             if (existing == null)
             {
                 (effectiveFactorType, material) = await InsertPendingEnrollmentAsync(
-                    user, provider.FactorType, protectedSecret, material, now, isChallengeFlow, ct).ConfigureAwait(false);
+                    user, provider.FactorType, protectedSecret, enrollmentScope, material, now, isChallengeFlow, ct).ConfigureAwait(false);
             }
             else
             {
                 var previousPending = existing.PendingSecretCiphertext;
+                var previousScope = existing.PendingEnrollmentScope;
                 var updated = await repository.ExecuteUpdateAsync<UserAccountMfa>(
                     m => m.UserAccountId == user.Id
                         && m.EnabledAt == null
-                        && m.PendingSecretCiphertext == previousPending,
+                        && m.PendingSecretCiphertext == previousPending
+                        && m.PendingEnrollmentScope == previousScope,
                     s => s.SetProperty(m => m.FactorType, provider.FactorType)
                         .SetProperty(m => m.PendingSecretCiphertext, protectedSecret)
+                        .SetProperty(m => m.PendingEnrollmentScope, enrollmentScope)
                         .SetProperty(m => m.UpdatedAt, now),
                     ct).ConfigureAwait(false);
 
@@ -245,11 +277,11 @@ public sealed class MfaEnrollmentService(
                     {
                         // Background cleanup deleted the expired pending row concurrently; insert a fresh row cleanly.
                         (effectiveFactorType, material) = await InsertPendingEnrollmentAsync(
-                            user, provider.FactorType, protectedSecret, material, now, isChallengeFlow, ct).ConfigureAwait(false);
+                            user, provider.FactorType, protectedSecret, enrollmentScope, material, now, isChallengeFlow, ct).ConfigureAwait(false);
                     }
                     else
                     {
-                        (effectiveFactorType, material) = ResolveWinningPendingEnrollment(winner, user, isChallengeFlow);
+                        (effectiveFactorType, material) = ResolveWinningPendingEnrollment(winner, user, enrollmentScope, isChallengeFlow);
                     }
                 }
             }
@@ -269,6 +301,7 @@ public sealed class MfaEnrollmentService(
         UserAccount user,
         string factorType,
         string protectedSecret,
+        string enrollmentScope,
         TwoFactorEnrollmentMaterial material,
         DateTimeOffset now,
         bool isChallengeFlow,
@@ -279,6 +312,7 @@ public sealed class MfaEnrollmentService(
             UserAccountId = user.Id,
             FactorType = factorType,
             PendingSecretCiphertext = protectedSecret,
+            PendingEnrollmentScope = enrollmentScope,
             UpdatedAt = now
         };
 
@@ -292,19 +326,22 @@ public sealed class MfaEnrollmentService(
         {
             repository.Detach(created);
             var winner = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
-            return ResolveWinningPendingEnrollment(winner, user, isChallengeFlow);
+            return ResolveWinningPendingEnrollment(winner, user, enrollmentScope, isChallengeFlow);
         }
     }
 
     private (string FactorType, TwoFactorEnrollmentMaterial Material) ResolveWinningPendingEnrollment(
         UserAccountMfa winner,
         UserAccount user,
+        string expectedEnrollmentScope,
         bool isChallengeFlow)
     {
         if (winner?.EnabledAt != null)
             throw new MfaAlreadyEnrolledException();
 
-        if (winner == null || string.IsNullOrWhiteSpace(winner.PendingSecretCiphertext))
+        if (winner == null
+            || string.IsNullOrWhiteSpace(winner.PendingSecretCiphertext)
+            || !string.Equals(winner.PendingEnrollmentScope, expectedEnrollmentScope, StringComparison.Ordinal))
         {
             throw isChallengeFlow
                 ? new MfaChallengeInvalidException()
@@ -316,10 +353,40 @@ public sealed class MfaEnrollmentService(
         return (winnerProvider.FactorType, winnerProvider.BuildEnrollmentFromSecret(rawSecret, setting.Issuer, user.UserName));
     }
 
+    private static string ChallengeEnrollmentScope(Guid challengeId) => $"challenge:{challengeId:N}";
+
+    private string ResolveSelfEnrollmentScope(UserAccount user)
+    {
+        var httpContext = httpContextAccessor?.HttpContext;
+        if (httpContext != null)
+        {
+            var jti = httpContext.User?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
+            if (!string.IsNullOrWhiteSpace(jti))
+            {
+                var trimmedJti = jti.Trim();
+                if (trimmedJti.Length <= 64)
+                    return $"session:{trimmedJti}";
+
+                var jtiHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(trimmedJti)));
+                return $"session:sha256:{jtiHash[..32]}";
+            }
+
+            var authHeader = httpContext.Request?.Headers.Authorization.ToString();
+            if (!string.IsNullOrWhiteSpace(authHeader))
+            {
+                var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(authHeader.Trim())));
+                return $"token:{hash[..32]}";
+            }
+        }
+
+        return $"self:{user.Id}:v{user.SignInVersion}";
+    }
+
     private async Task<MfaEnrollmentConfirmData> ActivateEnrollmentAndIssueSessionAsync(
         UserAccount user,
         string factorType,
         string expectedPendingCiphertext,
+        string expectedEnrollmentScope,
         long? matchedTimestep,
         DateTimeOffset now,
         string accountSubject,
@@ -342,9 +409,11 @@ public sealed class MfaEnrollmentService(
             var activated = await repository.ExecuteUpdateAsync<UserAccountMfa>(
                 m => m.UserAccountId == user.Id
                     && m.EnabledAt == null
-                    && m.PendingSecretCiphertext == expectedPendingCiphertext,
+                    && m.PendingSecretCiphertext == expectedPendingCiphertext
+                    && m.PendingEnrollmentScope == expectedEnrollmentScope,
                 s => s.SetProperty(m => m.SecretCiphertext, expectedPendingCiphertext)
                     .SetProperty(m => m.PendingSecretCiphertext, (string)null)
+                    .SetProperty(m => m.PendingEnrollmentScope, (string)null)
                     .SetProperty(m => m.EnabledAt, now)
                     .SetProperty(m => m.LastAcceptedTimestep, matchedTimestep)
                     .SetProperty(m => m.ReenrollmentRequired, false)

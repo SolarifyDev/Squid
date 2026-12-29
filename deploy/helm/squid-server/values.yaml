@@ -124,7 +124,7 @@ podSecurityContext: {}
 # its own user
 securityContext: {}
 
-# -- Extra environment variables for the server container
+# -- Extra environment variables for the server container (e.g. `Authentication__TwoFactor__TrustedProxies__0` when running behind an Ingress)
 extraEnv: []
 
 # -- Container resources

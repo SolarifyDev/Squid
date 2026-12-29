@@ -15,6 +15,7 @@ public class UserAccountMfaConfiguration : IEntityTypeConfiguration<UserAccountM
         builder.Property(x => x.FactorType).HasMaxLength(32).HasDefaultValue(MfaFactorTypes.Totp).IsRequired();
         builder.Property(x => x.SecretCiphertext);
         builder.Property(x => x.PendingSecretCiphertext);
+        builder.Property(x => x.PendingEnrollmentScope).HasMaxLength(128);
         builder.Property(x => x.EnabledAt);
         builder.Property(x => x.LastAcceptedTimestep);
         builder.Property(x => x.ReenrollmentRequired).HasDefaultValue(false).IsRequired();

@@ -778,6 +778,224 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         }));
     }
 
+    [Fact]
+    public async Task EnrollmentPendingSecret_TwoLoginsReceiveDifferentSecrets_AndPriorSecretCannotVerifyVictimAccount()
+    {
+        var userId = await AddUserAsync("two-login-enrollment");
+        var user = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == userId).SingleAsync());
+
+        // Require 2FA for this user via include override so login issues an enrollment challenge.
+        await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+        {
+            await repo.InsertAsync(new UserTwoFactorPolicy { UserAccountId = userId, PolicyMode = TwoFactorPolicyModes.Include });
+            await uow.SaveChangesAsync();
+        });
+
+        // Login #1 (attacker with leaked password) starts enrollment and captures secret #1.
+        var login1 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user));
+        login1.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        var setup1 = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s => s.StartEnrollmentAsync(new StartMfaEnrollmentCommand
+        {
+            ChallengeToken = login1.ChallengeToken,
+            FactorType = MfaFactorTypes.Totp
+        }));
+
+        // Login #2 (victim) starts enrollment shortly after -> MUST receive a different secret!
+        var login2 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user));
+        login2.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        var setup2 = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s => s.StartEnrollmentAsync(new StartMfaEnrollmentCommand
+        {
+            ChallengeToken = login2.ChallengeToken,
+            FactorType = MfaFactorTypes.Totp
+        }));
+        setup2.ManualEntryKey.ShouldNotBe(setup1.ManualEntryKey);
+
+        // Retrying StartEnrollment with the SAME login2 challenge is still idempotent.
+        var setup2Retry = await Run<IMfaEnrollmentService, MfaEnrollmentSetupDto>(s => s.StartEnrollmentAsync(new StartMfaEnrollmentCommand
+        {
+            ChallengeToken = login2.ChallengeToken,
+            FactorType = MfaFactorTypes.Totp
+        }));
+        setup2Retry.ManualEntryKey.ShouldBe(setup2.ManualEntryKey);
+
+        // Victim confirms with secret #2.
+        await Run<IMfaEnrollmentService, MfaEnrollmentConfirmData>(s => s.ConfirmEnrollmentAsync(new ConfirmMfaEnrollmentCommand
+        {
+            ChallengeToken = login2.ChallengeToken,
+            Code = ComputeTotp(setup2.ManualEntryKey)
+        }));
+
+        // Attacker tries to sign in using secret #1 -> rejected!
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var attackerLogin = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user));
+        attackerLogin.Stage.ShouldBe(LoginStages.MfaRequired);
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            {
+                ChallengeToken = attackerLogin.ChallengeToken,
+                Code = ComputeTotp(setup1.ManualEntryKey)
+            })));
+
+        await Run<IRepository>(r => r.ExecuteDeleteAsync<UserTwoFactorPolicy>(p => p.UserAccountId == userId));
+    }
+
+    [Fact]
+    public async Task AnonymousInvalidTokenFlood_FromSharedProxyIp_DoesNotBlockPasswordVerifiedSignInOrAdminPolicyChange()
+    {
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            RateLimitWindowSeconds = 300,
+            RateLimitBlockSeconds = 120,
+            RateLimitMaxAccountAttempts = 10,
+            RateLimitMaxIpAttempts = 5
+        };
+        var sharedIngressIp = $"198.51.100.{Random.Shared.Next(10, 240)}";
+        var ipResolver = new FixedIpResolver(sharedIngressIp);
+
+        void Register(ContainerBuilder b)
+        {
+            b.RegisterInstance(setting);
+            b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
+        }
+
+        var victimId = await AddUserAsync("ingress-victim");
+        var victimSecret = await EnrollSelfAsync(victimId);
+        var victimUser = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == victimId).SingleAsync());
+
+        // Unauthenticated attacker floods 5 garbage tokens from the shared ingress IP -> 6th garbage token is blocked (429).
+        await Run<IMfaEnrollmentService, IMfaLoginChallengeService>(async (enrollment, loginChallenge) =>
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                await Should.ThrowAsync<MfaChallengeInvalidException>(() =>
+                    loginChallenge.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand { ChallengeToken = $"garbage-{i}", Code = "123456" }));
+            }
+
+            await Should.ThrowAsync<MfaRateLimitedException>(() =>
+                enrollment.StartEnrollmentAsync(new StartMfaEnrollmentCommand { ChallengeToken = "garbage-blocked" }));
+        }, Register);
+
+        // Victim behind the EXACT SAME ingress IP signs in with password and verifies their valid challenge -> MUST succeed!
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        await Run<IMfaLoginChallengeService, IAuthenticationSettingsService>(async (loginChallenge, authSettings) =>
+        {
+            var challenge = await loginChallenge.EvaluatePostPasswordLoginAsync(victimUser);
+            challenge.Stage.ShouldBe(LoginStages.MfaRequired);
+
+            var verified = await loginChallenge.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            {
+                ChallengeToken = challenge.ChallengeToken,
+                Code = ComputeTotp(victimSecret)
+            });
+            verified.Stage.ShouldBe(LoginStages.Authenticated);
+
+            // Admin operation from the same shared ingress IP is also unaffected by the anonymous invalid-token flood.
+            Clock.Advance(TimeSpan.FromSeconds(35));
+            var updated = await authSettings.UpdateAsync(victimId, new UpdateAuthenticationSettingsCommand
+            {
+                RequireTwoFactor = false,
+                OperatorVerificationCode = ComputeTotp(victimSecret)
+            });
+            updated.RequireTwoFactor.ShouldBeFalse();
+        }, Register);
+    }
+
+    [Fact]
+    public async Task RateLimiter_ConsecutiveAccountLockouts_EscalateWithExponentialBackoffAndEmitAuditEvent()
+    {
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            RateLimitWindowSeconds = 300,
+            RateLimitBlockSeconds = 60,
+            RateLimitMaxAccountAttempts = 3,
+            RateLimitMaxIpAttempts = 60
+        };
+        var ipResolver = new FixedIpResolver($"203.0.113.{Random.Shared.Next(10, 240)}");
+        void Register(ContainerBuilder b)
+        {
+            b.RegisterInstance(setting);
+            b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
+        }
+
+        var userId = await AddUserAsync("backoff-target");
+        var secret = await EnrollSelfAsync(userId);
+        var user = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == userId).SingleAsync());
+
+        // Cycle 1: 3 wrong codes -> blocked for 60s (1x base), audit event #1 emitted with ConsecutiveBlocks=1.
+        var login1 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        for (var i = 0; i < 3; i++)
+        {
+            await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+                s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+                {
+                    ChallengeToken = login1.ChallengeToken,
+                    Code = ComputeWrongTotp(secret)
+                }), Register));
+        }
+
+        var firstBlock = await Should.ThrowAsync<MfaRateLimitedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.EvaluatePostPasswordLoginAsync(user), Register));
+        firstBlock.RetryAfterSeconds.ShouldBeInRange(55, 60);
+
+        // Wait 65s for Cycle 1 block to expire; PurgeExpiredAsync must NOT delete backoff history within 24h!
+        Clock.Advance(TimeSpan.FromSeconds(65));
+        await Run<IMfaRateLimiter>(l => l.PurgeExpiredAsync(), Register);
+
+        // Cycle 2: 3 more wrong codes -> blocked for 120s (2x base), audit event #2 emitted with ConsecutiveBlocks=2.
+        var login2 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        for (var i = 0; i < 3; i++)
+        {
+            await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+                s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+                {
+                    ChallengeToken = login2.ChallengeToken,
+                    Code = ComputeWrongTotp(secret)
+                }), Register));
+        }
+
+        var secondBlock = await Should.ThrowAsync<MfaRateLimitedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.EvaluatePostPasswordLoginAsync(user), Register));
+        secondBlock.RetryAfterSeconds.ShouldBeInRange(115, 120);
+
+        var lockoutEvents = await Run<IRepository, List<Event>>(r => r
+            .QueryNoTracking<Event>(e => e.DocumentId == userId && e.Category == EventCategory.UserTwoFactorRateLimited)
+            .OrderBy(e => e.Id)
+            .ToListAsync());
+        lockoutEvents.Count.ShouldBe(2);
+        var firstRefs = JsonSerializer.Deserialize<DocumentEventReferences>(lockoutEvents[0].ReferencesJson);
+        var secondRefs = JsonSerializer.Deserialize<DocumentEventReferences>(lockoutEvents[1].ReferencesJson);
+        firstRefs.Changes.ShouldContain(c => c.Field == "ConsecutiveBlocks" && c.NewValue == "1");
+        secondRefs.Changes.ShouldContain(c => c.Field == "ConsecutiveBlocks" && c.NewValue == "2");
+
+        // After Cycle 2 expires, a valid code resets consecutive_blocks back to 0.
+        Clock.Advance(TimeSpan.FromSeconds(125));
+        var login3 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        var verified = await Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            {
+                ChallengeToken = login3.ChallengeToken,
+                Code = ComputeTotp(secret)
+            }), Register);
+        verified.Stage.ShouldBe(LoginStages.Authenticated);
+
+        // Next cycle after reset starts back at 60s (1x base).
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var login4 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        for (var i = 0; i < 3; i++)
+        {
+            await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+                s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+                {
+                    ChallengeToken = login4.ChallengeToken,
+                    Code = ComputeWrongTotp(secret)
+                }), Register));
+        }
+
+        var postResetBlock = await Should.ThrowAsync<MfaRateLimitedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.EvaluatePostPasswordLoginAsync(user), Register));
+        postResetBlock.RetryAfterSeconds.ShouldBeInRange(55, 60);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private async Task<NpgsqlConnection> OpenConnectionAsync()

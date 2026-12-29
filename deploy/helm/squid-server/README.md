@@ -47,6 +47,18 @@ Point `database.connectionString` at the existing database and put the existing 
 Without them the new install generates its own: registered agents stop trusting the server and
 encrypted variables can no longer be read.
 
+## Two-factor authentication
+
+When exposing Squid through an Ingress (`ingress.enabled=true`), configure `Authentication:TwoFactor:TrustedProxies` via `extraEnv` with your Ingress controller / proxy CIDR(s) so MFA IP rate limiting buckets real client IPs instead of the Ingress IP:
+
+```yaml
+extraEnv:
+  - name: Authentication__TwoFactor__TrustedProxies__0
+    value: "10.0.0.0/8"
+```
+
+Before enabling forced 2FA, enroll at least two `AdministerSystem` accounts and back up `master-key` (`Security:VariableEncryption:MasterKey`). For emergency lockout recovery steps, see [Two-Factor Authentication Operations & Recovery](https://github.com/SolarifyDev/Squid/blob/main/deploy/two-factor-authentication.md).
+
 ## Requirements
 
 Kubernetes: `>=1.23.0-0`
@@ -61,7 +73,7 @@ Kubernetes: `>=1.23.0-0`
 | database.connectionString | string | `""` | PostgreSQL connection string. Empty uses the built-in PostgreSQL on the persistent volume |
 | existingSecret | string | `""` | Existing Secret to read credentials from instead of the values above (the chart then creates no Secret). Optional keys: `admin-password`, `database`, `redis`. When moving an existing Squid onto this chart (same database), also add its `master-key` (Security:VariableEncryption:MasterKey), `server-certificate` and `server-certificate-password` (SelfCert:Base64 / SelfCert:Password) and `jwt-key` (Authentication:Jwt:SymmetricKey): without them the new install generates its own, every registered agent stops trusting the server and encrypted variables can no longer be read. |
 | externalUrl | string | `""` | Address users and agents open the web UI at. Empty derives it from `ingress.host` |
-| extraEnv | list | `[]` | Extra environment variables for the server container |
+| extraEnv | list | `[]` | Extra environment variables for the server container (e.g. `Authentication__TwoFactor__TrustedProxies__0` when running behind an Ingress) |
 | fullnameOverride | string | `""` | Override the full resource name |
 | image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | image.repository | string | `"squidcd/squid"` | Server image: the all-in-one Squid image (web UI, API, built-in PostgreSQL and Redis) |
