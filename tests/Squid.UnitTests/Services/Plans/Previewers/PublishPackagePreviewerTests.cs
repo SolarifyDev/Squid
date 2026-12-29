@@ -6,6 +6,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Plans.Previewers.Publishing;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
@@ -39,6 +40,18 @@ public class PublishPackagePreviewerTests
         preview.Details.ShouldBe(SampleDetails);
     }
 
+    // What a person approves has to say that something is lost.
+    [Theory]
+    [InlineData("keep", "The steps Squid made for this app were changed by hand and stay as they are, for the later versions too")]
+    [InlineData("replace", "The steps Deploy package, Build and run were changed by hand. Squid makes them again and what was changed is lost")]
+    public void TheDetails_SayWhatBecomesOfChangedSteps(string answer, string line)
+    {
+        var publish = Sample();
+        publish.ChangedSteps = new PublishPreviewChangedStepsDto { Names = ["Deploy package", "Build and run"], Answer = answer };
+
+        PublishPackagePreviewer.DetailsOf(publish).ShouldContain(line);
+    }
+
     [Fact]
     public void TheDetailsOfAnExistingProjectAndRelease_SayTheyAreUsed()
     {
@@ -54,6 +67,18 @@ public class PublishPackagePreviewerTests
         details.ShouldContain("Keep the process as it is, 2 steps:");
         details.ShouldContain("Use release 1.2.3 (#40): it deploys the process it was saved with: Deploy package, Notify (skipped: not here)");
         details.ShouldContain("Refresh release 1.2.3's variable snapshot");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheDetails_SayWhenThePackagesOwnDockerfileIsNotUsed_AndHowToChangeThat(bool left)
+    {
+        var publish = Sample();
+
+        publish.Build = new BuildDescription { LeavesOwnDockerfile = left };
+
+        PublishPackagePreviewer.DetailsOf(publish).Count(l => l.Contains("own Dockerfile is not used") && l.Contains("\"recipe: dockerfile\" in squid.yaml")).ShouldBe(left ? 1 : 0);
     }
 
     [Fact]
@@ -77,6 +102,87 @@ public class PublishPackagePreviewerTests
 
         PublishPackagePreviewer.DetailsOf(publish).ShouldContain("Set the app's variable A for Production. The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead");
     }
+
+    [Fact]
+    public void TheDetails_SayWhatBecomesOfEachPart()
+    {
+        LinesOf(new AppPart { Name = "api", Dockerfile = "api/Dockerfile", Port = 8080, Public = true }, new AppPart { Name = "api", Dockerfile = "api/Dockerfile", Port = 8080, Public = true }).ShouldBe("Keep the part api, dockerfile=api/Dockerfile, port=8080, public=yes");
+        LinesOf(null, new AppPart { Name = "worker", Command = "work\nmore" }).ShouldBe("Add the part worker, command=work\\u000Amore");
+        LinesOf(new AppPart { Name = "worker", Command = "work" }, new AppPart { Name = "worker", Command = "work --all", Stage = "jobs" }).ShouldBe("Change the part worker: stage from not set to \"jobs\"; command from \"work\" to \"work --all\"");
+        LinesOf(new AppPart { Name = "old", Command = "work" }, null).ShouldBe("Take away the part old");
+    }
+
+    public static TheoryData<string> PartSettings() => new(typeof(AppPart).GetProperties().Select(p => p.Name).Where(n => n != nameof(AppPart.Name)));
+
+    // Over all there are: a setting added later that whoever approves would not read fails here.
+    [Theory]
+    [MemberData(nameof(PartSettings))]
+    public void EverySettingOfAPart_IsRead_WhenItIsNewKeptOrChanged(string setting)
+    {
+        var name = System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(setting);
+        var (one, first) = PartWith(setting, 1);
+        var (two, second) = PartWith(setting, 2);
+
+        LinesOf(null, one).ShouldBe($"Add the part api, {name}={first}");
+        LinesOf(one, one with { }).ShouldBe($"Keep the part api, {name}={first}");
+        LinesOf(new AppPart { Name = "api" }, one).ShouldBe($"Change the part api: {name} from not set to \"{first}\"");
+        LinesOf(one, new AppPart { Name = "api" }).ShouldBe($"Change the part api: {name} from \"{first}\" to not set");
+
+        if (second != null) LinesOf(one, two).ShouldBe($"Change the part api: {name} from \"{first}\" to \"{second}\"");
+    }
+
+    // As long as each may be: its end must not be approved unseen.
+    [Theory]
+    [MemberData(nameof(PartSettings))]
+    public void NoSettingOfAPart_IsCutShort(string setting)
+    {
+        var property = typeof(AppPart).GetProperty(setting);
+        if (property.PropertyType != typeof(string)) return;
+
+        var part = new AppPart { Name = "api" };
+        property.SetValue(part, new string('x', 250) + "end");
+
+        LinesOf(null, part).ShouldEndWith("xend");
+        LinesOf(new AppPart { Name = "api" }, part).ShouldEndWith("xend\"");
+    }
+
+    private static (AppPart Part, string Shown) PartWith(string setting, int number)
+    {
+        var part = new AppPart { Name = "api" };
+        var property = typeof(AppPart).GetProperty(setting);
+        object value = property.PropertyType == typeof(string) ? $"value-{number}" : property.PropertyType == typeof(int?) ? 8000 + number : property.PropertyType == typeof(bool) ? true : throw new NotSupportedException($"Say how a person reads {setting}");
+
+        property.SetValue(part, value);
+
+        return (part, value is not true ? $"{value}" : number == 1 ? "yes" : null);
+    }
+
+    private static string LinesOf(AppPart before, AppPart now)
+    {
+        var publish = Sample();
+        publish.Parts = PartsOfApp.Changes(before == null ? [] : [before], now == null ? [] : [now]);
+
+        return PublishPackagePreviewer.DetailsOf(publish).Single(l => l.Contains(" the part "));
+    }
+
+    [Fact]
+    public void TheDetails_NameTheVariablesOfParts_AlsoThoseNobodyMentioned()
+    {
+        var publish = Sample();
+
+        publish.Variables = [new() { Name = "TOKEN", Part = "worker", Change = AppVariableChange.Set, IsSensitive = true }];
+        publish.StoredPartVariables = [new() { Part = "mailer", Name = "KEY", IsSensitive = true, Used = true }, new() { Part = "mailer", IsSensitive = true, Used = true }, new() { Part = "old", Name = "PLAIN" }];
+
+        PublishPackagePreviewer.DetailsOf(publish).Where(l => l.Contains(" the part ") || l.StartsWith("The part")).ShouldBe([
+            "Set the app's variable TOKEN of the part worker (a secret) for Production",
+            "The part mailer gets KEY (a secret), which was stored for an earlier part of this name",
+            "The part mailer gets variables that were stored for an earlier part of this name. You may not see which",
+            "PLAIN is still stored for the part old, which the app no longer has: nothing uses it"
+        ]);
+    }
+
+    [Fact]
+    public void ARefusedListOfParts_IsAProblemOfThePartsField() => PublishPackagePreviewer.BlockerOf(new RecipeInputInvalidException("parts", "x")).Field.ShouldBe("parts");
 
     [Fact]
     public void ARefusedVariable_IsAProblemOfTheVariablesField()
@@ -152,13 +258,39 @@ public class PublishPackagePreviewerTests
         [new DeploymentValidationException("no enabled target there has any of the roles web"), "DeploymentBlocked", null],
         [new PublishEnvironmentNotAllowedException(6, "Environment 6 is not allowed by lifecycle 2 progression. Allowed: 5."), "EnvironmentNotAllowedByLifecycle", "EnvironmentId"],
         [new RecipeInputInvalidException("targetRoles", "a role cannot contain a comma"), "InputInvalid", "targetRoles"],
+        [new PackageScriptsNotRunException(["PreDeploy.sh"]), "package_scripts_not_run", "withoutPackageScripts"],
         [new PublishTargetRolesConflictException(["web"], ["api"]), "TargetRolesConflict", "targetRoles"],
         [new PublishRecipeTargetMismatchException("dockerfile", [Squid.Message.Enums.Deployments.ActionTargetKind.Ssh], [Squid.Message.Enums.Deployments.ActionTargetKind.KubernetesAgent], 6, "kubernetes-containers"), "RecipeTargetMismatch", "RecipeKind"],
+        [new PublicValuesNotConfirmedException([new BuildPublicValue { Name = "VITE_KEY", File = ".env", LooksPrivate = true }], PublicValuesNotConfirmedException.ByName), "public_values_not_confirmed", "confirmedPublicNames"],
+        [new PublishPackageReplacedException("Acme.Web", "1.2.3"), "Conflict", "packageSha256"],
         [new BuiltInFeedNotFoundException(3), "BuiltInFeedNotFound", null],
         [new PublishProjectNameConflictException("Acme.Web"), "Conflict", null],
         [new PermissionDeniedException(Permission.ProcessEdit, "out of scope"), "PermissionDenied", null],
         [new PublishDefaultsMissingException("project group", 1), "Rejected", null]
     ];
+
+    [Fact]
+    public async Task ARelease_WithoutWhatIsAskedFor_IsABlockerOfItsOwn()
+    {
+        var preview = new PlanOperationPreviewDto();
+
+        _publishing.Setup(p => p.PreviewAsync(It.IsAny<PublishPackageCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ReleaseWithoutSettingsException("variables", "variables", "why"));
+        await new PublishPackagePreviewer(_publishing.Object).PreviewAsync(new PublishPackageCommand(), preview, CancellationToken.None);
+
+        preview.Blockers.ShouldHaveSingleItem().ShouldSatisfyAllConditions(b => b.Code.ShouldBe("release_without_settings"), b => b.Field.ShouldBe("variables"));
+    }
+
+    [Fact]
+    public async Task ChangedSteps_AreABlocker_ThatGivesWhatTheAnswerHasToName()
+    {
+        var preview = new PlanOperationPreviewDto();
+        var refusal = new StepsChangedByHandException(new ChangedSteps { Names = ["Deploy package"], Sha256 = "ab12" });
+
+        _publishing.Setup(p => p.PreviewAsync(It.IsAny<PublishPackageCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        await new PublishPackagePreviewer(_publishing.Object).PreviewAsync(new PublishPackageCommand(), preview, CancellationToken.None);
+
+        preview.Blockers.ShouldHaveSingleItem().ShouldSatisfyAllConditions(b => b.Code.ShouldBe("steps_changed_by_hand"), b => b.Field.ShouldBe("steps"), b => b.Message.ShouldBe($"{refusal.Message} (stepsSha256: ab12)"));
+    }
 
     [Theory]
     [MemberData(nameof(Refusals))]

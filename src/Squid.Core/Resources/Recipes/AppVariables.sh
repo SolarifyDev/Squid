@@ -58,7 +58,7 @@ read_app_variables() {
   APP_VARIABLES=""
 }
 
-read_app_variables
+{{ReadVariables}}
 
 # docker run with the app's variables. In a subshell, so that nothing exported here reaches another command; its own names are
 # ones no variable of the app can have.

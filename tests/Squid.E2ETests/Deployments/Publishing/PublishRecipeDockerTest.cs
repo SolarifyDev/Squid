@@ -66,10 +66,21 @@ public abstract class PublishRecipeDockerTest
 
         public bool AutomaticPort { get; set; }
 
+        /// <summary>The port asked for in the container; null for the one its package declares.</summary>
+        public int? ContainerPort { get; set; }
+
         /// <summary>The app's variables, sent by the real script handler; null for an app that has none.</summary>
         public Dictionary<string, string> Variables { get; set; }
 
         public bool WithoutVariablesFile { get; set; }
+
+        /// <summary>The parts it runs as; null for an app that never had any.</summary>
+        public List<AppPart> Parts { get; set; }
+
+        /// <summary>The variables of single parts.</summary>
+        public Dictionary<(string Part, string Name), string> PartVariables { get; set; }
+
+        public string PartContainer(string part) => $"{ContainerName}.{part}";
 
         /// <summary>What happens in the extraction folder before the script runs, for things a zip written here cannot hold, such as a link.</summary>
         public Action<string> AfterExtraction { get; set; }
@@ -95,12 +106,15 @@ public abstract class PublishRecipeDockerTest
 
         public string[] FilesHolding(string text) => Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Where(f => File.ReadAllText(f).Contains(text, StringComparison.Ordinal)).ToArray();
 
+        private bool HasVariables => Variables != null || PartVariables != null;
+
         private void WriteVariablesFile(DeploymentPlan plan)
         {
-            if (Variables == null || WithoutVariablesFile) return;
+            if (!HasVariables || WithoutVariablesFile) return;
 
             var prefix = plan.Steps[1].Actions[0].Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix];
-            var variables = Variables.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = AppVariableNames.Name(v.Key), Value = v.Value }).ToList();
+            var named = (Variables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key), v.Value)).Concat((PartVariables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key.Name, v.Key.Part), v.Value)));
+            var variables = named.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = v.Name, Value = v.Value }).ToList();
 
             File.WriteAllBytes(VariablesFile, ScriptVariablesFile.Build(prefix, variables).Content);
         }
@@ -190,7 +204,7 @@ public abstract class PublishRecipeDockerTest
             AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = Variables != null }, CancellationToken.None);
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
@@ -218,11 +232,13 @@ public abstract class PublishRecipeDockerTest
             variables.Set(Squid.Message.Constants.SpecialVariables.Output.Variable(ContainerAppPlan.DeployPackageStepName, Squid.Message.Constants.SpecialVariables.Action.InstallationDirectoryPath), installDir);
             variables.Set(Squid.Message.Constants.SpecialVariables.Release.Number, version);
             variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
+            if (ContainerPort != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.ContainerPort), ContainerPort.ToString());
 
             if (!keepIdTokens)
             {
                 variables.Set(Squid.Message.Constants.SpecialVariables.Project.Id, ProjectId.ToString());
                 variables.Set(Squid.Message.Constants.SpecialVariables.Environment.Id, EnvironmentId.ToString());
+                variables.Set(Squid.Message.Constants.SpecialVariables.Deployment.Id, $"Deployments-{_deployments}");
             }
 
             var expanded = VariableExpander.ExpandString(script, variables);
@@ -366,8 +382,13 @@ public abstract class PublishRecipeDockerTest
 
         public void Dispose()
         {
-            foreach (var name in new[] { ContainerName, ContainerName + "-candidate", ContainerName + "-previous" })
+            foreach (var name in ContainersOf().Concat([ContainerName, ContainerName + "-candidate", ContainerName + "-previous"]).Distinct())
                 Run("docker", ["rm", "-f", name], null, TimeSpan.FromSeconds(60));
+
+            Run("docker", ["network", "rm", ContainerName], null, TimeSpan.FromSeconds(60));
+
+            foreach (var image in Run("docker", ["images", "--filter", $"reference={ContainerName}.*", "--format", "{{.Repository}}:{{.Tag}}"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                Run("docker", ["rmi", "-f", image], null, TimeSpan.FromSeconds(60));
 
             // By name, not by id: another test may have an image with the same content.
             foreach (var tag in ImageTags())
@@ -462,6 +483,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>What happens before Docker answers with its events, as a line of bash.</summary>
         public string BeforeEvents { get; set; }
 
+        /// <summary>Nobody reads the script's output any more once it is paused, as after a lost connection.</summary>
+        public bool LosesItsReader { get; set; }
+
         /// <summary>Which builder <c>docker build</c> uses: false is the older one, which prints what a build prints as it is.</summary>
         public bool BuildKit { get; set; } = true;
 
@@ -497,6 +521,8 @@ public abstract class PublishRecipeDockerTest
         private readonly StringBuilder _output = new();
         private readonly DockerShim _shim;
 
+        private const string ReadUntilPaused = "exec /bin/bash \"$0\" > >(cat <&0 >/dev/null & cat=$!; while [ ! -e \"$1\" ] && kill -0 $cat 2>/dev/null; do sleep 0.1; done; kill $cat 2>/dev/null) 2>&1";
+
         private RunningScript(Process process, DockerShim shim)
         {
             _process = process;
@@ -515,7 +541,9 @@ public abstract class PublishRecipeDockerTest
         {
             var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = workingDirectory };
 
-            info.ArgumentList.Add(scriptPath);
+            // The script takes the place of this shell, so signals reach it all the same.
+            if (shim.LosesItsReader) foreach (var argument in new[] { "-c", ReadUntilPaused, scriptPath, shim.PausedMarker }) info.ArgumentList.Add(argument);
+            else info.ArgumentList.Add(scriptPath);
 
             foreach (var (key, value) in shim.Environment) info.Environment[key] = value;
 

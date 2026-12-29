@@ -88,6 +88,7 @@ public class DeployPackageActionHandler : IActionHandler
             InstallationDirectoryMode = normalizedMode,
             CustomInstallationDirectory = customDir,
             PathSegments = segments,
+            RunPackageScripts = !PackageScripts.AreLeftOut(action.GetProperty(SpecialVariables.Action.PackageRunScripts)),
             ScriptSyntax = ScriptSyntax.Bash,
             Packages = new[] { package },
             RequiredCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

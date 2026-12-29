@@ -58,7 +58,8 @@ public partial class AppSetupIntegrationTests
 
         stored.ShouldStartWith("SQUID_ENCRYPTED");
         foreach (var part in new[] { "hunter2", "DATABASE_URL", "SESSION_KEY" }) stored.ShouldNotContain(part);
-        System.Text.Json.JsonSerializer.Serialize(run).ShouldNotContain("ariable", Case.Insensitive, "the run's answer says nothing of them");
+        run.HadVariables.ShouldBe(true);
+        foreach (var part in new[] { "hunter2", "DATABASE_URL", "SESSION_KEY" }) System.Text.Json.JsonSerializer.Serialize(run).ShouldNotContain(part, Case.Insensitive, "the run's answer says that there were some, never which");
 
         await RunQueuedAsync();
 
@@ -81,8 +82,34 @@ public partial class AppSetupIntegrationTests
             var run = await StartWithVariablesAsync(world, change: c => c.Variables = none);
 
             (await StoredWithRunAsync(run.Id)).ShouldBeNull();
+            run.HadVariables.ShouldBe(false);
             await CancelAsync(world, run.Id);
         }
+    }
+
+    [Fact]
+    public async Task OnlyTakingOneAway_CountsAsVariables()
+    {
+        var world = await SetUpWithAppAsync();
+        var run = await StartWithVariablesAsync(world, change: c => c.Variables = [new() { Name = "OLD", Remove = true }]);
+
+        run.HadVariables.ShouldBe(true);
+        await CancelAsync(world, run.Id);
+        (await ShownAsync(run.Id)).HadVariables.ShouldBe(true);
+    }
+
+    // An older server beside this one, or before an upgrade, leaves the column out.
+    [Fact]
+    public async Task ARunOfAnOlderServer_DoesNotSayWhetherItHadVariables()
+    {
+        var world = await SetUpWithAppAsync();
+        var run = await StartWithVariablesAsync(world);
+
+        await SqlAsync($"UPDATE app_setup_run SET had_variables = DEFAULT");
+
+        var shown = await ShownAsync(run.Id);
+        shown.HadVariables.ShouldBeNull();
+        System.Text.Json.JsonSerializer.Serialize(shown).ShouldNotContain("HadVariables");
     }
 
     // The publish is done again from the start after some of these: the random key stays the one the app has.
@@ -151,6 +178,7 @@ public partial class AppSetupIntegrationTests
         (state.Run.Status, state.Run.ResultCode).ShouldBe((status, code), state.Run.ResultDetail);
         state.Run.FinishedDate.ShouldNotBeNull();
         (await StoredWithRunAsync(run.Id)).ShouldBeNull();
+        (await ShownAsync(run.Id)).HadVariables.ShouldBe(true);
     }
 
     // The real statements, whichever there are: one added later that ends a run and keeps its variables fails here.

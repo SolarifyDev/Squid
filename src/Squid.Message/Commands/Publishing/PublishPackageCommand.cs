@@ -17,7 +17,7 @@ namespace Squid.Message.Commands.Publishing;
 [RequiresPermission(Permission.DeploymentCreate)]
 [MessageSummary("Publish a built-in package as an app: create its project and release, then deploy it.")]
 [ChangeRisk(ChangeRisk.High)]
-public class PublishPackageCommand : ICommand, ISpaceScoped
+public class PublishPackageCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
 {
     public int? SpaceId { get; set; }
 
@@ -44,6 +44,16 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     /// </summary>
     public List<AppVariableModel> Variables { get; set; } = new();
 
+    /// <summary>
+    /// Optional: the programs the app runs as, when it is more than one. Left out, the app keeps the parts it has; an empty list makes it one program again. All parts are published together, as one version. Only a recipe that can run parts takes them.
+    /// </summary>
+    public List<AppPart> Parts { get; set; }
+
+    /// <summary>
+    /// Optional: publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it, the first publish that would leave them out is refused and names them; later ones are not.
+    /// </summary>
+    public bool WithoutPackageScripts { get; set; }
+
     /// <summary>Optional: used only when the project is created; the space's first project group when absent.</summary>
     [ResourceScope(ResourceKind.ProjectGroup)]
     public int? ProjectGroupId { get; set; }
@@ -51,6 +61,26 @@ public class PublishPackageCommand : ICommand, ISpaceScoped
     /// <summary>Optional: used only when the project is created; the space's first lifecycle that lists the environment when absent.</summary>
     [ResourceScope(ResourceKind.Lifecycle)]
     public int? LifecycleId { get; set; }
+
+    /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file.</summary>
+    public string PackageSha256 { get; set; }
+
+    /// <summary>
+    /// Optional: the names of values that look private and that the person says may be public (see <see cref="BuildPublicValue"/>). It counts only from a person who is signed in, or in a plan a person approved, and only together
+    /// with <see cref="PackageSha256"/>, the file they looked at. It is remembered for the package as long as the value stays the same.
+    /// </summary>
+    public List<string> ConfirmedPublicNames { get; set; } = new();
+
+    /// <summary>
+    /// Optional, for an app whose steps a person changed: one of <see cref="PublishStepsAnswers"/>. It is needed when this version would have Squid make the steps again. It does nothing for a version that was published before,
+    /// which runs with the steps it had then.
+    /// </summary>
+    public string Steps { get; set; }
+
+    /// <summary>With <c>replace</c>: the steps that may be lost, by the <c>stepsSha256</c> of the refusal. When they are others by now, it is asked again.</summary>
+    public string StepsSha256 { get; set; }
+
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps)];
 }
 
 public class PublishPackageResponse : SquidResponse<PublishPackageResponseData>

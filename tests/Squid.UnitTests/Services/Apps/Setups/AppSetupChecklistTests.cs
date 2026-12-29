@@ -7,6 +7,14 @@ namespace Squid.UnitTests.Services.Apps.Setups;
 
 public class AppSetupChecklistTests
 {
+    // Only a run from a repository shows the fetch, and it still shows it, done, once it is over.
+    [Theory]
+    [InlineData(AppSetupStep.Fetch, AppSetupStatus.Queued, null, "fetch Active [cancel], prepare Pending [], deploy Pending []")]
+    [InlineData(AppSetupStep.Fetch, AppSetupStatus.Failed, null, "fetch Failed [], prepare Pending [], deploy Pending []")]
+    [InlineData(AppSetupStep.Prepare, AppSetupStatus.Running, null, "fetch Done [], prepare Active [cancel], deploy Pending []")]
+    [InlineData(AppSetupStep.Verify, AppSetupStatus.Succeeded, "Success", "fetch Done [], prepare Done [], deploy Done []")]
+    public void ARunFromARepository_FetchesFirst(AppSetupStep step, AppSetupStatus status, string taskState, string expected) => Describe(new AppSetupRun { Step = step, Status = status, Source = "{}" }, taskState).ShouldBe(expected);
+
     [Theory]
     [InlineData(AppSetupStep.Prepare, AppSetupStatus.Queued, null, "prepare Active [cancel], deploy Pending []")]
     [InlineData(AppSetupStep.Prepare, AppSetupStatus.Running, null, "prepare Active [cancel], deploy Pending []")]
@@ -25,8 +33,8 @@ public class AppSetupChecklistTests
     [InlineData(AppSetupStep.Verify, AppSetupStatus.Cancelled, "Cancelled", "prepare Done [], deploy Cancelled []")]
     public void EveryPlaceOfARun_SaysHowFarItIs_AndWhatCanBeDone(AppSetupStep step, AppSetupStatus status, string taskState, string expected)
     {
-        var items = AppSetupChecklist.Of(new AppSetupState(new AppSetupRun { Step = step, Status = status }, null, taskState));
-
-        string.Join(", ", items.Select(i => $"{i.Code} {i.State} [{string.Join(' ', i.Actions)}]")).ShouldBe(expected);
+        Describe(new AppSetupRun { Step = step, Status = status }, taskState).ShouldBe(expected);
     }
+
+    private static string Describe(AppSetupRun run, string taskState) => string.Join(", ", AppSetupChecklist.Of(new AppSetupState(run, null, taskState)).Select(i => $"{i.Code} {i.State} [{string.Join(' ', i.Actions)}]"));
 }
