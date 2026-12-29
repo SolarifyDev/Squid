@@ -251,8 +251,8 @@ public partial class PublishPackageIntegrationTests
 
     // The feed, the app's own steps, other apps, other steps; and three for variables, only where another project names a package by one.
     [Theory]
-    [InlineData(false, 4, 21)]
-    [InlineData(true, 7, 24)]
+    [InlineData(false, 4, 20)]
+    [InlineData(true, 7, 23)]
     public async Task WhetherAVersionCanBeUploaded_TakesAsManyQueries_HoweverManyProjectsThereAre(bool variables, int expected, int wholeAnswer)
     {
         var world = await SetUpAppAsync();

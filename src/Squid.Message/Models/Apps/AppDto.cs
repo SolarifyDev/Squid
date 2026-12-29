@@ -123,6 +123,10 @@ public class AppDetailDto : AppDto
     /// <summary>The page given to check it by; null when its package's own is used.</summary>
     public string HealthPath { get; set; }
 
+    /// <summary>The parts it runs as, the public one with the port and the page that are used now; left out for an app that is one program.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AppPart> Parts { get; set; }
+
     /// <summary>Its publishes in this environment, newest first, up to a fixed number.</summary>
     public List<AppVersionDto> Versions { get; set; } = new();
 }

@@ -98,6 +98,25 @@ public partial class AppSetupIntegrationTests
         (await TokenOfAsync(source)).ShouldContain(GitHttpsServer.Token, customMessage: "it is there for the version after that, too");
     });
 
+    // Two values of the run that stand side by side in its INSERT.
+    [Fact]
+    public Task ATokenAndTheParts_AreBothKept() => WithPrivateRepositoryAsync(async p =>
+    {
+        p.Repository.Commit("an app of parts", ("web/Dockerfile", "FROM busybox\nEXPOSE 8080\n"));
+
+        var run = await StartAsync(p.World, p.Person, c => (c.PackageId, c.Version, c.SourceAddress, c.AccessToken, c.Parts) = (null, null, p.Address, GitHttpsServer.Token, [Api(), Worker]));
+
+        (await TokenWithRunAsync(run.Id)).ShouldStartWith("SQUID_ENCRYPTED");
+        AppSetupProjection.Describe(await StateAsync(run.Id)).Parts.ShouldBe([Api(), Worker]);
+
+        await RunQueuedAsync();
+
+        var published = await StateAsync(run.Id);
+        published.Run.Status.ShouldBe(AppSetupStatus.Waiting, $"{published.Run.ResultCode} {published.Run.ResultDetail}");
+        (await AppOfAsync(p.World, published.Run.ProjectId.Value)).Parts.ShouldBe([Api(), Worker]);
+        (await TokenOfAsync((await SourcesAsync()).ShouldHaveSingleItem())).ShouldContain(GitHttpsServer.Token);
+    });
+
     [Fact]
     public Task TheToken_IsNowhereToBeRead() => WithPrivateRepositoryAsync(async p =>
     {

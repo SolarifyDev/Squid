@@ -105,7 +105,7 @@
     },
     {
       "Name": "NEXTAUTH_URL",
-      "Kind": "Platform",
+      "Kind": "Person",
       "Secret": false,
       "BuildTime": false,
       "NamesLocalhost": true,
