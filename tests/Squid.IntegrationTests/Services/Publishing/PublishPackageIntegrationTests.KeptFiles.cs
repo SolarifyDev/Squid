@@ -1,9 +1,14 @@
+using Autofac;
+using Mediator.Net;
+using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Publishing;
-using Squid.Message.Constants;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.IntegrationTests.Services.Publishing;
@@ -11,7 +16,8 @@ namespace Squid.IntegrationTests.Services.Publishing;
 /// <summary>The folder an app keeps, on the real schema: remembered for each environment, in the release that is deployed, and never lost by a publish that says nothing about it.</summary>
 public partial class PublishPackageIntegrationTests
 {
-    private static readonly string KeepFolderVariable = PlanInputVariables.Name(PlanInputNames.KeepFolder);
+    // Only a person gives up a folder or takes another.
+    private static void APersonIsThere(Autofac.ContainerBuilder builder) => builder.RegisterInstance(Mock.Of<IPersonBehindCall>(p => p.IsThere)).As<IPersonBehindCall>();
 
     private Task<PublishPackageResponseData> PublishKeepingAsync(Space space, string version, string folder, int? environmentId = null)
     {
@@ -21,14 +27,14 @@ public partial class PublishPackageIntegrationTests
         if (environmentId != null) command.EnvironmentId = environmentId.Value;
         if (folder != null) command.Inputs = new(command.Inputs) { [PlanInputNames.KeepFolder] = folder };
 
-        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None));
+        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None), APersonIsThere);
     }
 
     private async Task<Dictionary<int, string>> KeptFoldersAsync(int projectId)
     {
         var project = await ProjectAsync(projectId);
 
-        return await Run<IPublishedProjectDataProvider, Dictionary<int, string>>(p => p.FindEnvironmentVariableValuesAsync(project.VariableSetId, KeepFolderVariable, CancellationToken.None));
+        return await Run<IPublishedProjectDataProvider, Dictionary<int, string>>(p => p.FindEnvironmentVariableValuesAsync(project.VariableSetId, KeptFilesOfRelease.Variable, CancellationToken.None));
     }
 
     [Fact]
@@ -67,5 +73,44 @@ public partial class PublishPackageIntegrationTests
 
         (await PublishKeepingAsync(space, "1.0.1", null)).ProcessUpdated.ShouldBeFalse("its own version still goes");
         (await KeptFoldersAsync(app.ProjectId)).Values.ShouldContain("/data");
+    }
+
+    // Going back from the page, or a release somebody deploys by hand, does not come past publishing.
+    [Fact]
+    public async Task ADeploymentOfARelease_IsRefusedOnlyWhereItWouldLeaveKeptFilesBehind()
+    {
+        var space = await SetUpAsync();
+        for (var i = 0; i < 4; i++) await PushAsync(space.SpaceId, DockerfileApp($"{i}"), $"1.0.{i}");
+
+        var before = await PublishKeepingAsync(space, "1.0.0", null);
+        await DeployAsync(space, before.ReleaseId);
+
+        var keeping = await PublishKeepingAsync(space, "1.0.1", "/data");
+        await DeployAsync(space, keeping.ReleaseId);
+
+        var refused = await Should.ThrowAsync<DeploymentValidationException>(() => DeployAsync(space, before.ReleaseId));
+        refused.Message.ShouldContain("version 1.0.0 does not take along the files kept in '/data', so it would start without them");
+        (await PreviewAsync(space, before.ReleaseId)).CanDeploy.ShouldBeFalse();
+        (await PreviewAsync(space, keeping.ReleaseId)).CanDeploy.ShouldBeTrue();
+
+        await PublishKeepingAsync(space, "1.0.2", "");
+        await DeployAsync(space, before.ReleaseId);
+    }
+
+    [Fact]
+    public async Task TheAppsOwnPage_SaysWhichFolderItKeeps()
+    {
+        var space = await SetUpAsync();
+        for (var i = 0; i < 3; i++) await PushAsync(space.SpaceId, DockerfileApp($"{i}"), $"1.0.{i}");
+        var server = (await ServersOfAsync(space)).Single();
+
+        var app = await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, Name = "Shop", MachineId = server, PackageId = PackageId, Version = "1.0.0", KeepFolder = "/data" });
+        (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBe("/data");
+
+        await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.1" });
+        (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBe("/data", "a new version that says nothing about it keeps it");
+
+        await Run<IMediator>(mediator => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.2", KeepFolder = "" }), APersonIsThere);
+        (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBeNull();
     }
 }

@@ -160,8 +160,8 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         await tasks.SetJobIdAsync(taskId, jobId, ct).ConfigureAwait(false);
     }
 
-    // Starting the run was refused unless a person said that the steps may be replaced.
-    private static ActingPerson PersonOf(AppSetupRun run) => new(run.UserId, run.SpaceId, run.ApiKeyId, run.SignInVersion, run.Steps == PublishStepsAnswers.Replace);
+    // Starting the run was refused unless a person said that the steps may be replaced, or that the app keeps another folder or none.
+    private static ActingPerson PersonOf(AppSetupRun run) => new(run.UserId, run.SpaceId, run.ApiKeyId, run.SignInVersion, run.Steps == PublishStepsAnswers.Replace || run.KeepFolder != null);
 
     private static PublishAppCommand BuildCommand(AppSetupRun run, int? projectId, List<AppVariableModel> variables) => new()
     {
@@ -173,6 +173,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         Version = run.Version,
         ContainerPort = run.ContainerPort,
         HealthPath = run.HealthPath,
+        KeepFolder = run.KeepFolder,
         Variables = variables,
         WithoutPackageScripts = run.WithoutPackageScripts,
         Steps = run.Steps,

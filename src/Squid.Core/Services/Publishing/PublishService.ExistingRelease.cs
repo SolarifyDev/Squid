@@ -52,7 +52,7 @@ public sealed partial class PublishService
             return new ReleaseWithoutSettingsException(AppVariableService.Field, ReleaseSettings.Variables, $"version {release.Version} was first published when the app {await VariablesItHadAsync(release, ct).ConfigureAwait(false)}, so it would start without them. Upload the app again as a new version");
 
         if (await LeavesKeptFilesBehindAsync(release, ct).ConfigureAwait(false))
-            return new ReleaseWithoutSettingsException(PlanInputNames.KeepFolder, ReleaseSettings.Files, $"version {release.Version} was first published when the app kept no folder, so it would start without the kept files. Upload the app again as a new version");
+            return new ReleaseWithoutSettingsException(PlanInputNames.KeepFolder, ReleaseSettings.Files, KeptFilesOfRelease.Describe(release.Version, _ctx.Inputs[PlanInputNames.KeepFolder].Trim()));
 
         if (await HasOtherStepsAsync(release, ct).ConfigureAwait(false))
             return new ReleaseWithoutSettingsException(StepsChangedByHandException.Field, ReleaseSettings.Steps, $"version {release.Version} was published with other steps and stays as it is. Publish a new version to have it with the ones you chose");

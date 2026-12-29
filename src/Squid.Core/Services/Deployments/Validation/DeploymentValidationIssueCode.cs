@@ -14,5 +14,6 @@ public enum DeploymentValidationIssueCode
     ProjectDisabled = 9,
     FeedNotFound = 10,
     PackageNoLongerStored = 11,
-    PartsStillRunning = 12
+    PartsStillRunning = 12,
+    KeptFilesLeftBehind = 13
 }

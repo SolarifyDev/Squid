@@ -80,7 +80,10 @@ public class PublishPackageCommand : ICommand, ISpaceScoped, ITakesPersonsDecisi
     /// <summary>With <c>replace</c>: the steps that may be lost, by the <c>stepsSha256</c> of the refusal. When they are others by now, it is asked again.</summary>
     public string StepsSha256 { get; set; }
 
-    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps)];
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps), .. KeepFolderAnswer.DecisionsOf(KeepFolderAsked, isNewApp: false)];
+
+    // The names of inputs are told apart without regard to case, as publishing does.
+    private string KeepFolderAsked => Inputs?.FirstOrDefault(i => string.Equals(i.Key, PlanInputNames.KeepFolder, StringComparison.OrdinalIgnoreCase)) is { Key: not null } asked ? asked.Value ?? string.Empty : null;
 }
 
 public class PublishPackageResponse : SquidResponse<PublishPackageResponseData>

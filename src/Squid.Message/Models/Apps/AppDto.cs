@@ -119,6 +119,10 @@ public class AppDetailDto : AppDto
     /// <summary>The page given to check it by; null when its package's own is used.</summary>
     public string HealthPath { get; set; }
 
+    /// <summary>The folder whose files go along to its next versions, as its path in the container; left out when it keeps none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string KeepFolder { get; set; }
+
     /// <summary>Its publishes in this environment, newest first, up to a fixed number.</summary>
     public List<AppVersionDto> Versions { get; set; } = new();
 }
