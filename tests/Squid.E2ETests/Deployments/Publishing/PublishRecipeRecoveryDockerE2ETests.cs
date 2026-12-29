@@ -151,6 +151,57 @@ public class PublishRecipeRecoveryDockerE2ETests : PublishRecipeDockerTest
         app.ContainersOf().ShouldBe([app.ContainerName]);
     }
 
+    // A container that comes after going back has begun could take the name the old one is getting back.
+    [Fact]
+    public async Task StoppedWhileDockerStillStartsTheNewVersion_GoingBackWaitsForDocker()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        var shim = app.NewShim(s => (s.PauseAfter, s.PauseNth, s.PauseSeconds) = ("run", 2, 5));
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), shim, "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+
+        var ended = running.TerminateByName();
+
+        ended.ExitCode.ShouldBe(143, ended.Describe("SIGTERM ends the script with 143 after its trap ran"));
+
+        var commands = shim.Arguments.Split('\n').ToList();
+        var started = commands.FindLastIndex(c => c.StartsWith("run "));
+
+        started.ShouldBeGreaterThan(0);
+        commands[started + 1].ShouldBe(DockerShim.PauseEnded, "no docker command of going back runs beside the one that still starts the new version");
+        commands.Skip(started + 2).ShouldContain($"rename {app.ContainerName}-previous {app.ContainerName}");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    // No signal at all: what ends the script is its own next line.
+    [Fact]
+    public async Task WhenItsReaderIsGone_AndItWritesItsNextLine_ThePreviousOneIsRestoredAllTheSame()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        // The new version dies on the real port while nobody reads any more; showing its log is the first thing the script writes after that.
+        var shim = app.NewShim(s => (s.StopAfterRun, s.PauseAfter, s.PauseNth, s.PauseSeconds, s.LosesItsReader) = (2, "run", 2, 3, true));
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), shim, "2.0.0");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0);
+        shim.Arguments.ShouldContain(DockerShim.PauseEnded);
+        shim.Arguments.ShouldNotContain($"logs --tail 40 {app.ContainerName}\n", Case.Sensitive, "it ended at the line before the log, so it was the write that ended it");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
     [Fact]
     public async Task KilledOutrightWhileTheNewVersionIsHealthy_TheNextDeployConfirmsItBeforeRemovingThePreviousOne()
     {
