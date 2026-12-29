@@ -3,7 +3,7 @@
 # Files that often hold passwords are written anew with only the lines that may be public, or left out. A line is kept or dropped whole and never interpreted. Each file is
 # removed first and then created, so nothing is ever written through a link; a link itself is left out, because it can point at any file of the server.
 keep_only_what_may_be_built() {
-  local file ignore=$'**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/bunfig.toml\n**/pnpm-workspace.yaml\n**/.yarnrc*\n'
+  local file ignore=$'**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/bunfig.toml\n**/pnpm-workspace.yaml\n**/.yarnrc*\n'"${LEFT_OUT:+$LEFT_OUT$'\n'}"
 
   for file in .env .env.local .env.production .env.production.local; do
     if keep_lines "$file" public_lines; then ignore="$ignore!$file"$'\n'; fi

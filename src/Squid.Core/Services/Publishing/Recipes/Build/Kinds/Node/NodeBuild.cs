@@ -5,6 +5,8 @@ namespace Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 /// <summary>Projects with a <c>package.json</c>: programs that Node runs, and sites whose files a build makes.</summary>
 public sealed class NodeBuild : IBuildKind
 {
+    public string Language => "Node";
+
     public bool Owns(PackageFacts facts) => facts.Is(PackageFactKeys.NodePackageJson);
 
     public BuildDraft Read(PackageFacts facts, string runtimeBefore = null)
@@ -18,6 +20,7 @@ public sealed class NodeBuild : IBuildKind
     {
         Kind = choices.Kind == BuildKind.Site ? BuildDescriptionKinds.Static : BuildDescriptionKinds.Node,
         Dockerfile = BuildDockerfile.Write(choices),
+        ProjectFile = "package.json",
         TakesPort = choices.Kind != BuildKind.Site,
         NodeToTell = choices.NodeIsNotTheOneAsked ? (int)choices.Node : null
     };

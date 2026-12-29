@@ -78,7 +78,7 @@ public static class BuildRecognition
 
         if (ProblemOfLockFile(facts) is { } unread) return unread;
 
-        if (Find(facts, PackageFindingKeys.PrivateRegistry, f => f.NeedsPerson) is { } registry) return $"{registry.Source.File} names the private registry '{registry.Value}', and Squid cannot give the build a password yet. Add a Dockerfile to the project, or build it before you upload it";
+        if (Find(facts, PackageFindingKeys.PrivateRegistry, f => f.NeedsPerson && NodeBuildInspector.FilesWithRegistries.Contains(f.Source.File)) is { } registry) return $"{registry.Source.File} names the private registry '{registry.Value}', and Squid cannot give the build a password yet. Add a Dockerfile to the project, or build it before you upload it";
 
         if (isSite) return facts.Is(PackageFactKeys.NodeBuildScript) ? null : "package.json has no 'build' script, so Squid does not know how the site is made";
 

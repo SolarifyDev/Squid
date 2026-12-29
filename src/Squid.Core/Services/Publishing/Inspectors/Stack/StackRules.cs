@@ -169,6 +169,7 @@ internal static class StackRules
         Version(".python-version", Python, @"^\s*(?<version>[0-9][0-9.]*)"),
         Version("runtime.txt", Python, @"^\s*python-(?<version>[0-9][0-9.]*)"),
         Version("pyproject.toml", Python, @"^\s*requires-python\s*=\s*[""'](?<version>[^""']{1,60})[""']"),
+        Version("pyproject.toml", Python, @"^\s*python\s*=\s*[""'](?<version>[^""']{1,60})[""']"),
         Version("global.json", DotNet, @"""version""\s*:\s*""(?<version>[0-9][0-9A-Za-z.-]*)"""),
         Version(AnyProjectFile, DotNet, @"<TargetFramework>\s*net(?<version>[0-9]+\.[0-9]+)"),
         Version("pom.xml", Java, @"<(?:java\.version|maven\.compiler\.release)>\s*(?<version>[0-9][0-9.]*)"),
@@ -177,6 +178,14 @@ internal static class StackRules
         Version("go.mod", Go, @"^\s*go\s+(?<version>[0-9][0-9.]*)"),
         Version(".ruby-version", Ruby, @"^\s*(?:ruby-)?(?<version>[0-9][0-9.]*)")
     ];
+
+    /// <summary>The language of the manifest that says the project uses a framework; null when a file of another kind says it.</summary>
+    public static string LanguageOf(PackageFinding framework)
+    {
+        var file = framework?.Source?.File;
+
+        return file == null ? null : Array.Find(Manifests, m => PackageFilePattern.IsPattern(m.File) ? PackageFilePattern.Matches(m.File, file) : m.File == file)?.Language;
+    }
 
     /// <summary>The text searched comes from a stranger's package, so the patterns are ones that cannot backtrack: the time taken grows with the text and nothing else.</summary>
     public static Regex Pattern(string pattern, RegexOptions options = RegexOptions.None) => new(pattern, options | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);

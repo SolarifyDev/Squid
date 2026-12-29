@@ -5,7 +5,7 @@ namespace Squid.Core.Services.Publishing.Recipes.Build;
 /// <summary>The language an app is built with and its version, as one text such as <c>node 24</c>. It is kept with the project, so the form never changes.</summary>
 public static class BuildRuntime
 {
-    private static readonly string[] Languages = [BuildChoiceNames.Node];
+    private static readonly string[] Languages = [BuildChoiceNames.Node, BuildChoiceNames.Python];
 
     /// <summary>Null when Squid does not write how the app is built.</summary>
     public static string Of(BuildDescription build) => build?.Choices.Find(c => Languages.Contains(c.Name)) is { } choice ? $"{choice.Name} {choice.Value}" : null;

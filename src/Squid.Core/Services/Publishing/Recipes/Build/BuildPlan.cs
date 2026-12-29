@@ -48,6 +48,9 @@ public static class BuildPlan
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
         values["BuildAgainB64"] = ContainerAppPlan.OptionalInputB64(PlanInputNames.BuildAgain);
         values["DockerfileB64"] = $"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(draft.Dockerfile))}'";
+        values["ProjectFile"] = $"'{draft.ProjectFile}'";
+        values["LeftOutB64"] = $"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(string.Join('\n', draft.LeftOut)))}'";
+        values["RefusesLoginsOfPackages"] = draft.RefusesLoginsOfPackages ? "yes" : "''";
         values["PublicPrefixes"] = $"'{string.Join('|', VariableRules.BuildTimePrefixes)}'";
         values["NodeToTell"] = draft.NodeToTell is { } node ? Number(node) : "''";
         values["BuildTimeoutSeconds"] = Number(BuildTimeoutSeconds);

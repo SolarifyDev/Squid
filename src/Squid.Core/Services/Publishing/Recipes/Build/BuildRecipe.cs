@@ -1,4 +1,5 @@
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Message.Constants;
 using Squid.Message.Models.Publishing;
 
@@ -23,9 +24,11 @@ public sealed class BuildRecipe(IEnumerable<IBuildKind> kinds) : IDeployRecipe, 
 
         if (!facts.Is(PackageFactKeys.NodePackageJson) && facts.Findings?.Exists(f => f.Key == PackageFindingKeys.Language) != true) return new RecipeMatch { Reasons = ["The package holds no project in a language Squid knows"] };
 
-        if (Read(facts).Problem != null) return new RecipeMatch { Score = CannotBuildScore, Reasons = ["The package is a project without a Dockerfile, and Squid cannot build this one"] };
+        var draft = Read(facts);
 
-        return new RecipeMatch { Score = FitsScore, Reasons = ["The package is a Node project without a Dockerfile, which Squid can build"] };
+        if (draft.Problem != null) return new RecipeMatch { Score = CannotBuildScore, Reasons = ["The package is a project without a Dockerfile, and Squid cannot build this one"] };
+
+        return new RecipeMatch { Score = FitsScore, Reasons = [$"The package is a {KindOf(facts).Language} project without a Dockerfile, which Squid can build"] };
     }
 
     public bool CanMake(PackageFacts facts) => Read(facts).Problem == null;
@@ -44,9 +47,17 @@ public sealed class BuildRecipe(IEnumerable<IBuildKind> kinds) : IDeployRecipe, 
         return Task.FromResult(plan);
     }
 
-    private BuildDraft Read(PackageFacts facts, string runtimeBefore = null) => kinds.FirstOrDefault(k => k.Owns(facts))?.Read(facts, runtimeBefore) ?? new BuildDraft { Problem = ProblemOfNoKind(facts) };
+    private BuildDraft Read(PackageFacts facts, string runtimeBefore = null) => KindOf(facts)?.Read(facts, runtimeBefore) ?? new BuildDraft { Problem = ProblemOfNoKind(facts) };
+
+    // The first framework decides how the whole project runs, also when another language has files at its top.
+    private IBuildKind KindOf(PackageFacts facts)
+    {
+        var language = StackRules.LanguageOf(facts.Findings?.Find(f => f.Key == PackageFindingKeys.Framework));
+
+        return kinds.Where(k => k.Owns(facts)).OrderBy(k => string.Equals(k.Language, language, StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(k => k.Language, StringComparer.Ordinal).FirstOrDefault();
+    }
 
     private static string ProblemOfNoKind(PackageFacts facts) => facts.Findings?.Find(f => f.Key == PackageFindingKeys.Language && f.Value != BuildDescriptionKinds.Node) is { } language
         ? $"Squid cannot build a project in {language.Value} yet. Add a Dockerfile to the project, then it works"
-        : "the project has no package.json at its top. Squid can build Node projects only so far; add a Dockerfile to the project, then it works";
+        : "the project has no package.json at its top. Squid can build Node and Python projects only so far; add a Dockerfile to the project, then it works";
 }

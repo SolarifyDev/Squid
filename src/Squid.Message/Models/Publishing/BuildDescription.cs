@@ -57,6 +57,9 @@ public static class BuildDescriptionKinds
     /// <summary>An app that runs with Node.</summary>
     public const string Node = "node";
 
+    /// <summary>An app that runs with Python.</summary>
+    public const string Python = "python";
+
     /// <summary>A folder of files, shown by a web server.</summary>
     public const string Static = "static";
 
@@ -84,7 +87,13 @@ public static class BuildChoiceNames
     /// <summary>The major version of Node.</summary>
     public const string Node = "node";
 
+    /// <summary>The version of Python, such as 3.12.</summary>
+    public const string Python = "python";
+
     public const string PackageManager = "package-manager";
+
+    /// <summary>The web server Squid adds because the project lists none, with its version.</summary>
+    public const string AddedServer = "added-server";
 
     /// <summary>The script or file the app is started with. A site has none.</summary>
     public const string Start = "start";

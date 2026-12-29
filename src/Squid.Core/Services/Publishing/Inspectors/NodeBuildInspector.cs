@@ -47,6 +47,9 @@ public sealed class NodeBuildInspector : IPackageInspector
     // Anybody can install from these: npm's own and its public mirrors.
     private static readonly string[] PublicRegistries = ["registry.npmjs.org", YarnsRegistry, "registry.npmmirror.com", "npm.jsr.io"];
 
+    /// <summary>The files a private registry of a Node project is named in.</summary>
+    public static readonly string[] FilesWithRegistries = [NpmSettings, PnpmWorkspace, YarnClassicSettings, YarnSettings];
+
     // Where pnpm-workspace.yaml names them.
     private static readonly string[] RegistrySettings = ["registry", "registries", "namedRegistries"];
 
