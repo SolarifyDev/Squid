@@ -69,6 +69,21 @@ public class PublishOutcomeTests
         PublishOutcomeJson.Read(PublishOutcomeJson.With(null, PublishOutcomeMessages.Read(Parser, [line]))).Single().IsOnlyPort.ShouldBe(expected, "as it is kept with the task");
     }
 
+    [Theory]
+    [InlineData("keep_folder_unusable", "not_writable", "not_writable")]
+    [InlineData("keep_folder_unusable", "holds_program", "holds_program")]
+    [InlineData("keep_folder_unusable", "volume_inside", "volume_inside")]
+    [InlineData("keep_folder_unusable", "/app/data", null)]
+    [InlineData("keep_folder_unusable", "1", null)]
+    [InlineData("kept_files_too_large", "1024", "1024")]
+    [InlineData("kept_files_too_large", "holds_program", null)]
+    [InlineData("kept_files_unclear", "shop-files-1", null)]
+    [InlineData("server_too_small", "not_writable", null)]
+    public void WhatIsSaidOfKeptFiles_IsOneOfTheKnownWordsOrANumber(string code, string detail, string expected)
+    {
+        PublishOutcomeMessages.Read(Parser, [Failure(code, detail)]).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(code), o => o.FailureDetail.ShouldBe(expected));
+    }
+
     [Fact]
     public void TheLastReportCounts_SoOneTheAppPrintedWhileBuildingDoesNot()
     {
@@ -106,7 +121,8 @@ public class PublishOutcomeTests
     public void TheStoredKeyAndTheCodes_ArePinned()
     {
         PublishOutcomeJson.JsonKey.ShouldBe("squidPublishOutcomes", "tasks already stored with it are read by it");
-        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["agent_too_old", "build_failed", "build_too_long", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "out_of_memory", "port_mismatch", "port_taken", "restart_loop", "server_too_small", "unknown"]);
+        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["agent_too_old", "build_failed", "build_too_long", "docker_unreachable", "error_status", "exited_at_start", "keep_folder_unusable", "kept_files_too_large", "kept_files_unclear", "localhost_only", "no_answer", "no_docker", "out_of_memory", "port_mismatch", "port_taken", "restart_loop", "server_too_small", "unknown"]);
+        (KeepFolderProblems.NotWritable, KeepFolderProblems.HoldsProgram, KeepFolderProblems.VolumeInside).ShouldBe(("not_writable", "holds_program", "volume_inside"));
         (PublishShortages.Memory, PublishShortages.Disk).ShouldBe(("memory", "disk"));
     }
 }

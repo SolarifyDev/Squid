@@ -43,9 +43,12 @@ public static class PublishOutcomeMessages
         };
     }
 
-    private static string Detail(string code, string text) => code == PublishFailureCodes.ServerTooSmall ? Shortage(text) : Number(text, int.MaxValue)?.ToString(CultureInfo.InvariantCulture);
-
-    private static string Shortage(string text) => text is PublishShortages.Memory or PublishShortages.Disk ? text : null;
+    private static string Detail(string code, string text) => code switch
+    {
+        PublishFailureCodes.ServerTooSmall => text is PublishShortages.Memory or PublishShortages.Disk ? text : null,
+        PublishFailureCodes.KeepFolderUnusable => text is KeepFolderProblems.NotWritable or KeepFolderProblems.HoldsProgram or KeepFolderProblems.VolumeInside ? text : null,
+        _ => Number(text, int.MaxValue)?.ToString(CultureInfo.InvariantCulture)
+    };
 
     private static int? Number(string text, int max) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number <= max ? number : null;
 

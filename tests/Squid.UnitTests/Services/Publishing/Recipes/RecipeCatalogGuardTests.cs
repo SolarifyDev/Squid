@@ -52,7 +52,8 @@ public class RecipeCatalogGuardTests
         [PlanInputType.TcpPort] = "8080",
         [PlanInputType.ContainerImage] = "registry.example.com/shop:1.2.0",
         [PlanInputType.KubernetesNamespace] = "apps",
-        [PlanInputType.HttpPath] = "/healthz"
+        [PlanInputType.HttpPath] = "/healthz",
+        [PlanInputType.ContainerFolder] = "/app/data"
     };
 
     internal static IReadOnlyList<IDeployRecipe> Recipes() => typeof(IDeployRecipe).Assembly.GetTypes()
@@ -140,6 +141,18 @@ public class RecipeCatalogGuardTests
         var plan = await Recipe(kind).RenderAsync(context, CancellationToken.None);
 
         Actions(plan).Any(a => a.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptVariablesFilePrefix) == AppVariableNames.Prefix).ShouldBe(Recipe(kind).Declaration.PassesVariables, "publishing refuses an app with variables only by what the recipe declares");
+    }
+
+    [Theory]
+    [MemberData(nameof(RecipeFixtures))]
+    public async Task ARecipe_KeepsAFolder_ExactlyWhenItAsksForOne(string kind, int fixture)
+    {
+        var context = RecipeFacts.Context(Fixtures[kind][fixture]);
+        context.KeepsFiles = true;
+
+        var keeping = DeploymentPlanFingerprint.Of(await Recipe(kind).RenderAsync(context, CancellationToken.None));
+
+        (keeping != DeploymentPlanFingerprint.Of(await RenderAsync(kind, fixture))).ShouldBe(Recipe(kind).Declaration.Inputs.Any(i => i.Name == PlanInputNames.KeepFolder), "publishing refuses a folder only by what the recipe declares");
     }
 
     // A release is asked about public values by what the recipe declares, long before a plan is rendered.

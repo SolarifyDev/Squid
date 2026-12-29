@@ -38,11 +38,13 @@ public sealed partial class PublishService
         await LoadProjectAsync(ct).ConfigureAwait(false);
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
+        await ChooseKeptFolderAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
+        EnsureRecipeKeepsFiles();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
-        _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
+        _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Inputs);
         await LookForReleaseAsync(ct).ConfigureAwait(false);
         await DecideAboutStepsAsync(isPreview: true, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);

@@ -14,6 +14,7 @@ public static class RecipeScript
     private const string ContainerAppTemplate = "ContainerApp";
     private const string RunOneTemplate = "ContainerAppRun";
     private const string RunPartsTemplate = "ContainerParts";
+    private const string RunKeepingTemplate = "ContainerAppRunKeeping";
 
     private static readonly Regex Placeholder = new(@"\{\{(\w+)\}\}", RegexOptions.Compiled);
 
@@ -21,6 +22,9 @@ public static class RecipeScript
 
     /// <summary>The script for an app of several parts: it replaces them all, or none.</summary>
     public static string RenderParts(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts) => Render(recipeTemplate, RunPartsTemplate, values, parts);
+
+    /// <summary>The script for an app of one part that keeps a folder.</summary>
+    public static string RenderKeeping(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts) => Render(recipeTemplate, RunKeepingTemplate, values, parts);
 
     private static string Render(string recipeTemplate, string runTemplate, IReadOnlyDictionary<string, string> values, string[] parts)
     {

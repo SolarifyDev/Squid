@@ -71,6 +71,7 @@ public static class PlanInputs
             PlanInputType.ContainerImage => ValidateImage(input, value),
             PlanInputType.KubernetesNamespace => ValidateNamespace(input, value),
             PlanInputType.HttpPath => ValidateHttpPath(input, value),
+            PlanInputType.ContainerFolder => ValidateFolder(input, value),
             _ => throw new InvalidOperationException($"The plan declares the input '{input.Name}' with the type {input.Type}, which publishing does not know how to check.")
         };
     }
@@ -101,6 +102,15 @@ public static class PlanInputs
         if (!string.IsNullOrEmpty(path) && path.Length <= MaxHttpPathLength && HttpPath.IsMatch(path)) return path;
 
         throw new RecipeInputInvalidException(input.Name, $"give a path such as /healthz ({input.Description})");
+    }
+
+    private static string ValidateFolder(PlanInput input, string value)
+    {
+        var folder = value?.Trim().TrimEnd('/');
+
+        if (KeepFolderRules.ProblemOf(folder) is not { } problem) return folder;
+
+        throw new RecipeInputInvalidException(input.Name, $"{problem} ({input.Description})");
     }
 
     private static string ValidateImage(PlanInput input, string value)

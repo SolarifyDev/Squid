@@ -74,6 +74,9 @@ public abstract class PublishRecipeDockerTest
 
         public bool WithoutVariablesFile { get; set; }
 
+        /// <summary>The folder it keeps; null for an app that keeps none, empty for one that keeps none here but does in another environment.</summary>
+        public string KeepFolder { get; set; }
+
         /// <summary>The parts it runs as; null for an app that never had any.</summary>
         public List<AppPart> Parts { get; set; }
 
@@ -204,7 +207,7 @@ public abstract class PublishRecipeDockerTest
             AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts }, CancellationToken.None);
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, KeepsFiles = KeepFolder != null, Parts = Parts }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
@@ -233,6 +236,7 @@ public abstract class PublishRecipeDockerTest
             variables.Set(Squid.Message.Constants.SpecialVariables.Release.Number, version);
             variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
             if (ContainerPort != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.ContainerPort), ContainerPort.ToString());
+            if (KeepFolder != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.KeepFolder), KeepFolder);
 
             if (!keepIdTokens)
             {
@@ -373,6 +377,14 @@ public abstract class PublishRecipeDockerTest
             return listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal).ToArray();
         }
 
+        /// <summary>The volumes whose label says that they are this app's.</summary>
+        public string[] Volumes()
+        {
+            var listed = Run("docker", ["volume", "ls", "-q", "--filter", $"label=squid.app={ContainerName}"], null, TimeSpan.FromSeconds(30));
+
+            return listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal).ToArray();
+        }
+
         public string[] ImageTags()
         {
             var listed = Run("docker", ["images", ContainerName, "--format", "{{.Tag}}"], null, TimeSpan.FromSeconds(30));
@@ -386,6 +398,8 @@ public abstract class PublishRecipeDockerTest
                 Run("docker", ["rm", "-f", name], null, TimeSpan.FromSeconds(60));
 
             Run("docker", ["network", "rm", ContainerName], null, TimeSpan.FromSeconds(60));
+
+            foreach (var volume in KeepFolder == null ? [] : Volumes()) Run("docker", ["volume", "rm", volume], null, TimeSpan.FromSeconds(60));
 
             foreach (var image in Run("docker", ["images", "--filter", $"reference={ContainerName}.*", "--format", "{{.Repository}}:{{.Tag}}"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 Run("docker", ["rmi", "-f", image], null, TimeSpan.FromSeconds(60));

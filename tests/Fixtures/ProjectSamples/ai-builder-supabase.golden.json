@@ -118,6 +118,11 @@
           "Name": "healthPath",
           "Type": "HttpPath",
           "Optional": true
+        },
+        {
+          "Name": "keepFolder",
+          "Type": "ContainerFolder",
+          "Optional": true
         }
       ]
     },

@@ -23,7 +23,7 @@ public static class BuildPlan
     {
         ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
         TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
-        Inputs = ContainerAppPlan.Declaration.Inputs,
+        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerAppPlan.KeepFolderInput()],
         PassesVariables = true,
         ChangesOnlyWhenNamed = true,
         Builds = true
@@ -43,8 +43,9 @@ public static class BuildPlan
         values["LeastFreeDiskMegabytes"] = Number(LeastFreeDiskMegabytes);
 
         AppVariables.AddValues(context, values);
+        KeptFiles.AddValues(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, AppVariables.ScriptParts(context)));
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, AppVariables.ScriptParts(context)));
 
         return AppVariables.AskFor(context, plan);
     }

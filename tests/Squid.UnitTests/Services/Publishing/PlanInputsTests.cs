@@ -57,6 +57,65 @@ public class PlanInputsTests
     }
 
     [Theory]
+    [InlineData("/app/data", "/app/data")]
+    [InlineData(" /app/data/ ", "/app/data")]
+    [InlineData("/data", "/data")]
+    [InlineData("/usr/src/app/uploads", "/usr/src/app/uploads")]
+    [InlineData("/var/lib/shop", "/var/lib/shop")]
+    [InlineData("/root/.n8n", "/root/.n8n")]
+    [InlineData("/etcetera", "/etcetera")]
+    public void AFolderToKeep_IsTrimmed(string given, string expected)
+    {
+        PlanInputs.Validate(PlanWith(PlanInputType.ContainerFolder, "keepFolder"), new Dictionary<string, string> { ["keepFolder"] = given })["keepFolder"].ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("//")]
+    [InlineData("data")]
+    [InlineData("./data")]
+    [InlineData("/app/../etc")]
+    [InlineData("/app/..")]
+    [InlineData("/app/./data")]
+    [InlineData("/app//data")]
+    [InlineData("/app:/etc")]
+    [InlineData("/app,src=/etc")]
+    [InlineData("/app\n/data")]
+    [InlineData("/app data")]
+    [InlineData("/app'data")]
+    [InlineData("/$(id)")]
+    [InlineData("/#{Squid.Environment.Name}")]
+    [InlineData("C:\\data")]
+    [InlineData("/var/run/docker.sock")]
+    [InlineData("/data/docker.sock")]
+    [InlineData("/data/Docker.Sock/x")]
+    [InlineData("/proc")]
+    [InlineData("/proc/1")]
+    [InlineData("/sys/fs")]
+    [InlineData("/dev/shm")]
+    [InlineData("/etc")]
+    [InlineData("/etc/nginx")]
+    [InlineData("/run/secrets")]
+    [InlineData("/usr")]
+    [InlineData("/usr/bin")]
+    [InlineData("/lib/x")]
+    [InlineData("/var")]
+    [InlineData("/var/lib")]
+    public void AFolderThatCannotBeKept_IsRefused(string given)
+    {
+        var plan = PlanWith(PlanInputType.ContainerFolder, "keepFolder");
+
+        Should.Throw<RecipeInputInvalidException>(() => PlanInputs.Validate(plan, new Dictionary<string, string> { ["keepFolder"] = given })).Input.ShouldBe("keepFolder");
+    }
+
+    [Fact]
+    public void AFolderNameThatIsTooLong_IsRefused()
+    {
+        KeepFolderRules.ProblemOf("/" + new string('a', KeepFolderRules.MaxLength - 1)).ShouldBeNull();
+        KeepFolderRules.ProblemOf("/" + new string('a', KeepFolderRules.MaxLength)).ShouldNotBeNull();
+    }
+
+    [Theory]
     [InlineData("/healthz", "/healthz")]
     [InlineData(" healthz?full=1 ", "/healthz?full=1")]
     [InlineData("/", "/")]

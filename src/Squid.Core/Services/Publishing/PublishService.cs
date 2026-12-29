@@ -69,8 +69,10 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadProjectAsync(ct).ConfigureAwait(false);
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
+        await ChooseKeptFolderAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
+        EnsureRecipeKeepsFiles();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
@@ -185,14 +187,14 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny, Parts = _ctx.Parts };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Inputs, PassesVariables = _ctx.Variables.HasAny, KeepsFiles = _ctx.KeepsFiles, Parts = _ctx.Parts };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
     }
 
     private void ValidateInputs()
     {
-        _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Command.Inputs);
+        _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Inputs);
     }
 
     // The version is held since before it was loaded, so what is looked at here is the file that is published.
@@ -258,8 +260,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         _ctx.ReleaseId = existing?.Id ?? await CreateReleaseAsync(ct).ConfigureAwait(false);
     }
 
-    // Also with nothing changed here: a value corrected on the Variables page is meant for the next publish, whichever version it is.
-    private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment;
+    // Also with nothing changed here: a value corrected on the Variables page is meant for the next publish, whichever version it is. A release may also still name a folder the app kept before.
+    private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment || _ctx.KeptFolderHere;
 
     // The checks a deployment makes when it is created (the lifecycle lets this release go to the environment, the roles have targets), made before the commit so a refusal keeps nothing.
     private async Task EnsureDeployableAsync(CancellationToken ct)
@@ -352,6 +354,10 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public DeploymentPlan Plan { get; set; }
         public IReadOnlyList<AppPart> PartsBefore { get; set; }
         public List<AppPart> Parts { get; set; }
+        public Dictionary<string, string> Inputs { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool KeepsFiles { get; set; }
+        public bool KeepsFolderHere { get; set; }
+        public bool KeptFolderHere { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
         public OwnStepsReview OwnSteps { get; set; }

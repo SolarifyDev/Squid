@@ -9,6 +9,9 @@ public static class ReleaseSettings
     /// <summary>It was made with the parts the app had then.</summary>
     public const string Parts = "parts";
 
+    /// <summary>It was made when the app kept no folder, so it would start without the kept files.</summary>
+    public const string Files = "files";
+
     /// <summary>It was made with other steps than the ones to be kept, or with the ones to be replaced.</summary>
     public const string Steps = "steps";
 }

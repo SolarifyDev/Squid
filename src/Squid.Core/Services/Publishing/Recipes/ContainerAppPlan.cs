@@ -77,7 +77,9 @@ public static class ContainerAppPlan
             ["HealthPath"] = ShellQuote.Literal(PackageFactKeys.SquidHealthPath, healthPath),
             ["HealthPathInputB64"] = OptionalInputB64(PlanInputNames.HealthPath),
             ["HealthTimeoutSeconds"] = HealthTimeoutSeconds.ToString(CultureInfo.InvariantCulture),
-            ["InstallDirB64"] = VariableB64(InstallDirVariable)
+            ["InstallDirB64"] = VariableB64(InstallDirVariable),
+            ["TakeFilesOver"] = string.Empty,
+            ["SettleFiles"] = string.Empty
         };
     }
 
@@ -137,6 +139,9 @@ public static class ContainerAppPlan
     private static PlanInput HostPortInput() => new() { Name = PlanInputNames.HostPort, Description = "The port on the target the app is published on in this environment.", Type = PlanInputType.TcpPort };
 
     private static PlanInput HealthPathInput() => new() { Name = PlanInputNames.HealthPath, Description = "Optional: the page checked before a new version replaces the running one, such as /healthz; empty uses the one squid.yaml names, else /.", Type = PlanInputType.HttpPath, Optional = true };
+
+    /// <summary>For the recipes that run a program of the project's own; a site has no files to keep.</summary>
+    public static PlanInput KeepFolderInput() => new() { Name = PlanInputNames.KeepFolder, Description = "Optional: one folder in the app's container whose files are kept when a new version replaces the running one, such as /app/data. Left out, it stays as it is; empty stops keeping it, and the files stay on the server.", Type = PlanInputType.ContainerFolder, Optional = true };
 
     private static PlanStep Step(RecipeRenderContext context, string name, PlanAction action)
     {

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Constants;
@@ -21,6 +22,9 @@ internal static class DockerfileParts
 
     public static DeploymentPlan Render(RecipeRenderContext context, RecipeDeclaration declaration, string runStepName)
     {
+        if (context.KeepsFiles)
+            throw new RecipeInputInvalidException(PlanInputNames.KeepFolder, "a folder cannot be kept yet for an app that has or had several parts. Leave it out, or publish the app as a new one with one part");
+
         var parts = context.Parts.Count == 0 ? [TheWholeApp] : context.Parts;
 
         foreach (var part in parts) EnsureCanBeBuilt(part, context);

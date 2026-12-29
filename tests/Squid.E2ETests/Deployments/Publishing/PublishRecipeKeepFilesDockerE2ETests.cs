@@ -1,0 +1,385 @@
+using System.Linq;
+using Shouldly;
+using Squid.Core.Services.Publishing.Recipes.Dockerfile;
+using Squid.Message.Models.Publishing;
+using Xunit;
+
+namespace Squid.E2ETests.Deployments.Publishing;
+
+/// <summary>The files an app keeps from version to version, whatever happens in between. Fidelity tier: HIGH, see <see cref="PublishRecipeDockerTest"/>.</summary>
+[Trait("Category", "PublishRecipeDockerE2E")]
+public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
+{
+    private const string Folder = "/data";
+
+    // Writes a line each time it starts, so what a check of the new version wrote would show.
+    private const string CountsItsStarts = "[\"sh\",\"-c\",\"echo started >> /data/starts; exec httpd -f -p 8080 -h /www\"]";
+
+    private static PublishedApp NewApp() => new() { KeepFolder = Folder };
+
+    private static (string Path, string Content)[] App(string content, string lines = "RUN mkdir -p /data", string command = "[\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]") => [("app/Dockerfile", $"FROM {BuiltImage}\nCOPY www /www\n{lines}\nEXPOSE 8080\nCMD {command}\n"), ("app/www/index.html", content)];
+
+    private static ScriptRun Docker(params string[] arguments) => Run("docker", arguments, null, TimeSpan.FromSeconds(60));
+
+    private static string In(PublishedApp app, string command)
+    {
+        var run = Docker("exec", "--user", "0", app.ContainerName, "sh", "-c", command);
+
+        run.ExitCode.ShouldBe(0, run.Describe($"'{command}' in the app"));
+
+        return run.Output.Trim();
+    }
+
+    private static string Volume(PublishedApp app, int number) => $"{app.ContainerName}-files-{number}";
+
+    private static async Task DeployedAsync(PublishedApp app, string version, (string Path, string Content)[] files = null)
+    {
+        var run = await app.DeployAsync(new DockerfileRecipe(), files ?? App(version), version);
+
+        run.ExitCode.ShouldBe(0, run.Describe($"version {version} must come online"));
+        (await app.GetAsync("/")).ShouldBe(version);
+    }
+
+    private static async Task<ScriptRun> RefusedAsync(PublishedApp app, string code, string detail, (string Path, string Content)[] files = null)
+    {
+        var run = await app.DeployAsync(new DockerfileRecipe(), files ?? App("refused"), "9.9.9");
+
+        run.ExitCode.ShouldNotBe(0, run.Describe("it must be refused"));
+        Outcome(run).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(code, run.Describe("the reason")), o => o.FailureDetail.ShouldBe(detail));
+
+        return run;
+    }
+
+    [Fact]
+    public async Task TheFiles_AreThereInTheNextVersion_WithTheirOwnersAndRights_AndOnlyThoseOfTheFolder()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+        var withOneOfItsOwn = "RUN mkdir -p /data && echo image > /data/from-image";
+
+        await DeployedAsync(app, "1.0.0", App("1.0.0", withOneOfItsOwn));
+        In(app, "cat /data/from-image").ShouldBe("image", "the first files are those of the project");
+        In(app, "rm /data/from-image; mkdir -p '/data/a b/c'; echo mine > '/data/a b/c/f'; chown -R 1234:2345 '/data/a b'; chmod 640 '/data/a b/c/f'; ln -s c '/data/a b/link'; echo gone > /elsewhere");
+
+        await DeployedAsync(app, "2.0.0", App("2.0.0", withOneOfItsOwn));
+
+        In(app, "cat '/data/a b/link/f'; stat -c '%u:%g %a' '/data/a b/c/f'; ls /data").ShouldBe("mine\n1234:2345 640\na b", "a file that was deleted does not come back from the image");
+        In(app, "test ! -e /elsewhere");
+    }
+
+    [Fact]
+    public async Task EveryVersion_HasAVolumeOfItsOwn_AndOnlyTheOneBeforeStays()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+
+        await DeployedAsync(app, "2.0.0");
+        app.Volumes().ShouldBe([Volume(app, 1), Volume(app, 2)]);
+
+        await DeployedAsync(app, "3.0.0");
+        app.Volumes().ShouldBe([Volume(app, 2), Volume(app, 3)]);
+
+        app.Inspect("{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{end}}").Trim().ShouldBe($"volume {Volume(app, 3)} {Folder}");
+        Docker("volume", "inspect", "--format", "{{index .Labels \"squid.files\"}} {{index .Labels \"squid.project\"}} {{index .Labels \"squid.environment\"}}", Volume(app, 3)).Output.Trim().ShouldBe($"{Folder} {app.ProjectId} {app.EnvironmentId}");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    [Fact]
+    public async Task TheCheckOfANewVersion_NeverSeesTheRealFiles()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0", App("1.0.0", command: CountsItsStarts));
+        In(app, "cat /data/starts").ShouldBe("started");
+
+        await DeployedAsync(app, "2.0.0", App("2.0.0", command: CountsItsStarts));
+        In(app, "cat /data/starts").ShouldBe("started\nstarted");
+    }
+
+    [Fact]
+    public async Task ANewVersionThatDoesNotStayOnline_GoesBack_ToTheFilesOfTheOneBefore()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "echo mine > /data/f");
+
+        var running = await app.StartAsync(new DockerfileRecipe(), App("2.0.0"), app.NewShim(s => s.StopAfterRun = 2), "2.0.0");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0);
+        ended.Output.ShouldContain("has its own files again");
+        ShouldBeAsBefore(app, await PublishedApp.GetFromRestoredAsync(app.HostPort, "/"));
+    }
+
+    private static void ShouldBeAsBefore(PublishedApp app, string online)
+    {
+        online.ShouldBe("1.0.0");
+        In(app, "cat /data/f").ShouldBe("mine");
+        app.Volumes().ShouldBe([Volume(app, 1)], "a copy that never came online does not stay");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    // After the running version was stopped, after it was renamed, with the container for the copy made, in the copy, and with the new version started.
+    [Theory]
+    [InlineData("stop", 1)]
+    [InlineData("rename", 1)]
+    [InlineData("create", 2)]
+    [InlineData("cp", 4)]
+    [InlineData("run", 2)]
+    public async Task StoppedAnywhere_ItGoesBack_ToTheFilesOfTheVersionBefore(string after, int nth)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "echo mine > /data/f");
+
+        var running = await app.StartAsync(new DockerfileRecipe(), App("2.0.0"), app.NewShim(s => (s.PauseAfter, s.PauseNth) = (after, nth)), "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+        app.IsRunning(app.ContainerName).ShouldBe(after == "run");
+
+        var ended = after == "cp" ? running.TerminateTheScriptAlone() : running.Terminate();
+
+        ended.ExitCode.ShouldBe(143, ended.Describe("SIGTERM"));
+        ShouldBeAsBefore(app, await PublishedApp.GetFromRestoredAsync(app.HostPort, "/"));
+    }
+
+    [Theory]
+    [InlineData("stop", 1)]
+    [InlineData("rename", 1)]
+    [InlineData("create", 2)]
+    [InlineData("run", 2)]
+    public async Task KilledAnywhere_TheNextVersionHasTheFiles_AndNothingIsLeftOver(string after, int nth)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "echo mine > /data/f");
+
+        var running = await app.StartAsync(new DockerfileRecipe(), App("2.0.0"), app.NewShim(s => (s.PauseAfter, s.PauseNth) = (after, nth)), "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+        running.Kill();
+
+        await DeployedAsync(app, "3.0.0");
+
+        In(app, "cat /data/f").ShouldBe("mine");
+        app.Volumes().Length.ShouldBe(2, "this version's and the one's before");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    [Fact]
+    public async Task AnAppThatStartsToKeepAFolder_KeepsWhatIsAlreadyInIt()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        await DeployedAsync(app, "1.0.0");
+        app.Volumes().ShouldBeEmpty();
+        In(app, "echo mine > /data/f");
+
+        app.KeepFolder = Folder;
+        await DeployedAsync(app, "2.0.0");
+
+        In(app, "cat /data/f").ShouldBe("mine");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+    }
+
+    [Fact]
+    public async Task AFolderTheVersionBeforeDidNotHave_StartsWithWhatTheNewOneHas()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        await DeployedAsync(app, "1.0.0", App("1.0.0", lines: ""));
+
+        app.KeepFolder = Folder;
+        await DeployedAsync(app, "2.0.0", App("2.0.0", "RUN mkdir -p /data && echo image > /data/from-image"));
+
+        In(app, "cat /data/from-image").ShouldBe("image");
+    }
+
+    [Fact]
+    public async Task AFolderNoImageHas_IsMade()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0", App("1.0.0", lines: ""));
+        In(app, "echo mine > /data/f");
+        await DeployedAsync(app, "2.0.0", App("2.0.0", lines: ""));
+
+        In(app, "cat /data/f").ShouldBe("mine");
+    }
+
+    [Fact]
+    public async Task AUserWhoOwnsTheFolder_CanWriteInIt_InEveryVersion()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+        const string lines = "RUN mkdir -p /data && chown 1234:1234 /data\nUSER 1234";
+
+        await DeployedAsync(app, "1.0.0", App("1.0.0", lines, CountsItsStarts));
+        await DeployedAsync(app, "2.0.0", App("2.0.0", lines, CountsItsStarts));
+
+        In(app, "cat /data/starts").ShouldBe("started\nstarted");
+        In(app, "stat -c '%u:%g' /data").ShouldBe("1234:1234");
+    }
+
+    [Fact]
+    public async Task TheAppsVariables_StillReachIt()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+        app.Variables = new() { ["KEY"] = "a'b\"c\nd" };
+
+        await DeployedAsync(app, "1.0.0");
+        await DeployedAsync(app, "2.0.0");
+
+        app.EnvironmentOfTheApp()["KEY"].ShouldBe("a'b\"c\nd");
+        app.Volumes().Length.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("not_writable", "RUN mkdir -p /data\nUSER 1234")]
+    [InlineData("volume_inside", "RUN mkdir -p /data\nVOLUME /data/db")]
+    [InlineData("holds_program", "WORKDIR /data\nCOPY www /data")]
+    [InlineData("holds_program", "WORKDIR /data/app\nCOPY www /data/app")]
+    [InlineData("holds_program", "RUN mkdir -p /data && cp /bin/httpd /data/httpd\nENTRYPOINT [\"/data/httpd\"]")]
+    public async Task AFolderThatCannotWork_IsRefused_WhileTheVersionBeforeStaysOnline(string problem, string lines)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        var startedAt = app.StartedAt();
+
+        await RefusedAsync(app, PublishFailureCodes.KeepFolderUnusable, problem, App("refused", lines));
+
+        app.StartedAt().ShouldBe(startedAt, "it was never stopped");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    [Theory]
+    [InlineData("KEEP_LIMIT_MB", "1", PublishFailureCodes.KeptFilesTooLarge, "1")]
+    [InlineData("KEEP_SPARE_MB", "999999999", PublishFailureCodes.ServerTooSmall, PublishShortages.Disk)]
+    public async Task FilesThatAreTooMany_AreFoundBeforeTheAppIsStopped(string constant, string value, string code, string detail)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "head -c 2000000 /dev/zero > /data/f");
+        var startedAt = app.StartedAt();
+
+        app.Constants[constant] = value;
+        await RefusedAsync(app, code, detail);
+
+        app.StartedAt().ShouldBe(startedAt, "it was never stopped");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+    }
+
+    [Fact]
+    public async Task WithoutItsContainer_AnAppGoesOnWithTheOnlyFilesThereAre()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "echo mine > /data/f");
+        Docker("rm", "-f", app.ContainerName);
+
+        await DeployedAsync(app, "2.0.0");
+
+        In(app, "cat /data/f").ShouldBe("mine");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+    }
+
+    [Fact]
+    public async Task WithoutItsContainer_AndSeveralFiles_NothingIsGuessed()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        await DeployedAsync(app, "2.0.0");
+        Docker("rm", "-f", app.ContainerName);
+
+        var run = await RefusedAsync(app, PublishFailureCodes.KeptFilesUnclear, null);
+
+        run.Output.ShouldContain($"{Volume(app, 2)}, {Volume(app, 1)}");
+        app.Volumes().ShouldBe([Volume(app, 1), Volume(app, 2)]);
+    }
+
+    [Fact]
+    public async Task AnAppThatStoppedKeepingFiles_LeavesThem_AndIsAskedBeforeItMixesThem()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "echo mine > /data/f");
+
+        app.KeepFolder = "";
+        await DeployedAsync(app, "2.0.0");
+        In(app, "test ! -e /data/f");
+        app.Volumes().ShouldBe([Volume(app, 1)], "only a person deletes them");
+
+        app.KeepFolder = Folder;
+        await RefusedAsync(app, PublishFailureCodes.KeptFilesUnclear, null);
+
+        (await app.GetAsync("/")).ShouldBe("2.0.0");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+    }
+
+    [Fact]
+    public async Task WhatIsNotThisApps_IsNeverTouched()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+        // A name like this app's but no label, another app's label, another folder of this app.
+        var (unlabelled, others, otherFolder) = (Volume(app, 7), $"{app.ContainerName}0-files-1", Volume(app, 5));
+
+        try
+        {
+            Docker("volume", "create", unlabelled);
+            Docker("volume", "create", "--label", $"squid.app={app.ContainerName}0", "--label", $"squid.files={Folder}", others);
+            Docker("volume", "create", "--label", $"squid.app={app.ContainerName}", "--label", "squid.files=/other", otherFolder);
+
+            foreach (var version in new[] { "1.0.0", "2.0.0", "3.0.0" }) await DeployedAsync(app, version);
+
+            app.Volumes().ShouldBe(new[] { otherFolder, Volume(app, 9), Volume(app, 10) }.Order(StringComparer.Ordinal).ToArray(), "a number in use is never used again, whoever uses it");
+            Docker("volume", "inspect", unlabelled, others).ExitCode.ShouldBe(0);
+        }
+        finally
+        {
+            foreach (var volume in new[] { unlabelled, others }) Docker("volume", "rm", volume);
+        }
+    }
+}
