@@ -468,6 +468,11 @@ public abstract class PublishRecipeDockerTest
 
         public int PauseNth { get; set; } = 1;
 
+        /// <summary>The pause ends after so many seconds, and the command with it; its line in <see cref="Arguments"/> then is <see cref="PauseEnded"/>. Without it the pause lasts until the test ends it.</summary>
+        public int? PauseSeconds { get; set; }
+
+        public const string PauseEnded = "the pause has ended";
+
         /// <summary>Stop the container the Nth <c>docker run</c> started, right after it started.</summary>
         public int? StopAfterRun { get; set; }
 
@@ -502,6 +507,7 @@ public abstract class PublishRecipeDockerTest
             ["SHIM_STATE"] = Path.Combine(_directory, "state"),
             ["SHIM_PAUSE_AFTER"] = PauseAfter ?? string.Empty,
             ["SHIM_PAUSE_NTH"] = PauseNth.ToString(),
+            ["SHIM_PAUSE_SECONDS"] = PauseSeconds?.ToString() ?? string.Empty,
             ["SHIM_STOP_AFTER_RUN"] = StopAfterRun?.ToString() ?? string.Empty,
             ["SHIM_RUN_ARGUMENTS"] = RunArguments ?? string.Empty,
             ["SHIM_FAIL_RESTART_COUNT"] = FailRestartCount?.ToString() ?? string.Empty,
@@ -511,7 +517,7 @@ public abstract class PublishRecipeDockerTest
 
         private static string RealDocker() => Run("/bin/bash", ["-c", "command -v docker"], null, TimeSpan.FromSeconds(10)).Output.Trim();
 
-        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\nif [ \"$sub\" = events ]; then eval \"$SHIM_BEFORE_EVENTS\"; fi\nif [ \"$sub\" = inspect ] && [ -n \"$SHIM_FORGETS_MEMORY\" ]; then\n  set -- \"${@//\\{\\{.State.OOMKilled\\}\\}/false}\"\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
+        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\nif [ \"$sub\" = events ]; then eval \"$SHIM_BEFORE_EVENTS\"; fi\nif [ \"$sub\" = inspect ] && [ -n \"$SHIM_FORGETS_MEMORY\" ]; then\n  set -- \"${@//\\{\\{.State.OOMKilled\\}\\}/false}\"\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  if [ -z \"$SHIM_PAUSE_SECONDS\" ]; then exec sleep 300; fi\n  sleep \"$SHIM_PAUSE_SECONDS\"\n  echo \"" + PauseEnded + "\" >> \"$state/arguments\"\nfi\nexit $code\n";
     }
 
     /// <summary>A script started in the background: it can be waited for, or signalled while it sits at the shim's pause.</summary>
@@ -520,13 +526,17 @@ public abstract class PublishRecipeDockerTest
         private readonly Process _process;
         private readonly StringBuilder _output = new();
         private readonly DockerShim _shim;
+        private readonly string _scriptPath;
+
+        private const string SignalTree = "tree() { local child; echo $1; for child in $(pgrep -P $1); do tree $child; done; }; kill -TERM $(tree $0) 2>/dev/null";
 
         private const string ReadUntilPaused = "exec /bin/bash \"$0\" > >(cat <&0 >/dev/null & cat=$!; while [ ! -e \"$1\" ] && kill -0 $cat 2>/dev/null; do sleep 0.1; done; kill $cat 2>/dev/null) 2>&1";
 
-        private RunningScript(Process process, DockerShim shim)
+        private RunningScript(Process process, DockerShim shim, string scriptPath)
         {
             _process = process;
             _shim = shim;
+            _scriptPath = scriptPath;
         }
 
         public string Output
@@ -548,7 +558,7 @@ public abstract class PublishRecipeDockerTest
             foreach (var (key, value) in shim.Environment) info.Environment[key] = value;
 
             var process = Process.Start(info)!;
-            var running = new RunningScript(process, shim);
+            var running = new RunningScript(process, shim, scriptPath);
 
             process.OutputDataReceived += (_, e) => { lock (running._output) running._output.AppendLine(e.Data); };
             process.ErrorDataReceived += (_, e) => { lock (running._output) running._output.AppendLine(e.Data); };
@@ -580,14 +590,21 @@ public abstract class PublishRecipeDockerTest
             }
         }
 
-        /// <summary>SIGTERM to the script and to the paused command under it, as a stopping agent would; the script's trap then runs.</summary>
-        public ScriptRun Terminate() => Signal("TERM", children: true);
+        /// <summary>SIGTERM to the script and to everything under it, the paused command included; the script's trap then runs.</summary>
+        public ScriptRun Terminate() => End("TERM", () => Run("/bin/bash", ["-c", SignalTree, _process.Id.ToString()], null, TimeSpan.FromSeconds(10)));
 
-        /// <summary>SIGTERM to the script alone, as a stopped SSH deployment sends it: what the script started, it has to end itself.</summary>
-        public ScriptRun TerminateTheScriptAlone() => Signal("TERM", children: false);
+        /// <summary>SIGTERM to the script alone: what the script started, it has to end itself.</summary>
+        public ScriptRun TerminateTheScriptAlone() => End("TERM", () => Run("/bin/kill", ["-TERM", _process.Id.ToString()], null, TimeSpan.FromSeconds(10)));
+
+        /// <summary>SIGTERM as a stopped SSH deployment sends it, to every process that names the script: its subshells do, the docker command they run does not.</summary>
+        public ScriptRun TerminateByName() => End("TERM", () => Run("/usr/bin/pkill", ["-TERM", "-f", _scriptPath], null, TimeSpan.FromSeconds(10)));
 
         /// <summary>SIGKILL to the script and the paused command: nothing can trap it, so only the next run can put things right.</summary>
-        public ScriptRun Kill() => Signal("KILL", children: true);
+        public ScriptRun Kill() => End("KILL", () =>
+        {
+            Run("/usr/bin/pkill", ["-KILL", "-P", _process.Id.ToString()], null, TimeSpan.FromSeconds(10));
+            Run("/bin/kill", ["-KILL", _process.Id.ToString()], null, TimeSpan.FromSeconds(10));
+        });
 
         // The output ends when the last process that writes to it has ended; one that was left behind would keep this waiting for ever.
         private void WaitForTheRestOfTheOutput()
@@ -596,13 +613,9 @@ public abstract class PublishRecipeDockerTest
                 throw new TimeoutException($"The script ended, and after 60 seconds something it started still held its output open. Running now:\n{Run("/bin/ps", ["-eo", "pid,ppid,etime,args"], null, TimeSpan.FromSeconds(10)).Output}\nOutput of the script:\n{Output}");
         }
 
-        private ScriptRun Signal(string signal, bool children)
+        private ScriptRun End(string signal, Action send)
         {
-            var pid = _process.Id.ToString();
-
-            if (signal == "TERM") Run("/bin/kill", ["-TERM", pid], null, TimeSpan.FromSeconds(10));
-            if (children) Run("/usr/bin/pkill", [$"-{signal}", "-P", pid], null, TimeSpan.FromSeconds(10));
-            if (signal == "KILL") Run("/bin/kill", ["-KILL", pid], null, TimeSpan.FromSeconds(10));
+            send();
 
             if (!_process.WaitForExit(120_000)) throw new TimeoutException($"The script did not end after SIG{signal}. Output:\n{Output}");
 
