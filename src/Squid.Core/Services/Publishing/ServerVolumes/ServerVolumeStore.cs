@@ -12,8 +12,8 @@ public interface IServerVolumeStore : IScopedDependency
     /// <summary>These are now the volumes with this folder of the app there, the current one last. Any other that was known for the folder is gone.</summary>
     Task RecordFilesAsync(IReadOnlyList<ServerVolume> volumes, CancellationToken ct);
 
-    /// <summary>False when the app has no such volume.</summary>
-    Task<bool> ForgetFilesAsync(int projectId, int id, CancellationToken ct);
+    /// <summary>All the app has in that folder on that server, so also the volume of the version before. The one asked for; null when the app has no such volume.</summary>
+    Task<ServerVolume> ForgetFilesAsync(int projectId, int id, CancellationToken ct);
 }
 
 public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOfWork) : IServerVolumeStore
@@ -39,8 +39,12 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
         await repository.ExecuteDeleteAsync<ServerVolume>(v => v.MachineId == of.MachineId && v.ProjectId == of.ProjectId && v.EnvironmentId == of.EnvironmentId && v.Kind == ServerVolumeKinds.Files && v.Folder == of.Folder && !names.Contains(v.Volume), ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> ForgetFilesAsync(int projectId, int id, CancellationToken ct)
+    public async Task<ServerVolume> ForgetFilesAsync(int projectId, int id, CancellationToken ct)
     {
-        return await repository.ExecuteDeleteAsync<ServerVolume>(v => v.Id == id && v.ProjectId == projectId && v.Kind == ServerVolumeKinds.Files, ct).ConfigureAwait(false) > 0;
+        if ((await FindFilesAsync(projectId, ct).ConfigureAwait(false)).Find(v => v.Id == id) is not { } of) return null;
+
+        await repository.ExecuteDeleteAsync<ServerVolume>(v => v.MachineId == of.MachineId && v.ProjectId == projectId && v.EnvironmentId == of.EnvironmentId && v.Kind == ServerVolumeKinds.Files && v.Folder == of.Folder, ct).ConfigureAwait(false);
+
+        return of;
     }
 }

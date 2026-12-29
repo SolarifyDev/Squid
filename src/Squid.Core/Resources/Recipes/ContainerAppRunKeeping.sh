@@ -1,6 +1,7 @@
 
 require_docker
 require_http_client
+settle_interrupted_files
 recover_interrupted_swap
 find_kept_files
 choose_host_port
