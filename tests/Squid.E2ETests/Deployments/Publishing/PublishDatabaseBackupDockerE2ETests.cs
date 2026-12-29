@@ -33,9 +33,18 @@ public class PublishDatabaseBackupDockerE2ETests : PublishDatabaseDockerTest
         return (run, new ServiceMessageParser().ParseMessages(run.Output.Split('\n')).LastOrDefault(m => m.Verb == "databaseAnswer"));
     }
 
-    private static Task<(ScriptRun Run, ParsedServiceMessage Answer)> BackUpAsync(PublishedApp app, int number, string before = "", AppDatabaseSetting setting = null) => RunScriptAsync(app, DatabaseOnServer.BackupScript(VolumeOf(app), File(number), setting ?? Setting()), before);
+    // A tenth of the disk stays free, which the machine that runs the tests may not have.
+    private static string OnAnyDisk(string script)
+    {
+        const string rule = "spare=$((total / 10))";
+        script.ShouldContain(rule);
 
-    private static Task<(ScriptRun Run, ParsedServiceMessage Answer)> RestoreAsync(PublishedApp app, int from, int number, string before = "") => RunScriptAsync(app, DatabaseOnServer.RestoreScript(VolumeOf(app), File(from), File(number), Setting()), before);
+        return script.Replace(rule, "spare=0");
+    }
+
+    private static Task<(ScriptRun Run, ParsedServiceMessage Answer)> BackUpAsync(PublishedApp app, int number, string before = "", AppDatabaseSetting setting = null) => RunScriptAsync(app, OnAnyDisk(DatabaseOnServer.BackupScript(VolumeOf(app), File(number), setting ?? Setting())), before);
+
+    private static Task<(ScriptRun Run, ParsedServiceMessage Answer)> RestoreAsync(PublishedApp app, int from, int number, string before = "") => RunScriptAsync(app, OnAnyDisk(DatabaseOnServer.RestoreScript(VolumeOf(app), File(from), File(number), Setting())), before);
 
     private static void ShouldBeDone((ScriptRun Run, ParsedServiceMessage Answer) result) => result.Answer.ShouldNotBeNull(result.Run.Describe("no answer")).GetAttribute("state").ShouldBe("done", result.Run.Describe("it must go well"));
 
@@ -117,6 +126,22 @@ public class PublishDatabaseBackupDockerE2ETests : PublishDatabaseDockerTest
 
         StartOf(app.ContainerName).ShouldBe(started);
         DatabasesOf(app).ShouldBe("app,app_before");
+    }
+
+    [Fact]
+    public async Task ABackup_IsNeverWrittenOver()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = await WithNotesAsync("one");
+        ShouldBeDone(await BackUpAsync(app, 1));
+        Write(app, "two");
+
+        ShouldBeRefused(await BackUpAsync(app, 1), AppDatabaseProblems.BackupFailed);
+        ShouldBeDone(await RestoreAsync(app, from: 1, number: 1));
+
+        NotesOf(app).ShouldBe("one", "the backup is still the one that was asked for");
+        NotesOf(app, "app_before").ShouldBe("one,two");
     }
 
     // It has the data of before again, and the tables it needs.
@@ -233,6 +258,24 @@ public class PublishDatabaseBackupDockerE2ETests : PublishDatabaseDockerTest
         int.Parse(refused.Answer.GetAttribute("free")).ShouldBeGreaterThan(0);
         refused.Run.Output.ShouldNotContain("DUMPED");
         BackupsOf(app).ShouldBe([File(1)]);
+    }
+
+    // On a disk of 100 GB. The setting of the tests asks for 1 MB only, so the tenth is what counts.
+    [Theory]
+    [InlineData(9, true)]
+    [InlineData(11, false)]
+    public async Task ATenthOfTheDisk_StaysFree(int freeGigabytes, bool isRefused)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = await WithNotesAsync("one");
+        var disk = $"docker() {{ if [[ \"$*\" == *' df '* ]]; then printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\nx %s 1 %s 1%% /\\n' {100 * 1024 * 1024} {freeGigabytes * 1024 * 1024}; else command docker \"$@\"; fi; }}\n";
+
+        var result = await RunScriptAsync(app, DatabaseOnServer.BackupScript(VolumeOf(app), File(1), Setting()), disk);
+
+        if (isRefused) ShouldBeRefused(result, AppDatabaseProblems.NoRoom);
+        else ShouldBeDone(result);
+        BackupsOf(app).Length.ShouldBe(isRefused ? 0 : 1);
     }
 
     // Whoever controls the app can leave something in its tables that runs when they are filled again.

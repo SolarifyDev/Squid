@@ -35,6 +35,7 @@ public class AppDatabaseServiceTests
     private readonly Machine _machine = new() { Id = 4, Name = "web-01", SpaceId = 1, Endpoint = """{"CommunicationStyle":"TentaclePolling"}""", EnvironmentIds = "[3]", Roles = """["web"]""" };
     private readonly ServerVolume _volume = new() { Id = 9, SpaceId = 1, MachineId = 4, MachineName = "web-01", ProjectId = 7, EnvironmentId = 3, Volume = "squid-shop-p7-e3-database-data", Version = 17 };
     private AppDatabaseWork _added;
+    private DateTimeOffset _now = Now;
 
     public AppDatabaseServiceTests()
     {
@@ -56,7 +57,7 @@ public class AppDatabaseServiceTests
     private AppDatabaseService Service()
     {
         var time = new Mock<TimeProvider>();
-        time.Setup(t => t.GetUtcNow()).Returns(Now);
+        time.Setup(t => t.GetUtcNow()).Returns(() => _now);
 
         return new AppDatabaseService(_apps.Object, _volumes.Object, _store.Object, _server.Object, _jobs.Object, _events.Object, Mock.Of<IUnitOfWork>(), Mock.Of<ICurrentUser>(u => u.Id == 12), _setting, time.Object);
     }
@@ -73,8 +74,20 @@ public class AppDatabaseServiceTests
         var begun = await BackUpAsync();
 
         (begun.Id, begun.Kind, begun.State, begun.AskedBy).ShouldBe((50, "backup", "working", "Ann"));
-        (_added.File, _added.CreatedDate).ShouldBe(("20261229-200000-9.dump", Now));
+        (_added.File, _added.CreatedDate).ShouldBe(("20261229-200000-000.dump", Now));
         _order.ShouldBe(["added", "queued"]);
+    }
+
+    [Fact]
+    public async Task WhatARestoreSaves_NeverHasTheNameOfTheBackupOfTheSameSecond()
+    {
+        await BackUpAsync();
+        var backup = _added.File;
+        _now = Now.AddMilliseconds(1);
+        await RestoreAsync();
+
+        _added.File.ShouldBe("20261229-200000-001.dump");
+        string.CompareOrdinal(_added.File, backup).ShouldBeGreaterThan(0, "the newest is the last by its name");
     }
 
     [Fact]
@@ -83,7 +96,7 @@ public class AppDatabaseServiceTests
         var begun = await RestoreAsync();
 
         (begun.Kind, begun.State).ShouldBe(("restore", "working"));
-        (_added.FromFile, _added.File).ShouldBe(("20261228-180000-9.dump", "20261229-200000-9.dump"));
+        (_added.FromFile, _added.File).ShouldBe(("20261228-180000-9.dump", "20261229-200000-000.dump"));
         _order.ShouldBe(["added", "history", "queued"]);
     }
 

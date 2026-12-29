@@ -134,7 +134,10 @@ public sealed class AppDatabaseService(IAppPlacementDataProvider apps, IServerVo
         }
     }
 
-    private AppDatabaseWork NewWork(ServerVolume volume, string kind, int? askedBy) => new() { VolumeId = volume.Id, Kind = kind, File = $"{Now.UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}-{volume.Id}.dump", AskedBy = askedBy, CreatedDate = Now };
+    private AppDatabaseWork NewWork(ServerVolume volume, string kind, int? askedBy) => new() { VolumeId = volume.Id, Kind = kind, File = NewFile(), AskedBy = askedBy, CreatedDate = Now };
+
+    // To the millisecond: what a restore saves must never have the name of the backup made just before.
+    private string NewFile() => $"{Now.UtcDateTime.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)}.dump";
 
     // The script could still run when somebody may ask again.
     private bool IsTooLate(AppDatabaseWork work) => Now - work.CreatedDate > setting.LostAfter - setting.Patience;

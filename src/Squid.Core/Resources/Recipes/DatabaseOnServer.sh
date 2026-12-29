@@ -65,6 +65,9 @@ size_of_database() { administrate "SELECT pg_database_size('app') / 1024"; }
 write_backup() {
   local last
 
+  # A backup is never written over.
+  in_database test ! -e "$BACKUPS/$1" || return 1
+
   in_database find "$BACKUPS" -maxdepth 1 -type f -name '*.dump.partial' -delete || fail "The backup a stopped run left could not be removed."
 
   last="$(list_backups | tail -n 1)"
