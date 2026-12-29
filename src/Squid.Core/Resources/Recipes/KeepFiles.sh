@@ -4,6 +4,7 @@
 # to go back to. The volume of the version before stays as it was until the next publish; older ones go. Every volume has labels that say which app and folder it is for, and the container it was
 # copied from. A volume is only ever removed when its exact name and its label both say that it is this app's.
 KEEP_FOLDER=""
+KNOWN_FILES=""
 KEEP_LIMIT_MB={{KeepLimitMegabytes}}
 KEEP_SPARE_MB=2048
 LINE_BREAK=$'\n'
@@ -16,6 +17,7 @@ FILES_TO_COPY=0
 FILES_MOUNT=()
 
 read_optional_squid_var KEEP_FOLDER "the folder to keep" {{KeepFolderB64}}
+read_optional_squid_var KNOWN_FILES "the files it kept here" {{KnownFilesB64}}
 
 # The server has checked it. It is checked here too, because it becomes part of an option of docker.
 case "$KEEP_FOLDER" in
@@ -84,6 +86,8 @@ volume_in() { docker container inspect --format "{{range .Mounts}}{{if and (eq .
 find_live() { LIVE_ID="$(docker ps -aq --no-trunc --filter "name=^${CONTAINER_NAME}\$")"; }
 
 is_one_of() {
+  if [ -z "$1" ]; then return 1; fi
+
   case $'\n'"$2"$'\n' in
     *$'\n'"$1"$'\n'*) return 0 ;;
     *) return 1 ;;
@@ -109,6 +113,17 @@ remove_leftover_files() {
 
 fail_unclear() { fail_because kept_files_unclear "" "$1 Squid does not guess which files are the right ones, so nothing was changed. On this server, look at them and remove what you do not need ('docker volume rm NAME'), then publish again."; }
 
+# Squid remembers the volumes it made. When none of this folder is there any more, starting the app would look as if all went well, with its data gone.
+fail_if_files_are_gone() {
+  local folder volume
+
+  while read -r folder volume; do
+    if [ "$folder" != "$KEEP_FOLDER" ]; then continue; fi
+
+    fail_because kept_files_gone "" "The files kept in '$KEEP_FOLDER' are not on this server any more: the Docker volume '$volume' is not there. The app would start with an empty folder, so nothing was changed. Bring the volume back. If the files are lost, say so on the app's page in Squid; the next publish then starts with an empty folder."
+  done <<< "$KNOWN_FILES"
+}
+
 find_kept_files() {
   local volumes
 
@@ -126,6 +141,8 @@ find_kept_files() {
     FILES_BEFORE=""
 
     if [ -n "$volumes" ]; then fail_unclear "The running version does not use the kept files of '$KEEP_FOLDER', but there are some: ${volumes//$LINE_BREAK/, }."; fi
+
+    fail_if_files_are_gone
     return 0
   fi
 
@@ -133,6 +150,7 @@ find_kept_files() {
     *$'\n'*) fail_unclear "The app has no container on this server, but several volumes with files of '$KEEP_FOLDER': ${volumes//$LINE_BREAK/, }." ;;
   esac
 
+  if [ -z "$volumes" ]; then fail_if_files_are_gone; fi
   FILES_BEFORE="$volumes"
 }
 
@@ -287,7 +305,7 @@ settle_files() {
 
 # The new version is online. The files of the one before stay, older ones go.
 keep_new_files() {
-  local volumes volume current seen=0 before=0
+  local volumes volume current seen=0 before=""
 
   if ! keeps_files; then return 0; fi
 
@@ -299,10 +317,11 @@ keep_new_files() {
   for volume in $volumes; do
     if [ "$volume" = "$current" ]; then seen=1; continue; fi
     if [ "$seen" = "0" ]; then continue; fi
-    if [ "$before" = "0" ]; then before=1; continue; fi
+    if [ -z "$before" ]; then before="$volume"; continue; fi
 
     remove_files_volume "$volume"
   done
 
+  report keptFiles folder "$KEEP_FOLDER" volume "$current" before "$before"
   log "The files in '$KEEP_FOLDER' are kept in the Docker volume '$current'. This is no backup."
 }

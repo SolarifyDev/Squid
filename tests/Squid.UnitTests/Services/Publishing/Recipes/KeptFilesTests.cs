@@ -60,6 +60,18 @@ public class KeptFilesTests
         System.Text.RegularExpressions.Regex.Matches(script, "keepFolder").Count.ShouldBe(2, "nowhere else");
     }
 
+    // The name is what the server gives to each target when the deployment runs. Without it nobody would notice that the files are gone.
+    [Fact]
+    public async Task WhatHasToBeThere_ReachesTheScript_AndIsAskedForWhereverNoFilesAreFound()
+    {
+        var script = await ScriptAsync(new DockerfileRecipe(), keeps: true);
+
+        KeptFiles.KnownVariable.ShouldBe("Squid.Publish.KeptFiles");
+        script.ShouldContain("read_optional_squid_var KNOWN_FILES \"the files it kept here\" '#{if Squid.Publish.KeptFiles}#{Squid.Publish.KeptFiles | ToBase64}#{/if}'");
+        System.Text.RegularExpressions.Regex.Matches(script, @"fail_if_files_are_gone(?!\()").Count.ShouldBe(2, "with a running version and without one");
+        InOrder(script[script.IndexOf("\nkeep_new_files() {", StringComparison.Ordinal)..], "remove_files_volume \"$volume\"", "report keptFiles folder \"$KEEP_FOLDER\" volume \"$current\" before \"$before\"");
+    }
+
     // With -a the copy changes the owner, or fails for a user that is only a number.
     [Fact]
     public async Task TheFiles_AreNeverCopiedWithA()

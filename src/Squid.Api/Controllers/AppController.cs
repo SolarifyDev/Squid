@@ -112,4 +112,24 @@ public class AppController(IMediator mediator) : ControllerBase
 
         return Ok(response);
     }
+
+    /// <summary>The files Squid keeps for the app, by server, the newest first.</summary>
+    [CanonicalRoute("GET", "{projectId:int}/kept-files")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppKeptFilesResponse))]
+    public async Task<IActionResult> GetAppKeptFilesAsync([FromRoute] int projectId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAppKeptFilesRequest, GetAppKeptFilesResponse>(new GetAppKeptFilesRequest { ProjectId = projectId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Accepts that kept files are lost, after a publish failed with <c>kept_files_gone</c>: the next one starts with an empty folder. Changes nothing on the server.</summary>
+    [CanonicalRoute("POST", "{projectId:int}/kept-files/{keptFilesId:int}/forget")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ForgetAppKeptFilesResponse))]
+    public async Task<IActionResult> ForgetAppKeptFilesAsync([FromRoute] int projectId, [FromRoute] int keptFilesId, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<ForgetAppKeptFilesCommand, ForgetAppKeptFilesResponse>(new ForgetAppKeptFilesCommand { ProjectId = projectId, KeptFilesId = keptFilesId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }

@@ -77,6 +77,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>The folder it keeps; null for an app that keeps none, empty for one that keeps none here but does in another environment.</summary>
         public string KeepFolder { get; set; }
 
+        /// <summary>What Squid remembers of its files on this server, "folder volume" on a line; null when it never had any here.</summary>
+        public string KnownFiles { get; set; }
+
         /// <summary>The parts it runs as; null for an app that never had any.</summary>
         public List<AppPart> Parts { get; set; }
 
@@ -237,6 +240,7 @@ public abstract class PublishRecipeDockerTest
             variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
             if (ContainerPort != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.ContainerPort), ContainerPort.ToString());
             if (KeepFolder != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.KeepFolder), KeepFolder);
+            if (KnownFiles != null) variables.Set(KeptFiles.KnownVariable, KnownFiles);
 
             if (!keepIdTokens)
             {
