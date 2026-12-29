@@ -77,7 +77,8 @@ public static class ContainerAppPlan
             ["HealthTimeoutSeconds"] = HealthTimeoutSeconds.ToString(CultureInfo.InvariantCulture),
             ["InstallDirB64"] = VariableB64(InstallDirVariable),
             ["TakeFilesOver"] = string.Empty,
-            ["SettleFiles"] = string.Empty
+            ["SettleFiles"] = string.Empty,
+            ["JoinNetwork"] = string.Empty
         };
     }
 
@@ -140,6 +141,23 @@ public static class ContainerAppPlan
 
     /// <summary>For the recipes that run a program of the project's own; a site has no files to keep.</summary>
     public static PlanInput KeepFolderInput() => new() { Name = PlanInputNames.KeepFolder, Description = "Optional: one folder in the app's container whose files are kept when a new version replaces the running one, such as /app/data. Left out, it stays as it is; empty stops keeping it, and the files stay on the server.", Type = PlanInputType.ContainerFolder, Optional = true };
+
+    /// <summary>For the recipes that run a program of the project's own.</summary>
+    public static PlanInput[] DatabaseInputs() =>
+    [
+        new() { Name = PlanInputNames.Database, Description = "Optional: 'postgresql' has Squid make a database for the app on the same server, which only the app reaches. Left out, it stays as it is; empty stops giving it to the app, and its data stays on the server.", Type = PlanInputType.DatabaseKind, Optional = true },
+        new() { Name = PlanInputNames.DatabaseVariable, Description = "Optional: the variable the app reads the address of its database from, such as DATABASE_URL or ConnectionStrings__Default; empty uses the one the project names, else DATABASE_URL.", Type = PlanInputType.VariableName, Optional = true }
+    ];
+
+    /// <summary>A step that runs a script of its own on the app's servers, with the variables under the prefix in a private file.</summary>
+    public static PlanStep ScriptStep(RecipeRenderContext context, string name, string script, string variablesPrefix)
+    {
+        var action = RunScriptAction(name, script);
+
+        action.Properties[SpecialVariables.Action.ScriptVariablesFilePrefix] = variablesPrefix;
+
+        return Step(context, name, action);
+    }
 
     private static PlanStep Step(RecipeRenderContext context, string name, PlanAction action)
     {

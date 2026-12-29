@@ -39,12 +39,14 @@ public sealed partial class PublishService
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
         await ChooseKeptFolderAsync(isPreview: true, ct).ConfigureAwait(false);
+        await ChooseDatabaseAsync(isPreview: true, ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
         EnsureRecipeKeepsFiles();
+        EnsureRecipeMakesDatabase();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
-        _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Inputs);
+        _ctx.InputValues = OnlyWhatWasDecided(PlanInputs.Validate(_ctx.Plan, _ctx.Inputs));
         await LookForReleaseAsync(ct).ConfigureAwait(false);
         await DecideAboutStepsAsync(isPreview: true, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
@@ -55,6 +57,7 @@ public sealed partial class PublishService
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
         await FindFilesElsewhereAsync(ct).ConfigureAwait(false);
+        await FindDatabaseElsewhereAsync(ct).ConfigureAwait(false);
         await EnsureReleaseHasWhatIsAskedAsync(ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);
@@ -254,6 +257,7 @@ public sealed partial class PublishService
             StoredPartVariables = _ctx.Variables.StoredForParts.Count == 0 ? null : _ctx.Variables.StoredForParts,
             Build = _ctx.Plan.Build,
             KeptFiles = DescribeKeptFiles(),
+            Database = DescribeDatabase(),
             PackageScripts = _ctx.PackageScripts,
             ChangedSteps = DescribeChangedSteps(),
             Release = DescribeRelease(),

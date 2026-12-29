@@ -48,6 +48,10 @@ public sealed partial class PublishService
         if (!PartsOfApp.AreSame(_ctx.ReleaseParts, _ctx.Parts))
             return new ReleaseWithoutSettingsException(AppPartRules.Field, ReleaseSettings.Parts, $"version {release.Version} was published with the parts the app had then, and stays as it is. Upload the app again as a new version to change them");
 
+        // Before the variables: it is without the address too, but that is not what is missing.
+        if (await LeavesDatabaseOutAsync(release, ct).ConfigureAwait(false))
+            return new ReleaseWithoutSettingsException(PlanInputNames.Database, ReleaseSettings.Database, KeptFilesOfRelease.DescribeDatabase(release.Version));
+
         if (await LeavesOutVariablesAsync(release, ct).ConfigureAwait(false))
             return new ReleaseWithoutSettingsException(AppVariableService.Field, ReleaseSettings.Variables, $"version {release.Version} was first published when the app {await VariablesItHadAsync(release, ct).ConfigureAwait(false)}, so it would start without them. Upload the app again as a new version");
 

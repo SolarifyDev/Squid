@@ -114,6 +114,23 @@ public class PublishPackagePreviewerTests
     }
 
     [Fact]
+    public void TheDetails_SayWhatBecomesOfTheDatabase()
+    {
+        string Said(PublishPreviewDatabaseDto database)
+        {
+            var publish = Sample();
+            publish.Database = database;
+
+            return string.Join('\n', PublishPackagePreviewer.DetailsOf(publish).Except(PublishPackagePreviewer.DetailsOf(Sample())));
+        }
+
+        Said(new() { Kind = "postgresql", Variables = ["DATABASE_URL"] }).ShouldSatisfyAllConditions(s => s.ShouldContain("Make a postgresql database"), s => s.ShouldContain("finds it with DATABASE_URL"), s => s.ShouldContain("This is no backup"));
+        Said(new() { Kind = "postgresql", KindBefore = "postgresql", Variables = ["DATABASE_URL"], Migrations = "prisma", OnlyOnServer = "office" }).ShouldSatisfyAllConditions(s => s.ShouldContain("Keep a postgresql database"), s => s.ShouldContain("changes its tables with prisma"), s => s.ShouldContain("before the new version replaces the running one"), s => s.ShouldContain("on office and on none of the targets"));
+        Said(new() { KindBefore = "postgresql" }).ShouldBe("The app no longer gets its postgresql database. The data stays on the server");
+        Said(new() { Needed = new() { Kind = "postgresql", File = "package.json", Variable = "DATABASE_URL" } }).ShouldSatisfyAllConditions(s => s.ShouldContain("(package.json)"), s => s.ShouldContain("inputs.database = postgresql"));
+    }
+
+    [Fact]
     public void TheDetails_NameEachOfTheAppsVariables_AndWhatHappensToIt()
     {
         var publish = Sample();

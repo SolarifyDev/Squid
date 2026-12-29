@@ -119,9 +119,17 @@ public class AppDetailDto : AppDto
     /// <summary>The page given to check it by; null when its package's own is used.</summary>
     public string HealthPath { get; set; }
 
-    /// <summary>The folder whose files go along to its next versions, as its path in the container; left out when it keeps none.</summary>
+    /// <summary>The folder whose files go along to its next versions, as its path in the container. Empty when somebody said that it keeps none, left out when nobody said.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string KeepFolder { get; set; }
+
+    /// <summary>The kind of database Squid made for it. Empty when somebody said that it gets none any more, left out when nobody said.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Database { get; set; }
+
+    /// <summary>The variable it has the address of that database in.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string DatabaseVariable { get; set; }
 
     /// <summary>Its publishes in this environment, newest first, up to a fixed number.</summary>
     public List<AppVersionDto> Versions { get; set; } = new();

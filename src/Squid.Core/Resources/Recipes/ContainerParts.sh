@@ -22,7 +22,7 @@ CURRENT_PART="$PUBLIC_PART"
 RUN_ID="$(printf '%s' "$DEPLOYMENT_ID" | tr -cd 'A-Za-z0-9-')-$(date +%s)-$$"
 RESTARTS_BEFORE=()
 
-if [ "${#PART_NAMES[@]}" -gt 1 ]; then NETWORKED=1; fi
+if [ "${#PART_NAMES[@]}" -gt 1 ]; then NETWORKED=1; fi{{JoinNetwork}}
 
 # fail_part CODE DETAIL PART MESSAGE: fail_because, naming the part.
 fail_part() { fail_because "$1" "$2" "$4" part "${PART_NAMES[$3]}"; }

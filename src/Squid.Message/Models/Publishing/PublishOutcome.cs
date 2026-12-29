@@ -63,9 +63,21 @@ public static class PublishFailureCodes
     /// <summary>The kept folder is larger than what is copied while an app is offline; the detail is the limit in megabytes. Nothing was changed.</summary>
     public const string KeptFilesTooLarge = "kept_files_too_large";
 
+    /// <summary>Squid made a database for the app on the target, and it is not there any more. Nothing was changed; a person has to say that it is lost before the app gets an empty one.</summary>
+    public const string DatabaseFilesGone = "database_files_gone";
+
+    /// <summary>Squid made a database for the app on another server. Nothing was changed; the app stays on that server, or a person has to say that the data is not needed.</summary>
+    public const string DatabaseElsewhere = "database_elsewhere";
+
+    /// <summary>The app's database did not start in time. Whatever ran before still runs, and none of the data was removed.</summary>
+    public const string DatabaseNotReady = "database_not_ready";
+
+    /// <summary>The app's database does not accept the password Squid has for it. Whatever ran before still runs.</summary>
+    public const string DatabasePasswordWrong = "database_password_wrong";
+
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, AgentTooOld, KeepFolderUnusable, KeptFilesUnclear, KeptFilesGone, KeptFilesElsewhere, KeptFilesTooLarge, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, AgentTooOld, KeepFolderUnusable, KeptFilesUnclear, KeptFilesGone, KeptFilesElsewhere, KeptFilesTooLarge, DatabaseFilesGone, DatabaseElsewhere, DatabaseNotReady, DatabasePasswordWrong, Unknown };
 }
 
 /// <summary>What <see cref="PublishFailureCodes.ServerTooSmall"/> is about: the only words a script can give as its detail.</summary>

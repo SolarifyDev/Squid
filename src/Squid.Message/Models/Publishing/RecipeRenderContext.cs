@@ -15,6 +15,9 @@ public class RecipeRenderContext
     /// <summary>Whether the app keeps a folder in any of its environments (<see cref="PlanInputNames.KeepFolder"/>). Only that it does: which one is read when a deployment runs.</summary>
     public bool KeepsFiles { get; set; }
 
+    /// <summary>Whether Squid made a database for the app in any of its environments (<see cref="PlanInputNames.Database"/>). Only that it did: whether there is one here is read when a deployment runs.</summary>
+    public bool HasDatabase { get; set; }
+
     /// <summary>The app's parts, checked. Null: it is one program and never was anything else, so the plan is the one it always had. Empty: it is one program now, and parts it had before may still be running.</summary>
     public IReadOnlyList<AppPart> Parts { get; set; }
 

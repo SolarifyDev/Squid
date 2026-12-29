@@ -4,7 +4,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 
 namespace Squid.Core.Services.Publishing.ServerVolumes;
 
-/// <summary>What is known of the volumes with an app's kept files. Deployments cannot tell it: retention deletes them, and the files stay.</summary>
+/// <summary>What is known of the volumes with an app's kept files and its databases. Deployments cannot tell it: retention deletes them, and the files stay.</summary>
 public interface IServerVolumeStore : IScopedDependency
 {
     /// <summary>The newest first.</summary>
@@ -18,6 +18,15 @@ public interface IServerVolumeStore : IScopedDependency
 
     /// <summary>All the app has in that folder on that server, so also the volume of the version before. The one asked for; null when the app has no such volume.</summary>
     Task<ServerVolume> ForgetFilesAsync(int projectId, int id, CancellationToken ct);
+
+    /// <summary>The databases of the app in every environment, the newest first.</summary>
+    Task<List<ServerVolume>> FindDatabasesAsync(int projectId, CancellationToken ct);
+
+    /// <summary>Written down before the run that may make it. Nothing changes when it is known there already.</summary>
+    Task ExpectDatabaseAsync(ServerVolume volume, CancellationToken ct);
+
+    /// <summary>The server reported it, so from now on it has to be there.</summary>
+    Task RecordDatabaseAsync(int machineId, string volume, int version, CancellationToken ct);
 
     /// <summary>Only this one, which is gone from its server.</summary>
     Task RemoveAsync(int id, CancellationToken ct);
@@ -51,6 +60,24 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
         }
 
         await repository.ExecuteDeleteAsync<ServerVolume>(v => v.MachineId == of.MachineId && v.ProjectId == of.ProjectId && v.EnvironmentId == of.EnvironmentId && v.Kind == ServerVolumeKinds.Files && v.Folder == of.Folder && !names.Contains(v.Volume), ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<ServerVolume>> FindDatabasesAsync(int projectId, CancellationToken ct)
+    {
+        return await repository.QueryNoTracking<ServerVolume>(v => v.ProjectId == projectId && v.Kind == ServerVolumeKinds.Database).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task ExpectDatabaseAsync(ServerVolume volume, CancellationToken ct)
+    {
+        if (await repository.QueryNoTracking<ServerVolume>(v => v.MachineId == volume.MachineId && v.Volume == volume.Volume).AnyAsync(ct).ConfigureAwait(false)) return;
+
+        await repository.InsertAsync(volume, ct).ConfigureAwait(false);
+        await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task RecordDatabaseAsync(int machineId, string volume, int version, CancellationToken ct)
+    {
+        await repository.ExecuteUpdateAsync<ServerVolume>(v => v.MachineId == machineId && v.Volume == volume && v.Kind == ServerVolumeKinds.Database, set => set.SetProperty(v => v.IsMade, true).SetProperty(v => v.Version, version), ct).ConfigureAwait(false);
     }
 
     public async Task RemoveAsync(int id, CancellationToken ct) => await repository.ExecuteDeleteAsync<ServerVolume>(v => v.Id == id, ct).ConfigureAwait(false);

@@ -26,6 +26,9 @@ public class AppSetupRun : IEntity<int>
     public string HealthPath { get; set; }
     // Null: as it is for the app. Empty: no longer.
     public string KeepFolder { get; set; }
+    // As the folder.
+    public string Database { get; set; }
+    public string DatabaseVariable { get; set; }
     public bool WithoutPackageScripts { get; set; }
     public string Steps { get; set; }
     public string StepsSha256 { get; set; }

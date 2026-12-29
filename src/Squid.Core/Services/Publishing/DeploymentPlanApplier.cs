@@ -118,7 +118,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         {
             var stored = await publishedProjects.FindEnvironmentVariableValueAsync(_ctx.Project.VariableSetId, PlanInputVariables.Name(name), _ctx.Application.EnvironmentId, ct).ConfigureAwait(false);
 
-            if ((stored ?? string.Empty) != (value ?? string.Empty)) return true;
+            if (!PlanInputs.SaysTheSame(PlanInputVariables.Name(name), stored, value)) return true;
         }
 
         return false;

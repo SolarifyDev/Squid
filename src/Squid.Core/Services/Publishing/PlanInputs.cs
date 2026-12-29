@@ -15,6 +15,8 @@ public static class PlanInputs
     // Nothing else (no quote, backslash, space or #{) can pass, so the value is safe to place in the JSON and YAML a step renders.
     private static readonly Regex KubernetesNamespace = new(@"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex VariableName = new(@"^[A-Za-z_][A-Za-z0-9_]{0,99}\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly Regex ImageReference = new(@"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*:[0-9a-fA-F]{32,})?\z", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>The host port value that leaves the choice to the target: the port the app already answers on there, else a free one. Only publishing with a <see cref="PublishPlacement"/> can store it.</summary>
@@ -34,6 +36,17 @@ public static class PlanInputs
             values[input.Name] = Validate(input, Lookup(given, input.Name));
 
         return values;
+    }
+
+    /// <summary>
+    /// Whether a value says what is stored already. An empty one says the same as none, so nothing is added for an optional input nobody gave.
+    /// Not for the folder an app keeps, nor for its database: there it is somebody's answer, and Squid would go on asking.
+    /// </summary>
+    public static bool SaysTheSame(string variable, string stored, string value)
+    {
+        if (variable == KeptFilesOfRelease.Variable || variable == KeptFilesOfRelease.DatabaseVariable) return stored == value;
+
+        return (stored ?? string.Empty) == (value ?? string.Empty);
     }
 
     private static string Lookup(IReadOnlyDictionary<string, string> given, string name)
@@ -72,6 +85,8 @@ public static class PlanInputs
             PlanInputType.KubernetesNamespace => ValidateNamespace(input, value),
             PlanInputType.HttpPath => ValidateHttpPath(input, value),
             PlanInputType.ContainerFolder => ValidateFolder(input, value),
+            PlanInputType.DatabaseKind => ValidateDatabase(input, value),
+            PlanInputType.VariableName => ValidateVariableName(input, value),
             _ => throw new InvalidOperationException($"The plan declares the input '{input.Name}' with the type {input.Type}, which publishing does not know how to check.")
         };
     }
@@ -111,6 +126,22 @@ public static class PlanInputs
         if (KeepFolderRules.ProblemOf(folder) is not { } problem) return folder;
 
         throw new RecipeInputInvalidException(input.Name, $"{problem} ({input.Description})");
+    }
+
+    private static string ValidateDatabase(PlanInput input, string value)
+    {
+        if (string.Equals(value?.Trim(), AppDatabaseKinds.PostgreSql, StringComparison.OrdinalIgnoreCase)) return AppDatabaseKinds.PostgreSql;
+
+        throw new RecipeInputInvalidException(input.Name, $"give '{AppDatabaseKinds.PostgreSql}', the only kind Squid can make ({input.Description})");
+    }
+
+    private static string ValidateVariableName(PlanInput input, string value)
+    {
+        var name = value?.Trim();
+
+        if (!string.IsNullOrEmpty(name) && VariableName.IsMatch(name)) return name;
+
+        throw new RecipeInputInvalidException(input.Name, $"give the name of a variable: up to 100 letters, digits and underscores, not starting with a digit ({input.Description})");
     }
 
     private static string ValidateImage(PlanInput input, string value)

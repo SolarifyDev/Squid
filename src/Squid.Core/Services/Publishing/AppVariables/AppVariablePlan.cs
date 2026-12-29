@@ -19,6 +19,9 @@ public sealed class AppVariablePlan
     /// <summary>Under which prefixes those are stored: what the app's steps have to pass on for the app to get them all.</summary>
     public IReadOnlyList<string> PrefixesInEnvironment { get; init; } = [];
 
+    /// <summary>What the app itself finds set there once this is done, without the ones for single parts.</summary>
+    public IReadOnlyCollection<string> NamesInEnvironment { get; init; } = [];
+
     public bool ChangesAnything => Variables.Any(v => v.Change != AppVariableChange.Keep);
 }
 

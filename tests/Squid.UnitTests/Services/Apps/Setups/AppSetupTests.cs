@@ -62,10 +62,11 @@ public class AppSetupTests
     }
 
     // Every list and the live stream load the whole run: what it keeps for the app must not come along. Only whether there were some is told, which is a yes or no.
+    // The variable the app reads its database from is only a name.
     [Theory]
     [InlineData(typeof(AppSetupRun))]
     [InlineData(typeof(AppSetupDto))]
-    public void TheVariablesOfARun_AreNoPropertyOfIt(Type run) => run.GetProperties().Where(p => p.Name.Contains("Variable")).Select(p => (p.Name, p.PropertyType)).ShouldBe([("HadVariables", typeof(bool?))]);
+    public void TheVariablesOfARun_AreNoPropertyOfIt(Type run) => run.GetProperties().Where(p => p.Name.Contains("Variable") && p.Name != nameof(AppSetupRun.DatabaseVariable)).Select(p => (p.Name, p.PropertyType)).ShouldBe([("HadVariables", typeof(bool?))]);
 
     private static string[] Permissions(Type message) => message.GetCustomAttributes<RequiresPermissionAttribute>().Select(a => $"{a.Permission} unless {a.UnlessNamed}").ToArray();
 

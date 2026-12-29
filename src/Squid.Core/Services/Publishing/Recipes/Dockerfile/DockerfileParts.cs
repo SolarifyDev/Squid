@@ -38,12 +38,13 @@ internal static class DockerfileParts
         values["Parts"] = string.Join('\n', parts.Select(AddPart).Append($"PUBLIC_PART={parts.ToList().FindIndex(p => p.Public).ToString(CultureInfo.InvariantCulture)}"));
 
         AppVariables.AddValues(context, values);
+        AppDatabase.AddValues(context, values);
 
         var plan = ContainerAppPlan.Build(context, declaration, runStepName, RecipeScript.RenderParts(Template, values, AppVariables.ScriptParts(context)));
 
         plan.Steps[^1].Actions[0].Properties[PartsJson.Property] = PartsJson.Write(context.Parts);
 
-        return AppVariables.AskFor(context, plan);
+        return AppDatabase.AddStep(context, AppVariables.AskFor(context, plan));
     }
 
     private static AppPart PublicPart(IEnumerable<AppPart> parts) => parts.First(p => p.Public);

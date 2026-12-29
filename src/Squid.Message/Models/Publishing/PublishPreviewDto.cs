@@ -42,6 +42,10 @@ public class PublishPreviewDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishPreviewKeptFilesDto KeptFiles { get; set; }
 
+    /// <summary>The database Squid makes for the app; left out when there is nothing to say about one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishPreviewDatabaseDto Database { get; set; }
+
     /// <summary>The package's scripts this publish is the first to leave out. Null when there is nothing to say: the package has none, the app was asked before, or the version has a release already.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
@@ -186,6 +190,43 @@ public class PublishPreviewKeptFilesDto
     /// <summary>The app seems to write files while it runs, and nobody has said yet whether they are to be kept. Null otherwise.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishPreviewWrittenFilesDto Written { get; set; }
+}
+
+public class PublishPreviewDatabaseDto
+{
+    /// <summary>One of <see cref="AppDatabaseKinds"/>; null when the app gets none.</summary>
+    public string Kind { get; set; }
+
+    /// <summary>What it had until now; null when it had none. Its data stays on the server when <see cref="Kind"/> is null.</summary>
+    public string KindBefore { get; set; }
+
+    /// <summary>The variables the app finds it with.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string> Variables { get; set; }
+
+    /// <summary>The server that has the data, when none of the targets does: the deployment stops there and changes nothing. Null when there is nothing to say.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string OnlyOnServer { get; set; }
+
+    /// <summary>What the project changes its tables with. The new version does that before it replaces the running one, which goes on with the changed tables, and going back does not undo it. Null when none was found.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Migrations { get; set; }
+
+    /// <summary>The project uses a database Squid can make, and nobody has said yet where the app gets one. Null otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishPreviewNeededDatabaseDto Needed { get; set; }
+}
+
+/// <summary>Where a package shows that its app needs a database.</summary>
+public class PublishPreviewNeededDatabaseDto
+{
+    public string Kind { get; set; }
+
+    /// <summary>The file of the package that shows it.</summary>
+    public string File { get; set; }
+
+    /// <summary>The variable the app would get the address in.</summary>
+    public string Variable { get; set; }
 }
 
 /// <summary>Where a package shows that its app writes files.</summary>
