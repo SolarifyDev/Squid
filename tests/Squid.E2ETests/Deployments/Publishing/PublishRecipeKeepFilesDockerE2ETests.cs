@@ -448,6 +448,7 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
     public async Task FilesThatAreTooMany_AreFoundBeforeTheAppIsStopped(string constant, string value, string code, string detail)
     {
         if (!DockerHost.IsUsable()) return;
+        if (code == PublishFailureCodes.ServerTooSmall && !OperatingSystem.IsLinux()) return;     // Docker's folder is in a machine of its own there, so its disk cannot be measured
 
         using var app = NewApp();
 
