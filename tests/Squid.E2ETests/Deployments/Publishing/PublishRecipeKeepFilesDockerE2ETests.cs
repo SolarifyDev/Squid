@@ -141,7 +141,7 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
     [InlineData("stop", 1)]
     [InlineData("rename", 1)]
     [InlineData("create", 2)]
-    [InlineData("cp", 4)]
+    [InlineData("cp", 5)]
     [InlineData("run", 2)]
     public async Task StoppedAnywhere_ItGoesBack_ToTheFilesOfTheVersionBefore(string after, int nth)
     {
@@ -242,13 +242,30 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
         if (!DockerHost.IsUsable()) return;
 
         using var app = NewApp();
-        const string lines = "RUN mkdir -p /data && chown 1234:1234 /data\nUSER 1234";
+        const string lines = "RUN mkdir -p /data && chown 1234:1234 /data && chmod 750 /data\nUSER 1234";
 
         await DeployedAsync(app, "1.0.0", App("1.0.0", lines, CountsItsStarts));
         await DeployedAsync(app, "2.0.0", App("2.0.0", lines, CountsItsStarts));
 
         In(app, "cat /data/starts").ShouldBe("started\nstarted");
-        In(app, "stat -c '%u:%g' /data").ShouldBe("1234:1234");
+        In(app, "stat -c '%u:%g %a' /data").ShouldBe("1234:1234 750");
+        Docker("exec", app.ContainerName, "sh", "-c", "echo new > /data/new").ExitCode.ShouldBe(0, "as the app's own user");
+    }
+
+    [Fact]
+    public async Task AFolderThatIsALink_IsKeptAsWell()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+        const string lines = "RUN mkdir -p /srv/files && chown 1234:1234 /srv/files && ln -s /srv/files /data";
+
+        await DeployedAsync(app, "1.0.0", App("1.0.0", lines));
+        In(app, "echo mine > /data/f");
+        await DeployedAsync(app, "2.0.0", App("2.0.0", lines));
+        await DeployedAsync(app, "3.0.0", App("3.0.0"));
+
+        In(app, "cat /data/f; stat -c '%u:%g' /data; ls /data").ShouldBe("mine\n1234:1234\nf");
     }
 
     [Fact]
