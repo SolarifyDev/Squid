@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Squid.Message.Attributes;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
 
@@ -40,8 +41,10 @@ public class PlanOperationPreviewDto
 
     public PreviewCompleteness Completeness { get; set; } = PreviewCompleteness.Generic;
 
+    [NotLogged]
     public JsonElement? Rich { get; set; }
 
     /// <summary>What the operation will do, one line each, for a person to read before it is applied; empty when its previewer gives none.</summary>
+    [NotLogged]
     public List<string> Details { get; set; } = [];
 }

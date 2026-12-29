@@ -1,7 +1,9 @@
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Models.Publishing;
 
@@ -60,6 +62,8 @@ internal sealed class AppSetupPublicValues(IBuiltInFeedLocator feeds, IBuiltInPa
 
         if (RecipeOfApp.Choose(registry, facts, project) is not { } recipe) return false;
 
+        if (DockerfileOfApp.IsBuiltBy(PublishedProjectMarker.TryParse(project?.Json)) && IsDockerfileOfApp(recipe, facts)) return true;
+
         try
         {
             return (await recipe.RenderAsync(new RecipeRenderContext { PackageId = package.PackageId, Facts = facts }, ct).ConfigureAwait(false)).Build != null;
@@ -69,6 +73,8 @@ internal sealed class AppSetupPublicValues(IBuiltInFeedLocator feeds, IBuiltInPa
             return false;
         }
     }
+
+    private static bool IsDockerfileOfApp(IDeployRecipe recipe, PackageFacts facts) => recipe.Kind == DockerfileRecipe.RecipeKind && !facts.Is(PackageFactKeys.MarkerDockerfile);
 
     // The run could not find it again.
     private static void EnsureLasting(IReadOnlyList<PublicValueConfirmation> confirmed)

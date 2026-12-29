@@ -35,6 +35,7 @@ public sealed class DockerfileRecipe : IDeployRecipe
     public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct)
     {
         if (context.Parts != null) return Task.FromResult(DockerfileParts.Render(context, Declaration, RunStepName));
+        if (AppDockerfilePlan.IsUsed(context)) return Task.FromResult(AppDockerfilePlan.Render(context, Declaration, RunStepName));
 
         var values = ContainerAppPlan.CommonValues(context, ContainerAppPlan.HealthPath(context.Facts), ResolveContainerPort(context));
 
@@ -43,8 +44,12 @@ public sealed class DockerfileRecipe : IDeployRecipe
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
 
         AppVariables.AddValues(context, values);
+        AppPort.AddValues(context, values, "$IMAGE");
+        AppDockerfilePlan.AddUnused(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, AppVariables.ScriptParts(context)));
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, [.. AppVariables.ScriptParts(context), .. AppPort.ScriptParts(context), .. AppDockerfilePlan.UnusedParts(context)]));
+
+        plan.Build = AppDockerfilePlan.Describe(context);
 
         return Task.FromResult(AppVariables.AskFor(context, plan));
     }

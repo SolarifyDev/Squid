@@ -34,6 +34,34 @@ public class PublishedProjectMarkerTests
         PublishedProjectMarker.TryParse((marker with { Parts = parts }).ToJson()).Parts.ShouldBe(parts);
     }
 
+    // An older server writes its marker anew without what it does not know, and keeps the rest: so the project still says that there was a Dockerfile.
+    [Fact]
+    public void ADockerfile_IsRemembered_AlsoAfterAnOlderServerWroteTheMarker()
+    {
+        var marker = new PublishedProjectMarker("p", "r", "h");
+        var given = (marker with { DockerfileSha256 = "ab12" }).ToJson("""{"description":"Shop"}""");
+
+        given.ShouldBe("""{"description":"Shop","squidPublish":{"packageId":"p","recipe":"r","planHash":"h"},"squidPublishDockerfile":"ab12"}""");
+        PublishedProjectMarker.TryParse(given).DockerfileSha256.ShouldBe("ab12");
+
+        var older = (PublishedProjectMarker.TryParse(given) with { DockerfileSha256 = null }).ToJson(given);
+        PublishedProjectMarker.TryParse(older).DockerfileSha256.ShouldBe("ab12");
+
+        PublishedProjectMarker.TryParse((marker with { DockerfileSha256 = "" }).ToJson(older)).DockerfileSha256.ShouldBe("");
+        PublishedProjectMarker.TryParse(marker.ToJson()).DockerfileSha256.ShouldBeNull();
+    }
+
+    [Fact]
+    public void ADockerfile_IsNeitherCopiedToAnotherProject_NorForgottenByAnEdit()
+    {
+        var app = (new PublishedProjectMarker("p", "r", "h") { DockerfileSha256 = "ab12" }).ToJson();
+
+        PublishedProjectMarker.Keep(app, storedJson: null).ShouldBe("{}");
+        PublishedProjectMarker.TryParse(PublishedProjectMarker.Keep("""{"description":"new"}""", app)).DockerfileSha256.ShouldBe("ab12");
+        PublishedProjectMarker.TryParse(PublishedProjectMarker.Keep(app.Replace("ab12", "cd34", StringComparison.Ordinal), app)).DockerfileSha256.ShouldBe("ab12");
+        PublishedProjectMarker.Keep(app, app).ShouldBeSameAs(app);
+    }
+
     // The Json of an app, sent to make another project or to change one: neither gets its parts that way.
     [Fact]
     public void Parts_AreNeitherCopiedToAnotherProject_NorChangedByAnEdit()

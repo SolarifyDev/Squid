@@ -57,7 +57,7 @@ public class AppSetupTests
     public void StartingARun_AsksForThePermissionsOfPublishing_AndTakesTheSameFields()
     {
         Permissions(typeof(StartAppSetupCommand)).ShouldBe(Permissions(typeof(PublishAppCommand)), ignoreOrder: true);
-        Fields(typeof(PublishAppCommand)).Except(Fields(typeof(StartAppSetupCommand))).ShouldBe([$"{nameof(PublishAppCommand.SeenDeploymentId)} {typeof(int?)} "], "a run looks itself, at the moment it is started");
+        Fields(typeof(PublishAppCommand)).Except(Fields(typeof(StartAppSetupCommand))).ShouldBe([$"{nameof(PublishAppCommand.Dockerfile)} {typeof(string)} ", $"{nameof(PublishAppCommand.BuildAgainRequest)} {typeof(Guid?)} ", $"{nameof(PublishAppCommand.SeenDeploymentId)} {typeof(int?)} "], "a run is one request to build again, cannot be given a Dockerfile yet, and looks for the newest deployment itself, at the moment it is started");
         Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).ShouldHaveSingleItem().ShouldStartWith(nameof(StartAppSetupCommand.SourceAddress));
     }
 

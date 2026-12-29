@@ -190,6 +190,28 @@ public partial class DeploymentPlanApplierTests
         _createdSteps.ShouldBeEmpty();
     }
 
+    // What the project remembers has to follow the answer also when the steps come out the same, or when a person's stay.
+    [Theory]
+    [InlineData(null, null, false, false)]
+    [InlineData("ab12", "ab12", false, false)]
+    [InlineData("ab12", "", false, true)]
+    [InlineData(null, "ab12", false, true)]
+    [InlineData("ab12", "", true, true)]
+    [InlineData("ab12", "ab12", true, false)]
+    public async Task ADockerfile_IsRememberedWithTheProject(string had, string now, bool keepsSteps, bool written)
+    {
+        var project = NewProject((new PublishedProjectMarker("Acme.Web", "static-site", DeploymentPlanFingerprint.Of(Plan())) { DockerfileSha256 = had, KeepsSteps = keepsSteps }).ToJson());
+        _published.Setup(p => p.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(project);
+        var application = Application(Plan());
+        (application.DockerfileSha256, application.KeepSteps) = (now, keepsSteps);
+
+        var applied = await Applier().ApplyAsync(application, CancellationToken.None);
+
+        _projectData.Verify(d => d.UpdateProjectAsync(project, It.IsAny<bool>(), It.IsAny<CancellationToken>()), written ? Times.Once : Times.Never);
+        PublishedProjectMarker.TryParse(project.Json).DockerfileSha256.ShouldBe(now);
+        applied.ProcessUpdated.ShouldBe(written && !keepsSteps);
+    }
+
     [Fact]
     public async Task TheRecipesInputs_AreStoredAsVariablesScopedToTheEnvironmentBeingPublished()
     {

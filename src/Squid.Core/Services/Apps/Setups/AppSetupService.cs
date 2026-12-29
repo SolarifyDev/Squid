@@ -89,6 +89,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         HealthPath = command.HealthPath,
         PackageSha256 = command.PackageSha256,
         WithoutPackageScripts = command.WithoutPackageScripts,
+        BuildAgainRequest = command.BuildAgain ? Guid.NewGuid() : null,
         Steps = await CheckedStepsAnswerAsync(command, ct).ConfigureAwait(false),
         StepsSha256 = command.StepsSha256,
         MaxPublishes = setting.MaxPublishes,
