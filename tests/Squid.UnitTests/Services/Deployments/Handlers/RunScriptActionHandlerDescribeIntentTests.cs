@@ -452,13 +452,13 @@ public class RunScriptActionHandlerDescribeIntentTests
         public string LastReference { get; private set; }
         public string LastScriptPath { get; private set; }
 
-        public Task<string> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct)
+        public Task<GitScript> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct)
         {
             LastRepositoryUrl = repositoryUrl;
             LastReference = reference;
             LastScriptPath = scriptPath;
 
-            return Task.FromResult(Body);
+            return Task.FromResult(new GitScript(Body, new string('a', 40)));
         }
     }
 

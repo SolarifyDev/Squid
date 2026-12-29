@@ -6,6 +6,8 @@ using Squid.Core.Services.Git.Exceptions;
 
 namespace Squid.Core.Services.DeploymentExecution.Script;
 
+public sealed record GitScript(string Body, string Commit);
+
 /// <summary>
 /// Reads a script file out of a Git repository at deploy time. Only anonymous HTTPS repositories are supported: the
 /// shared Git process only permits HTTPS and there is no credential UI yet.
@@ -13,22 +15,22 @@ namespace Squid.Core.Services.DeploymentExecution.Script;
 public interface IGitScriptSourceReader : IScopedDependency
 {
     /// <summary>Returns the file's text at <paramref name="scriptPath"/> in <paramref name="reference"/>.</summary>
-    Task<string> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct);
+    Task<GitScript> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct);
 }
 
 public sealed class GitScriptSourceReader : IGitScriptSourceReader
 {
     private const int MaxScriptBytes = 1024 * 1024;
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(45);
-    private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _cache = new(StringComparer.Ordinal);
-    private readonly Func<Uri, string, string, Task<string>> _fetch;
+    private readonly ConcurrentDictionary<string, Lazy<Task<GitScript>>> _cache = new(StringComparer.Ordinal);
+    private readonly Func<Uri, string, string, Task<GitScript>> _fetch;
 
     public GitScriptSourceReader(IGitRemoteReader reader)
         : this((repository, reference, path) => FetchAsync(reader, repository, reference, path)) { }
 
-    internal GitScriptSourceReader(Func<Uri, string, string, Task<string>> fetch) => _fetch = fetch;
+    internal GitScriptSourceReader(Func<Uri, string, string, Task<GitScript>> fetch) => _fetch = fetch;
 
-    public async Task<string> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct)
+    public async Task<GitScript> ReadAsync(string repositoryUrl, string reference, string scriptPath, CancellationToken ct)
     {
         var referenceName = reference?.Trim();
 
@@ -47,15 +49,15 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         ct.ThrowIfCancellationRequested();
 
         var key = string.Join('\n', repository.AbsoluteUri, referenceName, path);
-        Lazy<Task<string>> fetch = null;
-        fetch = new Lazy<Task<string>>(() => FetchAndEvictAsync(key, fetch, repository, referenceName, path));
+        Lazy<Task<GitScript>> fetch = null;
+        fetch = new Lazy<Task<GitScript>>(() => FetchAndEvictAsync(key, fetch, repository, referenceName, path));
 
         return await _cache.GetOrAdd(key, fetch).Value.WaitAsync(ct).ConfigureAwait(false);
     }
 
     // The fetch never runs under a caller's token: targets that share the cache must not cancel each other's fetch, so a caller only cancels
     // its own wait. A failed fetch removes its own entry before completing, so no caller is left reusing a timed-out or faulted task.
-    private async Task<string> FetchAndEvictAsync(string key, Lazy<Task<string>> fetch, Uri repository, string reference, string path)
+    private async Task<GitScript> FetchAndEvictAsync(string key, Lazy<Task<GitScript>> fetch, Uri repository, string reference, string path)
     {
         try
         {
@@ -63,12 +65,12 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
         }
         catch
         {
-            _cache.TryRemove(new KeyValuePair<string, Lazy<Task<string>>>(key, fetch));
+            _cache.TryRemove(new KeyValuePair<string, Lazy<Task<GitScript>>>(key, fetch));
             throw;
         }
     }
 
-    private static async Task<string> FetchAsync(IGitRemoteReader reader, Uri repository, string reference, string path)
+    private static async Task<GitScript> FetchAsync(IGitRemoteReader reader, Uri repository, string reference, string path)
     {
         using var timeout = new CancellationTokenSource(FetchTimeout);
         var token = timeout.Token;
@@ -99,10 +101,10 @@ public sealed class GitScriptSourceReader : IGitScriptSourceReader
             var script = await fetched.RunAsync(["cat-file", "blob", objectName], MaxScriptBytes, token).ConfigureAwait(false);
 
             if (Encoding.UTF8.GetByteCount(script) == length)
-                return script.StartsWith('\uFEFF') ? script[1..] : script;
+                return new GitScript(script.StartsWith('\uFEFF') ? script[1..] : script, commit);
 
             // The shared reader decodes stdout as UTF-8. Recover the original bytes for scripts with a non-UTF-8 BOM.
-            return await ReadOriginalScriptAsync(fetched, objectName, length, token).ConfigureAwait(false);
+            return new GitScript(await ReadOriginalScriptAsync(fetched, objectName, length, token).ConfigureAwait(false), commit);
         }
         catch (GitSourceException ex)
         {

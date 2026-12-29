@@ -51,8 +51,13 @@ public class ScriptSourceReaderTests(GitHttpsServer server)
         var reader = new GitScriptSourceReader(new GitRemoteReader(new GitSourceSetting { TrustedHosts = ["localhost"] }));
         var url = $"{server.Url}/{name}.git";
 
-        Assert.Equal("echo tagged", await reader.ReadAsync(url, "v1.0", "scripts/deploy.ps1", CancellationToken.None));
-        Assert.Equal("echo main", await reader.ReadAsync(url, "main", "scripts/deploy.ps1", CancellationToken.None));
+        var tagged = await reader.ReadAsync(url, "v1.0", "scripts/deploy.ps1", CancellationToken.None);
+        var main = await reader.ReadAsync(url, "main", "scripts/deploy.ps1", CancellationToken.None);
+        Assert.Equal("echo tagged", tagged.Body);
+        Assert.Equal("echo main", main.Body);
+        Assert.True(GitNames.IsCommit(tagged.Commit));
+        Assert.True(GitNames.IsCommit(main.Commit));
+        Assert.NotEqual(tagged.Commit, main.Commit);
     }
 
     [Theory]
@@ -72,7 +77,7 @@ public class ScriptSourceReaderTests(GitHttpsServer server)
 
         var text = await reader.ReadAsync($"{server.Url}/{name}.git", "main", "deploy.ps1", CancellationToken.None);
 
-        Assert.Equal(script, text);
+        Assert.Equal(script, text.Body);
     }
 
     [Fact]
@@ -108,10 +113,10 @@ public class ScriptSourceReaderTests(GitHttpsServer server)
     public async Task GitReader_CancelledWaiterDoesNotCancelTheSharedFetchAndFailedFetchCanRetry()
     {
         const string url = "https://git.example.test/repository";
-        var firstFetch = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFetch = new TaskCompletionSource<GitScript>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         var reader = new GitScriptSourceReader((_, _, _) => Interlocked.Increment(ref calls) == 1
-            ? firstFetch.Task : Task.FromResult("echo retry"));
+            ? firstFetch.Task : Task.FromResult(new GitScript("echo retry", new string('a', 40))));
         using var cancellation = new CancellationTokenSource();
 
         var cancelledWaiter = reader.ReadAsync(url, "main", "deploy.sh", cancellation.Token);
@@ -125,7 +130,7 @@ public class ScriptSourceReaderTests(GitHttpsServer server)
         firstFetch.SetException(new DeploymentValidationException("Fetch failed."));
         await Assert.ThrowsAsync<DeploymentValidationException>(() => otherWaiter);
 
-        Assert.Equal("echo retry", await reader.ReadAsync(url, "main", "deploy.sh", CancellationToken.None));
+        Assert.Equal("echo retry", (await reader.ReadAsync(url, "main", "deploy.sh", CancellationToken.None)).Body);
         Assert.Equal(2, calls);
     }
 

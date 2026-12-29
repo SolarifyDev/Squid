@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -52,7 +53,7 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
         if (Directory.Exists(_storeRoot)) Directory.Delete(_storeRoot, recursive: true);
     }
 
-    private static byte[] BuildPackage()
+    private static byte[] BuildPackage(string script = null)
     {
         using var buffer = new MemoryStream();
 
@@ -63,6 +64,12 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
                 using var writer = new StreamWriter(zip.CreateEntry(name).Open(), new UTF8Encoding(false));
 
                 writer.Write(content);
+            }
+
+            if (script != null)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry("scripts/deploy.sh").Open(), new UTF8Encoding(false));
+                writer.Write(script);
             }
         }
 
@@ -81,6 +88,35 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
 
         // The release now relies on that version, so the feed refuses to overwrite it.
         await Should.ThrowAsync<PackageVersionInUseException>(() => PushAsync(BuildPackageVariant(), $"{PackageId}.1.0.7.zip", version: "1.0.7", replace: true));
+    }
+
+    [Fact]
+    public async Task PackageSourcedScript_AcquiresSelectedVersionBeforePreparingAndRunningScript()
+    {
+        const string script = "printf 'package-result=%d' $((6 * 7))";
+        var feedId = await SeedBuiltInFeedAsync();
+        await PushAsync(BuildPackage(script), $"{PackageId}.1.3.0.zip", "1.3.0");
+        await PushAsync(BuildPackage("exit 1"), $"{PackageId}.1.3.1.zip", "1.3.1");
+        var seeded = await SeedDeploymentAsync(feedId, "1.3.0", scriptFromPackage: true);
+
+        // The fixture normally stops at dispatch. Run the server request here so success also depends on its output.
+        string output = null;
+        await RunAsync(seeded, request =>
+        {
+            request.ScriptBody.ShouldBe(script);
+            using var process = Process.Start(new ProcessStartInfo("bash")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true,
+                ArgumentList = { "--noprofile", "--norc", "-c", request.ScriptBody }
+            });
+            output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            return new ScriptExecutionResult { Success = process.ExitCode == 0, ExitCode = process.ExitCode };
+        });
+
+        await AssertTaskStateAsync(seeded.ServerTaskId, TaskState.Success);
+        _fixture.ExecutionCapture.CapturedRequests.ShouldHaveSingleItem();
+        output.ShouldBe("package-result=42");
     }
 
     [Fact]
@@ -286,7 +322,7 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
 
     private sealed record Seeded(int ServerTaskId, int DeploymentId, int ReleaseId = 0, int ProjectId = 0, int ChannelId = 0, int EnvironmentId = 0);
 
-    private async Task<Seeded> SeedDeploymentAsync(int builtInFeedId, string packageVersion, string packageReferenceName = PackageId)
+    private async Task<Seeded> SeedDeploymentAsync(int builtInFeedId, string packageVersion, string packageReferenceName = PackageId, bool scriptFromPackage = false)
     {
         Seeded seeded = null;
 
@@ -302,17 +338,27 @@ public partial class BuiltInFeedDeployE2ETests : IClassFixture<Deployments.Deplo
             await builder.UpdateProjectProcessIdAsync(project, process.Id);
 
             var step = await builder.CreateDeploymentStepAsync(process.Id, 1, "Use the package", "Action", "Success");
-            await builder.CreateStepPropertiesAsync(step.Id, ("Squid.Action.TargetRoles", "k8s"));
-
             var action = await builder.CreateDeploymentActionAsync(step.Id, 1, ActionName, actionType: "Squid.Script");
 
-            await builder.CreateActionMachineRolesAsync(action.Id, "k8s");
-            await builder.CreateActionPropertiesAsync(action.Id, ("Squid.Action.Script.ScriptBody", "echo 'built-in-feed-e2e-marker'"), ("Squid.Action.Script.Syntax", "Bash"));
+            if (scriptFromPackage)
+            {
+                await builder.CreateStepPropertiesAsync(step.Id, ("Squid.Action.RunOnServer", "true"));
+                await builder.CreateActionPropertiesAsync(action.Id,
+                    ("Squid.Action.Script.ScriptSource", "Package"), ("Squid.Action.Script.Syntax", "Bash"),
+                    ("Squid.Action.Script.ScriptFileName", "scripts/deploy.sh"),
+                    ("Squid.Action.Package.FeedId", builtInFeedId.ToString()), ("Squid.Action.Package.PackageId", PackageId));
+            }
+            else
+            {
+                await builder.CreateStepPropertiesAsync(step.Id, ("Squid.Action.TargetRoles", "k8s"));
+                await builder.CreateActionMachineRolesAsync(action.Id, "k8s");
+                await builder.CreateActionPropertiesAsync(action.Id, ("Squid.Action.Script.ScriptBody", "echo 'built-in-feed-e2e-marker'"), ("Squid.Action.Script.Syntax", "Bash"));
+            }
 
             var channel = await builder.CreateChannelAsync(project.Id, project.LifecycleId);
             var environment = await builder.CreateEnvironmentAsync($"E2E BuiltIn Env {Guid.NewGuid().ToString("N")[..6]}");
 
-            await InsertMachineAsync(repository, unitOfWork, environment);
+            if (!scriptFromPackage) await InsertMachineAsync(repository, unitOfWork, environment);
 
             var release = await builder.CreateReleaseAsync(project.Id, channel.Id, "1.0.0");
 

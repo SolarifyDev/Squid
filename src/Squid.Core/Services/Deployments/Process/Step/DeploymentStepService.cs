@@ -145,7 +145,7 @@ public class DeploymentStepService : IDeploymentStepService
 
         await _processContextGuard.ResolveProjectDeploymentAsync(step.ProcessId, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        await _spaceReferences.EnsureInStepSpaceAsync(stepId, [action], cancellationToken).ConfigureAwait(false);
+        await _spaceReferences.EnsureInProcessSpaceAsync(step.ProcessId, [action], cancellationToken).ConfigureAwait(false);
 
         ValidateRunScriptPackageOrder(step.PackageRequirement, [action]);
 

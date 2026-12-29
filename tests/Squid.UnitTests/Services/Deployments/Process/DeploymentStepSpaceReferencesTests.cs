@@ -128,6 +128,40 @@ public class DeploymentStepSpaceReferencesTests
     }
 
     [Fact]
+    public async Task InlineUpdate_AllowsTheSameStaleFeed_ByIdOrLegacyPosition()
+    {
+        SeedLegacyScript();
+        var action = Script(SpecialVariables.ScriptSources.Inline,
+            (SpecialVariables.Action.PackageFeedId, "41"), (SpecialVariables.Action.ScriptBody, "echo updated"));
+        action.Name = "Renamed";
+        await _sut.EnsureInStepSpaceAsync(StepId, [action], CancellationToken.None);
+
+        action.Id = 1;
+        await _sut.EnsureInStepSpaceAsync(StepId, [action], CancellationToken.None);
+        _repository.Verify(r => r.QueryNoTracking(It.IsAny<Expression<Func<ExternalFeed, bool>>>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(1, "42", SpecialVariables.ScriptSources.Inline)]
+    [InlineData(2, "41", SpecialVariables.ScriptSources.Inline)]
+    [InlineData(1, "41", SpecialVariables.ScriptSources.Package)]
+    public async Task Update_RejectsChangedMovedOrActivatedStaleFeed(int actionId, string feedId, string source)
+    {
+        SeedLegacyScript();
+        var action = Script(source, (SpecialVariables.Action.PackageFeedId, feedId));
+        action.Id = actionId;
+        await Should.ThrowAsync<DeploymentValidationException>(() => _sut.EnsureInStepSpaceAsync(StepId, [action], CancellationToken.None));
+    }
+
+    private void SeedLegacyScript()
+    {
+        Seed(new DeploymentAction { Id = 1, StepId = StepId, ActionType = SpecialVariables.ActionTypes.Script, ActionOrder = 1 },
+            new DeploymentAction { Id = 2, StepId = StepId, ActionType = SpecialVariables.ActionTypes.Script, ActionOrder = 2 });
+        Seed(new DeploymentActionProperty { ActionId = 1, PropertyName = SpecialVariables.Action.PackageFeedId.ToLowerInvariant(), PropertyValue = "41" });
+        Seed(new ExternalFeed { Id = 42, SpaceId = Space + 1, FeedType = "NuGet" });
+    }
+
+    [Fact]
     public async Task RunScriptSave_RejectsConflictingFeedPropertiesWithDifferentKeyCasing()
     {
         var action = Script(SpecialVariables.ScriptSources.Inline,

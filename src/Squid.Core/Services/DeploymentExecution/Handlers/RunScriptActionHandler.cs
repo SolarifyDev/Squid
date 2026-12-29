@@ -66,9 +66,11 @@ public class RunScriptActionHandler(
         var stepName = ctx.Step?.Name ?? "(unknown)";
         var source = ResolveSource(ctx, actionName, stepName);
 
+        var gitScript = source == SpecialVariables.ScriptSources.GitRepository
+            ? await ReadGitScriptAsync(ctx, actionName, stepName, ct).ConfigureAwait(false) : null;
         var scriptBody = source switch
         {
-            SpecialVariables.ScriptSources.GitRepository => await ReadGitScriptAsync(ctx, actionName, stepName, ct).ConfigureAwait(false),
+            SpecialVariables.ScriptSources.GitRepository => gitScript.Body,
             SpecialVariables.ScriptSources.Package => ReadPackageScript(ctx, actionName, stepName),
             _ => ReadInlineScript(ctx, actionName, stepName)
         };
@@ -87,6 +89,7 @@ public class RunScriptActionHandler(
             StepName = ctx.Step?.Name ?? string.Empty,
             ActionName = ctx.Action?.Name ?? string.Empty,
             ScriptBody = scriptBody,
+            GitCommit = gitScript?.Commit,
             Syntax = ResolveSyntax(ctx.Action, source),
             InjectRuntimeBundle = true,
             Assets = VariablesFileOf(ctx)
@@ -139,7 +142,7 @@ public class RunScriptActionHandler(
         return scriptBody;
     }
 
-    private async Task<string> ReadGitScriptAsync(ActionExecutionContext ctx, string actionName, string stepName, CancellationToken ct)
+    private async Task<GitScript> ReadGitScriptAsync(ActionExecutionContext ctx, string actionName, string stepName, CancellationToken ct)
     {
         var repositoryUrl = ctx.Action?.GetProperty(SpecialVariables.Action.GitRepositoryUrl);
         var reference = ctx.Action?.GetProperty(SpecialVariables.Action.GitReference);

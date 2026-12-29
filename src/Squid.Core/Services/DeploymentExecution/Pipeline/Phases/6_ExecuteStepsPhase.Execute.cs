@@ -17,6 +17,8 @@ using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Message.Constants;
 using Squid.Message.Hardening;
 using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Core.Services.DeploymentExecution.Intents;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
@@ -371,23 +373,41 @@ public sealed partial class ExecuteStepsPhase
                 if (strategy == null)
                     throw new DeploymentTargetException($"No execution strategy for {tc.CommunicationStyle}");
 
-                var request = await DescribeExpandAndRenderAsync(prepared, tc, step, effectiveVariables, stepTimeout, stepDisplayOrder, ct).ConfigureAwait(false);
-
-                // Live log tail: stream each incremental output batch to the task log as it arrives, so a
-                // long-running action shows progress instead of sitting on an empty node until completion.
-                request.OutputSink = (lines, sinkCt) => lifecycle.EmitAsync(
-                    new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
-
-                request.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
-                request.RequireStrictStopProof = _ctx.RequireStrictStopProof;
-                var requireStrictTicket = request.RequireStrictStopProof || _ctx.RequireDispatchTicket;
-                if (requireStrictTicket)
+                void ConfigureObservation(ScriptExecutionRequest target)
                 {
-                    request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
-                    request.RetainTicketOnTimeout = true;
+                    target.OutputSink = (lines, sinkCt) => lifecycle.EmitAsync(
+                        new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
+                    target.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
+                    target.RequireStrictStopProof = _ctx.RequireStrictStopProof;
+                    if (target.RequireStrictStopProof || _ctx.RequireDispatchTicket)
+                    {
+                        target.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
+                        target.RetainTicketOnTimeout = true;
+                    }
                 }
 
-                var execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+                // An existing ticket runs the original commit. Never depend on Git (or log a newly moved branch) to observe it.
+                ScriptExecutionRequest request = null;
+                ScriptExecutionResult execResult = null;
+                if (_ctx.IsResume && RunScriptSourceConfiguration.GetConfiguredSource(prepared.Context.Action) == SpecialVariables.ScriptSources.GitRepository)
+                {
+                    request = new ScriptExecutionRequest
+                    {
+                        ServerTaskId = _ctx.ServerTaskId, Machine = tc.Machine, StepId = step.Id, ActionId = prepared.Context.Action.Id,
+                        StepName = step.Name, ActionName = actionName, Timeout = stepTimeout, Masker = BuildSensitiveMasker(effectiveVariables)
+                    };
+                    ConfigureObservation(request);
+                    execResult = await strategy.TryReattachScriptAsync(request, ct).ConfigureAwait(false);
+                }
+
+                if (execResult == null)
+                {
+                    request = await DescribeExpandAndRenderAsync(prepared, tc, step, effectiveVariables, stepTimeout, stepDisplayOrder, ct).ConfigureAwait(false);
+                    ConfigureObservation(request);
+                    if (request.GitCommit != null)
+                        await request.OutputSink([new ScriptOutputLine($"Run Script source: Git commit {request.GitCommit}", false)], ct).ConfigureAwait(false);
+                    execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+                }
                 stopUnconfirmed = execResult.RemoteStopConfirmed == false && request.RetainTicketOnTimeout;
 
                 // P1-B.7: cross-reference output-variable values against the
@@ -510,6 +530,7 @@ public sealed partial class ExecuteStepsPhase
         var renderer = intentRendererRegistry.Resolve(tc.CommunicationStyle, expandedIntent);
 
         var request = await renderer.RenderAsync(expandedIntent, renderContext, ct).ConfigureAwait(false);
+        request.GitCommit = (intent as RunScriptIntent)?.GitCommit;
 
         // Attach the sensitive-value masker. Built from the action's effective variables
         // (the renderer doesn't know about variables — it only knows about the rendered
