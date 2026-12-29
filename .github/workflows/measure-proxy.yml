@@ -1,0 +1,14 @@
+name: measure proxy
+on:
+  push:
+    branches: [measure-keep-files]
+    paths: ['.measure/proxy.sh', '.github/workflows/measure-proxy.yml']
+permissions:
+  contents: read
+jobs:
+  measure-proxy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .measure/proxy.sh 2>&1
