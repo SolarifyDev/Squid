@@ -7,6 +7,7 @@ using Squid.Core.Services.Jobs;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Enums.Apps;
@@ -174,6 +175,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         ContainerPort = run.ContainerPort,
         HealthPath = run.HealthPath,
         Variables = variables,
+        Parts = PartsJson.TryRead(run.Parts),
         WithoutPackageScripts = run.WithoutPackageScripts,
         BuildAgain = run.BuildAgainRequest != null,
         BuildAgainRequest = run.BuildAgainRequest,

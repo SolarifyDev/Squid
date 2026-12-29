@@ -4,6 +4,7 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
 using Squid.Core.Services.Publishing.OwnSteps;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Commands.Apps;
@@ -90,11 +91,15 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         PackageSha256 = command.PackageSha256,
         WithoutPackageScripts = command.WithoutPackageScripts,
         BuildAgainRequest = command.BuildAgain ? Guid.NewGuid() : null,
+        Parts = StoredParts(command.Parts),
         Steps = await CheckedStepsAnswerAsync(command, ct).ConfigureAwait(false),
         StepsSha256 = command.StepsSha256,
         MaxPublishes = setting.MaxPublishes,
         ApprovedUntil = DateTimeOffset.UtcNow + setting.ApprovedFor
     };
+
+    // Refused at once when no recipe could run them. What only the project can tell is asked when it is published.
+    private static string StoredParts(List<AppPart> given) => given == null ? null : PartsJson.Write(given.Count == 0 ? given : AppPartRules.Checked(given));
 
     private async Task<AppSetupInProgressException> InProgressAsync(AppSetupRun run, CancellationToken ct)
     {
