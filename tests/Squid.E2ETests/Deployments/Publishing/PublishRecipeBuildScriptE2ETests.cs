@@ -19,6 +19,12 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     public PublishRecipeBuildScriptE2ETests() => Directory.CreateDirectory(_folder);
 
     [Theory]
+    [InlineData("pnpm-workspace.yaml", "tokenHelper: /bin/x\n")]
+    [InlineData(".yarnrc.yml", "npmAuthToken: x\n")]
+    // A long file after its login
+    public void ALoginAtTheTopOfALongFile_IsFound(string file, string login) => WhatIsKeptOf(file, login + string.Concat(Enumerable.Repeat("# a comment\n", 100_000))).ShouldBeNull();
+
+    [Theory]
     [InlineData("legacy-peer-deps=true", true)]
     [InlineData("  engine-strict = true ", true)]
     [InlineData("ignore-scripts", true)]

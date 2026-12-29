@@ -60,12 +60,15 @@ settings_without_a_login() {
   printf '%s' "$text"
 }
 
+# Reads everything, unlike grep -q: a program that writes to one which has stopped reading fails, and that failure would mean "nothing found".
+has_line() { [ -n "$(grep -Ei "$@")" ]; }
+
 # Names the packages of the project next to its settings, so it cannot be cut either.
 workspace_without_a_login() {
   local text
   text="$(cat)"
 
-  if printf '%s' "$text" | grep -Eqi 'https?://[^/[:space:]]*@|://[^/[:space:]]*:[^/[:space:]]*@|:_(auth|authtoken|password)|tokenhelper'; then
+  if printf '%s' "$text" | has_line 'https?://[^/[:space:]]*@|://[^/[:space:]]*:[^/[:space:]]*@|:_(auth|authtoken|password)|tokenhelper'; then
     log "pnpm-workspace.yaml holds a login, so it is not used for the build." >&2
     return 1
   fi
@@ -84,7 +87,7 @@ yarn_settings_without_a_login() {
   local text
   text="$(cat)"
 
-  if printf '%s' "$text" | sed -E 's/npmAuth(Token|Ident)"?[[:space:]]*:[[:space:]]*["'"'"']?\$\{[A-Za-z0-9_]+:?-\}//g' | grep -Eqi 'npmAuth(Token|Ident)|https?://[^/[:space:]]*@|://[^/[:space:]]*:[^/[:space:]]*@|:_(auth|authtoken|password)'; then
+  if printf '%s' "$text" | sed -E 's/npmAuth(Token|Ident)"?[[:space:]]*:[[:space:]]*["'"'"']?\$\{[A-Za-z0-9_]+:?-\}//g' | has_line 'npmAuth(Token|Ident)|https?://[^/[:space:]]*@|://[^/[:space:]]*:[^/[:space:]]*@|:_(auth|authtoken|password)'; then
     log ".yarnrc.yml holds a login, so it is not used for the build." >&2
     return 1
   fi
