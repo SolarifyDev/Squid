@@ -45,6 +45,12 @@ public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
     public string HealthPath { get; set; }
 
     /// <summary>
+    /// Optional: the one folder the app writes to whose files go along to its next versions, as its path in the container, such as /app/data. Left out, it stays as it is for the app; an empty text stops keeping it, and the files
+    /// of until then stay on the server.
+    /// </summary>
+    public string KeepFolder { get; set; }
+
+    /// <summary>
     /// Optional: the variables the app itself runs with, where it is published to. One that is not named here keeps what it has. For a new app whoever publishes it may give them, as they become its owner;
     /// otherwise it needs the permission to edit the project's variables.
     /// </summary>

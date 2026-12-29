@@ -8,11 +8,9 @@ namespace Squid.Core.Services.Publishing;
 /// <summary>The folder an app keeps. It is remembered: a publish that says nothing about it must not lose the files, so only an empty value stops keeping them.</summary>
 public sealed partial class PublishService
 {
-    private static readonly string KeepFolderVariable = PlanInputVariables.Name(PlanInputNames.KeepFolder);
-
     private async Task ChooseKeptFolderAsync(CancellationToken ct)
     {
-        var stored = _ctx.Project == null ? null : await publishedProjects.FindEnvironmentVariableValuesAsync(_ctx.Project.VariableSetId, KeepFolderVariable, ct).ConfigureAwait(false);
+        var stored = _ctx.Project == null ? null : await publishedProjects.FindEnvironmentVariableValuesAsync(_ctx.Project.VariableSetId, KeptFilesOfRelease.Variable, ct).ConfigureAwait(false);
         var here = stored?.GetValueOrDefault(_ctx.Command.EnvironmentId);
 
         foreach (var (name, value) in _ctx.Command.Inputs ?? new()) _ctx.Inputs.TryAdd(name, value);
@@ -33,5 +31,5 @@ public sealed partial class PublishService
     }
 
     // Its script would start the app with empty files beside the kept ones.
-    private async Task<bool> LeavesKeptFilesBehindAsync(ReleaseEntity release, CancellationToken ct) => _ctx.KeepsFolderHere && !OwnStepsReview.Mention(await StepsOfAsync(release, ct).ConfigureAwait(false), KeepFolderVariable);
+    private async Task<bool> LeavesKeptFilesBehindAsync(ReleaseEntity release, CancellationToken ct) => _ctx.KeepsFolderHere && !OwnStepsReview.Mention(await StepsOfAsync(release, ct).ConfigureAwait(false), KeptFilesOfRelease.Variable);
 }

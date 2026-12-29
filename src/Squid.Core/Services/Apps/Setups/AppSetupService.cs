@@ -87,6 +87,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         Source = AppSetupSources.Of(command.SourceAddress, AppSetupSources.IsNamedBySquid(command)),
         ContainerPort = command.ContainerPort,
         HealthPath = command.HealthPath,
+        KeepFolder = command.KeepFolder,
         PackageSha256 = command.PackageSha256,
         WithoutPackageScripts = command.WithoutPackageScripts,
         Steps = await CheckedStepsAnswerAsync(command, ct).ConfigureAwait(false),

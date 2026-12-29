@@ -87,10 +87,27 @@ public class AppPublishServiceTests
 
         command.ContainerPort = 3000;
         command.HealthPath = "/healthz";
+        command.KeepFolder = "/data";
 
         await PublishAsync(command);
 
-        _published.Inputs.ShouldBe(new Dictionary<string, string> { ["containerPort"] = "3000", ["healthPath"] = "/healthz" }, ignoreOrder: true);
+        _published.Inputs.ShouldBe(new Dictionary<string, string> { ["containerPort"] = "3000", ["healthPath"] = "/healthz", ["keepFolder"] = "/data" }, ignoreOrder: true);
+    }
+
+    // Publishing remembers the folder; an empty one is an answer of its own.
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", true)]
+    public async Task TheKeptFolder_IsPassedOnOnlyWhenItWasSaid(string given, bool said)
+    {
+        ExistingApp();
+        var command = NewVersion();
+        command.KeepFolder = given;
+
+        await PublishAsync(command);
+
+        _published.Inputs.TryGetValue("keepFolder", out var passed).ShouldBe(said);
+        passed.ShouldBe(given);
     }
 
     [Fact]

@@ -173,6 +173,7 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         Version = run.Version,
         ContainerPort = run.ContainerPort,
         HealthPath = run.HealthPath,
+        KeepFolder = run.KeepFolder,
         Variables = variables,
         WithoutPackageScripts = run.WithoutPackageScripts,
         Steps = run.Steps,

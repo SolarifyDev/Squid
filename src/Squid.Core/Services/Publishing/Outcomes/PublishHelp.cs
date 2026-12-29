@@ -35,9 +35,9 @@ public static class PublishHelp
         [PublishFailureCodes.PortMismatch] = new(Publisher, ChangeField) { Fields = ["containerPort"], Repair = AppSetupRepairs.ContainerPort },
         [PublishFailureCodes.ErrorStatus] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
         [PublishFailureCodes.NoAnswer] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
-        [PublishFailureCodes.KeepFolderUnusable] = new(Publisher, NewVersion, OpenLog),
+        [PublishFailureCodes.KeepFolderUnusable] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["keepFolder"] },
         [PublishFailureCodes.KeptFilesUnclear] = new(Server, OpenLog, Retry),
-        [PublishFailureCodes.KeptFilesTooLarge] = new(Publisher, OpenLog, Retry),
+        [PublishFailureCodes.KeptFilesTooLarge] = new(Publisher, ChangeField, OpenLog, Retry) { Fields = ["keepFolder"] },
         [PublishFailureCodes.Unknown] = new(Publisher, OpenLog, Retry),
 
         // How a run ended
