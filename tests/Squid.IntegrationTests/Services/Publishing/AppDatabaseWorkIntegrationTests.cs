@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing.Databases;
+using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Core.Settings.Publishing;
 using Squid.Message.Models.Apps;
 
@@ -168,6 +169,40 @@ public class AppDatabaseWorkIntegrationTests : IntegrationTestBase<AppDatabaseWo
 
         await AddAsync(due[^1], Now);
         (await DueAsync()).ShouldBeEmpty();
+    }
+
+    // It is not looked for any more, and what is known of it stays: when it is found again, or a new one is made in its place, the backups can still be restored.
+    [Fact]
+    public async Task AForgottenDatabase_IsNotLookedFor_AndKeepsItsBackups()
+    {
+        var volume = await DatabaseAsync();
+        var backup = (await AddAsync(volume, Now, file: "kept")).Value;
+        await EndAsync(backup, new DatabaseWorkResult(null, Backups: ["kept"]));
+        Task<bool> ForgetAsync(int project) => Run<IServerVolumeStore, bool>(s => s.ForgetDatabaseAsync(project, volume.Id, CancellationToken.None));
+
+        (await ForgetAsync(volume.ProjectId + 1)).ShouldBeFalse("another app's");
+        (await ForgetAsync(volume.ProjectId)).ShouldBeTrue();
+        (await ForgetAsync(volume.ProjectId)).ShouldBeFalse();
+        (await Run<IServerVolumeStore, ServerVolume>(s => s.FindAsync(volume.Id, CancellationToken.None))).IsMade.ShouldBeFalse();
+        (await IsDueAsync(volume, Now.AddDays(2))).ShouldBeFalse();
+
+        await Run<IServerVolumeStore>(s => s.RecordDatabaseAsync(volume.MachineId, volume.Volume, 17, CancellationToken.None));
+        (await Run<IServerVolumeStore, ServerVolume>(s => s.FindAsync(volume.Id, CancellationToken.None))).IsMade.ShouldBeTrue();
+        (await FindAsync(backup)).IsOnServer.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task OfADeletedDatabase_NothingIsKept_AndOfOthersAll()
+    {
+        var volume = await DatabaseAsync();
+        var other = await DatabaseAsync();
+        await DoneAsync(volume, Now);
+        await DoneAsync(other, Now);
+
+        await Run<IAppDatabaseWorkStore>(s => s.ForgetAsync(volume.Id, CancellationToken.None));
+
+        (await Run<IAppDatabaseWorkStore, List<AppDatabaseWork>>(s => s.FindOfAsync(volume.Id, 9, CancellationToken.None))).ShouldBeEmpty();
+        (await Run<IAppDatabaseWorkStore, List<AppDatabaseWork>>(s => s.FindOfAsync(other.Id, 9, CancellationToken.None))).Count.ShouldBe(1);
     }
 
     [Fact]

@@ -7,7 +7,7 @@ using Squid.Message.Models.Apps;
 
 namespace Squid.Core.Services.Publishing.Databases;
 
-/// <summary>The backups and restores of the databases Squid made for apps. Everything that decides who may go on is one statement, so of two at once only one does.</summary>
+/// <summary>The backups, restores and deletions of the databases Squid made for apps. Everything that decides who may go on is one statement, so of two at once only one does.</summary>
 public interface IAppDatabaseWorkStore : IScopedDependency
 {
     /// <summary>Null while another one for the same database is not over.</summary>
@@ -31,6 +31,9 @@ public interface IAppDatabaseWorkStore : IScopedDependency
     Task<List<ServerVolume>> FindDueAsync(DateTimeOffset now, CancellationToken ct);
 
     Task ForgetOldAsync(DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>All that is known of a database that is gone.</summary>
+    Task ForgetAsync(int volumeId, CancellationToken ct);
 }
 
 public sealed class AppDatabaseWorkStore(IRepository repository, IUnitOfWork unitOfWork, AppDatabaseSetting setting) : IAppDatabaseWorkStore
@@ -111,6 +114,8 @@ public sealed class AppDatabaseWorkStore(IRepository repository, IUnitOfWork uni
 
         await repository.ExecuteDeleteAsync<AppDatabaseWork>(w => w.EndedDate < old && !w.IsOnServer && w.Kind == AppDatabaseWorkKinds.Backup, ct).ConfigureAwait(false);
     }
+
+    public async Task ForgetAsync(int volumeId, CancellationToken ct) => await repository.ExecuteDeleteAsync<AppDatabaseWork>(w => w.VolumeId == volumeId, ct).ConfigureAwait(false);
 
     internal DateTimeOffset BackupDueSince(DateTimeOffset now)
     {

@@ -1,6 +1,6 @@
 namespace Squid.Message.Models.Apps;
 
-/// <summary>Why a database could not be backed up or restored. The page has words for each.</summary>
+/// <summary>Why a database could not be backed up, restored or deleted. The page has words for each.</summary>
 public static class AppDatabaseProblems
 {
     public const string NoRoom = "no_room";
@@ -11,6 +11,9 @@ public static class AppDatabaseProblems
 
     public const string DatabaseNotThere = "database_not_there";
     public const string DatabaseNotRunning = "database_not_running";
+
+    /// <summary>A container still uses it, so it is not deleted.</summary>
+    public const string DatabaseInUse = "database_in_use";
 
     /// <summary>The data of before is still what the app uses.</summary>
     public const string RestoreFailed = "restore_failed";
@@ -27,5 +30,5 @@ public static class AppDatabaseProblems
     /// <summary>Squid stopped in between. How it ended on the server is not known.</summary>
     public const string Interrupted = "interrupted";
 
-    public static readonly IReadOnlyList<string> All = [NoRoom, BackupFailed, BackupGone, DatabaseNotThere, DatabaseNotRunning, RestoreFailed, AppNotWell, NotGivenBack, ServerDidNotAnswer, TookTooLong, Interrupted];
+    public static readonly IReadOnlyList<string> All = [NoRoom, BackupFailed, BackupGone, DatabaseNotThere, DatabaseNotRunning, DatabaseInUse, RestoreFailed, AppNotWell, NotGivenBack, ServerDidNotAnswer, TookTooLong, Interrupted];
 }

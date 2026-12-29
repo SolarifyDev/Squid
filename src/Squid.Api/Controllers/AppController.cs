@@ -183,6 +183,36 @@ public class AppController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>Accepts that the data of a database is lost or not needed, after a publish failed with <c>database_files_gone</c> or <c>database_elsewhere</c>: the next one starts with an empty one. Changes nothing on the server.</summary>
+    [CanonicalRoute("POST", "{projectId:int}/databases/{databaseId:int}/forget")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ForgetAppDatabaseResponse))]
+    public async Task<IActionResult> ForgetAppDatabaseAsync([FromRoute] int projectId, [FromRoute] int databaseId, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<ForgetAppDatabaseCommand, ForgetAppDatabaseResponse>(new ForgetAppDatabaseCommand { ProjectId = projectId, DatabaseId = databaseId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Deletes a database and its backups from the server for good. The body has the name of the app, typed by the person. It answers at once.</summary>
+    [CanonicalRoute("DELETE", "{projectId:int}/databases/{databaseId:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteAppDatabaseResponse))]
+    public async Task<IActionResult> DeleteAppDatabaseAsync([FromBody] DeleteAppDatabaseCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<DeleteAppDatabaseCommand, DeleteAppDatabaseResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>The databases that apps which were deleted left on the servers, the newest first.</summary>
+    [CanonicalRoute("GET", "deleted/databases")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetDatabasesOfDeletedAppsResponse))]
+    public async Task<IActionResult> GetDatabasesOfDeletedAppsAsync([FromQuery] GetDatabasesOfDeletedAppsRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetDatabasesOfDeletedAppsRequest, GetDatabasesOfDeletedAppsResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>The files that apps which were deleted left on the servers, the newest first.</summary>
     [CanonicalRoute("GET", "deleted/kept-files")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetKeptFilesOfDeletedAppsResponse))]

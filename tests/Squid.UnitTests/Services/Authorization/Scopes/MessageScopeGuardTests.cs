@@ -66,6 +66,7 @@ public class MessageScopeGuardTests
         "GetBuiltInRepositorySummaryRequest",
         "GetCertificatesRequest",
         "GetConnectionStatusRequest",
+        "GetDatabasesOfDeletedAppsRequest",
         "GetDeploymentAccountsRequest",
         "GetEnvironmentsRequest",
         "GetExternalFeedRequest",

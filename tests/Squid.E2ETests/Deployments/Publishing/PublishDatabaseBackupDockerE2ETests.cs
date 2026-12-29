@@ -16,22 +16,7 @@ public class PublishDatabaseBackupDockerE2ETests : PublishDatabaseDockerTest
 {
     private static AppDatabaseSetting Setting() => new() { SpareMegabytes = 1, Steady = TimeSpan.FromSeconds(3), WaitForApp = TimeSpan.FromSeconds(12) };
 
-    private static ServerVolume VolumeOf(PublishedApp app) => new() { Volume = $"{app.DatabaseContainer}-data", ProjectId = app.ProjectId, EnvironmentId = app.EnvironmentId };
-
     private static string File(int number) => $"20261229-0315{number:00}-{number}.dump";
-
-    /// <summary>Docker does it, and then something happens. What is done is a line of bash that knows the container as <c>$DB</c>.</summary>
-    private static string After(PublishedApp app, string command, string then) => $"DB={app.DatabaseContainer}\ndocker() {{ local code=0; command docker \"$@\" || code=$?; if [[ \"$*\" == *'{command}'* ]]; then {then}; fi; return $code; }}\n";
-
-    private static async Task<(ScriptRun Run, ParsedServiceMessage Answer)> RunScriptAsync(PublishedApp app, string script, string before = "")
-    {
-        var path = Path.Combine(app.Root, $"look-after-{Guid.NewGuid():N}.sh");
-        await System.IO.File.WriteAllTextAsync(path, before + script);
-
-        var run = Run("/bin/bash", [path], null, TimeSpan.FromMinutes(5), app.Root);
-
-        return (run, new ServiceMessageParser().ParseMessages(run.Output.Split('\n')).LastOrDefault(m => m.Verb == "databaseAnswer"));
-    }
 
     // A tenth of the disk stays free, which the machine that runs the tests may not have.
     private static string OnAnyDisk(string script)
@@ -45,14 +30,6 @@ public class PublishDatabaseBackupDockerE2ETests : PublishDatabaseDockerTest
     private static Task<(ScriptRun Run, ParsedServiceMessage Answer)> BackUpAsync(PublishedApp app, int number, string before = "", AppDatabaseSetting setting = null) => RunScriptAsync(app, OnAnyDisk(DatabaseOnServer.BackupScript(VolumeOf(app), File(number), setting ?? Setting())), before);
 
     private static Task<(ScriptRun Run, ParsedServiceMessage Answer)> RestoreAsync(PublishedApp app, int from, int number, string before = "") => RunScriptAsync(app, OnAnyDisk(DatabaseOnServer.RestoreScript(VolumeOf(app), File(from), File(number), Setting())), before);
-
-    private static void ShouldBeDone((ScriptRun Run, ParsedServiceMessage Answer) result) => result.Answer.ShouldNotBeNull(result.Run.Describe("no answer")).GetAttribute("state").ShouldBe("done", result.Run.Describe("it must go well"));
-
-    private static void ShouldBeRefused((ScriptRun Run, ParsedServiceMessage Answer) result, string code)
-    {
-        result.Run.ExitCode.ShouldBe(0, result.Run.Describe("a known reason is an answer"));
-        result.Answer.ShouldNotBeNull(result.Run.Describe("no answer")).GetAttribute("code").ShouldBe(code, result.Run.Describe("the reason"));
-    }
 
     private static string[] BackupsOf(PublishedApp app) => InDatabase(app, "ls -A /squid-backups").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
