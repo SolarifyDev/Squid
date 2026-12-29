@@ -70,6 +70,7 @@ public class MessageScopeGuardTests
         "GetEnvironmentsRequest",
         "GetExternalFeedRequest",
         "GetExternalFeedsRequest",
+        "GetKeptFilesOfDeletedAppsRequest",
         "GetLatestKubernetesAgentVersionRequest",
         "GetLifecycleRequest",
         "GetMachinePoliciesRequest",

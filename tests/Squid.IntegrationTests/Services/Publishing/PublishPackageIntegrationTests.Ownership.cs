@@ -294,6 +294,19 @@ public partial class PublishPackageIntegrationTests
         return response;
     }
 
+    private async Task<TResponse> RequestAsAsync<TRequest, TResponse>(int userId, TRequest request, Action<ContainerBuilder> also = null) where TRequest : IRequest where TResponse : IResponse
+    {
+        var response = default(TResponse);
+
+        await Run<IMediator>(async mediator => response = await mediator.RequestAsync<TRequest, TResponse>(request), builder =>
+        {
+            builder.RegisterInstance<ICurrentUser>(new Publisher(userId)).SingleInstance();
+            also?.Invoke(builder);
+        });
+
+        return response;
+    }
+
     private async Task<int> AddPublisherAsync(ScopeWorld world, string scope, bool isService = false, Permission? without = null)
     {
         var userId = await AddAccountAsync(isService);

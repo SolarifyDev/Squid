@@ -66,6 +66,39 @@ public class GetAppKeptFilesResponse : SquidResponse<List<AppKeptFilesDto>>
 {
 }
 
+/// <summary>Asks the server, so it takes a moment, and longer while a deployment runs there.</summary>
+[RequiresPermission(Permission.ProjectDelete)]
+[MessageSummary("Look on the server how large kept files of an app are and which container has them.")]
+public class GetAppKeptFilesStateRequest : IRequest, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.Project)]
+    public int ProjectId { get; set; }
+
+    [ResourceScopeExempt("looked for only among the kept files of the app")]
+    public int KeptFilesId { get; set; }
+}
+
+public class GetAppKeptFilesStateResponse : SquidResponse<AppKeptFilesStateDto>
+{
+}
+
+/// <summary>An app that was deleted leaves its files on the server. Only who sees every project of the space sees them: nobody else can be asked about a project that is gone.</summary>
+[RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.DeploymentView)]
+[RequiresPermission(Permission.MachineView)]
+[SpaceLevelResource("list; empty for a caller whose scope hides any project")]
+[MessageSummary("List the files Squid still keeps on servers for apps that were deleted.")]
+public class GetKeptFilesOfDeletedAppsRequest : PagedRequest, IRequest, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+}
+
+public class GetKeptFilesOfDeletedAppsResponse : SquidResponse<PagedResult<AppKeptFilesDto>>
+{
+}
+
 [RequiresPermission(Permission.ProjectView)]
 [RequiresPermission(Permission.VariableView)]
 [MessageSummary("List the variables a published app runs with, without the values of secrets.")]

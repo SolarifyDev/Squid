@@ -131,6 +131,29 @@ GetAppKeptFilesRequest | a deleted project of the other space | c : PermissionDe
 GetAppKeptFilesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetAppKeptFilesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetAppKeptFilesRequest | ids that do not exist | b : PermissionDeniedException
+GetAppKeptFilesStateRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
+GetAppKeptFilesStateRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppKeptFilesStateRequest | naming nothing | b : PermissionDeniedException
+GetAppKeptFilesStateRequest | Shop in Test : aaaaaabaabbbbbbababaabab
+GetAppKeptFilesStateRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetAppKeptFilesStateRequest | Shop in Test | b : PermissionDeniedException
+GetAppKeptFilesStateRequest | Billing in Production : aabbabaaabbbbbbababbabab
+GetAppKeptFilesStateRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetAppKeptFilesStateRequest | Billing in Production | b : PermissionDeniedException
+GetAppKeptFilesStateRequest | the other space : abbbbbbbaccccccacbccbbac
+GetAppKeptFilesStateRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppKeptFilesStateRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppKeptFilesStateRequest | the other space | c : PermissionDeniedException
+GetAppKeptFilesStateRequest | a deleted project : aabbabbbabbbbbbababbaaab
+GetAppKeptFilesStateRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAppKeptFilesStateRequest | a deleted project | b : PermissionDeniedException
+GetAppKeptFilesStateRequest | a deleted project of the other space : abbbbbbbaccccccacbccbbac
+GetAppKeptFilesStateRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppKeptFilesStateRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppKeptFilesStateRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAppKeptFilesStateRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
+GetAppKeptFilesStateRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppKeptFilesStateRequest | ids that do not exist | b : PermissionDeniedException
 GetAppRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetAppRequest | naming nothing | a : DeploymentEntityNotFoundException
 GetAppRequest | naming nothing | b : PermissionDeniedException
@@ -716,6 +739,15 @@ GetExternalFeedsRequest | in Other | b : PermissionDeniedException
 GetExternalFeedsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetExternalFeedsRequest | in no space | a : PermissionDeniedException
 GetExternalFeedsRequest | in no space | b : Data(Count=2 ExternalFeeds[1501,1502])
+GetKeptFilesOfDeletedAppsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetKeptFilesOfDeletedAppsRequest | in Main | a : Data(Items[] TotalCount=0)
+GetKeptFilesOfDeletedAppsRequest | in Main | b : PermissionDeniedException
+GetKeptFilesOfDeletedAppsRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetKeptFilesOfDeletedAppsRequest | in Other | a : Data(Items[] TotalCount=0)
+GetKeptFilesOfDeletedAppsRequest | in Other | b : PermissionDeniedException
+GetKeptFilesOfDeletedAppsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetKeptFilesOfDeletedAppsRequest | in no space | a : PermissionDeniedException
+GetKeptFilesOfDeletedAppsRequest | in no space | b : Data(Items[] TotalCount=0)
 GetLatestKubernetesAgentVersionRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetLatestKubernetesAgentVersionRequest | in Main | a : answered
 GetLatestKubernetesAgentVersionRequest | in Main | b : PermissionDeniedException

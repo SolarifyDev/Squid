@@ -1,7 +1,12 @@
+using Autofac;
 using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Apps;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
@@ -11,6 +16,8 @@ using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
+using Squid.Message.Requests.Apps;
+using Squid.Message.Response;
 
 namespace Squid.IntegrationTests.Services.Publishing;
 
@@ -125,6 +132,60 @@ public partial class PublishPackageIntegrationTests
         await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => ForgetAsync(world, files.Id + 1));
         await ForgetAsync(world, files.Id);
         (await KeptFilesAsync(world, world.ProjectId)).ShouldBeEmpty();
+    }
+
+    /// <summary>Stands in for the server; what the script does there has tests of its own.</summary>
+    private sealed class AnsweringServer(string state) : IKeptFilesOnServer
+    {
+        public Task<KeptFilesAnswer> LookAsync(Machine machine, ServerVolume volume, CancellationToken ct) => Task.FromResult(new KeptFilesAnswer(state, "12.3MB", ["shop"]));
+
+        public Task<KeptFilesAnswer> DeleteAsync(Machine machine, ServerVolume volume, CancellationToken ct) => Task.FromResult(new KeptFilesAnswer(state, "", []));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task KeptFiles_AreDeletedThroughTheWholePipeline_AndAnsweredNoLongerUsed(bool deleted)
+    {
+        var world = await SetUpAppAsync();
+        var id = await KeepFilesOfAsync(world, world.ProjectId, "squid-shop-files-1");
+        void Server(ContainerBuilder b) => b.RegisterInstance<IKeptFilesOnServer>(new AnsweringServer(deleted ? KeptFilesAnswer.Deleted : KeptFilesAnswer.Foreign));
+
+        var state = await RequestAsAsync<GetAppKeptFilesStateRequest, GetAppKeptFilesStateResponse>(world.Editor, new GetAppKeptFilesStateRequest { SpaceId = world.SpaceId, ProjectId = world.ProjectId, KeptFilesId = id }, b => b.RegisterInstance<IKeptFilesOnServer>(new AnsweringServer(KeptFilesAnswer.Present)));
+        (state.Data.Exists, state.Data.Size, state.Data.UsedBy.Single()).ShouldBe((true, "12.3MB", "shop"));
+
+        var thrown = await Record.ExceptionAsync(() => SendAsAsync<DeleteAppKeptFilesCommand, DeleteAppKeptFilesResponse>(world.Editor, new DeleteAppKeptFilesCommand { SpaceId = world.SpaceId, ProjectId = world.ProjectId, KeptFilesId = id, AppName = "Shop" }, Server));
+
+        if (deleted) thrown.ShouldBeNull();
+        else thrown.ShouldBeOfType<KeptFilesNotDeletableException>();
+        (await KeptFilesAsync(world, world.ProjectId)).Count.ShouldBe(deleted ? 0 : 1);
+        (await QueryAsync(r => r.QueryNoTracking<Event>(e => e.ProjectId == world.ProjectId).Select(e => e.ReferencesJson).ToListAsync())).Count(e => e.Contains("squid-shop-files-1")).ShouldBe(deleted ? 1 : 0);
+    }
+
+    // The volumes stay when an app is deleted. Somebody whose role is for one project cannot be told whether the others were theirs.
+    [Fact]
+    public async Task TheFilesOfADeletedApp_AreListedForWhoSeesEveryProject_AndForNobodyElse()
+    {
+        var world = await SetUpAppAsync();
+        await KeepFilesOfAsync(world, world.ProjectId, "squid-shop-files-1");
+        await KeepFilesOfAsync(world, 987654, "squid-gone-files-1");
+        var all = await AddAccountAsync();
+        var owner = await QueryAsync(r => r.QueryNoTracking<UserRole>(role => role.Name == BuiltInRoles.SpaceOwner.Name).Select(role => role.Id).SingleAsync());
+        await Run<IScopedUserRoleDataProvider>(roles => roles.AddAsync(new ScopedUserRole { UserId = all, UserRoleId = owner, SpaceId = world.SpaceId }));
+
+        async Task<PagedResult<AppKeptFilesDto>> SeenBy(int userId, int space) => (await RequestAsAsync<GetKeptFilesOfDeletedAppsRequest, GetKeptFilesOfDeletedAppsResponse>(userId, new GetKeptFilesOfDeletedAppsRequest { SpaceId = space })).Data;
+
+        var seen = await SeenBy(all, world.SpaceId);
+        (seen.TotalCount, seen.Items.Single().Volume, seen.Items.Single().AppName).ShouldBe((1, "squid-gone-files-1", "Shop"));
+        (await SeenBy(world.Editor, world.SpaceId)).TotalCount.ShouldBe(0);
+    }
+
+    private async Task<int> KeepFilesOfAsync(AppWorld world, int projectId, string volume)
+    {
+        var server = (await QueryAsync(r => r.QueryNoTracking<Machine>(m => m.SpaceId == world.SpaceId).FirstAsync())).Id;
+        await Run<IServerVolumeStore>(s => s.RecordFilesAsync([new ServerVolume { SpaceId = world.SpaceId, MachineId = server, Volume = volume, Kind = ServerVolumeKinds.Files, Folder = "/data", ProjectId = projectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }], CancellationToken.None));
+
+        return (await QueryAsync(r => r.QueryNoTracking<ServerVolume>(v => v.Volume == volume && v.MachineId == server).SingleAsync())).Id;
     }
 
     private async Task<List<AppKeptFilesDto>> KeptFilesAsync(AppWorld world, int projectId) => await Run<IAppKeptFilesService, List<AppKeptFilesDto>>(s => s.GetAsync(world.SpaceId, projectId, CancellationToken.None));

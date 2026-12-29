@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Persistence.Entities.Deployments;
 
 namespace Squid.Core.Services.Publishing.ServerVolumes;
 
@@ -8,6 +9,9 @@ public interface IServerVolumeStore : IScopedDependency
 {
     /// <summary>The newest first.</summary>
     Task<List<ServerVolume>> FindFilesAsync(int projectId, CancellationToken ct);
+
+    /// <summary>Of the apps of the space whose project is gone, the newest first.</summary>
+    Task<List<ServerVolume>> FindFilesOfDeletedAppsAsync(int spaceId, CancellationToken ct);
 
     /// <summary>These are now the volumes with this folder of the app there, the current one last. Any other that was known for the folder is gone.</summary>
     Task RecordFilesAsync(IReadOnlyList<ServerVolume> volumes, CancellationToken ct);
@@ -21,6 +25,13 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
     public async Task<List<ServerVolume>> FindFilesAsync(int projectId, CancellationToken ct)
     {
         return await repository.QueryNoTracking<ServerVolume>(v => v.ProjectId == projectId && v.Kind == ServerVolumeKinds.Files).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<ServerVolume>> FindFilesOfDeletedAppsAsync(int spaceId, CancellationToken ct)
+    {
+        var projects = repository.QueryNoTracking<Project>();
+
+        return await repository.QueryNoTracking<ServerVolume>(v => v.SpaceId == spaceId && v.Kind == ServerVolumeKinds.Files && !projects.Any(p => p.Id == v.ProjectId)).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
     }
 
     // First the new ones, then the old ones go: whatever happens in between, there is never none.
