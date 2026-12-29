@@ -8,5 +8,7 @@ public interface IBuildKind : IScopedDependency
     /// <summary>Whether the package is a project of this kind, also when it cannot be built.</summary>
     bool Owns(PackageFacts facts);
 
-    BuildDraft Read(PackageFacts facts);
+    /// <param name="facts">What is known of the package.</param>
+    /// <param name="runtimeBefore">What the app was built with the last time (see <see cref="BuildRuntime"/>), to be kept where the project allows it; null when there is none.</param>
+    BuildDraft Read(PackageFacts facts, string runtimeBefore = null);
 }

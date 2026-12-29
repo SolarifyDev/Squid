@@ -42,6 +42,29 @@ public class BuildRecognitionTests
     [InlineData("whatever; rm -rf /", 24, false)]
     public void TheNodeVersion_IsTheNewestThatFits_ElseTheNearest(string asked, int release, bool fits) => NodeVersionChoice.For(asked).ShouldBe(((NodeRelease)release, fits));
 
+    // So that a later default of Squid's moves no app that is there.
+    [Theory]
+    [InlineData(null, "22", 22)]
+    [InlineData(">=18", "22", 22)]
+    [InlineData("*", "22", 22)]
+    [InlineData("22 || 24", "22", 22)]
+    [InlineData("24", "22", 24)]
+    [InlineData("lts/*", "22", 24)]
+    [InlineData("18", "24", 22)]
+    [InlineData(null, "20", 24)]
+    [InlineData(null, "no version", 24)]
+    [InlineData(null, null, 24)]
+    public void AnApp_KeepsItsNodeVersion_WhereTheProjectAllowsIt(string asked, string before, int release) => ((int)NodeVersionChoice.For(asked, before).Release).ShouldBe(release);
+
+    [Theory]
+    [InlineData("node 24", "24")]
+    [InlineData("python 3.12", null)]
+    [InlineData("node", null)]
+    [InlineData("node 24 x", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void WhatAnAppWasBuiltWith_IsReadForItsLanguageAlone(string kept, string version) => BuildRuntime.VersionOf(kept, "node").ShouldBe(version);
+
     [Fact]
     public async Task AFileThatPinsTheVersion_ComesBeforeTheRangeInPackageJson()
     {

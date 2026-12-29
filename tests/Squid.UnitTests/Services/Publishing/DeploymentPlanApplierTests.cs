@@ -212,6 +212,27 @@ public partial class DeploymentPlanApplierTests
         applied.ProcessUpdated.ShouldBe(written && !keepsSteps);
     }
 
+    // The steps of an app published before this was kept come out the same, so only this writes it down. A version with a release goes out as it was built then, and says nothing about the next.
+    [Theory]
+    [InlineData(null, "node 24", false, "node 24", true)]
+    [InlineData("node 24", "node 24", false, "node 24", false)]
+    [InlineData("node 24", null, false, "node 24", false)]
+    [InlineData(null, "node 24", true, null, false)]
+    public async Task WhatTheAppIsBuiltWith_IsRemembered_WithoutTouchingItsSteps(string had, string now, bool hasRelease, string remembered, bool written)
+    {
+        var project = NewProject((new PublishedProjectMarker("Acme.Web", "static-site", DeploymentPlanFingerprint.Of(Plan())) { Runtime = had }).ToJson());
+        _published.Setup(p => p.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(project);
+        if (hasRelease) _releaseData.Setup(r => r.GetReleaseByVersionAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Squid.Core.Persistence.Entities.Deployments.Release());
+        var application = Application(Plan());
+        (application.Runtime, application.PackageVersion) = (now, "1.0.0");
+
+        var applied = await Applier().ApplyAsync(application, CancellationToken.None);
+
+        PublishedProjectMarker.TryParse(project.Json).Runtime.ShouldBe(remembered);
+        _projectData.Verify(d => d.UpdateProjectAsync(project, It.IsAny<bool>(), It.IsAny<CancellationToken>()), written ? Times.Once : Times.Never);
+        applied.ProcessUpdated.ShouldBeFalse();
+    }
+
     [Fact]
     public async Task TheRecipesInputs_AreStoredAsVariablesScopedToTheEnvironmentBeingPublished()
     {

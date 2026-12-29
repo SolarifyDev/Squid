@@ -18,6 +18,9 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     /// <summary>Beside the marker and not in it: an older server writes the marker anew without what it does not know, and keeps everything else.</summary>
     public const string DockerfileKey = "squidPublishDockerfile";
 
+    /// <summary>Beside the marker, as <see cref="DockerfileKey"/>.</summary>
+    public const string RuntimeKey = "squidPublishRuntime";
+
     private const string PartsKey = "parts";
 
     /// <summary>The step property that marks a process step as built by publishing; steps without it were added by a person and are never replaced by a publish.</summary>
@@ -39,6 +42,9 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     /// <summary>The SHA-256 of the Dockerfile the app was given. Null: it never had one, and nothing is written about it. Empty: it had one, and has none now. The text itself is in the app's steps, and an older server can have left it out of them.</summary>
     public string DockerfileSha256 { get; init; }
 
+    /// <summary>What the app was last built with (see <see cref="BuildRuntime"/>), so that a newer default of Squid's moves no app that is there. Null: Squid never built it, and nothing is written about it.</summary>
+    public string Runtime { get; init; }
+
     public string ToJson() => ToJson(null);
 
     /// <summary>
@@ -58,6 +64,7 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
         root[JsonKey] = marker;
 
         if (DockerfileSha256 != null) root[DockerfileKey] = DockerfileSha256;
+        if (Runtime != null) root[RuntimeKey] = Runtime;
 
         return root.ToJsonString();
     }
@@ -70,7 +77,7 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     {
         if (sentJson == null) return null;
 
-        return Keep(Keep(sentJson, storedJson, JsonKey), storedJson, DockerfileKey);
+        return Keep(Keep(Keep(sentJson, storedJson, JsonKey), storedJson, DockerfileKey), storedJson, RuntimeKey);
     }
 
     private static string Keep(string sentJson, string storedJson, string key)
@@ -148,7 +155,7 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 
         var packageId = Text(node, "packageId");
 
-        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { StepsHash = Text(node, StepsHashKey), KeepsSteps = Text(node, StepsKey) == StepsOfAPerson, Parts = PartsOf(node), DockerfileSha256 = Text(root, DockerfileKey) };
+        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { StepsHash = Text(node, StepsHashKey), KeepsSteps = Text(node, StepsKey) == StepsOfAPerson, Parts = PartsOf(node), DockerfileSha256 = Text(root, DockerfileKey), Runtime = Text(root, RuntimeKey) };
     }
 
     private static List<AppPart> PartsOf(JsonElement node) => node.TryGetProperty(PartsKey, out var parts) ? PartsJson.Read(parts) : null;

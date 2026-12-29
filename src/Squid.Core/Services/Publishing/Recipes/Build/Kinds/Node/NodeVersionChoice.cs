@@ -18,14 +18,17 @@ public static class NodeVersionChoice
     private static readonly Regex Part = StackRules.Pattern(@"(?<sign>>=|<=|>|<|\^|~|=)?\s*v?(?<major>[0-9]{1,3})(?<rest>(?:\.[0-9xX*]+){0,2})(?:-[0-9A-Za-z.-]+)?");
     private static readonly Regex Hyphen = StackRules.Pattern(@"^\s*v?(?<from>[0-9]{1,3})[0-9.xX*]*\s+-\s+v?(?<to>[0-9]{1,3})[0-9.xX*]*\s*$");
 
-    /// <summary>The version to build with, and whether the project allows it.</summary>
-    public static (NodeRelease Release, bool Fits) For(string asked)
+    /// <summary>The version to build with, and whether the project allows it. Where it allows the one the app was built with before, that one stays.</summary>
+    public static (NodeRelease Release, bool Fits) For(string asked, string before = null)
     {
-        if (string.IsNullOrWhiteSpace(asked) || asked.Trim() is "*" or "x" or "lts/*" or "latest" or "node") return ((NodeRelease)Offered[0], true);
+        var offered = Offered.OrderByDescending(major => Written(major) == before).ToArray();
+
+        if (string.IsNullOrWhiteSpace(asked) || asked.Trim() is "*" or "x") return ((NodeRelease)offered[0], true);
+        if (asked.Trim() is "lts/*" or "latest" or "node") return ((NodeRelease)Offered[0], true);
 
         var ranges = RangesOf(asked);
 
-        foreach (var major in Offered)
+        foreach (var major in offered)
             if (ranges.Any(r => r.From <= major && major <= r.To)) return ((NodeRelease)major, true);
 
         // An older one gets the oldest offered, the smallest step; a newer one, or a text nobody understands, the newest.
@@ -70,6 +73,8 @@ public static class NodeVersionChoice
             _ => (major, major)
         };
     }
+
+    private static string Written(int major) => major.ToString(CultureInfo.InvariantCulture);
 
     private static int Number(Group group) => int.Parse(group.Value, CultureInfo.InvariantCulture);
 }

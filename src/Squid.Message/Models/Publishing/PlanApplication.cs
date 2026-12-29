@@ -34,6 +34,9 @@ public class PlanApplication
     /// <summary>The SHA-256 of the Dockerfile the app was given, kept with the project; the text itself is in the plan's steps. Null: the app never had one. Empty: it had one, and has none now.</summary>
     public string DockerfileSha256 { get; set; }
 
+    /// <summary>What the app is built with, kept with the project (see <see cref="RecipeRenderContext.RuntimeBefore"/>). Null: Squid does not build it.</summary>
+    public string Runtime { get; set; }
+
     /// <summary>The steps publishing owns are rebuilt although the plan did not change, because a person's edit took something out of them this publish has to have.</summary>
     public bool RebuildSteps { get; set; }
 

@@ -32,7 +32,7 @@ public sealed class BuildRecipe(IEnumerable<IBuildKind> kinds) : IDeployRecipe, 
 
     public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct)
     {
-        var draft = Read(context.Facts);
+        var draft = Read(context.Facts, context.RuntimeBefore);
 
         if (draft.Problem != null)
             throw new RecipeInputInvalidException("package", draft.Problem);
@@ -44,7 +44,7 @@ public sealed class BuildRecipe(IEnumerable<IBuildKind> kinds) : IDeployRecipe, 
         return Task.FromResult(plan);
     }
 
-    private BuildDraft Read(PackageFacts facts) => kinds.FirstOrDefault(k => k.Owns(facts))?.Read(facts) ?? new BuildDraft { Problem = ProblemOfNoKind(facts) };
+    private BuildDraft Read(PackageFacts facts, string runtimeBefore = null) => kinds.FirstOrDefault(k => k.Owns(facts))?.Read(facts, runtimeBefore) ?? new BuildDraft { Problem = ProblemOfNoKind(facts) };
 
     private static string ProblemOfNoKind(PackageFacts facts) => facts.Findings?.Find(f => f.Key == PackageFindingKeys.Language && f.Value != BuildDescriptionKinds.Node) is { } language
         ? $"Squid cannot build a project in {language.Value} yet. Add a Dockerfile to the project, then it works"

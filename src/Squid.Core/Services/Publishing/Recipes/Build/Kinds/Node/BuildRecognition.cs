@@ -20,7 +20,7 @@ public static class BuildRecognition
 
     private static readonly Dictionary<string, BuildPackageManager> Managers = new(StringComparer.Ordinal) { ["npm"] = BuildPackageManager.Npm, ["pnpm"] = BuildPackageManager.Pnpm, ["bun"] = BuildPackageManager.Bun, ["yarn"] = BuildPackageManager.Yarn };
 
-    public static RecognisedBuild Read(PackageFacts facts)
+    public static RecognisedBuild Read(PackageFacts facts, string runtimeBefore = null)
     {
         var start = Find(facts, PackageFindingKeys.NodeStart);
         var isSite = IsSite(facts, start);
@@ -28,7 +28,7 @@ public static class BuildRecognition
         if (ProblemOf(facts, start, isSite) is { } problem) return new RecognisedBuild(null, null, problem);
 
         var version = AskedNode(facts);
-        var (release, fits) = NodeVersionChoice.For(version.Text);
+        var (release, fits) = NodeVersionChoice.For(version.Text, BuildRuntime.VersionOf(runtimeBefore, BuildChoiceNames.Node));
         var manager = facts.Get(PackageFactKeys.NodePackageManager);
         var lockFile = LockFileOf(facts);
 

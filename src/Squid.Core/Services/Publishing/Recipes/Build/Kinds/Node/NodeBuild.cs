@@ -7,9 +7,9 @@ public sealed class NodeBuild : IBuildKind
 {
     public bool Owns(PackageFacts facts) => facts.Is(PackageFactKeys.NodePackageJson);
 
-    public BuildDraft Read(PackageFacts facts)
+    public BuildDraft Read(PackageFacts facts, string runtimeBefore = null)
     {
-        var recognised = BuildRecognition.Read(facts);
+        var recognised = BuildRecognition.Read(facts, runtimeBefore);
 
         return recognised.Problem != null ? new BuildDraft { Problem = recognised.Problem } : DraftOf(recognised.Choices) with { Shown = recognised.Shown };
     }

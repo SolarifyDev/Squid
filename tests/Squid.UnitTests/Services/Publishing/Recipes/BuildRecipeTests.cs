@@ -63,7 +63,7 @@ public class BuildRecipeTests
     {
         public bool Owns(PackageFacts facts) => owns;
 
-        public BuildDraft Read(PackageFacts facts) => draft;
+        public BuildDraft Read(PackageFacts facts, string runtimeBefore = null) => draft;
     }
 
     // Every score another recipe gives is a constant named ...Score.

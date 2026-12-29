@@ -13,6 +13,7 @@ using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
+using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
@@ -189,7 +190,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny, Parts = _ctx.Parts, Dockerfile = _ctx.Dockerfile };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny, Parts = _ctx.Parts, Dockerfile = _ctx.Dockerfile, RuntimeBefore = PublishedProjectMarker.TryParse(_ctx.Project?.Json)?.Runtime };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
 
@@ -246,6 +247,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             ChangedSteps = _ctx.StepsDecision?.Open,
             Parts = _ctx.Parts,
             DockerfileSha256 = DockerfileShaAfter(),
+            Runtime = BuildRuntime.Of(_ctx.Plan.Build),
             InputValues = _ctx.InputValues
         };
     }

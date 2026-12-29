@@ -315,6 +315,25 @@ public partial class PublishServiceTests
         else (await Service().PublishAsync(Command(named), CancellationToken.None)).RecipeKind.ShouldBe(expected);
     }
 
+    // From the project to the Dockerfile and back: the version an app has stays, also when a new one would get another.
+    [Theory]
+    [InlineData(null, null, "FROM node:24", "node 24")]
+    [InlineData("node 22", null, "FROM node:22", "node 22")]
+    [InlineData("node 22", ">=24", "FROM node:24", "node 24")]
+    public async Task AnApp_IsBuiltWithTheVersionItHas_WhereTheProjectAllowsIt(string before, string asked, string image, string remembered)
+    {
+        var facts = RecipeFacts.Node(site: false);
+        if (asked != null) facts.Values[PackageFactKeys.NodeEngines] = asked;
+
+        StoredPackage(facts);
+        _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, Json = (new PublishedProjectMarker("Acme.Web", "build", "") { Runtime = before }).ToJson() });
+
+        await Service().PublishAsync(Command(), CancellationToken.None);
+
+        _applications.Single().Plan.Build.Dockerfile.ShouldStartWith(image);
+        _applications.Single().Runtime.ShouldBe(remembered);
+    }
+
     [Fact]
     public async Task Publish_UnknownExplicitKind_ListsTheValidOnes()
     {
