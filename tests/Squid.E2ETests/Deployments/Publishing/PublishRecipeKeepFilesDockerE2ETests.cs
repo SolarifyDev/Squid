@@ -1,6 +1,8 @@
 using System.Linq;
 using Shouldly;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
+using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Message.Models.Publishing;
 using Xunit;
 
@@ -478,6 +480,100 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
 
         In(app, "cat /data/f").ShouldBe("mine");
         app.Volumes().ShouldBe([Volume(app, 1)]);
+    }
+
+    // Somebody removed the volume, or this is another server under the old name.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]     // a version somebody started by hand, without the folder
+    public async Task FilesThatAreGone_AreNotReplacedByAnEmptyFolder_UntilAPersonSaysSo(bool isRunning)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        app.KnownFiles = $"/other {Volume(app, 9)}\n{Folder} {Volume(app, 1)}";
+        Docker("rm", "-f", app.ContainerName);
+        Docker("volume", "rm", Volume(app, 1)).ExitCode.ShouldBe(0);
+        if (isRunning) Docker("run", "-d", "--name", app.ContainerName, BuiltImage, "sleep", "600").ExitCode.ShouldBe(0);
+
+        await RefusedAsync(app, PublishFailureCodes.KeptFilesGone, null);
+
+        app.Volumes().ShouldBeEmpty("nothing was made");
+        app.ContainersOf().ShouldBe(isRunning ? [app.ContainerName] : []);
+
+        app.KnownFiles = null;
+        await DeployedAsync(app, "2.0.0");
+    }
+
+    // The newest was removed together with the container, and the one of the version before is still there.
+    [Fact]
+    public async Task AnOlderVolume_IsNotTakenInPlaceOfTheNewest()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        await DeployedAsync(app, "2.0.0");
+        app.KnownFiles = $"{Folder} {Volume(app, 2)}\n{Folder} {Volume(app, 1)}";
+        Docker("rm", "-f", app.ContainerName);
+        Docker("volume", "rm", Volume(app, 2)).ExitCode.ShouldBe(0);
+
+        var run = await RefusedAsync(app, PublishFailureCodes.KeptFilesGone, null);
+
+        run.Output.ShouldContain($"There are older ones, in {Volume(app, 1)}");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+        app.ContainersOf().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]      // runs here already, without a folder
+    [InlineData(true, true, false)]      // its files are here, whatever Squid knows
+    public async Task FilesOnAnotherServer_AreNotReplacedByAnEmptyFolder(bool isRunning, bool keepsHere, bool isRefused)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp(keepsHere ? Folder : null);
+
+        if (isRunning) await DeployedAsync(app, "1.0.0");
+        var before = app.Volumes();
+        (app.KeepFolder, app.FilesElsewhere, app.ServerName) = (Folder, $"/other nowhere\n{Folder} Office server", "New server");
+
+        if (!isRefused)
+        {
+            await DeployedAsync(app, "2.0.0");
+            return;
+        }
+
+        var run = await RefusedAsync(app, PublishFailureCodes.KeptFilesElsewhere, null);
+
+        run.Output.ShouldContain("are on the server 'Office server' and not on 'New server'");
+        app.Volumes().ShouldBe(before);
+        if (isRunning) (await app.GetAsync("/")).ShouldBe("1.0.0");
+    }
+
+    [Fact]
+    public async Task TheServer_IsToldWhichVolumesThereAre()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        Reported(app, await app.DeployAsync(new DockerfileRecipe(), App("1.0.0"), "1.0.0")).ShouldBe([Volume(app, 1)]);
+        Reported(app, await app.DeployAsync(new DockerfileRecipe(), App("2.0.0"), "2.0.0")).ShouldBe([Volume(app, 1), Volume(app, 2)]);
+        Reported(app, await app.DeployAsync(new DockerfileRecipe(), App("3.0.0"), "3.0.0")).ShouldBe([Volume(app, 2), Volume(app, 3)]);
+    }
+
+    private static IReadOnlyList<string> Reported(PublishedApp app, ScriptRun run)
+    {
+        var report = KeptFilesReport.Read(new ServiceMessageParser(), run.Output.Split('\n'), app.ProjectId, app.EnvironmentId);
+
+        report.ShouldNotBeNull(run.Describe("it has to say where the files are")).Folder.ShouldBe(Folder);
+
+        return report.Volumes;
     }
 
     [Fact]

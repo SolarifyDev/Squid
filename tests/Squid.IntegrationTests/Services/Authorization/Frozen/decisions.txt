@@ -494,6 +494,13 @@ ForceCancelServerTaskCommand | the other space                                  
 ForceCancelServerTaskCommand | a deleted project                                 : Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- -------- -------- -----Y-- --YYY-
 ForceCancelServerTaskCommand | a deleted project of the other space              : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- ----YYY- ----Y-
 ForceCancelServerTaskCommand | ids that do not exist                             : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
+ForgetAppKeptFilesCommand | naming nothing                                       : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+ForgetAppKeptFilesCommand | Shop in Test                                         : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+ForgetAppKeptFilesCommand | Billing in Production                                : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+ForgetAppKeptFilesCommand | the other space                                      : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+ForgetAppKeptFilesCommand | a deleted project                                    : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+ForgetAppKeptFilesCommand | a deleted project of the other space                 : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+ForgetAppKeptFilesCommand | ids that do not exist                                : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 GenerateKubernetesAgentInstallScriptCommand | in Main                            : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
 GenerateKubernetesAgentInstallScriptCommand | in Other                           : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- ----YYY- -Y--Y-
 GenerateKubernetesAgentInstallScriptCommand | in no space                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- -Y--Y-
@@ -508,6 +515,13 @@ GenerateTentacleInstallScriptCommand | in Other                                 
 GenerateTentacleInstallScriptCommand | in no space                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- -Y--Y-
 GetActionTypeRequest | in Main                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetAgentContextRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetAppKeptFilesRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppKeptFilesRequest | Shop in Test                                            : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetAppKeptFilesRequest | Billing in Production                                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetAppKeptFilesRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetAppKeptFilesRequest | a deleted project                                       : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetAppKeptFilesRequest | a deleted project of the other space                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetAppKeptFilesRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppRequest | naming nothing                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppRequest | Shop in Test                                                     : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
 GetAppRequest | Billing in Production                                            : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-

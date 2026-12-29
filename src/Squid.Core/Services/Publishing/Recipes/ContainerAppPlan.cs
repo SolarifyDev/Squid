@@ -41,12 +41,10 @@ public static class ContainerAppPlan
     public static string VariableB64(string variable) => "'#{" + variable + " | ToBase64}'";
 
     /// <summary>As <see cref="VariableB64"/>, for an input that may not have been given: the placeholder is then empty, and the script keeps the value rendered into it.</summary>
-    public static string OptionalInputB64(string input)
-    {
-        var variable = PlanInputVariables.Name(input);
+    public static string OptionalInputB64(string input) => OptionalVariableB64(PlanInputVariables.Name(input));
 
-        return "'#{if " + variable + "}#{" + variable + " | ToBase64}#{/if}'";
-    }
+    /// <summary>As <see cref="VariableB64"/>, for a variable that may not be there: the placeholder is then empty.</summary>
+    public static string OptionalVariableB64(string variable) => "'#{if " + variable + "}#{" + variable + " | ToBase64}#{/if}'";
 
     /// <summary>
     /// The readable part of the container and image name: <c>squid-</c> and the slugged package id. A slug longer than the cap is cut and a short hash of the whole id is

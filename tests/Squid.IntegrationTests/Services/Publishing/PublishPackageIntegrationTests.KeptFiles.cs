@@ -1,14 +1,20 @@
+using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence.Entities.Apps;
 using Autofac;
 using Mediator.Net;
 using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Persistence.Entities.Events;
+using Squid.Core.Services.Apps;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
+using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Publishing;
+using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.IntegrationTests.Services.Publishing;
@@ -113,4 +119,26 @@ public partial class PublishPackageIntegrationTests
         await Run<IMediator>(mediator => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.2", KeepFolder = "" }), APersonIsThere);
         (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBeNull();
     }
+
+    [Fact]
+    public async Task TheFilesOfAnApp_AreListed_AndForgottenOnlyThroughThatApp()
+    {
+        var world = await SetUpAppAsync();
+        var server = (await QueryAsync(r => r.QueryNoTracking<Machine>(m => m.SpaceId == world.SpaceId).FirstAsync())).Id;
+        await Run<IServerVolumeStore>(s => s.RecordFilesAsync([new ServerVolume { SpaceId = world.SpaceId, MachineId = server, MachineName = "web", Volume = "squid-shop-files-1", Kind = ServerVolumeKinds.Files, Folder = "/data", ProjectId = world.ProjectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }], CancellationToken.None));
+
+        var files = (await KeptFilesAsync(world, world.ProjectId)).ShouldHaveSingleItem();
+        (files.MachineId, files.Folder, files.Volume).ShouldBe((server, "/data", "squid-shop-files-1"));
+
+        await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => ForgetAsync(world, files.Id + 1));
+        await ForgetAsync(world, files.Id);
+        (await KeptFilesAsync(world, world.ProjectId)).ShouldBeEmpty();
+
+        var said = (await QueryAsync(r => r.QueryNoTracking<Event>(e => e.ProjectId == world.ProjectId).ToListAsync())).Where(e => e.ReferencesJson?.Contains("said to be lost") == true).ShouldHaveSingleItem();
+        said.UserId.ShouldBe(world.Editor);
+    }
+
+    private async Task<List<AppKeptFilesDto>> KeptFilesAsync(AppWorld world, int projectId) => await Run<IAppKeptFilesService, List<AppKeptFilesDto>>(s => s.GetAsync(world.SpaceId, projectId, CancellationToken.None));
+
+    private Task ForgetAsync(AppWorld world, int id) => SendAsAsync<ForgetAppKeptFilesCommand, ForgetAppKeptFilesResponse>(world.Editor, new ForgetAppKeptFilesCommand { SpaceId = world.SpaceId, ProjectId = world.ProjectId, KeptFilesId = id });
 }

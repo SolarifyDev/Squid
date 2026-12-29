@@ -51,6 +51,22 @@ public class GetAppStepsResponse : SquidResponse<AppStepsDto>
 }
 
 [RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.DeploymentView)]
+[RequiresPermission(Permission.MachineView)]
+[MessageSummary("List the files Squid keeps for a published app, by server.")]
+public class GetAppKeptFilesRequest : IRequest, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.Project)]
+    public int ProjectId { get; set; }
+}
+
+public class GetAppKeptFilesResponse : SquidResponse<List<AppKeptFilesDto>>
+{
+}
+
+[RequiresPermission(Permission.ProjectView)]
 [RequiresPermission(Permission.VariableView)]
 [MessageSummary("List the variables a published app runs with, without the values of secrets.")]
 public class GetAppVariablesRequest : IRequest, ISpaceScoped

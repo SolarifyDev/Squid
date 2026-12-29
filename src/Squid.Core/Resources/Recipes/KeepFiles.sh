@@ -5,6 +5,9 @@
 # from and the volume that one had. A volume is only ever removed when its exact name and its labels say that it is this app's, and when it is certain that nobody misses it: it is older than the one
 # before, or its version never came online. Whatever else is found stays, and is named.
 KEEP_FOLDER=""
+KNOWN_FILES=""
+FILES_ELSEWHERE=""
+SERVER_NAME=""
 KEEP_LIMIT_MB={{KeepLimitMegabytes}}
 KEEP_SPARE_MB=2048
 LINE_BREAK=$'\n'
@@ -18,6 +21,10 @@ FILES_TO_COPY=0
 FILES_MOUNT=()
 
 read_optional_squid_var KEEP_FOLDER "the folder to keep" {{KeepFolderB64}}
+read_optional_squid_var KNOWN_FILES "the files it kept here" {{KnownFilesB64}}
+read_optional_squid_var FILES_ELSEWHERE "the files it kept on other servers" {{FilesElsewhereB64}}
+read_optional_squid_var SERVER_NAME "the name of this server" {{ServerNameB64}}
+SERVER_NAME="${SERVER_NAME:-$(hostname 2>/dev/null || true)}"
 
 # The server has checked it. It is checked here too, because it becomes part of an option of docker.
 case "$KEEP_FOLDER" in
@@ -90,6 +97,8 @@ volume_in() { docker container inspect --format "{{range .Mounts}}{{if and (eq .
 find_live() { LIVE_ID="$(docker ps -aq --no-trunc --filter "name=^${CONTAINER_NAME}\$")"; }
 
 is_one_of() {
+  if [ -z "$1" ]; then return 1; fi
+
   case $'\n'"$2"$'\n' in
     *$'\n'"$1"$'\n'*) return 0 ;;
     *) return 1 ;;
@@ -131,7 +140,32 @@ settle_interrupted_files() {
   remove_container "$PREVIOUS_NAME"
 }
 
-fail_unclear() { fail_because kept_files_unclear "" "$1 Squid does not guess which files are the right ones, so nothing was changed. On this server, look at them and remove what you do not need ('docker volume rm NAME'), then publish again."; }
+fail_unclear() { fail_because kept_files_unclear "" "$1 Squid does not guess which files are the right ones, so nothing was changed. On the server '$SERVER_NAME', look at them and remove what you do not need ('docker volume rm NAME'), then publish again."; }
+
+# Squid remembers the volumes it made, the newest first. When that one is not there, starting the app would look as if all went well, with its data gone, or with that of an older version.
+fail_if_files_are_gone() {
+  local folder volume others=""
+
+  if [ -n "$1" ]; then others=" There are older ones, in ${1//$LINE_BREAK/, }, which Squid does not take in their place."; fi
+
+  while read -r folder volume; do
+    if [ "$folder" != "$KEEP_FOLDER" ]; then continue; fi
+    if is_one_of "$volume" "$1"; then return 0; fi
+
+    fail_because kept_files_gone "" "The files kept in '$KEEP_FOLDER' are not on the server '$SERVER_NAME' any more: the Docker volume '$volume' is not there.$others The app would start without them, so nothing was changed. Bring the volume back. If the files are lost, say so on the app's page in Squid, then publish again."
+  done <<< "$KNOWN_FILES"
+}
+
+# Only told when Squid knows of none here: the app moved, or another server got its role.
+fail_if_files_are_elsewhere() {
+  local folder server
+
+  while read -r folder server; do
+    if [ "$folder" != "$KEEP_FOLDER" ]; then continue; fi
+
+    fail_because kept_files_elsewhere "" "The files kept in '$KEEP_FOLDER' are on the server '$server' and not on '$SERVER_NAME'. The app would start here without them, so nothing was changed. Publish it to '$server'. If the files there are not needed any more, say so on the app's page in Squid, then publish again."
+  done <<< "$FILES_ELSEWHERE"
+}
 
 find_kept_files() {
   local volumes
@@ -148,10 +182,12 @@ find_kept_files() {
     if is_one_of "$FILES_BEFORE" "$volumes"; then return 0; fi
 
     FILES_BEFORE=""
-
-    if [ -n "$volumes" ]; then fail_unclear "The running version does not use the kept files of '$KEEP_FOLDER', but there are some: ${volumes//$LINE_BREAK/, }."; fi
-    return 0
   fi
+
+  fail_if_files_are_elsewhere
+  fail_if_files_are_gone "$volumes"
+
+  if [ -n "$LIVE_ID" ] && [ -n "$volumes" ]; then fail_unclear "The running version does not use the kept files of '$KEEP_FOLDER', but there are some: ${volumes//$LINE_BREAK/, }."; fi
 
   case "$volumes" in
     *$'\n'*) fail_unclear "The app has no container on this server, but several volumes with files of '$KEEP_FOLDER': ${volumes//$LINE_BREAK/, }." ;;
@@ -368,6 +404,7 @@ keep_new_files() {
     if [ "$volume" != "$current" ] && [ "$volume" != "$before" ]; then others="$others, $volume"; fi
   done
 
+  report keptFiles folder "$KEEP_FOLDER" volume "$current" before "$before"
   log "The files in '$KEEP_FOLDER' are kept in the Docker volume '$current'. This is no backup."
   if [ -n "$others" ]; then log "There are more files of '$KEEP_FOLDER', in ${others#, }. Squid does not remove them, because it is not certain that nothing in them is missing from the current ones."; fi
 }
