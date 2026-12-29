@@ -38,6 +38,10 @@ public class PublishPreviewDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BuildDescription Build { get; set; }
 
+    /// <summary>What becomes of the files the app keeps; left out for an app that keeps none and did not before.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishPreviewKeptFilesDto KeptFiles { get; set; }
+
     /// <summary>The package's scripts this publish is the first to leave out. Null when there is nothing to say: the package has none, the app was asked before, or the version has a release already.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
@@ -161,4 +165,17 @@ public class PublishPreviewChangedStepsDto
 
     /// <summary>One of <see cref="PublishStepsAnswers"/>.</summary>
     public string Answer { get; set; }
+}
+
+/// <summary>The folder an app keeps from version to version, before and after a publish.</summary>
+public class PublishPreviewKeptFilesDto
+{
+    /// <summary>The folder whose files the new version gets; null when it keeps none any more.</summary>
+    public string Folder { get; set; }
+
+    /// <summary>The folder kept until now; null when there was none. Files of another folder than <see cref="Folder"/> stay on the server, and the app no longer has them.</summary>
+    public string FolderBefore { get; set; }
+
+    /// <summary>A folder with more than this is not copied while the app is offline; the publish stops before that.</summary>
+    public int LimitMegabytes { get; set; }
 }

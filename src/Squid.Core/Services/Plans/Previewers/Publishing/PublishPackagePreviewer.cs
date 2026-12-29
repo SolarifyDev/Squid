@@ -115,6 +115,8 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
 
         foreach (var (name, value) in publish.Inputs) yield return $"Set {V(name)} = {V(value)} for {V(publish.Deployment.EnvironmentName)}";
 
+        foreach (var line in KeptFilesLines(publish.KeptFiles)) yield return line;
+
         foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.Part == null ? string.Empty : $" of the part {V(variable.Part)}")}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead" : string.Empty)}";
 
         foreach (var part in publish.Parts ?? []) yield return PartLine(part);
@@ -124,6 +126,18 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         foreach (var line in ReleaseLines(publish.Release)) yield return line;
 
         yield return $"Deploy to {V(publish.Deployment.EnvironmentName)} (#{publish.Deployment.EnvironmentId}) on {Join(publish.Deployment.Targets)} (roles {Join(publish.Deployment.TargetRoles)})";
+    }
+
+    // A person who reads that files are kept expects a backup, and that going back brings them back. Neither is so.
+    private static IEnumerable<string> KeptFilesLines(PublishPreviewKeptFilesDto files)
+    {
+        if (files?.Folder != null)
+        {
+            yield return $"The new version gets a copy of the files in {V(files.Folder)}, made while the app is offline. With more than {files.LimitMegabytes} MB there, nothing is changed and the publish fails";
+            yield return "If the new version fails right after it came online, the version before starts again with its own files, and what was written in between is lost. Going back to an earlier version later does not bring earlier files back. This is no backup";
+        }
+
+        if (files?.FolderBefore != null && files.FolderBefore != files.Folder) yield return $"The files kept in {V(files.FolderBefore)} until now stay on the server, but the app no longer has them";
     }
 
     // Whoever approves the plan reads what is built, started and opened, and for a changed part what it was. A value is never cut short: its end would be approved unseen.

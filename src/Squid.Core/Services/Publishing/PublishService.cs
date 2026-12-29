@@ -154,7 +154,10 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     private async Task EnsureRecipeRunsOnTargetsAsync(CancellationToken ct)
     {
         var machines = await readers.Machines.GetMachinesByFilterAsync([_ctx.Command.EnvironmentId], _ctx.TargetRoles.ToHashSet(StringComparer.OrdinalIgnoreCase), ct).ConfigureAwait(false);
-        var found = machines.Where(m => m.SpaceId == _ctx.Package.SpaceId && IsPlacedOn(m.Id)).Select(m => TargetKinds.Of(m.Endpoint)).OfType<ActionTargetKind>().Distinct().Order().ToList();
+        var placed = machines.Where(m => m.SpaceId == _ctx.Package.SpaceId && IsPlacedOn(m.Id)).ToList();
+        var found = placed.Select(m => TargetKinds.Of(m.Endpoint)).OfType<ActionTargetKind>().Distinct().Order().ToList();
+
+        EnsureFilesAreOnOneServer(placed);
 
         if (found.Count == 0 || RunsOn(_ctx.Recipe, found)) return;
 
@@ -261,7 +264,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     }
 
     // Also with nothing changed here: a value corrected on the Variables page is meant for the next publish, whichever version it is. A release may also still name a folder the app kept before.
-    private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment || _ctx.KeptFolderHere;
+    private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment || _ctx.FolderBefore != null;
 
     // The checks a deployment makes when it is created (the lifecycle lets this release go to the environment, the roles have targets), made before the commit so a refusal keeps nothing.
     private async Task EnsureDeployableAsync(CancellationToken ct)
@@ -357,7 +360,10 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public Dictionary<string, string> Inputs { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool KeepsFiles { get; set; }
         public bool KeepsFolderHere { get; set; }
-        public bool KeptFolderHere { get; set; }
+
+        // What was stored for this environment until now: null when nothing ever was, empty when the app stopped keeping a folder.
+        public string FolderBefore { get; set; }
+
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
         public OwnStepsReview OwnSteps { get; set; }

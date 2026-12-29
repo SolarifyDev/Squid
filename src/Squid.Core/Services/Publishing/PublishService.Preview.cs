@@ -252,6 +252,7 @@ public sealed partial class PublishService
             Parts = _ctx.Parts == null ? null : PartsOfApp.Changes(_ctx.PartsBefore, _ctx.Parts),
             StoredPartVariables = _ctx.Variables.StoredForParts.Count == 0 ? null : _ctx.Variables.StoredForParts,
             Build = _ctx.Plan.Build,
+            KeptFiles = DescribeKeptFiles(),
             PackageScripts = _ctx.PackageScripts,
             ChangedSteps = DescribeChangedSteps(),
             Release = DescribeRelease(),

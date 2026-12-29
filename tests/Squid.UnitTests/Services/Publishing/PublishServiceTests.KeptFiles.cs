@@ -1,4 +1,5 @@
 using System.Linq;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Message.Commands.Publishing;
@@ -14,9 +15,11 @@ public partial class PublishServiceTests
 
     private void Keeps(params (int Environment, string Folder)[] stored) => _data.Setup(d => d.FindEnvironmentVariableValuesAsync(71, KeepVariable, It.IsAny<CancellationToken>())).ReturnsAsync(stored.ToDictionary(s => s.Environment, s => s.Folder));
 
-    private static PublishPackageCommand Keeping(string folder, string recipe = null)
+    // Files are kept on one server, and the other tests have two.
+    private PublishPackageCommand Keeping(string folder, string recipe = null)
     {
         var command = Command(recipe);
+        _targets = [Server(1)];
 
         if (folder != null) command.Inputs["keepFolder"] = folder;
 
@@ -61,6 +64,59 @@ public partial class PublishServiceTests
         await Service().PublishAsync(Keeping("/data/"), CancellationToken.None);
 
         _applications.Single().InputValues["keepFolder"].ShouldBe("/data");
+    }
+
+    private static Machine Server(int id) => new() { Id = id, Name = $"web-0{id}", SpaceId = SpaceId };
+
+    [Theory]
+    [InlineData("/data", null, true)]
+    [InlineData(null, "/data", true)]     // a second server got the role since
+    [InlineData("", "/data", false)]
+    [InlineData(null, null, false)]
+    public async Task OnSeveralServers_NoFolderIsKept_AsEachWouldHaveFilesOfItsOwn(string given, string stored, bool refused)
+    {
+        GivenAnAppThatKeeps(stored == null ? [] : [(5, stored)]);
+        PreviewsAsANewProject();
+        var command = Keeping(given);
+        _targets = [Server(2), Server(1), new Machine { Id = 3, Name = "elsewhere", SpaceId = SpaceId + 1 }];
+
+        foreach (var act in new Func<Task>[] { () => Service().PublishAsync(command, CancellationToken.None), () => Service().PreviewAsync(command, CancellationToken.None) })
+        {
+            var thrown = await Record.ExceptionAsync(act);
+
+            if (!refused) thrown.ShouldBeNull();
+            else thrown.ShouldBeOfType<RecipeInputInvalidException>().ShouldSatisfyAllConditions(r => r.Input.ShouldBe("keepFolder"), r => r.Reason.ShouldContain("2 servers (web-01, web-02)"));
+        }
+    }
+
+    // The page chose the server of the app; others may have the same role.
+    [Fact]
+    public async Task AnAppPlacedOnOneServer_CanKeepAFolder_WhoeverElseHasItsRole()
+    {
+        GivenAnAppThatKeeps();
+        var command = Keeping("/data");
+        _targets = [Server(1), Server(2)];
+
+        await Service().PublishAsync(command, new PublishPlacement([2]), CancellationToken.None);
+
+        _applications.Single().InputValues["keepFolder"].ShouldBe("/data");
+    }
+
+    [Theory]
+    [InlineData(null, null, null, null)]
+    [InlineData("/data", null, "/data", null)]
+    [InlineData(null, "/data", "/data", "/data")]
+    [InlineData("/data", "/old", "/data", "/old")]
+    [InlineData("", "/old", null, "/old")]
+    [InlineData(null, "", null, null)]     // it stopped long ago
+    public async Task ThePreview_SaysWhichFilesAreKept_AndWhichWereUntilNow(string given, string stored, string folder, string before)
+    {
+        GivenAnAppThatKeeps(stored == null ? [] : [(5, stored)]);
+        PreviewsAsANewProject();
+
+        var kept = (await Service().PreviewAsync(Keeping(given), CancellationToken.None)).KeptFiles;
+
+        (kept?.Folder, kept?.FolderBefore, kept?.LimitMegabytes).ShouldBe((folder, before, folder == null && before == null ? null : 1024));
     }
 
     [Fact]
