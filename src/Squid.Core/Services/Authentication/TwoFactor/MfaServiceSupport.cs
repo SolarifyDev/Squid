@@ -222,7 +222,8 @@ internal static class MfaServiceSupport
         IUnitOfWork unitOfWork,
         int userId,
         string userName,
-        bool preferRequestActor = false)
+        bool preferRequestActor = false,
+        IRepository repository = null)
     {
         if (rateLimiter == null || eventService == null || unitOfWork == null || userId <= 0)
             return;
@@ -233,18 +234,25 @@ internal static class MfaServiceSupport
             if (blockState == null)
                 return;
 
+            var resolvedUserName = userName;
+            if (string.IsNullOrEmpty(resolvedUserName) && repository != null)
+            {
+                var snapshot = await ReadUserSnapshotAsync(repository, userId, CancellationToken.None).ConfigureAwait(false);
+                resolvedUserName = snapshot?.UserName;
+            }
+
             await eventService.RecordAsync(new RecordEventRequest
             {
                 Category = EventCategory.UserTwoFactorRateLimited,
                 SpaceId = 0,
                 DocumentId = userId,
                 ActorUserId = userId,
-                ActorUsername = userName ?? string.Empty,
+                ActorUsername = resolvedUserName ?? string.Empty,
                 PreferRequestActor = preferRequestActor,
                 References = new DocumentEventReferences
                 {
                     DocumentType = nameof(UserAccount),
-                    Name = userName ?? string.Empty,
+                    Name = resolvedUserName ?? string.Empty,
                     DocumentId = userId,
                     Changes =
                     [

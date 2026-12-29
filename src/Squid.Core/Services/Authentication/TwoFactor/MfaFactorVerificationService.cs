@@ -100,12 +100,8 @@ public sealed class MfaFactorVerificationService(
         }
         catch (MfaVerificationFailedException)
         {
-            if (eventService != null && unitOfWork != null)
-            {
-                var userSnapshot = await MfaServiceSupport.ReadUserSnapshotAsync(repository, userId, CancellationToken.None).ConfigureAwait(false);
-                await MfaServiceSupport.TryAuditAccountLockoutAsync(rateLimiter, eventService, unitOfWork, userId, userSnapshot?.UserName).ConfigureAwait(false);
-            }
-
+            await MfaServiceSupport.TryAuditAccountLockoutAsync(
+                rateLimiter, eventService, unitOfWork, userId, userName: null, repository: repository).ConfigureAwait(false);
             throw;
         }
         catch (Exception)

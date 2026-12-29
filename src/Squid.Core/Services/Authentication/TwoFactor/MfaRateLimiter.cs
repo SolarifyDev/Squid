@@ -299,7 +299,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
             return await _repository.ExecuteDeleteAsync<MfaRateLimit>(
                 r => r.WindowStartedAt <= cutoff
                     && (r.BlockedUntil == null || r.BlockedUntil <= now)
-                    && (r.Scope != MfaRateLimitScopes.Account || r.ConsecutiveBlocks == 0 || r.WindowStartedAt <= backoffDecayCutoff),
+                    && (r.Scope != MfaRateLimitScopes.Account
+                        || r.ConsecutiveBlocks == 0
+                        || (r.WindowStartedAt <= backoffDecayCutoff && (r.BlockedUntil == null || r.BlockedUntil <= backoffDecayCutoff))),
                 ct).ConfigureAwait(false);
         }
 
@@ -312,7 +314,11 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                     SELECT ctid FROM mfa_rate_limit
                     WHERE window_started_at <= {cutoff}
                       AND (blocked_until IS NULL OR blocked_until <= {now})
-                      AND (scope <> {MfaRateLimitScopes.Account} OR consecutive_blocks = 0 OR window_started_at <= {backoffDecayCutoff})
+                      AND (
+                          scope <> {MfaRateLimitScopes.Account}
+                          OR consecutive_blocks = 0
+                          OR (window_started_at <= {backoffDecayCutoff} AND (blocked_until IS NULL OR blocked_until <= {backoffDecayCutoff}))
+                      )
                     LIMIT {MfaServiceSupport.PurgeBatchSize}
                 )
                 """, ct).ConfigureAwait(false);

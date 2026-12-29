@@ -362,7 +362,14 @@ public sealed class MfaEnrollmentService(
         {
             var jti = httpContext.User?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
             if (!string.IsNullOrWhiteSpace(jti))
-                return $"session:{jti.Trim()}";
+            {
+                var trimmedJti = jti.Trim();
+                if (trimmedJti.Length <= 64)
+                    return $"session:{trimmedJti}";
+
+                var jtiHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(trimmedJti)));
+                return $"session:sha256:{jtiHash[..32]}";
+            }
 
             var authHeader = httpContext.Request?.Headers.Authorization.ToString();
             if (!string.IsNullOrWhiteSpace(authHeader))
