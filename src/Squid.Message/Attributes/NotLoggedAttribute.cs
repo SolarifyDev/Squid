@@ -8,4 +8,6 @@ namespace Squid.Message.Attributes;
 [AttributeUsage(AttributeTargets.Property)]
 public sealed class NotLoggedAttribute : Attribute
 {
+    /// <summary>The line also shows the SHA-256 of a text, so that two of them can be told apart.</summary>
+    public bool WithSha256 { get; set; }
 }

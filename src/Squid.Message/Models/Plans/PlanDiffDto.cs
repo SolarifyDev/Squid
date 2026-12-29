@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Squid.Message.Attributes;
 
 namespace Squid.Message.Models.Plans;
 
@@ -31,8 +32,10 @@ public class PlanFieldChangeDto
 {
     public string Path { get; set; }
 
+    [NotLogged]
     public JsonElement? Current { get; set; }
 
+    [NotLogged]
     public JsonElement? Requested { get; set; }
 
     public bool IsSecret { get; set; }

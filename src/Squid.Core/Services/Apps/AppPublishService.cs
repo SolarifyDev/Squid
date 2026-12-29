@@ -179,6 +179,7 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
             TargetRoles = _ctx.Roles,
             Inputs = _ctx.Inputs,
             Variables = _ctx.Command.Variables ?? [],
+            Dockerfile = _ctx.Command.Dockerfile,
             ConfirmedPublicNames = _ctx.Command.ConfirmedPublicNames ?? [],
             WithoutPackageScripts = _ctx.Command.WithoutPackageScripts,
             Steps = _ctx.Command.Steps,

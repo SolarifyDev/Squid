@@ -3,8 +3,10 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Constants;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing.PublicValueChecks;
 
@@ -56,12 +58,16 @@ internal sealed class ReleasePublicValues(IDeployRecipeRegistry registry, IPubli
             {
                 // Publishing asked about exactly this file a moment ago. Without an encryption key its answer is stored nowhere.
                 if (askedSha256 != null && string.Equals(package.Sha256, askedSha256, StringComparison.OrdinalIgnoreCase)) continue;
+                if (BuildsItsOwn(project, package)) continue;
 
                 guard.EnsureConfirmed(await guard.ReviewAsync(package, ct).ConfigureAwait(false));
             }
     }
 
-    private bool IsBuilt(Project project) => registry.Find(PublishedProjectMarker.TryParse(project.Json)?.Recipe)?.Declaration.Builds == true;
+    private bool IsBuilt(Project project) => PublishedProjectMarker.TryParse(project.Json) is { } app && (DockerfileOfApp.IsBuiltBy(app) || registry.Find(app.Recipe)?.Declaration.Builds == true);
+
+    // A Dockerfile in the version goes before the one the app was given, and is built as it always was, without a question.
+    private static bool BuildsItsOwn(Project project, BuiltInPackage package) => DockerfileOfApp.IsBuiltBy(PublishedProjectMarker.TryParse(project.Json)) && PackageFactsJson.Deserialize(package.Facts)?.Is(PackageFactKeys.MarkerDockerfile) == true;
 
     // Every file the step could get: a request may name the step more than once, and leave out the package's name or give another one. Without a version, as with a variable in its place, or with one that is not stored here
     // nobody can look into it before it is built.

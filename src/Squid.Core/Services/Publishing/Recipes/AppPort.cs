@@ -1,8 +1,10 @@
+using Squid.Core.Services.Publishing.Inspectors.Variables;
+using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing.Recipes;
 
-/// <summary>Tells an app built from its own Dockerfile the port it is to listen on, in <c>PORT</c>, when its project names that variable and its image does not set it. Any other app keeps the script it always had.</summary>
+/// <summary>Tells an app built from its own Dockerfile the port it is to listen on, in <c>PORT</c>, when its project, or the Dockerfile it was given, names that variable and its image does not set it. Any other app keeps the script it always had.</summary>
 public static class AppPort
 {
     private const string Template = "AppPort";
@@ -23,5 +25,5 @@ public static class AppPort
         values["DockerRun"] = "docker_run_with_port";
     }
 
-    private static bool IsNamed(RecipeRenderContext context) => context.Facts.Is(PackageFactKeys.PortNamed);
+    private static bool IsNamed(RecipeRenderContext context) => context.Facts.Is(PackageFactKeys.PortNamed) || AppDockerfilePlan.IsUsed(context) && PortInspector.IsNamedIn(context.Dockerfile.Text);
 }

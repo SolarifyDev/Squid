@@ -50,6 +50,13 @@ public class PublishPackageCommand : ICommand, ISpaceScoped, ITakesPersonsDecisi
     public List<AppPart> Parts { get; set; }
 
     /// <summary>
+    /// Optional: a Dockerfile for the app, when its project has none. Left out, the app keeps the one it has; an empty text takes it away. It is checked, kept with the app and used from this version on. A Dockerfile the project
+    /// brings itself is always used instead. An app of several parts takes none.
+    /// </summary>
+    [NotLogged(WithSha256 = true)]
+    public string Dockerfile { get; set; }
+
+    /// <summary>
     /// Optional: publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it, the first publish that would leave them out is refused and names them; later ones are not.
     /// </summary>
     public bool WithoutPackageScripts { get; set; }

@@ -77,7 +77,8 @@ public static class ContainerAppPlan
             ["HealthPath"] = ShellQuote.Literal(PackageFactKeys.SquidHealthPath, healthPath),
             ["HealthPathInputB64"] = OptionalInputB64(PlanInputNames.HealthPath),
             ["HealthTimeoutSeconds"] = HealthTimeoutSeconds.ToString(CultureInfo.InvariantCulture),
-            ["InstallDirB64"] = VariableB64(InstallDirVariable)
+            ["InstallDirB64"] = VariableB64(InstallDirVariable),
+            ["AlsoReported"] = string.Empty
         };
     }
 
