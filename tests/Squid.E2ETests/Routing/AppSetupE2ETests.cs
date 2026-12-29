@@ -12,6 +12,7 @@ using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Settings.Git;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.LiveEvents;
 using Squid.E2ETests.Routing.Feeds;
@@ -19,6 +20,7 @@ using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Constants;
 using Squid.Message.Models.LiveEvents;
+using Squid.UnitTests.Services.Git;
 using Xunit;
 
 namespace Squid.E2ETests.Routing;
@@ -42,6 +44,7 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
         async Task IAsyncLifetime.InitializeAsync()
         {
             await InitializeAsync();
+            Services.GetRequiredService<GitSourceSetting>().TrustedHosts = ["localhost"];
             await PackageFiles.UseSeededStoreAtAsync(this, _root);
             await PackageFiles.SeedPublishTargetAsync(this, "web");
         }
@@ -246,6 +249,98 @@ public class AppSetupE2ETests(AppSetupE2ETests.Host fixture) : IClassFixture<App
 
         await EndDeploymentAsync(waiting, "Success");
         await AdvanceAsync(started);
+    }
+
+    // The whole way of a private repository: asked for a token, given once, the next version by the address alone, and taken away. No answer ever holds the token, and an AI agent neither gives nor removes one.
+    [Theory]
+    [InlineData(Credential.Jwt)]
+    [InlineData(Credential.ApiKey)]
+    public async Task ThePrivateRepository_OfAnApp_NeedsItsTokenOnce(Credential credential)
+    {
+        var logs = new CapturingLogSink();
+        MultiplexCapturingSink.Instance.Register(logs);
+        await using var git = await GitHost.StartAsync();
+        var repository = git.Server.Create("private/shop", ("index.html", "one"));
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+        var machineId = (await NewAppAsync()).MachineId;
+        var address = $"{git.Server.Url}/private/shop";
+        var name = $"Shop {Guid.NewGuid():N}"[..20];
+
+        var asked = await PublishAsync(new { name, machineId, sourceAddress = address });
+        (asked.Data!["resultCode"]!.GetValue<string>(), asked.Data["help"]!["fields"]!.ToJsonString()).ShouldBe(("source_needs_token", """["accessToken","sourceAddress"]"""));
+
+        var first = await PublishAsync(new { name, machineId, sourceAddress = address, accessToken = GitHttpsServer.Token });
+        StatusOf(first).ShouldBe("Waiting", first.Raw);
+        var app = $"/api/v2/apps/{first.Data!["projectId"]}";
+        await EndDeploymentAsync(first, "Success");
+        await AdvanceAsync(first);
+
+        var shown = (await SendAsync(HttpMethod.Get, app)).Data!["source"]!;
+        (shown["address"]!.GetValue<string>(), shown["hasAccessToken"]!.GetValue<bool>()).ShouldBe((address, true));
+
+        repository.Commit("two", ("index.html", "two"));
+        var second = await PublishAsync(new { projectId = first.Data["projectId"]!.GetValue<int>(), sourceAddress = shown["address"]!.GetValue<string>() });
+        StatusOf(second).ShouldBe("Waiting", second.Raw);
+        await EndDeploymentAsync(second, "Success");
+        await AdvanceAsync(second);
+
+        var key = await _api.PostAsync(publisher, "/api/v2/users/me/api-keys", new { purpose = "agent", kind = (int)Squid.Message.Enums.Account.ApiKeyKind.AiAgent });
+        var agent = new DeliveryCaller(null, key.Data!["apiKey"]!.GetValue<string>());
+        (await _api.SendAsync(agent, Credential.ApiKey, 1, HttpMethod.Delete, $"{app}/source/access-token")).Status.ShouldBe(HttpStatusCode.Forbidden);
+        var stranger = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.SpaceOwner, 2);
+        (await _api.SendAsync(stranger, credential, 2, HttpMethod.Delete, $"{app}/source/access-token")).Status.ShouldNotBe(HttpStatusCode.OK);
+        var viewer = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.ProjectViewer, 1);
+        (await _api.GetAsync(viewer, app)).Data!.AsObject().ContainsKey("source").ShouldBeFalse("only whoever may change the app reads where it comes from");
+
+        (await SendAsync(HttpMethod.Delete, $"{app}/source/access-token")).Status.ShouldBe(HttpStatusCode.OK);
+        (await SendAsync(HttpMethod.Get, app)).Data!["source"]!["hasAccessToken"]!.GetValue<bool>().ShouldBeFalse();
+        MultiplexCapturingSink.Instance.Unregister(logs);
+        logs.ContainsMessage("StartAppSetupCommand").ShouldBeTrue("the log does hold the command");
+        logs.ContainsMessage(GitHttpsServer.Token).ShouldBeFalse();
+
+        async Task<DeliveryResponse> PublishAsync(object body)
+        {
+            var started = await SendAsync(HttpMethod.Post, Setups, body);
+            started.Status.ShouldBe(HttpStatusCode.OK, started.Raw);
+            await AdvanceAsync(started);
+
+            return await SendAsync(HttpMethod.Get, $"{Setups}/{started.Data!["id"]}");
+        }
+
+        async Task<DeliveryResponse> SendAsync(HttpMethod method, string path, object body = null)
+        {
+            var answer = await _api.SendAsync(publisher, credential, 1, method, path, body);
+            answer.Raw.ShouldNotContain(GitHttpsServer.Token);
+
+            return answer;
+        }
+    }
+
+    // The mistake is named, never the value: a refusal is written to the log and shown on the page.
+    [Fact]
+    public async Task ARefusedToken_IsNotRepeatedInTheAnswer()
+    {
+        var publisher = await DeliverySeed.CreateCallerAsync(fixture, BuiltInRoles.AgentPublisher, 1);
+
+        var refused = await _api.PostAsync(publisher, Setups, new { sourceAddress = "https://github.com/acme/shop", accessToken = "hunter2 hunter2" });
+
+        refused.Status.ShouldBe(HttpStatusCode.BadRequest, refused.Raw);
+        refused.Raw.ShouldNotContain("hunter2");
+    }
+
+    private sealed class GitHost : IAsyncDisposable
+    {
+        public GitHttpsServer Server { get; } = new();
+
+        public static async Task<GitHost> StartAsync()
+        {
+            var host = new GitHost();
+            await host.Server.InitializeAsync();
+
+            return host;
+        }
+
+        public async ValueTask DisposeAsync() => await Server.DisposeAsync();
     }
 
     // An app that is online gets its first variable. Its version was published without any, so publishing that one directly is refused; the run a person starts publishes the same files as a version of their own.

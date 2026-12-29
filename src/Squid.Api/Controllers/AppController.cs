@@ -112,4 +112,14 @@ public class AppController(IMediator mediator) : ControllerBase
 
         return Ok(response);
     }
+
+    /// <summary>Forgets the access token kept for the app's private repository. The version online stays; the next publish from there needs a token again.</summary>
+    [CanonicalRoute("DELETE", "{projectId:int}/source/access-token")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RemoveAppAccessTokenResponse))]
+    public async Task<IActionResult> RemoveAppAccessTokenAsync([FromRoute] int projectId, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<RemoveAppAccessTokenCommand, RemoveAppAccessTokenResponse>(new RemoveAppAccessTokenCommand { ProjectId = projectId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }

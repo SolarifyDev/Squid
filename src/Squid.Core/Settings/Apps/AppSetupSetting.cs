@@ -36,6 +36,9 @@ public class AppSetupSetting : IConfigurationSetting
     /// <summary>The same for all spaces together: they share the workers of the servers with the deployments.</summary>
     public int MaxFetching { get; set; } = 10;
 
+    /// <summary>How long the access token of a publish that made no app is kept, so that the same person need not enter it again when they try once more.</summary>
+    public TimeSpan KeepUnusedSource { get; set; } = TimeSpan.FromDays(1);
+
     /// <summary>How long a run is kept after it ended, in a space that did not choose.</summary>
     public TimeSpan KeepFinished { get; set; } = TimeSpan.FromDays(30);
 

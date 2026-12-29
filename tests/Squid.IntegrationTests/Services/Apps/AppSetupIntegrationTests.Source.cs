@@ -382,7 +382,7 @@ public partial class AppSetupIntegrationTests
 
         await Run<IAppSetupStore>(async store =>
         {
-            Task<int?> AddRunAsync(int spaceId, int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = spaceId, UserId = world.Owner.UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, new AppSetupExtras(null, []), new AppSetupLimits(100, 100, 100, 100, 2), CancellationToken.None);
+            Task<int?> AddRunAsync(int spaceId, int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = spaceId, UserId = world.Owner.UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, new AppSetupExtras(null, null, []), new AppSetupLimits(100, 100, 100, 100, 2), CancellationToken.None);
 
             const string source = """{"address":"https://github.com/acme/shop"}""";
 
@@ -463,7 +463,7 @@ public partial class AppSetupIntegrationTests
 
         await Run<IAppSetupStore>(async store =>
         {
-            Task<int?> AddRunAsync(int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, new AppSetupExtras(null, []), limits, CancellationToken.None);
+            Task<int?> AddRunAsync(int i, string source) => store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = source == null ? "1.0.0" : null, Source = source }, new AppSetupExtras(null, null, []), limits, CancellationToken.None);
 
             var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(async i => await Record.ExceptionAsync(() => AddRunAsync(i, """{"address":"https://github.com/acme/shop"}"""))));
 

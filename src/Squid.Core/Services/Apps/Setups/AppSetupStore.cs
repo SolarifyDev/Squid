@@ -1,6 +1,7 @@
 using Npgsql;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.Assistant.Conversations;
 using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Publishing.PublicValueChecks;
@@ -18,10 +19,10 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*), count(*) FILTER (WHERE user_id = $2 AND step = 'Fetch'), count(*) FILTER (WHERE step = 'Fetch'), (SELECT count(*) FROM app_setup_run WHERE step = 'Fetch' AND status IN ('Queued', 'Running', 'Waiting')) FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
 
     private const string InsertSql = """
-        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, source, package_sha256, max_publishes, approved_until, without_package_scripts, steps, steps_sha256, had_variables)
+        INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, source, package_sha256, max_publishes, approved_until, without_package_scripts, steps, steps_sha256, had_variables, protected_access_token)
         SELECT $1, $2, $3::int, $4::int, $5::int, $6::text, $7::int, $8, $9::text, $10::int, $11::text, $12::text, 'Queued', CASE WHEN $16::text IS NULL THEN 'Prepare' ELSE 'Fetch' END, COALESCE((SELECT max(id) FROM project), 0), COALESCE((SELECT max(id) FROM deployment), 0),
             $16::text::jsonb,
-            COALESCE($13::text, (SELECT p.sha256 FROM builtin_package p JOIN external_feed f ON f.id = p.feed_id WHERE f.space_id = $1 AND f.feed_type = 'BuiltIn' AND lower(p.package_id) = lower($8) AND p.version = $9)), $14::int, $15::timestamptz, $17, $18::text, $19::text, $12::text IS NOT NULL
+            COALESCE($13::text, (SELECT p.sha256 FROM builtin_package p JOIN external_feed f ON f.id = p.feed_id WHERE f.space_id = $1 AND f.feed_type = 'BuiltIn' AND lower(p.package_id) = lower($8) AND p.version = $9)), $14::int, $15::timestamptz, $17, $18::text, $19::text, $12::text IS NOT NULL, $20::text
         RETURNING id
         """;
 
@@ -40,6 +41,9 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     private const string ReleaseSql = $"UPDATE app_setup_run SET status = 'Queued', lease_owner = NULL, lease_until = NULL, failures = failures + $3 WHERE {Held}";
 
     private const string KeepFetchedSql = $"UPDATE app_setup_run SET step = 'Prepare', version = $3, package_sha256 = $4, source = $5::text::jsonb WHERE {Held}";
+
+    // Not part of WaitSql: the token goes to the app first.
+    private const string ClearAccessTokenSql = "UPDATE app_setup_run SET protected_access_token = NULL WHERE id = $1 AND protected_access_token IS NOT NULL";
 
     private const string UseCopySql = $"UPDATE app_setup_run SET copied_from = version, version = $3 WHERE {Held} AND copied_from IS NULL";
 
@@ -74,14 +78,14 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string AttemptDeploymentSql = "UPDATE app_setup_attempt SET deployment_id = $2, task_id = $3 WHERE run_id = $1 AND finished_date IS NULL";
 
-    private const string FinishSql = $"UPDATE app_setup_run SET status = $3, result_code = $4, result_detail = $5, result_reason = $6, result_field = $7, finished_date = now(), protected_variables = NULL, waiting_for = NULL, lease_owner = NULL, lease_until = NULL WHERE {Held}";
+    private const string FinishSql = $"UPDATE app_setup_run SET status = $3, result_code = $4, result_detail = $5, result_reason = $6, result_field = $7, finished_date = now(), protected_variables = NULL, protected_access_token = NULL, waiting_for = NULL, lease_owner = NULL, lease_until = NULL WHERE {Held}";
 
     private const string FinishAttemptSql = "UPDATE app_setup_attempt SET result_code = $2, result_detail = $3, finished_date = now() WHERE run_id = $1 AND finished_date IS NULL";
 
     /// <summary>Only before publishing. It asks the run's own row, which <see cref="BeginPublishSql"/> changes, so of a cancellation and a publish that meet, whichever comes second sees the first.</summary>
     private const string CancelSql = """
         WITH ended AS (
-            UPDATE app_setup_run SET status = 'Cancelled', result_code = NULL, result_detail = NULL, finished_date = now(), protected_variables = NULL, lease_owner = NULL, lease_until = NULL
+            UPDATE app_setup_run SET status = 'Cancelled', result_code = NULL, result_detail = NULL, finished_date = now(), protected_variables = NULL, protected_access_token = NULL, lease_owner = NULL, lease_until = NULL
             WHERE id = $1 AND status IN ('Queued', 'Running') AND step IN ('Fetch', 'Prepare') RETURNING id),
         attempts AS (UPDATE app_setup_attempt a SET finished_date = now() FROM ended WHERE a.run_id = ended.id AND a.finished_date IS NULL)
         SELECT id FROM ended
@@ -97,7 +101,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string EndInterruptedSql = """
         WITH ended AS (
-            UPDATE app_setup_run SET status = 'Failed', result_code = $2, result_detail = NULL, finished_date = now(), protected_variables = NULL, lease_owner = NULL, lease_until = NULL
+            UPDATE app_setup_run SET status = 'Failed', result_code = $2, result_detail = NULL, finished_date = now(), protected_variables = NULL, protected_access_token = NULL, lease_owner = NULL, lease_until = NULL
             WHERE failures >= $1 AND (status = 'Queued' OR (status = 'Running' AND lease_until < now())) RETURNING id),
         attempts AS (UPDATE app_setup_attempt a SET result_code = $2, finished_date = now() FROM ended WHERE a.run_id = ended.id AND a.finished_date IS NULL)
         SELECT id FROM ended
@@ -127,7 +131,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
         try
         {
-            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath, extras.ProtectedVariables, run.PackageSha256, run.MaxPublishes, run.ApprovedUntil, run.Source, run.WithoutPackageScripts, run.Steps, run.StepsSha256];
+            object[] values = [run.SpaceId, run.UserId, run.ApiKeyId, run.SignInVersion, run.ProjectId, run.Name, run.MachineId, run.PackageId, run.Version, run.ContainerPort, run.HealthPath, extras.ProtectedVariables, run.PackageSha256, run.MaxPublishes, run.ApprovedUntil, run.Source, run.WithoutPackageScripts, run.Steps, run.StepsSha256, extras.ProtectedAccessToken];
             var ids = await AssistantDb.QueryAsync(connection, transaction, InsertSql, values, r => r.GetInt32(0), ct).ConfigureAwait(false);
 
             await PublicValueConfirmations.InsertAsync(transaction, extras.ConfirmedPublicValues, ct).ConfigureAwait(false);
@@ -174,13 +178,20 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     // Not stopped with the server that lets go: another one can take the run at once instead of after the lease.
     public Task ReleaseAsync(int runId, int claim, bool failed) => db.ExecuteAsync(ReleaseSql, [runId, claim, failed ? 1 : 0], CancellationToken.None);
 
-    public async Task<bool> KeepFetchedAsync(int runId, int claim, AppSetupFetched fetched, CancellationToken ct)
+    public async Task<AppSourceTokenChange?> KeepFetchedAsync(int runId, int claim, AppSetupFetched fetched, CancellationToken ct)
     {
-        if (await db.ExecuteAsync(KeepFetchedSql, [runId, claim, fetched.Version, fetched.PackageSha256, fetched.Source], ct).ConfigureAwait(false) == 0) return false;
+        await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        if (await AssistantDb.ExecuteAsync(connection, transaction, KeepFetchedSql, runId, claim, fetched.Version, fetched.PackageSha256, fetched.Source).ConfigureAwait(false) == 0) return null;
+
+        var change = await AppSourceStore.KeepAsync(transaction, runId, fetched.Place, isPublished: false, ct).ConfigureAwait(false);
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         live.Changed(LiveTopic.AppSetup(runId));
 
-        return true;
+        return change;
     }
 
     public async Task<bool> UseCopyAsync(NpgsqlTransaction transaction, int runId, int claim, string version, CancellationToken ct) => await AssistantDb.ExecuteAsync(transaction.Connection, transaction, UseCopySql, runId, claim, version).ConfigureAwait(false) > 0;
@@ -194,12 +205,25 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
         return (found.Count > 0, found.FirstOrDefault());
     }
 
-    public async Task WaitForDeploymentAsync(int runId, int claim, AppSetupDeployment deployment, CancellationToken ct)
+    public async Task<AppSourceTokenChange> WaitForDeploymentAsync(int runId, int claim, AppSetupDeployment deployment, CancellationToken ct)
     {
-        if (!await WriteAsync(runId, claim, WaitSql, [deployment.ProjectId], (AttemptDeploymentSql, [deployment.DeploymentId, deployment.TaskId]), ct).ConfigureAwait(false)) return;
+        var change = AppSourceTokenChange.None;
+
+        async Task KeepSourceAsync(NpgsqlTransaction transaction)
+        {
+            if (deployment.Place == null) return;
+
+            change = await AppSourceStore.KeepAsync(transaction, runId, deployment.Place, isPublished: true, ct).ConfigureAwait(false);
+
+            await AssistantDb.ExecuteAsync(transaction.Connection, transaction, ClearAccessTokenSql, runId).ConfigureAwait(false);
+        }
+
+        if (!await WriteAsync(runId, claim, WaitSql, [deployment.ProjectId], (AttemptDeploymentSql, [deployment.DeploymentId, deployment.TaskId]), ct, KeepSourceAsync).ConfigureAwait(false)) return AppSourceTokenChange.None;
 
         // A deployment that ended before the run was waiting woke nobody. Asked after the commit, so one of the two sees the other; not on the holder's token, which may end now that nobody holds the run.
         await WakeAsync($"{WakeSql} AND r.id = $1 RETURNING r.id", [runId], CancellationToken.None).ConfigureAwait(false);
+
+        return change;
     }
 
     public Task<bool> RepairAsync(int runId, int claim, AppSetupRepair repair, CancellationToken ct) =>
@@ -208,7 +232,7 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
     public Task FinishAsync(int runId, int claim, AppSetupOutcome outcome, CancellationToken ct) => WriteAsync(runId, claim, FinishSql, [outcome.Status.ToString(), outcome.Code, outcome.Detail, outcome.Refusal?.Reason, outcome.Refusal?.Field], (FinishAttemptSql, [outcome.Code, outcome.Detail]), ct);
 
     // The run's row and its attempt together, or neither. The run's row comes first: it is where the claim is checked, and it stays locked for the second write.
-    private async Task<bool> WriteAsync(int runId, int claim, string runSql, object[] runValues, (string Sql, object[] Values) attempt, CancellationToken ct)
+    private async Task<bool> WriteAsync(int runId, int claim, string runSql, object[] runValues, (string Sql, object[] Values) attempt, CancellationToken ct, Func<NpgsqlTransaction, Task> also = null)
     {
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -216,6 +240,9 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
         if (await AssistantDb.ExecuteAsync(connection, transaction, runSql, [runId, claim, .. runValues]).ConfigureAwait(false) == 0) return false;
 
         await AssistantDb.ExecuteAsync(connection, transaction, attempt.Sql, [runId, .. attempt.Values]).ConfigureAwait(false);
+
+        if (also != null) await also(transaction).ConfigureAwait(false);
+
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         live.Changed(LiveTopic.AppSetup(runId));

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -36,6 +37,15 @@ public sealed class GitHttpsServer : IAsyncLifetime
     public string Url { get; private set; }
 
     public string ReceivedAuthorization { get; private set; }
+
+    /// <summary>What <c>private/</c> asks for now, as user:password.</summary>
+    public string Accepts { get; set; } = "oauth2:" + Token;
+
+    /// <summary>Answers "not found" instead of "not allowed", as GitHub does for a token that may not read the repository.</summary>
+    public bool HidesPrivate { get; set; }
+
+    /// <summary>Every path that was asked for with a credential.</summary>
+    public ConcurrentBag<string> AskedWithCredential { get; } = [];
 
     public async Task InitializeAsync()
     {
@@ -96,9 +106,11 @@ public sealed class GitHttpsServer : IAsyncLifetime
 
         ReceivedAuthorization = context.Request.Headers.Authorization;
 
-        if (path.StartsWith("/private/") && ReceivedAuthorization != "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("oauth2:" + Token)))
+        if (!string.IsNullOrEmpty(ReceivedAuthorization)) AskedWithCredential.Add(path);
+
+        if (path.StartsWith("/private/") && ReceivedAuthorization != "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(Accepts)))
         {
-            context.Response.StatusCode = 401;
+            context.Response.StatusCode = HidesPrivate && !string.IsNullOrEmpty(ReceivedAuthorization) ? 404 : 401;
             context.Response.Headers.WWWAuthenticate = "Basic realm=\"git\"";
             return;
         }

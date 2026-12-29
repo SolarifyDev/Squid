@@ -30,6 +30,7 @@ public static class EncryptionPurposes
     public const string DataStreamKey = "datastream.key";
     public const string QueueMessageKey = "queue.message.key";
     public const string AppSetupVariables = "app.setup.variables";
+    public const string AppSourceToken = "app.source.token";
     public const string OctopusExportPassword = "octopus.export.password";
     public const string OctopusSessionFileKey = "octopus.session.file.key";
     public const string ServerSecret = "server.secret";

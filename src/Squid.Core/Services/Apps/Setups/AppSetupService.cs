@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
@@ -27,7 +28,7 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSourceTokens tokens, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
@@ -59,7 +60,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
     private async Task<int> AddAsync(AppSetupRun run, StartAppSetupCommand command, IReadOnlyList<PublicValueConfirmation> confirmed, CancellationToken ct)
     {
         var limits = new AppSetupLimits(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace, setting.MaxFetchingPerPerson, setting.MaxFetchingPerSpace, setting.MaxFetching);
-        var extras = new AppSetupExtras(variables.Protect(command.Variables, run.SpaceId), confirmed);
+        var extras = new AppSetupExtras(variables.Protect(command.Variables, run.SpaceId), tokens.Protect(command.AccessToken, command.AccessTokenUser), confirmed);
 
         while (true)
         {

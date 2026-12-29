@@ -191,6 +191,7 @@ public partial class AppSetupIntegrationTests
 
         ending.Count.ShouldBe(4, "waiting, finishing, cancelling and ending what was interrupted; a new one belongs into this test and into HoweverARunEnds_ItsVariablesAreGone");
         ending.ShouldAllBe(s => s.Contains("protected_variables = NULL"));
+        ending.Where(s => !s.Contains("protected_access_token = NULL")).ShouldHaveSingleItem("only a run that waits empties it in the same transaction instead, after the app has got it").ShouldContain("status = 'Waiting'");
     }
 
     private static string RepositoryRoot()
