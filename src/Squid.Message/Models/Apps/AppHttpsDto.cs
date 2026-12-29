@@ -11,7 +11,7 @@ public class AppHttpsDto
     /// <summary>One of <see cref="AppHttpsStates"/>.</summary>
     public string State { get; set; }
 
-    /// <summary>What happened and what helps; only when it failed. The app is online at its other address all the same.</summary>
+    /// <summary>What happened and what helps, when it failed or will soon. The app is online at its other address all the same.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Message { get; set; }
 }
@@ -30,4 +30,7 @@ public static class AppHttpsProblems
 {
     /// <summary>Its container is not there under its name, or does not answer the web server.</summary>
     public const string AppNotThere = "app_not_there";
+
+    /// <summary>The address works, and will stop to: less than a quarter of its certificate's time is left, and it should have been renewed long before.</summary>
+    public const string CertificateEnding = "certificate_ending";
 }

@@ -20,6 +20,13 @@ public class ServerHttps : IEntity<int>
     /// <summary>Goes up with everything a person asks for, so what an earlier request ended with is not taken for the answer to this one.</summary>
     public int Attempt { get; set; }
 
+    /// <summary>What the last look found wrong with the web server while it is on: one of <see cref="Squid.Message.Models.Machines.ServerHttpsProblems.OfTheWebServer"/>.</summary>
+    public string WebServerCode { get; set; }
+    public string WebServerDetail { get; set; }
+
+    /// <summary>When the server last said how its web server is.</summary>
+    public DateTimeOffset? CheckedDate { get; set; }
+
     public int ChangedBy { get; set; }
     public DateTimeOffset ChangedDate { get; set; }
 

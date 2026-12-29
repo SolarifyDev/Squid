@@ -9,13 +9,16 @@ public class ServerHttpsDto
     /// <summary>The apps get names under it. Null when it is off.</summary>
     public string BaseDomain { get; set; }
 
-    /// <summary>One of <see cref="ServerHttpsProblems"/>, after a failure.</summary>
+    /// <summary>One of <see cref="ServerHttpsProblems"/>: after a failure, and while it is on, when the web server was not found as it should be.</summary>
     public string Code { get; set; }
 
     /// <summary>What happened and what helps, in plain words.</summary>
     public string Message { get; set; }
 
     public DateTimeOffset? ChangedDate { get; set; }
+
+    /// <summary>When the server last said how its web server is. Null while it is not on.</summary>
+    public DateTimeOffset? CheckedDate { get; set; }
 
     /// <summary>The names of its apps, which lead nowhere once it is turned off. All of them, also of apps the caller may not see: they are public, and whoever turns it off has to know.</summary>
     public List<string> Names { get; set; } = new();
@@ -33,7 +36,7 @@ public static class ServerHttpsStates
     public const string Failed = "failed";
 }
 
-/// <summary>Why https could not be turned on or off. In each case the apps go on as before.</summary>
+/// <summary>Why https could not be turned on or off, or what is wrong with it while it is on. In each case the apps go on as before.</summary>
 public static class ServerHttpsProblems
 {
     public const string NoDocker = "no_docker";
@@ -57,8 +60,16 @@ public static class ServerHttpsProblems
     public const string LimitReached = "limit_reached";
     public const string NoCertificate = "no_certificate";
     public const string ServerDidNotAnswer = "server_did_not_answer";
+
+    /// <summary>It was on, and its web server is not there any more, or does not run.</summary>
+    public const string WebServerGone = "web_server_gone";
+    public const string WebServerStopped = "web_server_stopped";
+
     public const string Interrupted = "interrupted";
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, ImageUnavailable, PortTaken, NotOurs, NameNotFound, NotReachable, NotAllowedByDomain, LimitReached, NoCertificate, ServerDidNotAnswer, Interrupted, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, ImageUnavailable, PortTaken, NotOurs, NameNotFound, NotReachable, NotAllowedByDomain, LimitReached, NoCertificate, ServerDidNotAnswer, WebServerGone, WebServerStopped, Interrupted, Unknown };
+
+    /// <summary>What the look at a server with https finds when none of its apps can have their https address.</summary>
+    public static readonly IReadOnlySet<string> OfTheWebServer = new HashSet<string>(StringComparer.Ordinal) { WebServerGone, WebServerStopped, PortTaken, NotOurs, NoDocker };
 }

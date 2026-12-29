@@ -135,6 +135,25 @@ public class AppAddressesTests
         _server.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(ServerHttpsProblems.WebServerGone)]
+    [InlineData(ServerHttpsProblems.WebServerStopped)]
+    [InlineData(ServerHttpsProblems.PortTaken)]
+    [InlineData(ServerHttpsProblems.NotOurs)]
+    [InlineData(ServerHttpsProblems.NoDocker)]
+    public async Task WithoutItsWebServer_EveryAppIsWithoutItsAddress_AndTheServerSaysWhy(string code)
+    {
+        _row = Row("shop");
+        _said.Clear();
+        _answer = new HttpsProxyAnswer(ServerHttpsStates.Failed, code, "80 nginx");
+
+        await Addresses().ApplyDueAsync(41, CancellationToken.None);
+
+        foreach (var name in new[] { "shop", "blog" }) _store.Verify(s => s.RecordAsync(41, $"{name}.{Domain}", new HttpsAppState(AppHttpsStates.Failed, code), It.IsAny<CancellationToken>()), Times.Once);
+        _https.Verify(h => h.RecordLookAsync(41, 77, _answer, It.IsAny<CancellationToken>()), Times.Once);
+        Ended(again: true);
+    }
+
     [Fact]
     public async Task WhenTheServerSaysNothing_OnlyTheAppThatWasDeployed_IsKnownToBeWithoutItsAddress()
     {

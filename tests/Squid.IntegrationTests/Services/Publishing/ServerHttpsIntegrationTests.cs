@@ -116,6 +116,34 @@ public class ServerHttpsIntegrationTests : IntegrationTestBase<ServerHttpsIntegr
         (await Run<IRepository, int>(r => r.QueryNoTracking<Event>(e => e.MachineId == machine.Id && e.Category == EventCategory.DocumentModified).CountAsync())).ShouldBe(2);
     }
 
+    private Task LookAsync(Machine machine, long revision, string code, string detail = null) => Run<IServerHttpsStore>(s => s.RecordLookAsync(machine.Id, revision, code == null ? new HttpsProxyAnswer(ServerHttpsStates.On) : new HttpsProxyAnswer(ServerHttpsStates.Failed, code, detail), CancellationToken.None));
+
+    [Fact]
+    public async Task WhatALookFinds_StaysUntilTheNextOneThatKnows_AndGoesWhenItIsTurnedOnAgain()
+    {
+        var (machine, other) = (await MachineAsync(), await MachineAsync());
+
+        foreach (var one in new[] { machine, other })
+        {
+            await BeginAsync(Wanted(one));
+            await EndAsync(one, 1, new HttpsProxyAnswer(ServerHttpsStates.On));
+        }
+
+        await LookAsync(machine, 0, ServerHttpsProblems.PortTaken, "80 nginx");
+        await LookAsync(machine, 0, ServerHttpsProblems.ServerDidNotAnswer, "busy");
+        await LookAsync(machine, 7, null);      // to another list than the last
+        (await FindAsync(machine)).ShouldSatisfyAllConditions(h => h.State.ShouldBe(ServerHttpsStates.On), h => h.WebServerCode.ShouldBe(ServerHttpsProblems.PortTaken), h => h.WebServerDetail.ShouldBe("80 nginx"), h => h.CheckedDate.ShouldNotBeNull());
+        (await FindAsync(other)).ShouldSatisfyAllConditions(h => h.WebServerCode.ShouldBeNull(), h => h.CheckedDate.ShouldBeNull());
+
+        await LookAsync(machine, 0, null);
+        (await FindAsync(machine)).ShouldSatisfyAllConditions(h => h.WebServerCode.ShouldBeNull(), h => h.WebServerDetail.ShouldBeNull(), h => h.CheckedDate.ShouldNotBeNull());
+
+        await LookAsync(machine, 0, ServerHttpsProblems.WebServerGone);
+        await BeginAsync(Wanted(machine));
+        await LookAsync(machine, 0, ServerHttpsProblems.WebServerGone);
+        (await FindAsync(machine)).ShouldSatisfyAllConditions(h => h.State.ShouldBe(ServerHttpsStates.Starting), h => h.WebServerCode.ShouldBeNull("it is made anew"), h => h.CheckedDate.ShouldBeNull());
+    }
+
     [Fact]
     public async Task ThisInstallation_HasOneIdThatStays()
     {

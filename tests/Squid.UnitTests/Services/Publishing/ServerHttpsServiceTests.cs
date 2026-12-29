@@ -228,6 +228,21 @@ public class ServerHttpsServiceTests
         (said.State, said.Code).ShouldBe((shown, code));
     }
 
+    [Theory]
+    [InlineData(ServerHttpsStates.On, ServerHttpsProblems.PortTaken, "already used by nginx")]
+    [InlineData(ServerHttpsStates.Stopping, null, null)]
+    [InlineData(ServerHttpsStates.Failed, ServerHttpsProblems.NoDocker, "Docker on the server does not answer")]
+    public async Task WhatTheLastLookFound_CountsOnlyWhileItIsOn(string state, string code, string message)
+    {
+        Has(state, code: state == ServerHttpsStates.Failed ? ServerHttpsProblems.NoDocker : null);
+        (_row.WebServerCode, _row.WebServerDetail, _row.CheckedDate) = (ServerHttpsProblems.PortTaken, "80 nginx", Now);
+
+        var said = await Service().GetAsync(1, 41, CancellationToken.None);
+
+        (said.State, said.Code, said.CheckedDate).ShouldBe((state, code, Now));
+        if (message == null) said.Message.ShouldBeNull(); else said.Message.ShouldContain(message);
+    }
+
     [Fact]
     public async Task AServerOfAnotherSpace_IsNotThere() => await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => Service().GetAsync(2, 41, CancellationToken.None));
 

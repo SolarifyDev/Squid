@@ -15,9 +15,12 @@ public interface IServerHttpsStore : IScopedDependency
 
     /// <summary>False when somebody asked for something else meanwhile.</summary>
     Task<bool> EndAsync(int machineId, int attempt, HttpsProxyAnswer answer, CancellationToken ct);
+
+    /// <summary>Notes what a look at the web server found. An answer that says nothing of it leaves what is known, and so does one to an older list than the last.</summary>
+    Task RecordLookAsync(int machineId, long revision, HttpsProxyAnswer answer, CancellationToken ct);
 }
 
-public sealed class ServerHttpsStore(IRepository repository, IUnitOfWork unitOfWork, HttpsProxySetting setting) : IServerHttpsStore
+public sealed class ServerHttpsStore(IRepository repository, IUnitOfWork unitOfWork, HttpsProxySetting setting, TimeProvider time = null) : IServerHttpsStore
 {
     internal static readonly string[] Working = [ServerHttpsStates.Starting, ServerHttpsStates.Stopping];
 
@@ -34,7 +37,7 @@ public sealed class ServerHttpsStore(IRepository repository, IUnitOfWork unitOfW
         var attempt = known.Attempt + 1;
         var taken = await repository.ExecuteUpdateAsync<ServerHttps>(
             h => h.MachineId == wanted.MachineId && h.Attempt == known.Attempt && (!Working.Contains(h.State) || h.ChangedDate < lost),
-            s => s.SetProperty(h => h.State, wanted.State).SetProperty(h => h.BaseDomain, wanted.BaseDomain).SetProperty(h => h.ResultCode, (string)null).SetProperty(h => h.ResultDetail, (string)null).SetProperty(h => h.Attempt, attempt).SetProperty(h => h.ChangedBy, wanted.ChangedBy).SetProperty(h => h.ChangedDate, wanted.ChangedDate), ct).ConfigureAwait(false);
+            s => s.SetProperty(h => h.State, wanted.State).SetProperty(h => h.BaseDomain, wanted.BaseDomain).SetProperty(h => h.ResultCode, (string)null).SetProperty(h => h.ResultDetail, (string)null).SetProperty(h => h.WebServerCode, (string)null).SetProperty(h => h.WebServerDetail, (string)null).SetProperty(h => h.CheckedDate, (DateTimeOffset?)null).SetProperty(h => h.Attempt, attempt).SetProperty(h => h.ChangedBy, wanted.ChangedBy).SetProperty(h => h.ChangedDate, wanted.ChangedDate), ct).ConfigureAwait(false);
 
         return taken == 0 ? null : attempt;
     }
@@ -44,6 +47,15 @@ public sealed class ServerHttpsStore(IRepository repository, IUnitOfWork unitOfW
         if (answer.State == ServerHttpsStates.Off) return await repository.ExecuteDeleteAsync<ServerHttps>(h => h.MachineId == machineId && h.Attempt == attempt, ct).ConfigureAwait(false) > 0;
 
         return await repository.ExecuteUpdateAsync<ServerHttps>(h => h.MachineId == machineId && h.Attempt == attempt, s => s.SetProperty(h => h.State, answer.State).SetProperty(h => h.ResultCode, answer.Code).SetProperty(h => h.ResultDetail, answer.Detail), ct).ConfigureAwait(false) > 0;
+    }
+
+    public async Task RecordLookAsync(int machineId, long revision, HttpsProxyAnswer answer, CancellationToken ct)
+    {
+        if (answer.State != ServerHttpsStates.On && !ServerHttpsProblems.OfTheWebServer.Contains(answer.Code ?? string.Empty)) return;
+
+        var now = (time ?? TimeProvider.System).GetUtcNow();
+
+        await repository.ExecuteUpdateAsync<ServerHttps>(h => h.MachineId == machineId && h.AppsRevision == revision && h.State == ServerHttpsStates.On, s => s.SetProperty(h => h.WebServerCode, answer.Code).SetProperty(h => h.WebServerDetail, answer.Detail).SetProperty(h => h.CheckedDate, now), ct).ConfigureAwait(false);
     }
 
     private async Task<int?> InsertAsync(ServerHttps wanted, CancellationToken ct)
