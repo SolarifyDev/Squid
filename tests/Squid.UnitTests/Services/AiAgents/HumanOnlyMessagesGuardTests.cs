@@ -41,6 +41,7 @@ public class HumanOnlyMessagesGuardTests
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
         "RequestPackageAdviceCommand",
+        "RestoreAppDatabaseCommand",
         "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
         "SaveSecretSlotValueCommand",

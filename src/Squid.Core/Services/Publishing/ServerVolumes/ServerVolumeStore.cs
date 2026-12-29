@@ -22,6 +22,8 @@ public interface IServerVolumeStore : IScopedDependency
     /// <summary>The databases of the app in every environment, the newest first.</summary>
     Task<List<ServerVolume>> FindDatabasesAsync(int projectId, CancellationToken ct);
 
+    Task<ServerVolume> FindAsync(int id, CancellationToken ct);
+
     /// <summary>Written down before the run that may make it. Nothing changes when it is known there already.</summary>
     Task ExpectDatabaseAsync(ServerVolume volume, CancellationToken ct);
 
@@ -66,6 +68,8 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
     {
         return await repository.QueryNoTracking<ServerVolume>(v => v.ProjectId == projectId && v.Kind == ServerVolumeKinds.Database).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
     }
+
+    public Task<ServerVolume> FindAsync(int id, CancellationToken ct) => repository.QueryNoTracking<ServerVolume>(v => v.Id == id).FirstOrDefaultAsync(ct);
 
     public async Task ExpectDatabaseAsync(ServerVolume volume, CancellationToken ct)
     {

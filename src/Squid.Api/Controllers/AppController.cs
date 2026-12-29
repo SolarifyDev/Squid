@@ -153,6 +153,36 @@ public class AppController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>The databases Squid made for the app, one for each environment that has one, with their backups and restores.</summary>
+    [CanonicalRoute("GET", "{projectId:int}/databases")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppDatabasesResponse))]
+    public async Task<IActionResult> GetAppDatabasesAsync([FromRoute] int projectId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAppDatabasesRequest, GetAppDatabasesResponse>(new GetAppDatabasesRequest { ProjectId = projectId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Backs up a database of the app now. It answers at once.</summary>
+    [CanonicalRoute("POST", "{projectId:int}/databases/{databaseId:int}/backups")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(BackUpAppDatabaseResponse))]
+    public async Task<IActionResult> BackUpAppDatabaseAsync([FromRoute] int projectId, [FromRoute] int databaseId, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<BackUpAppDatabaseCommand, BackUpAppDatabaseResponse>(new BackUpAppDatabaseCommand { ProjectId = projectId, DatabaseId = databaseId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Puts a backup in place of what a database of the app holds now, which is backed up first. It answers at once.</summary>
+    [CanonicalRoute("POST", "{projectId:int}/databases/{databaseId:int}/backups/{backupId:int}/restore")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RestoreAppDatabaseResponse))]
+    public async Task<IActionResult> RestoreAppDatabaseAsync([FromRoute] int projectId, [FromRoute] int databaseId, [FromRoute] int backupId, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<RestoreAppDatabaseCommand, RestoreAppDatabaseResponse>(new RestoreAppDatabaseCommand { ProjectId = projectId, DatabaseId = databaseId, BackupId = backupId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>The files that apps which were deleted left on the servers, the newest first.</summary>
     [CanonicalRoute("GET", "deleted/kept-files")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetKeptFilesOfDeletedAppsResponse))]

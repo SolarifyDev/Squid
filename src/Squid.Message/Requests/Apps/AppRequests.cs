@@ -66,6 +66,22 @@ public class GetAppKeptFilesResponse : SquidResponse<List<AppKeptFilesDto>>
 {
 }
 
+[RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.DeploymentView)]
+[RequiresPermission(Permission.MachineView)]
+[MessageSummary("List the databases Squid made for a published app, with their backups.")]
+public class GetAppDatabasesRequest : IRequest, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.Project)]
+    public int ProjectId { get; set; }
+}
+
+public class GetAppDatabasesResponse : SquidResponse<List<AppDatabaseDto>>
+{
+}
+
 /// <summary>Asks the server, so it takes a moment, and longer while a deployment runs there.</summary>
 [RequiresPermission(Permission.ProjectDelete)]
 [MessageSummary("Look on the server how large kept files of an app are and which container has them.")]

@@ -1,4 +1,5 @@
 using Squid.Core.Services.Packages.Reading.Exceptions;
+using Squid.Core.Services.Publishing.Databases;
 using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Core.Services.Publishing.Advice.Exceptions;
 using System.Net;
@@ -189,6 +190,7 @@ public static class SquidErrorResponses
         AppUploadRefusedException => HttpStatusCode.Conflict,
         AppVersionNotDeletableException => HttpStatusCode.Conflict,
         KeptFilesNotDeletableException => HttpStatusCode.Conflict,
+        AppDatabaseRefusedException => HttpStatusCode.Conflict,
         KeptFilesServerException => HttpStatusCode.Conflict,
         AppSetupInProgressException => HttpStatusCode.Conflict,
         AppSetupLimitReachedException => HttpStatusCode.Conflict,

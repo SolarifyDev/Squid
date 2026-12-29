@@ -89,6 +89,7 @@ public class AgentSpaceRuleGuardTests
         "SearchOperationsRequest",
         "SendAssistantMessageCommand",
         "SetDefaultPackageStoreCommand",
+        "StartDueAppDatabaseBackupsCommand",
         "SweepAppSetupsCommand",
         "SweepOrphanedDataStreamsCommand",
         "SweepPackageAdviceCommand",
@@ -99,7 +100,8 @@ public class AgentSpaceRuleGuardTests
         "UpdateAssistantModelSettingsCommand",
         "UpdatePackageStoreCommand",
         "UpdateUserStatusCommand",
-        "WaitPackageUploadRequest"
+        "WaitPackageUploadRequest",
+        "WorkOnAppDatabaseCommand"
     ];
 
     [Fact]

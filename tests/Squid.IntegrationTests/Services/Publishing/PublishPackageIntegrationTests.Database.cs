@@ -1,5 +1,7 @@
+using Autofac;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
@@ -8,9 +10,12 @@ using Squid.Core.Services.Publishing.Databases;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
+using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Publishing;
+using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
+using Squid.Message.Requests.Apps;
 
 namespace Squid.IntegrationTests.Services.Publishing;
 
@@ -130,5 +135,58 @@ public partial class PublishPackageIntegrationTests
 
         var shown = await GetAppAsync(space, app.ProjectId);
         (shown.Database, shown.DatabaseVariable).ShouldBe(("postgresql", "DB_URL"));
+    }
+
+    /// <summary>Stands in for the server; what the scripts do there has tests of its own.</summary>
+    private sealed class ServerWithBackups : IDatabaseOnServer
+    {
+        public List<string> Asked { get; } = [];
+
+        public Task<DatabaseWorkResult> BackUpAsync(Machine machine, ServerVolume volume, string file, CancellationToken ct)
+        {
+            Asked.Add($"{volume.Volume} to {file}");
+
+            return Task.FromResult(new DatabaseWorkResult(null, Size: 4096, Backups: [file]));
+        }
+
+        public Task<DatabaseWorkResult> RestoreAsync(Machine machine, ServerVolume volume, string from, string file, CancellationToken ct)
+        {
+            Asked.Add($"{volume.Volume} from {from}, saved to {file}");
+
+            return Task.FromResult(new DatabaseWorkResult(null, Size: 4096, IsSavedBefore: true, Backups: [from, file]));
+        }
+    }
+
+    [Fact]
+    public async Task ABackupAndARestore_ThroughTheWholePipeline_WithWhoAskedForThem()
+    {
+        var world = await SetUpAppAsync();
+        var machine = (await QueryAsync(r => r.QueryNoTracking<Machine>(m => m.SpaceId == world.SpaceId).FirstAsync())).Id;
+        await Run<IServerVolumeStore>(s => s.ExpectDatabaseAsync(new ServerVolume { SpaceId = world.SpaceId, MachineId = machine, MachineName = "web", Volume = "squid-shop-database-data", Kind = ServerVolumeKinds.Database, ProjectId = world.ProjectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }, CancellationToken.None));
+        var server = new ServerWithBackups();
+
+        async Task<AppDatabaseDto> ShownAsync() => (await RequestAsAsync<GetAppDatabasesRequest, GetAppDatabasesResponse>(world.Editor, new GetAppDatabasesRequest { SpaceId = world.SpaceId, ProjectId = world.ProjectId })).Data.ShouldHaveSingleItem();
+        Task WorkAsync(int id) => Run<Mediator.Net.IMediator>(m => m.SendAsync<WorkOnAppDatabaseCommand, WorkOnAppDatabaseResponse>(new WorkOnAppDatabaseCommand { WorkId = id }), b => b.RegisterInstance<IDatabaseOnServer>(server));
+
+        var database = await ShownAsync();
+        database.LastGoodBackup.ShouldBeNull();
+
+        var backup = (await SendAsAsync<BackUpAppDatabaseCommand, BackUpAppDatabaseResponse>(world.Editor, new BackUpAppDatabaseCommand { SpaceId = world.SpaceId, ProjectId = world.ProjectId, DatabaseId = database.Id })).Data;
+        (backup.State, string.IsNullOrEmpty(backup.AskedBy)).ShouldBe((AppDatabaseWorkStates.Working, false));
+        await Should.ThrowAsync<AppDatabaseRefusedException>(() => SendAsAsync<RestoreAppDatabaseCommand, RestoreAppDatabaseResponse>(world.Editor, new RestoreAppDatabaseCommand { SpaceId = world.SpaceId, ProjectId = world.ProjectId, DatabaseId = database.Id, BackupId = backup.Id }));
+        await WorkAsync(backup.Id);
+        await WorkAsync(backup.Id);
+        (await ShownAsync()).LastGoodBackup.ShouldNotBeNull();
+
+        var restore = (await SendAsAsync<RestoreAppDatabaseCommand, RestoreAppDatabaseResponse>(world.Editor, new RestoreAppDatabaseCommand { SpaceId = world.SpaceId, ProjectId = world.ProjectId, DatabaseId = database.Id, BackupId = backup.Id })).Data;
+        await WorkAsync(restore.Id);
+
+        var shown = (await ShownAsync()).Work;
+        shown.Select(w => (w.Id, w.Kind, w.State, w.CanBeRestored, w.FromId)).ShouldBe([(restore.Id, "restore", "done", true, backup.Id), (backup.Id, "backup", "done", true, null)]);
+        server.Asked.Count.ShouldBe(2);
+        server.Asked[1].ShouldStartWith("squid-shop-database-data from ");
+
+        var said = (await QueryAsync(r => r.QueryNoTracking<Squid.Core.Persistence.Entities.Events.Event>(e => e.ProjectId == world.ProjectId).ToListAsync())).Where(e => e.ReferencesJson?.Contains("being restored") == true).ShouldHaveSingleItem();
+        said.UserId.ShouldBe(world.Editor);
     }
 }

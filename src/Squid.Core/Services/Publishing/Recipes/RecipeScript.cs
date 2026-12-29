@@ -26,8 +26,8 @@ public static class RecipeScript
     /// <summary>The script for an app of one part that keeps a folder.</summary>
     public static string RenderKeeping(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts) => Render(recipeTemplate, RunKeepingTemplate, values, parts);
 
-    /// <summary>A script that is no deployment: it does one thing on a server when a person asks for it.</summary>
-    public static string RenderAlone(string template, IReadOnlyDictionary<string, string> values) => Fill(Load(PreludeTemplate) + Load(template), values);
+    /// <summary>A script that is no deployment: it does one thing on a server when a person asks for it. The parts come before the template.</summary>
+    public static string RenderAlone(string template, IReadOnlyDictionary<string, string> values, params string[] parts) => Fill(Load(PreludeTemplate) + string.Concat(parts.Select(Load)) + Load(template), values);
 
     private static string Render(string recipeTemplate, string runTemplate, IReadOnlyDictionary<string, string> values, string[] parts)
     {
