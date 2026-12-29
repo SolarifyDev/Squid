@@ -21,6 +21,7 @@ public static class ServerHttpsWords
         ServerHttpsProblems.ServerDidNotAnswer => $"The server did not say how it went{(string.IsNullOrEmpty(detail) ? string.Empty : $": {detail.TrimEnd('.')}")}. {MayBeOpen}",
         ServerHttpsProblems.WebServerGone => "The web server that gives the apps their https addresses is not on the server any more. The apps are still at their other address. Turn https on again, or give back the ports.",
         ServerHttpsProblems.WebServerStopped => "The web server that gives the apps their https addresses does not run. The apps are still at their other address. Turn https on again, or give back the ports; 'docker logs squid-proxy' on the server says why it stopped.",
+        ServerHttpsProblems.WebServerNotRenewed => "The newer web server did not start, so the one before runs on and the addresses work as they did. Try again later; the log of Squid says more.",
         ServerHttpsProblems.Interrupted => $"Squid stopped before this was done. {MayBeOpen}",
         _ => "It did not work. Try again; if it keeps happening, look at Docker on the server."
     };

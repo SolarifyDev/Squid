@@ -20,6 +20,9 @@ public class ServerHttpsDto
     /// <summary>When the server last said how its web server is. Null while it is not on.</summary>
     public DateTimeOffset? CheckedDate { get; set; }
 
+    /// <summary>Squid has a newer version of the web server for this server. It changes only when a person turns https on once more; the addresses do not answer for some seconds then.</summary>
+    public bool HasNewerWebServer { get; set; }
+
     /// <summary>The names of its apps, which lead nowhere once it is turned off. All of them, also of apps the caller may not see: they are public, and whoever turns it off has to know.</summary>
     public List<string> Names { get; set; } = new();
 
@@ -65,10 +68,13 @@ public static class ServerHttpsProblems
     public const string WebServerGone = "web_server_gone";
     public const string WebServerStopped = "web_server_stopped";
 
+    /// <summary>Https is on as before, and the newer web server did not start.</summary>
+    public const string WebServerNotRenewed = "web_server_not_renewed";
+
     public const string Interrupted = "interrupted";
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, ImageUnavailable, PortTaken, NotOurs, NameNotFound, NotReachable, NotAllowedByDomain, LimitReached, NoCertificate, ServerDidNotAnswer, WebServerGone, WebServerStopped, Interrupted, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, ImageUnavailable, PortTaken, NotOurs, NameNotFound, NotReachable, NotAllowedByDomain, LimitReached, NoCertificate, ServerDidNotAnswer, WebServerGone, WebServerStopped, WebServerNotRenewed, Interrupted, Unknown };
 
     /// <summary>What the look at a server with https finds when none of its apps can have their https address.</summary>
     public static readonly IReadOnlySet<string> OfTheWebServer = new HashSet<string>(StringComparer.Ordinal) { WebServerGone, WebServerStopped, PortTaken, NotOurs, NoDocker };

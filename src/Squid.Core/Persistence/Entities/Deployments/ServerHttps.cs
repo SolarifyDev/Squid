@@ -24,6 +24,9 @@ public class ServerHttps : IEntity<int>
     public string WebServerCode { get; set; }
     public string WebServerDetail { get; set; }
 
+    /// <summary>The image its web server runs, as the server last said.</summary>
+    public string WebServerImage { get; set; }
+
     /// <summary>When the server last said how its web server is.</summary>
     public DateTimeOffset? CheckedDate { get; set; }
 

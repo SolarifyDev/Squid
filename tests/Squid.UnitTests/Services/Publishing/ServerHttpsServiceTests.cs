@@ -243,6 +243,28 @@ public class ServerHttpsServiceTests
         if (message == null) said.Message.ShouldBeNull(); else said.Message.ShouldContain(message);
     }
 
+    [Theory]
+    [InlineData(ServerHttpsStates.On, "caddy:older", true)]
+    [InlineData(ServerHttpsStates.On, null, false)]         // not looked at yet
+    [InlineData(ServerHttpsStates.On, "", false)]           // the one Squid has
+    [InlineData(ServerHttpsStates.Starting, "caddy:older", false)]
+    public async Task ANewerWebServer_IsOffered_OnlyWhenItIsKnownThatAnotherRuns(string state, string image, bool offered)
+    {
+        Has(state);
+        _row.WebServerImage = image == "" ? _setting.Image : image;
+
+        (await Service().GetAsync(1, 41, CancellationToken.None)).HasNewerWebServer.ShouldBe(offered);
+    }
+
+    // A look that finds nothing wrong does not take back what the person was told of their last click.
+    [Fact]
+    public async Task ANewerWebServerThatDidNotStart_IsSaid_WhileItIsOn()
+    {
+        Has(ServerHttpsStates.On, code: ServerHttpsProblems.WebServerNotRenewed);
+
+        (await Service().GetAsync(1, 41, CancellationToken.None)).ShouldSatisfyAllConditions(h => h.State.ShouldBe(ServerHttpsStates.On), h => h.Message.ShouldContain("the one before runs on"));
+    }
+
     [Fact]
     public async Task AServerOfAnotherSpace_IsNotThere() => await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => Service().GetAsync(2, 41, CancellationToken.None));
 

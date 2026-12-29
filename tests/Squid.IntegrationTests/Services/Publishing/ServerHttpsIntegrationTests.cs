@@ -116,7 +116,7 @@ public class ServerHttpsIntegrationTests : IntegrationTestBase<ServerHttpsIntegr
         (await Run<IRepository, int>(r => r.QueryNoTracking<Event>(e => e.MachineId == machine.Id && e.Category == EventCategory.DocumentModified).CountAsync())).ShouldBe(2);
     }
 
-    private Task LookAsync(Machine machine, long revision, string code, string detail = null) => Run<IServerHttpsStore>(s => s.RecordLookAsync(machine.Id, revision, code == null ? new HttpsProxyAnswer(ServerHttpsStates.On) : new HttpsProxyAnswer(ServerHttpsStates.Failed, code, detail), CancellationToken.None));
+    private Task LookAsync(Machine machine, long revision, string code, string detail = null) => Run<IServerHttpsStore>(s => s.RecordLookAsync(machine.Id, revision, code == null ? new HttpsProxyAnswer(ServerHttpsStates.On) { Image = "caddy:one" } : new HttpsProxyAnswer(ServerHttpsStates.Failed, code, detail), CancellationToken.None));
 
     [Fact]
     public async Task WhatALookFinds_StaysUntilTheNextOneThatKnows_AndGoesWhenItIsTurnedOnAgain()
@@ -136,12 +136,11 @@ public class ServerHttpsIntegrationTests : IntegrationTestBase<ServerHttpsIntegr
         (await FindAsync(other)).ShouldSatisfyAllConditions(h => h.WebServerCode.ShouldBeNull(), h => h.CheckedDate.ShouldBeNull());
 
         await LookAsync(machine, 0, null);
-        (await FindAsync(machine)).ShouldSatisfyAllConditions(h => h.WebServerCode.ShouldBeNull(), h => h.WebServerDetail.ShouldBeNull(), h => h.CheckedDate.ShouldNotBeNull());
+        (await FindAsync(machine)).ShouldSatisfyAllConditions(h => h.WebServerCode.ShouldBeNull(), h => h.WebServerDetail.ShouldBeNull(), h => h.WebServerImage.ShouldBe("caddy:one"), h => h.CheckedDate.ShouldNotBeNull());
 
-        await LookAsync(machine, 0, ServerHttpsProblems.WebServerGone);
         await BeginAsync(Wanted(machine));
         await LookAsync(machine, 0, ServerHttpsProblems.WebServerGone);
-        (await FindAsync(machine)).ShouldSatisfyAllConditions(h => h.State.ShouldBe(ServerHttpsStates.Starting), h => h.WebServerCode.ShouldBeNull("it is made anew"), h => h.CheckedDate.ShouldBeNull());
+        (await FindAsync(machine)).ShouldSatisfyAllConditions(h => h.State.ShouldBe(ServerHttpsStates.Starting), h => h.WebServerCode.ShouldBeNull("it is made anew"), h => h.WebServerImage.ShouldBeNull(), h => h.CheckedDate.ShouldBeNull());
     }
 
     [Fact]

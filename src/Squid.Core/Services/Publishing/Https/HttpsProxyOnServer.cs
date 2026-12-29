@@ -37,8 +37,12 @@ public sealed record HttpsAppState(string State, string Code = null);
 /// <summary>How it went as a whole, and what the server said of each name.</summary>
 public sealed record HttpsAppsAnswer(HttpsProxyAnswer Server, IReadOnlyDictionary<string, HttpsAppState> Apps);
 
-/// <summary>How it ended: <see cref="ServerHttpsStates.On"/>, <see cref="ServerHttpsStates.Off"/>, or <see cref="ServerHttpsStates.Failed"/> with one of <see cref="ServerHttpsProblems"/>.</summary>
-public sealed record HttpsProxyAnswer(string State, string Code = null, string Detail = null);
+/// <summary>How it ended: <see cref="ServerHttpsStates.On"/>, <see cref="ServerHttpsStates.Off"/>, or <see cref="ServerHttpsStates.Failed"/> with one of <see cref="ServerHttpsProblems"/>. On can have one too: what did not work while it stayed on.</summary>
+public sealed record HttpsProxyAnswer(string State, string Code = null, string Detail = null)
+{
+    /// <summary>The image the web server runs, when the script looked at it.</summary>
+    public string Image { get; init; }
+}
 
 public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMessageParser parser, IInstallation installation, HttpsProxySetting setting, TimeProvider time = null) : IHttpsProxyOnServer
 {
@@ -106,11 +110,13 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
     {
         var answer = parser.ParseMessages(result.LogLines ?? []).LastOrDefault(m => m.Verb == Verb);
 
-        if (result.Success && answer?.GetAttribute("state") == wanted) return new HttpsProxyAnswer(wanted);
+        var known = Failed(answer?.GetAttribute("code"), answer?.GetAttribute("detail"));
 
-        var code = answer?.GetAttribute("code");
+        if (known.Code != null && !ServerHttpsProblems.All.Contains(known.Code)) known = null;
 
-        return code != null && ServerHttpsProblems.All.Contains(code) ? Failed(code, answer.GetAttribute("detail")) : NoAnswer(result.BuildErrorSummary());
+        if (result.Success && answer?.GetAttribute("state") == wanted) return new HttpsProxyAnswer(wanted, known?.Code, known?.Detail) { Image = NullWhenEmpty(answer.GetAttribute("image")) };
+
+        return known?.Code != null ? known : NoAnswer(result.BuildErrorSummary());
     }
 
     // Of a name the last word counts. A state or a reason nobody knows is not believed.
@@ -150,6 +156,8 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
     };
 
     private static HttpsProxyAnswer NoAnswer(string reason) => Failed(ServerHttpsProblems.ServerDidNotAnswer, reason);
+
+    private static string NullWhenEmpty(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     private static HttpsProxyAnswer Failed(string code, string detail) => new(ServerHttpsStates.Failed, code, string.IsNullOrWhiteSpace(detail) ? null : detail.Length > MaxDetailLength ? detail[..MaxDetailLength] : detail);
 
