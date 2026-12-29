@@ -6,6 +6,7 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Machines.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Core.Utils;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.Deployments.LifeCycle;
@@ -153,17 +154,23 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
     // What the request does not say stays as it is stored for the environment, so a new version keeps the app's port and settings.
     private async Task ResolveInputsAsync(CancellationToken ct)
     {
-        await KeepInputAsync(PlanInputNames.HostPort, null, ct).ConfigureAwait(false);
-        await KeepInputAsync(PlanInputNames.ContainerPort, _ctx.Command.ContainerPort?.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
-        await KeepInputAsync(PlanInputNames.HealthPath, _ctx.Command.HealthPath, ct).ConfigureAwait(false);
+        GiveInput(PlanInputNames.ContainerPort, _ctx.Command.ContainerPort?.ToString(CultureInfo.InvariantCulture));
+        GiveInput(PlanInputNames.HealthPath, _ctx.Command.HealthPath);
+        PartInputs.AddTo(_ctx.Inputs, _ctx.Command.Parts);
+
+        foreach (var name in new[] { PlanInputNames.HostPort, PlanInputNames.ContainerPort, PlanInputNames.HealthPath }) await KeepInputAsync(name, ct).ConfigureAwait(false);
     }
 
-    private async Task KeepInputAsync(string name, string given, CancellationToken ct)
+    private async Task KeepInputAsync(string name, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(given) && _ctx.App != null)
-            given = await publishedProjects.FindEnvironmentVariableValueAsync(_ctx.App.VariableSetId, PlanInputVariables.Name(name), _ctx.EnvironmentId, ct).ConfigureAwait(false);
+        if (_ctx.App == null || _ctx.Inputs.ContainsKey(name)) return;
 
-        if (!string.IsNullOrWhiteSpace(given)) _ctx.Inputs[name] = given;
+        GiveInput(name, await publishedProjects.FindEnvironmentVariableValueAsync(_ctx.App.VariableSetId, PlanInputVariables.Name(name), _ctx.EnvironmentId, ct).ConfigureAwait(false));
+    }
+
+    private void GiveInput(string name, string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) _ctx.Inputs[name] = value;
     }
 
     private PublishPackageCommand BuildPackageCommand()
@@ -181,6 +188,7 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
             Variables = _ctx.Command.Variables ?? [],
             Dockerfile = _ctx.Command.Dockerfile,
             BuildAgain = _ctx.Command.BuildAgain,
+            Parts = _ctx.Command.Parts,
             ConfirmedPublicNames = _ctx.Command.ConfirmedPublicNames ?? [],
             WithoutPackageScripts = _ctx.Command.WithoutPackageScripts,
             Steps = _ctx.Command.Steps,
