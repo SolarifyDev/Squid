@@ -1,4 +1,5 @@
 using System.Globalization;
+using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
@@ -74,7 +75,16 @@ public sealed class PartsInspector : IPackageInspector
         var kept = parts.Take(MaxParts).ToList();
 
         PartName.MakeUnique(kept);
+        SettlePort(context, kept);
         context.SetParts(kept);
+    }
+
+    // Only the public part is told a port. A part's own list in squid.yaml names PORT as well as any other file does.
+    private static void SettlePort(PackageInspectionContext context, List<PackagePart> parts)
+    {
+        if (parts.Any(p => p.Variables?.Exists(v => v.Name == PortInspector.Name) == true)) context.SetTrue(PackageFactKeys.PortNamed);
+
+        foreach (var part in parts) GivenBySquid.KeepOnly(part.Variables, part.Public == true ? GivenBySquid.ToItsOwnDockerfile : []);
     }
 
     // One program is an app as every other.

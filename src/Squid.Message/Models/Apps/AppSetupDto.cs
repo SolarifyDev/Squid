@@ -34,6 +34,10 @@ public class AppSetupDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? HadVariables { get; set; }
 
+    /// <summary>The parts it was started with, so that it can be started again with them; empty when the app was to be one program again, left out when nothing was said.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AppPart> Parts { get; set; }
+
     public AppSetupStatus Status { get; set; }
 
     public AppSetupStep Step { get; set; }

@@ -14,8 +14,11 @@ using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.Core.Services.Apps;
 
-/// <summary>One publish of an app: a deployment with its release and the state of its task.</summary>
-public sealed record AppPublish(int DeploymentId, int ProjectId, int EnvironmentId, int ReleaseId, string Version, int? TaskId, string State, string TaskJson, string DeploymentJson, DateTimeOffset At);
+/// <summary>One publish of an app: a deployment with its release and the state of its task. <paramref name="StartedAt"/> is null for one that never started.</summary>
+public sealed record AppPublish(int DeploymentId, int ProjectId, int EnvironmentId, int ReleaseId, string Version, int? TaskId, string State, string TaskJson, string DeploymentJson, DateTimeOffset At, DateTimeOffset? StartedAt)
+{
+    public bool IsUnfinished => PublishOrder.Unfinished.Contains(State);
+}
 
 /// <summary>A value publishing keeps for one environment of an app.</summary>
 public sealed record AppInputValue(int VariableSetId, string EnvironmentId, string Name, string Value);
@@ -56,11 +59,12 @@ public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeF
     public async Task<List<AppPublish>> GetLatestPublishesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct)
     {
         var deployments = await DeploymentsAsync(d => projectIds.Contains(d.ProjectId), ct).ConfigureAwait(false);
-        var succeeded = from d in deployments join t in repository.QueryNoTracking<ServerTaskEntity>(t => t.State == TaskState.Success) on d.TaskId equals t.Id select d;
+        var runs = PublishOrder.WithTasks(deployments, repository.QueryNoTracking<ServerTaskEntity>());
 
-        var newest = await deployments.GroupBy(d => new { d.ProjectId, d.EnvironmentId }).Select(g => g.Max(d => d.Id)).ToListAsync(ct).ConfigureAwait(false);
-        var newestGood = await succeeded.GroupBy(d => new { d.ProjectId, d.EnvironmentId }).Select(g => g.Max(d => d.Id)).ToListAsync(ct).ConfigureAwait(false);
-        var ids = newest.Union(newestGood).ToList();
+        var unfinished = runs.Where(r => PublishOrder.Unfinished.Contains(r.Task.State)).GroupBy(r => new { r.Deployment.ProjectId, r.Deployment.EnvironmentId }).Select(g => g.Max(r => r.Deployment.Id));
+        var lastRun = runs.LastRunIds();
+        var lastGood = runs.Where(r => r.Task.State == TaskState.Success).LastRunIds();
+        var ids = unfinished.Union(lastRun).Union(lastGood);
 
         return await Publishes(repository.QueryNoTracking<Deployment>(d => ids.Contains(d.Id))).ToListAsync(ct).ConfigureAwait(false);
     }
@@ -110,6 +114,6 @@ public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeF
                join t in repository.QueryNoTracking<ServerTaskEntity>() on d.TaskId equals t.Id into tasks
                from t in tasks.DefaultIfEmpty()
                orderby d.Id descending
-               select new AppPublish(d.Id, d.ProjectId, d.EnvironmentId, d.ReleaseId, r.Version, d.TaskId, t.State, t.JSON, d.Json, d.CreatedDate);
+               select new AppPublish(d.Id, d.ProjectId, d.EnvironmentId, d.ReleaseId, r.Version, d.TaskId, t.State, t.JSON, d.Json, d.CreatedDate, t.StartTime);
     }
 }
