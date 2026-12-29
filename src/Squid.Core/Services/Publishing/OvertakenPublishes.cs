@@ -14,7 +14,7 @@ namespace Squid.Core.Services.Publishing;
 /// <summary>A publish that waited for its turn while a newer one of the same app went online.</summary>
 public interface IOvertakenPublishes : IScopedDependency
 {
-    /// <summary>The version that went online on every server this deployment is for, from a deployment made after it; null when there is none.</summary>
+    /// <summary>The version that went online on every server this deployment is for, from a deployment made after it, and after the time it was planned for; null when there is none.</summary>
     Task<string> FindNewerOnlineAsync(DeploymentEntity deployment, CancellationToken ct);
 
     /// <summary>Keeps why with the task, and that nothing of it was started: whoever asks what ran last must not find it.</summary>
@@ -25,7 +25,10 @@ public sealed class OvertakenPublishes(IRepository repository) : IOvertakenPubli
 {
     public async Task<string> FindNewerOnlineAsync(DeploymentEntity deployment, CancellationToken ct)
     {
-        var newer = from d in repository.QueryNoTracking<DeploymentEntity>(d => d.ProjectId == deployment.ProjectId && d.EnvironmentId == deployment.EnvironmentId && d.Id > deployment.Id)
+        // One planned for later did not wait while others went online before its time: somebody wants that version then.
+        var planned = DeploymentTargetFinder.ParseRequestPayload(deployment.Json).QueueTime;
+
+        var newer = from d in repository.QueryNoTracking<DeploymentEntity>(d => d.ProjectId == deployment.ProjectId && d.EnvironmentId == deployment.EnvironmentId && d.Id > deployment.Id && (planned == null || d.CreatedDate > planned))
                     join t in repository.QueryNoTracking<ServerTaskEntity>(t => t.State == TaskState.Success) on d.TaskId equals (int?)t.Id
                     join r in repository.QueryNoTracking<ReleaseEntity>() on d.ReleaseId equals r.Id
                     orderby d.Id descending

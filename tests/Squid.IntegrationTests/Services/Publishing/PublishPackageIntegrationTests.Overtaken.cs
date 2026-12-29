@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Pipeline;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Publishing;
@@ -110,6 +112,26 @@ public partial class PublishPackageIntegrationTests
             .SetProperty(d => d.Json, d => what == "without some of the steps" ? "{\"SkipActionIds\":[1]}" : d.Json), CancellationToken.None));
 
         (await RunsAsync(two.Older.TaskId)).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(5, true, "somebody wants that version at that time")]
+    [InlineData(-5, false, "from its time on it waited like any other")]
+    public async Task APublishPlannedForLater_IsLeftOutOnlyForOneMadeAfterItsTime(int minutesAfterTheNewer, bool runs, string because)
+    {
+        var two = await TwoWaitingAsync();
+        var made = (await QueryAsync(r => r.QueryNoTracking<Deployment>(d => d.Id == two.Newer.DeploymentId).SingleAsync())).CreatedDate;
+        var older = await QueryAsync(r => r.QueryNoTracking<Deployment>(d => d.Id == two.Older.DeploymentId).SingleAsync());
+
+        // As the server stores it for a deployment with a time.
+        var payload = DeploymentTargetFinder.ParseRequestPayload(older.Json);
+        payload.QueueTime = made.AddMinutes(minutesAfterTheNewer);
+        var json = JsonSerializer.Serialize(payload);
+
+        await SetTaskAsync(two.Newer.TaskId, TaskState.Success);
+        await Run<IRepository>(r => r.ExecuteUpdateAsync<Deployment>(d => d.Id == older.Id, s => s.SetProperty(d => d.Json, json), CancellationToken.None));
+
+        (await RunsAsync(two.Older.TaskId)).ShouldBe(runs, because);
     }
 
     [Fact]
