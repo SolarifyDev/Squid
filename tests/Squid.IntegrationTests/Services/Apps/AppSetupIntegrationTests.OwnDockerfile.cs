@@ -1,0 +1,74 @@
+using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Enums.Apps;
+
+namespace Squid.IntegrationTests.Services.Apps;
+
+/// <summary>
+/// An app Squid builds whose project gets a Dockerfile: published from the Apps page, where nobody can name a recipe. Real PostgreSQL and permissions; nothing is built or deployed.
+/// </summary>
+public partial class AppSetupIntegrationTests
+{
+    private const string OwnDockerfile = "FROM nginx\nEXPOSE 80\n";
+
+    private static byte[] ShopSite(string lockFile, string dockerfile = null)
+    {
+        List<(string, string)> files = [("package.json", """{"name":"shop","scripts":{"build":"vite build"},"devDependencies":{"vite":"^7.0.0"}}"""), (lockFile, """{"name":"shop","lockfileVersion":3,"packages":{}}"""), ("index.html", lockFile)];
+
+        if (dockerfile != null) files.Add(("Dockerfile", dockerfile));
+
+        return Zip([.. files]);
+    }
+
+    private Task<string> RecipeOfAsync(int projectId) => ReadAsync(async r => PublishedProjectMarker.TryParse((await r.QueryNoTracking<Project>(p => p.Id == projectId).SingleAsync()).Json)?.Recipe);
+
+    // The refusal says "Add a Dockerfile to the project, then it works".
+    [Fact]
+    public async Task AnAppSquidCanNoLongerBuild_IsPublishedWithTheDockerfileThePersonAdds()
+    {
+        var world = await SetUpAsync();
+        await PushAsync(world.SpaceId, SitePackage, "1.0.0", ShopSite("package-lock.json"));
+        await PushAsync(world.SpaceId, SitePackage, "1.0.1", ShopSite("yarn.lock"));
+        await PushAsync(world.SpaceId, SitePackage, "1.0.2", ShopSite("yarn.lock", OwnDockerfile));
+
+        var app = await PublishSiteAsync(world);
+        (await RecipeOfAsync(app.ProjectId)).ShouldBe("build");
+
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => PublishSiteAsync(world, version: "1.0.1", projectId: app.ProjectId))).Message.ShouldContain("Add a Dockerfile to the project, then it works");
+        (await RecipeOfAsync(app.ProjectId)).ShouldBe("build", "a refused version changes nothing");
+
+        (await PublishSiteAsync(world, version: "1.0.2", projectId: app.ProjectId)).ProjectId.ShouldBe(app.ProjectId);
+        (await RecipeOfAsync(app.ProjectId)).ShouldBe("dockerfile");
+    }
+
+    [Fact]
+    public async Task ARunOfTheAppsPage_DoesTheSame()
+    {
+        var world = await SetUpAsync();
+        await PushAsync(world.SpaceId, SitePackage, "1.0.0", ShopSite("package-lock.json"));
+        await PushAsync(world.SpaceId, SitePackage, "1.0.1", ShopSite("yarn.lock", OwnDockerfile));
+        var app = await PublishSiteAsync(world);
+
+        var run = await StartAsync(world, null, c => (c.PackageId, c.Version, c.ProjectId) = (SitePackage, "1.0.1", app.ProjectId));
+        await RunQueuedAsync();
+
+        var state = await StateAsync(run.Id);
+        state.Run.Status.ShouldBe(AppSetupStatus.Waiting, state.Run.ResultDetail);
+        (await RecipeOfAsync(app.ProjectId)).ShouldBe("dockerfile");
+    }
+
+    [Fact]
+    public async Task AnAppSquidStillBuilds_StaysAsItIs_WhenAVersionBringsADockerfile()
+    {
+        var world = await SetUpAsync();
+        await PushAsync(world.SpaceId, SitePackage, "1.0.0", ShopSite("package-lock.json"));
+        await PushAsync(world.SpaceId, SitePackage, "1.0.1", ShopSite("package-lock.json", OwnDockerfile));
+
+        var app = await PublishSiteAsync(world);
+        await PublishSiteAsync(world, version: "1.0.1", projectId: app.ProjectId);
+
+        (await RecipeOfAsync(app.ProjectId)).ShouldBe("build");
+    }
+}

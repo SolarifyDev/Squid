@@ -6,6 +6,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Constants;
 using Squid.Message.Enums.Deployments;
@@ -32,20 +33,43 @@ public sealed partial class PublishService
     {
         _ctx = new PublishContext { Command = command, TargetRoles = NormalizeRoles(command.TargetRoles) };
 
+        await LoadFeedAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
+        await LoadProjectAsync(ct).ConfigureAwait(false);
+        await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
+        await ChoosePartsAsync(ct).ConfigureAwait(false);
         SelectRecipe();
+        EnsureRecipeRunsParts();
+        await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs);
+        await LookForReleaseAsync(ct).ConfigureAwait(false);
+        await DecideAboutStepsAsync(isPreview: true, ct).ConfigureAwait(false);
+        await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
+        await ShowPublicValuesAsync(ct).ConfigureAwait(false);
         _ctx.Previewed = await applier.PreviewAsync(BuildApplication(), ct).ConfigureAwait(false);
         await FindReleaseAsync(ct).ConfigureAwait(false);
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
+        await EnsureReleaseHasWhatIsAskedAsync(ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);
         await DescribeStepsAsync(ct).ConfigureAwait(false);
 
         return BuildPreview();
+    }
+
+    // The names given count here whoever calls: a preview confirms nothing.
+    private async Task ShowPublicValuesAsync(CancellationToken ct)
+    {
+        if (_ctx.Plan.Build == null) return;
+
+        var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
+
+        publicValues.EnsureNamed(review, _ctx.Command.ConfirmedPublicNames);
+
+        _ctx.Plan.Build.PublicValues = review.Shown;
     }
 
     private async Task FindReleaseAsync(CancellationToken ct)
@@ -222,6 +246,12 @@ public sealed partial class PublishService
             Process = _ctx.Previewed.Process,
             Steps = _ctx.Steps,
             Inputs = ShownInputs(),
+            Variables = _ctx.Variables.Variables.Select(v => new PublishPreviewVariableDto { Name = v.Name, Part = v.Part, Change = v.Change, IsSensitive = v.IsSensitive, AlsoOnVariablesPage = v.AlsoOnVariablesPage }).ToList(),
+            Parts = _ctx.Parts == null ? null : PartsOfApp.Changes(_ctx.PartsBefore, _ctx.Parts),
+            StoredPartVariables = _ctx.Variables.StoredForParts.Count == 0 ? null : _ctx.Variables.StoredForParts,
+            Build = _ctx.Plan.Build,
+            PackageScripts = _ctx.PackageScripts,
+            ChangedSteps = DescribeChangedSteps(),
             Release = DescribeRelease(),
             Deployment = new PublishPreviewDeploymentDto { EnvironmentId = _ctx.Command.EnvironmentId, EnvironmentName = _ctx.EnvironmentName, TargetRoles = ProcessRoles(), Targets = _ctx.Targets.Select(m => m.Name).ToList() }
         };
@@ -231,6 +261,8 @@ public sealed partial class PublishService
         return preview;
     }
 
+    private PublishPreviewChangedStepsDto DescribeChangedSteps() => _ctx.StepsDecision is { } decision && (decision.Keeps || decision.Replaces) ? new PublishPreviewChangedStepsDto { Names = _ctx.OwnSteps.Names, Answer = decision.Keeps ? PublishStepsAnswers.Keep : PublishStepsAnswers.Replace } : null;
+
     private Dictionary<string, string> ShownInputs() => _ctx.InputValues.ToDictionary(i => i.Key, i => _ctx.Plan.Inputs.Any(p => p.Secret && string.Equals(p.Name, i.Key, StringComparison.OrdinalIgnoreCase)) ? SecretShown : i.Value);
 
     private PublishPreviewReleaseDto DescribeRelease()
@@ -239,7 +271,7 @@ public sealed partial class PublishService
 
         var steps = (_ctx.ReleasePreview?.Steps ?? []).OrderBy(s => s.StepOrder).Select(s => s.IsApplicable ? s.StepName : $"{s.StepName} (skipped: {s.Reason})").ToList();
 
-        return new PublishPreviewReleaseDto { Id = _ctx.ExistingRelease.Id, Version = _ctx.Package.Version, RefreshesVariables = _ctx.Previewed.InputsChanged, Steps = steps };
+        return new PublishPreviewReleaseDto { Id = _ctx.ExistingRelease.Id, Version = _ctx.Package.Version, RefreshesVariables = RefreshesRelease(_ctx.Previewed.InputsChanged || _ctx.Variables.ChangesAnything), Steps = steps };
     }
 
     // Everything found, when the project and release last changed, and which targets would run it: a change to any of it between a plan's preview and its apply makes the apply drift.

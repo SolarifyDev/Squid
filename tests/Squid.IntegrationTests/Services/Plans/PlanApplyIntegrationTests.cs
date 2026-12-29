@@ -189,12 +189,12 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
 
         await Run<SquidDbContext>(async db =>
         {
-            var slow = new PostgresAppliedPlans(db, new Squid.Core.Settings.Idempotency.IdempotencySetting { LockTimeout = TimeSpan.FromMilliseconds(300) });
+            var slow = new PostgresAppliedPlans(db, new Squid.Core.Settings.Idempotency.IdempotencySetting { LockTimeout = TimeSpan.FromMinutes(5) });
             var resumer = new PostgresAppliedPlans(db, new Squid.Core.Settings.Idempotency.IdempotencySetting { LockTimeout = TimeSpan.FromMinutes(5) });
 
             var slowLock = await slow.TryTakeAsync(payload, [], CancellationToken.None);
             (await resumer.TryResumeAsync(payload, CancellationToken.None)).ShouldBeNull("the slow apply still holds its lock");
-            await Task.Delay(500);
+            await ExecuteSqlAsync($"UPDATE idempotency_record SET locked_until = now() - interval '1 second' WHERE idempotency_key = '{payload.Id}'");
             var resumerLock = await resumer.TryResumeAsync(payload, CancellationToken.None);
 
             resumerLock.ShouldNotBeNull("the lock expired, so the plan may be resumed");

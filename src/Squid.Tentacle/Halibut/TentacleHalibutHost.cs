@@ -504,7 +504,13 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
         }
 
         public Task<ScriptStatusResponseV2> StartScriptAsync(StartScriptCommandV2 command, CancellationToken ct)
-            => Task.FromResult(_inner.StartScript(command));
+            => Task.FromResult(!command.LegacyDispatchOnly ? _inner.StartScript(command)
+                : throw new InvalidOperationException("Agent changed before script dispatch."));
+
+        public Task<ScriptStatusResponseV2> StartScriptWithFenceAsync(StartScriptCommandV2 command, string epoch, CancellationToken ct)
+            => Task.FromResult(epoch == ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+                ? _inner.StartScript(command)
+                : throw new InvalidOperationException("Agent changed before script dispatch."));
 
         public async Task<ScriptStatusResponseV2> GetStatusAsync(ScriptStatusRequestV2 request, CancellationToken ct)
         {
@@ -528,7 +534,13 @@ public partial class TentacleHalibutHost : ITentacleHalibutHost
         public AsyncScriptServiceAdapter(IScriptService inner) => _inner = inner;
 
         public Task<ScriptStatusResponse> StartScriptAsync(StartScriptCommand command, CancellationToken ct)
-            => Task.FromResult(_inner.StartScript(command));
+            => Task.FromResult(!command.LegacyDispatchOnly ? _inner.StartScript(command)
+                : throw new InvalidOperationException("Agent changed before script dispatch."));
+
+        public Task<ScriptStatusResponse> StartScriptWithFenceAsync(StartScriptCommand command, string epoch, CancellationToken ct)
+            => Task.FromResult(epoch == ScriptExecution.V2.ScriptTombstoneStore.StopFenceEpoch
+                ? _inner.StartScript(command)
+                : throw new InvalidOperationException("Agent changed before script dispatch."));
 
         public Task<ScriptStatusResponse> GetStatusAsync(ScriptStatusRequest request, CancellationToken ct)
             => Task.FromResult(_inner.GetStatus(request));

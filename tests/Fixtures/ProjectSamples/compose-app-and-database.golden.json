@@ -1,0 +1,138 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "2",
+    "marker.dockerfile": "true",
+    "marker.compose": "true",
+    "dockerfile.expose.port": "3000",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "compose.build",
+      "Value": "web",
+      "Source": {
+        "File": "docker-compose.yml",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "compose.service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "docker-compose.yml",
+        "Line": 12
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "compose.service",
+      "Value": "redis",
+      "Source": {
+        "File": "docker-compose.yml",
+        "Line": 16
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    }
+  ],
+  "Variables": [
+    {
+      "Name": "DATABASE_URL",
+      "Kind": "Service",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": "docker-compose.yml",
+        "Line": 7
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Name": "STRIPE_SECRET_KEY",
+      "Kind": "Person",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": "docker-compose.yml",
+        "Line": 8
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Name": "LOG_LEVEL",
+      "Kind": "Default",
+      "Secret": false,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Value": "info",
+      "Source": {
+        "File": "docker-compose.yml",
+        "Line": 9
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "dockerfile",
+      "Score": 80,
+      "Reasons": [
+        "The package has a Dockerfile"
+      ],
+      "Steps": [
+        "Deploy package",
+        "Build and run"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        },
+        {
+          "Name": "containerPort",
+          "Type": "TcpPort",
+          "Optional": true
+        }
+      ]
+    },
+    {
+      "Kind": "kubernetes-containers",
+      "Score": 60,
+      "Reasons": [
+        "The package has a Dockerfile",
+        "Runs the image built from it on Kubernetes: build and push the image first, then give its reference as the image input"
+      ],
+      "Steps": [
+        "Deploy to Kubernetes"
+      ],
+      "Inputs": [
+        {
+          "Name": "image",
+          "Type": "ContainerImage",
+          "Optional": false
+        },
+        {
+          "Name": "namespace",
+          "Type": "KubernetesNamespace",
+          "Optional": true
+        }
+      ]
+    }
+  ]
+}

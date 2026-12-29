@@ -55,6 +55,17 @@ public sealed partial class FailoverPendingRequestQueue
         }
     }
 
+    /// <summary>The running Redis leg, started if there is none. Null when there is nothing to listen for, which includes an item that is parked already.</summary>
+    private Task ListenToRedis()
+    {
+        if (!_replicas.OtherReplicaIsLive && !HasRequestsOnRedis) return null;
+
+        lock (_gate)
+        {
+            return RedisMayDeliver() && _redisLeg is { IsCompleted: false } ? _redisLeg : null;
+        }
+    }
+
     private IPendingRequestQueue TryCreateRedisQueueLocked()
     {
         try

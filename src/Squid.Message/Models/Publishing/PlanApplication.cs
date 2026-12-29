@@ -28,6 +28,18 @@ public class PlanApplication
 
     public DeploymentPlan Plan { get; set; }
 
+    /// <summary>The app's parts, kept with the project (see <see cref="RecipeRenderContext.Parts"/>). A list that changed rebuilds the steps publishing owns.</summary>
+    public IReadOnlyList<AppPart> Parts { get; set; }
+
+    /// <summary>The steps publishing owns are rebuilt although the plan did not change, because a person's edit took something out of them this publish has to have.</summary>
+    public bool RebuildSteps { get; set; }
+
+    /// <summary>The steps publishing owns stay as a person changed them, whatever the plan says, and the project remembers it.</summary>
+    public bool KeepSteps { get; set; }
+
+    /// <summary>What a person changed and nobody has decided about yet: the plan is refused where it would replace these steps. Null: they may be replaced.</summary>
+    public ChangedSteps ChangedSteps { get; set; }
+
     /// <summary>The validated values of the plan's inputs, by input name, for <see cref="EnvironmentId"/>.</summary>
     public Dictionary<string, string> InputValues { get; set; } = new();
 }
@@ -37,6 +49,8 @@ public class AppliedPlan
     public int ProjectId { get; set; }
 
     public int ChannelId { get; set; }
+
+    public int VariableSetId { get; set; }
 
     public bool ProjectCreated { get; set; }
 

@@ -18,6 +18,8 @@ public static class PackageFactKeys
     public const string MarkerCompose = "marker.compose";
     public const string MarkerIndexHtml = "marker.index-html";
     public const string MarkerIndexHtmlDir = "marker.index-html.dir";
+    /// <summary>A build output folder with an index.html of its own, when <see cref="MarkerIndexHtmlDir"/> names another one: the first is what a build made of the second.</summary>
+    public const string MarkerIndexHtmlBuiltDir = "marker.index-html.built-dir";
     public const string MarkerSquidYaml = "marker.squid-yaml";
 
     // Dockerfile
@@ -29,6 +31,14 @@ public static class PackageFactKeys
     public const string NodeStartScript = "node.start-script";
     public const string NodeEngines = "node.engines";
     public const string NodeError = "node.error";
+    /// <summary>What installs the project's packages: npm, pnpm, yarn or bun. Absent from a package pushed before this was recorded, as is <see cref="NodeLockFile"/>.</summary>
+    public const string NodePackageManager = "node.package-manager";
+    /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
+    public const string NodeLockFile = "node.lock-file";
+    /// <summary>The start script runs a program of the development packages, or another script that may, so an image without them would not start.</summary>
+    public const string NodeStartNeedsDevelopmentPackages = "node.start.needs-development-packages";
+    /// <summary>The start script, or one it runs, calls bun. An app Squid builds runs with Node, in an image without bun.</summary>
+    public const string NodeStartRunsBun = "node.start.runs-bun";
 
     // squid.yaml
     public const string SquidRecipe = "squid.recipe";
@@ -36,7 +46,13 @@ public static class PackageFactKeys
     public const string SquidRunCommand = "squid.run.command";
     public const string SquidHealthPath = "squid.health.path";
     public const string SquidError = "squid.error";
+    /// <summary>What is wrong with <c>parts</c> in squid.yaml. No parts are suggested then: what the author meant is not guessed.</summary>
+    public const string SquidPartsError = "squid.parts.error";
 
     // An inspector that threw: this prefix followed by the inspector's type name, valued with the error message.
     public const string InspectorFailedPrefix = "inspector.failed.";
+
+    /// <summary>The PreDeploy and PostDeploy scripts at the top of the package, separated by ", ", or <see cref="NoPackageScripts"/>. Absent for a version stored before Squid looked for them.</summary>
+    public const string PackageScripts = "package.scripts";
+    public const string NoPackageScripts = "none";
 }

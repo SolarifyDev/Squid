@@ -38,7 +38,8 @@ public class ReleaseServiceDeleteReleaseTests
         Mock.Of<IResourceScopeFilter>(),
         Mock.Of<IReleaseDraftResolver>(),
         Mock.Of<ICallerOriginAccessor>(),
-        Mock.Of<IAgentCallContext>());
+        Mock.Of<IAgentCallContext>(),
+        Mock.Of<Squid.Core.Services.Publishing.PublicValueChecks.IReleasePublicValues>());
 
     [Fact]
     public async Task DeleteReleaseAsync_ReleaseHasDeployments_RefusesWithoutDeletingAnything()

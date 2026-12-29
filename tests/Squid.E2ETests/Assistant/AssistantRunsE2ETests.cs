@@ -311,10 +311,11 @@ public class AssistantRunsE2ETests : IClassFixture<AssistantRunsHostFixture<Assi
     {
         await EnableAsync("openai-chat");
 
-        _stub.Script = (_, _) => new StubTurn(["part of an answer"]) { Abort = true };
+        var dropped = new DroppedOnceShown();
+        _stub.Script = (_, _) => dropped.Turn("part of an answer");
 
         var conversation = await CreateConversationAsync();
-        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"));
+        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"), onEvent: dropped.OnEvent);
         var failed = events.Single(e => e.Kind == "run.failed").Data["payload"]!;
 
         failed["kind"]!.GetValue<string>().ShouldBe("ModelUnreachable");
@@ -620,6 +621,24 @@ public class AssistantRunsE2ETests : IClassFixture<AssistantRunsHostFixture<Assi
 
     // ── Retries ─────────────────────────────────────────────────────────────
 
+    // A reset throws away what the other side has not read yet, and an answer nobody read is no broken answer. So a connection drops only when its text is shown, and every retry waits for its own text.
+    private sealed class DroppedOnceShown
+    {
+        private readonly SemaphoreSlim _shown = new(0);
+
+        public StubTurn Turn(string text) => new([text], Hold: WaitAsync) { Abort = true };
+
+        public void OnEvent(SseEvent e)
+        {
+            if (e.Kind == "text.delta") _shown.Release();
+        }
+
+        private async Task WaitAsync(CancellationToken ct)
+        {
+            if (!await _shown.WaitAsync(TimeSpan.FromSeconds(30), ct)) throw new TimeoutException("Timed out after 30s waiting for the text of this attempt (a text.delta event) to be shown before its connection drops.");
+        }
+    }
+
     private static string TextOf(IEnumerable<SseEvent> events) => events.Aggregate(string.Empty, (shown, e) => e.Kind switch
     {
         "text.delta" => shown + e.Data["payload"]!["text"]!.GetValue<string>(),
@@ -668,10 +687,11 @@ public class AssistantRunsE2ETests : IClassFixture<AssistantRunsHostFixture<Assi
     {
         await EnableAsync("openai-chat");
 
-        _stub.Script = (n, _) => n == 1 ? new StubTurn(["The proj"]) { Abort = true } : StubTurn.Say("The projects are alpha.");
+        var dropped = new DroppedOnceShown();
+        _stub.Script = (n, _) => n == 1 ? dropped.Turn("The proj") : StubTurn.Say("The projects are alpha.");
 
         var conversation = await CreateConversationAsync();
-        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"));
+        var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hi"), onEvent: dropped.OnEvent);
         var kinds = events.Select(e => e.Kind).ToList();
 
         kinds.ShouldBe(["run.started", "text.delta", "model.retrying", "run.resumed", "text.delta", "turn.completed", "run.finished"]);
@@ -872,21 +892,24 @@ public class AssistantRunsE2ETests : IClassFixture<AssistantRunsHostFixture<Assi
         _stub.Script = (_, _) => StubTurn.Say("ok");
 
         var conversation = await CreateConversationAsync();
-        var latencies = new List<TimeSpan>();
 
-        for (var trial = 0; trial < 3; trial++)
+        // A worker that has just run something has read that the assistant is on.
+        await ReadStreamAsync(conversation, await SendAsync(conversation, "hello"));
+
+        _fixture.Wake.Stretch();
+
+        try
         {
-            await Task.Delay(TimeSpan.FromSeconds(8), CancellationToken.None);
+            await WaitAsync(() => Task.FromResult(_fixture.Wake.SleepsLong), "the idle worker to begin a wait of half an hour");
 
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            var run = await SendAsync(conversation, $"hello {trial}");
-            var first = new TaskCompletionSource<TimeSpan>();
-            var events = await ReadStreamAsync(conversation, run, onEvent: e => { if (e.Kind == "run.started") first.TrySetResult(clock.Elapsed); });
+            // No time is compared: a run that only the worker's own next look would find does not start before the stream's minute is over.
+            var events = await ReadStreamAsync(conversation, await SendAsync(conversation, "hello again"));
 
-            latencies.Add(await first.Task);
-            events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Completed");
+            events.Last().Data["payload"]!["status"]!.GetValue<string>().ShouldBe("Completed", "the sent message woke the worker");
         }
-
-        latencies.ShouldAllBe(l => l < TimeSpan.FromSeconds(3), $"idle polling backs off to 5 s (about 1.8 s of every start is the request, the stream's own poll and the run's first reads); a sent message wakes the worker: {string.Join(", ", latencies.Select(l => l.TotalSeconds.ToString("0.00")))}");
+        finally
+        {
+            _fixture.Wake.Restore();
+        }
     }
 }

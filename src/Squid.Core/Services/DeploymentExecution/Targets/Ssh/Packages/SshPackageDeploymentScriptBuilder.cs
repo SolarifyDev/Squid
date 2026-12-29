@@ -24,10 +24,53 @@ public sealed class SshPackageDeployScriptModel
     public int RetentionCount { get; init; }
     public bool UseCurrentPointer { get; init; }
     public bool RollbackOnFailure { get; init; } = false;
+
+    /// <summary>False leaves out the calls of the package's own PreDeploy.sh and PostDeploy.sh.</summary>
+    public bool RunPackageScripts { get; init; } = true;
 }
 
 public static class SshPackageDeploymentScriptBuilder
 {
+    private const string PackageScriptCalls =
+        "if [ -f \"PreDeploy.sh\" ]; then\n" +
+        "  echo \"PreDeploy: running PreDeploy.sh\"\n" +
+        "  if ! bash \"PreDeploy.sh\"; then\n" +
+        "    echo \"[rollback] PreDeploy failed; restoring previous installation if available.\" >&2\n" +
+        "    if [ \"$ROLLBACK_ON_FAILURE\" = \"True\" ]; then\n" +
+        "      rm -rf \"$FINAL_DIR\"\n" +
+        "      if [ -d \"$BACKUP_DIR\" ]; then\n" +
+        "        if ! mv \"$BACKUP_DIR\" \"$FINAL_DIR\"; then\n" +
+        "          echo \"[rollback] Failed to restore backup after PreDeploy failure. Backup path: $BACKUP_DIR\" >&2\n" +
+        "          exit 1\n" +
+        "        fi\n" +
+        "      fi\n" +
+        "    else\n" +
+        "      echo \"[rollback] PreDeploy failed; keeping installed content and discarding backup.\" >&2\n" +
+        "      rm -rf \"$BACKUP_DIR\" 2>/dev/null || true\n" +
+        "    fi\n" +
+        "    exit 1\n" +
+        "  fi\n" +
+        "fi\n" +
+        "if [ -f \"PostDeploy.sh\" ]; then\n" +
+        "  echo \"PostDeploy: running PostDeploy.sh\"\n" +
+        "  if ! bash \"PostDeploy.sh\"; then\n" +
+        "    echo \"[rollback] PostDeploy failed; restoring previous installation if available.\" >&2\n" +
+        "    if [ \"$ROLLBACK_ON_FAILURE\" = \"True\" ]; then\n" +
+        "      rm -rf \"$FINAL_DIR\"\n" +
+        "      if [ -d \"$BACKUP_DIR\" ]; then\n" +
+        "        if ! mv \"$BACKUP_DIR\" \"$FINAL_DIR\"; then\n" +
+        "          echo \"[rollback] Failed to restore backup after PostDeploy failure. Backup path: $BACKUP_DIR\" >&2\n" +
+        "          exit 1\n" +
+        "        fi\n" +
+        "      fi\n" +
+        "    else\n" +
+        "      echo \"[rollback] PostDeploy failed; keeping installed content and discarding backup.\" >&2\n" +
+        "      rm -rf \"$BACKUP_DIR\" 2>/dev/null || true\n" +
+        "    fi\n" +
+        "    exit 1\n" +
+        "  fi\n" +
+        "fi\n";
+
     public static string Build(SshPackageDeployScriptModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -125,9 +168,23 @@ public static class SshPackageDeploymentScriptBuilder
             "  printf \"##squid[setVariable name='%s' value='%s']\\n\" \"Squid.Action.Package.PackageId\" \"$PACKAGE_ID\"\n" +
             "  printf \"##squid[setVariable name='%s' value='%s']\\n\" \"Squid.Action.Package.PackageVersion\" \"$PACKAGE_VERSION\"\n" +
             "}\n\n" +
-            "write_installed_marker() {\n" +
+            "# A package can bring a link or a folder of this name. It is removed first, and noclobber never writes through a link.\n" +
+            "write_installed_marker() (\n" +
+            "  rm -rf -- \"$FINAL_DIR/$MARKER_NAME\"\n" +
+            "  set -o noclobber\n" +
             "  printf '{\"packageId\":\"%s\",\"version\":\"%s\",\"installedAtUtc\":\"%s\"}\\n' \\\n" +
             "    \"$PACKAGE_ID\" \"$PACKAGE_VERSION\" \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$FINAL_DIR/$MARKER_NAME\"\n" +
+            ")\n\n" +
+            "# True when the path, or a folder on the way to it, is a link in the staging folder: what is copied there would land elsewhere.\n" +
+            "passes_a_link() {\n" +
+            "  step=\"$1\"\n" +
+            "  while [ ! -L \"$STAGING_DIR/$step\" ]; do\n" +
+            "    case \"$step\" in\n" +
+            "      */*) step=\"${step%/*}\" ;;\n" +
+            "      *) return 1 ;;\n" +
+            "    esac\n" +
+            "  done\n" +
+            "  return 0\n" +
             "}\n\n" +
             "is_preserved() {\n" +
             "  rel=\"$1\"\n" +
@@ -238,7 +295,7 @@ public static class SshPackageDeploymentScriptBuilder
             "  find \"$FINAL_DIR\" -type f 2>/dev/null | while IFS= read -r old; do\n" +
             "    [ -z \"$old\" ] && continue\n" +
             "    rel=\"${old#\"$FINAL_DIR\"/}\"\n" +
-            "    if [ ! -e \"$STAGING_DIR/$rel\" ]; then\n" +
+            "    if [ ! -e \"$STAGING_DIR/$rel\" ] && ! passes_a_link \"$rel\"; then\n" +
             "      mkdir -p \"$(dirname \"$STAGING_DIR/$rel\")\"\n" +
             "      cp -a -- \"$old\" \"$STAGING_DIR/$rel\" 2>/dev/null || true\n" +
             "    fi\n" +
@@ -256,44 +313,8 @@ public static class SshPackageDeploymentScriptBuilder
             "fi\n\n" +
             "purge_non_package_files\n\n" +
             "cd \"$FINAL_DIR\"\n" +
-            "if [ -f \"PreDeploy.sh\" ]; then\n" +
-            "  echo \"PreDeploy: running PreDeploy.sh\"\n" +
-            "  if ! bash \"PreDeploy.sh\"; then\n" +
-            "    echo \"[rollback] PreDeploy failed; restoring previous installation if available.\" >&2\n" +
-            "    if [ \"$ROLLBACK_ON_FAILURE\" = \"True\" ]; then\n" +
-            "      rm -rf \"$FINAL_DIR\"\n" +
-            "      if [ -d \"$BACKUP_DIR\" ]; then\n" +
-            "        if ! mv \"$BACKUP_DIR\" \"$FINAL_DIR\"; then\n" +
-            "          echo \"[rollback] Failed to restore backup after PreDeploy failure. Backup path: $BACKUP_DIR\" >&2\n" +
-            "          exit 1\n" +
-            "        fi\n" +
-            "      fi\n" +
-            "    else\n" +
-            "      echo \"[rollback] PreDeploy failed; keeping installed content and discarding backup.\" >&2\n" +
-            "      rm -rf \"$BACKUP_DIR\" 2>/dev/null || true\n" +
-            "    fi\n" +
-            "    exit 1\n" +
-            "  fi\n" +
-            "fi\n" +
-            "if [ -f \"PostDeploy.sh\" ]; then\n" +
-            "  echo \"PostDeploy: running PostDeploy.sh\"\n" +
-            "  if ! bash \"PostDeploy.sh\"; then\n" +
-            "    echo \"[rollback] PostDeploy failed; restoring previous installation if available.\" >&2\n" +
-            "    if [ \"$ROLLBACK_ON_FAILURE\" = \"True\" ]; then\n" +
-            "      rm -rf \"$FINAL_DIR\"\n" +
-            "      if [ -d \"$BACKUP_DIR\" ]; then\n" +
-            "        if ! mv \"$BACKUP_DIR\" \"$FINAL_DIR\"; then\n" +
-            "          echo \"[rollback] Failed to restore backup after PostDeploy failure. Backup path: $BACKUP_DIR\" >&2\n" +
-            "          exit 1\n" +
-            "        fi\n" +
-            "      fi\n" +
-            "    else\n" +
-            "      echo \"[rollback] PostDeploy failed; keeping installed content and discarding backup.\" >&2\n" +
-            "      rm -rf \"$BACKUP_DIR\" 2>/dev/null || true\n" +
-            "    fi\n" +
-            "    exit 1\n" +
-            "  fi\n" +
-            "fi\n\n" +
+            (model.RunPackageScripts ? PackageScriptCalls : string.Empty) +
+            "\n" +
             "write_installed_marker\n" +
             "# Only promote current/retention after conventions succeed so failed installs\n" +
             "# cannot leave operators pointed at a broken version directory.\n" +

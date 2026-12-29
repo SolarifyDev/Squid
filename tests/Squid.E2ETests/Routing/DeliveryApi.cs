@@ -28,7 +28,8 @@ public sealed class DeliveryApi(HttpClient client)
 
         if (spaceId != null) request.Headers.Add("X-Space-Id", spaceId.ToString());
 
-        if (body != null) request.Content = new StringContent(body as string ?? JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        if (body is byte[] file) request.Content = new ByteArrayContent(file);
+        else if (body != null) request.Content = new StringContent(body as string ?? JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
         using var response = await client.SendAsync(request).ConfigureAwait(false);
         var raw = await response.Content.ReadAsStringAsync().ConfigureAwait(false);

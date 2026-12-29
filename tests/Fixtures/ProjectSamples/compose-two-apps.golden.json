@@ -1,0 +1,134 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "3",
+    "marker.compose": "true",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "dockerfile",
+      "Value": "api/Dockerfile",
+      "Source": {
+        "File": "api/Dockerfile"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "dockerfile",
+      "Value": "web/Dockerfile",
+      "Source": {
+        "File": "web/Dockerfile"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "compose.build",
+      "Value": "api",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 4
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "compose.build",
+      "Value": "web",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 9
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    }
+  ],
+  "Variables": [
+    {
+      "Name": "JWT_SECRET",
+      "Kind": "RandomSecret",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 6
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "LOG_LEVEL",
+      "Kind": "Default",
+      "Secret": false,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Value": "debug",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 7
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Parts": [
+    {
+      "Name": "api",
+      "Dockerfile": "api/Dockerfile",
+      "Folder": "api",
+      "Public": false,
+      "Variables": [
+        {
+          "Name": "JWT_SECRET",
+          "Kind": "RandomSecret",
+          "Secret": true,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Source": {
+            "File": "compose.yaml",
+            "Line": 6
+          },
+          "Confidence": "High",
+          "NeedsPerson": false
+        },
+        {
+          "Name": "LOG_LEVEL",
+          "Kind": "Default",
+          "Secret": false,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Value": "debug",
+          "Source": {
+            "File": "compose.yaml",
+            "Line": 7
+          },
+          "Confidence": "High",
+          "NeedsPerson": false
+        }
+      ],
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 4
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "web",
+      "Dockerfile": "web/Dockerfile",
+      "Folder": "web",
+      "Public": false,
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 9
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": []
+}

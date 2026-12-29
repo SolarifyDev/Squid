@@ -130,6 +130,7 @@ public class PackageInspectionTests
 
         facts.Is(PackageFactKeys.MarkerIndexHtml).ShouldBeTrue();
         facts.Get(PackageFactKeys.MarkerIndexHtmlDir).ShouldBe(expectedDir);
+        facts.Get(PackageFactKeys.MarkerIndexHtmlBuiltDir).ShouldBeNull("there is only the one page");
     }
 
     [Fact]
@@ -138,6 +139,7 @@ public class PackageInspectionTests
         var facts = await Inspect.ZipAsync(("index.html", Html), ("dist/index.html", Html));
 
         facts.Get(PackageFactKeys.MarkerIndexHtmlDir).ShouldBe(".");
+        facts.Get(PackageFactKeys.MarkerIndexHtmlBuiltDir).ShouldBe("dist");
     }
 
     [Fact]
@@ -170,12 +172,12 @@ public class PackageInspectionTests
     }
 
     [Fact]
-    public async Task Node_PackageJsonWithoutScriptsOrEngines_RecordsOnlyItsPresence()
+    public async Task Node_PackageJsonWithoutScriptsOrEngines_RecordsNoneOfThem()
     {
         var facts = await Inspect.ZipAsync(("package.json", """{"name":"x"}"""));
 
         facts.Is(PackageFactKeys.NodePackageJson).ShouldBeTrue();
-        facts.Values.Keys.Where(k => k.StartsWith("node.")).ShouldBe([PackageFactKeys.NodePackageJson]);
+        facts.Values.Keys.Where(k => k.StartsWith("node.")).ShouldBe([PackageFactKeys.NodePackageJson, PackageFactKeys.NodePackageManager, PackageFactKeys.NodeLockFile]);
     }
 
     [Fact]
@@ -264,6 +266,14 @@ public class PackageInspectionTests
         facts.Get(PackageFactKeys.SquidError).ShouldNotBeNullOrEmpty();
         facts.Values.Keys.Any(k => k.StartsWith(PackageFactKeys.InspectorFailedPrefix)).ShouldBeFalse();
         facts.Is(PackageFactKeys.MarkerIndexHtml).ShouldBeTrue("a bad squid.yaml must not stop the other inspectors");
+    }
+
+    [Fact]
+    public async Task SquidYaml_AValueThatIsAnAlias_IsLeftOut()
+    {
+        var facts = await Inspect.ZipAsync(("squid.yaml", "x: &port 8080\nrun:\n  port: *port\n"));
+
+        facts.Values.Keys.Any(k => k.StartsWith("squid.")).ShouldBeFalse();
     }
 
     [Fact]

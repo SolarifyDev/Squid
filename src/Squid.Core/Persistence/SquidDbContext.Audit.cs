@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Storage;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Events;
 using Squid.Message.Enums.Events;
@@ -51,15 +52,49 @@ public partial class SquidDbContext : IDocumentChangeAnnotator
 
         if (events.Count == 0) return;
 
+        var transaction = Database.CurrentTransaction;
+        var useSavepoint = transaction is { SupportsSavepoints: true };
+        var savepointName = useSavepoint ? $"squid_doc_audit_{Guid.NewGuid():N}" : null;
+        var savepointCreated = false;
+
         try
         {
+            if (useSavepoint)
+            {
+                await transaction.CreateSavepointAsync(savepointName, ct).ConfigureAwait(false);
+                savepointCreated = true;
+            }
+
             await Set<Event>().AddRangeAsync(events, ct).ConfigureAwait(false);
             await base.SaveChangesAsync(ct).ConfigureAwait(false);
+
+            if (savepointCreated)
+            {
+                await transaction.ReleaseSavepointAsync(savepointName, ct).ConfigureAwait(false);
+                savepointCreated = false;
+            }
         }
         catch (Exception ex)
         {
             DetachAll(events);
+
+            if (savepointCreated)
+                await RollbackAuditSavepointQuietlyAsync(transaction, savepointName).ConfigureAwait(false);
+
             Log.Warning(ex, "[Audit] Failed to persist {Count} document audit event(s); the originating change was already committed", events.Count);
+        }
+    }
+
+    private static async Task RollbackAuditSavepointQuietlyAsync(IDbContextTransaction transaction, string savepointName)
+    {
+        try
+        {
+            await transaction.RollbackToSavepointAsync(savepointName, CancellationToken.None).ConfigureAwait(false);
+            await transaction.ReleaseSavepointAsync(savepointName, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception rollbackEx)
+        {
+            Log.Warning(rollbackEx, "[Audit] Failed to roll back audit savepoint {SavepointName}", savepointName);
         }
     }
 
@@ -90,7 +125,14 @@ public partial class SquidDbContext : IDocumentChangeAnnotator
         EnvironmentId = keys.EnvironmentId,
         MachineId = keys.MachineId,
         DocumentId = keys.DocumentId,
-        References = new DocumentEventReferences { DocumentType = documentType, Name = keys.Name, DocumentId = keys.DocumentId, Changes = changes }
+        References = new DocumentEventReferences
+        {
+            DocumentType = documentType,
+            DocumentId = keys.DocumentId,
+            ProjectId = keys.IncludeProjectIdInReferences ? keys.ProjectId : null,
+            Name = keys.Name,
+            Changes = changes
+        }
     };
 
     private void DetachAll(IEnumerable<Event> events)

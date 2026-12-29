@@ -56,6 +56,19 @@ public class ModelToolArgumentsTests
         JsonNode.Parse(call.ArgumentsJson).ShouldBeOfType<JsonObject>();
     }
 
+    // Half of a pair that stands for one character: valid JSON, and yet no text that can be read or sent back.
+    [Theory]
+    [InlineData("{\"a\":\"\\ud83d\"}")]
+    [InlineData("{\"a\":[{\"b\":\"\\ude00x\"}]}")]
+    [InlineData("{\"\\ud83d\":1}")]
+    public void HalfACharacter_IsAnError_AndNoException(string raw)
+    {
+        var call = ModelToolArguments.ToCall("c1", "echo", raw);
+
+        call.ArgumentsJson.ShouldBe("{}");
+        call.ArgumentsError.ShouldContain("half a character");
+    }
+
     [Theory]
     [InlineData("{\"a\":1,\"a\":2}")]
     [InlineData("{\"x\":{\"a\":1,\"a\":2}}")]

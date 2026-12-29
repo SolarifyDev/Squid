@@ -1,11 +1,12 @@
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Constants;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Packages.BuiltIn;
 
-/// <summary>A pushed file that has been staged, recognised and verified: the temp file, its format, what the one pass over it learned, and the package facts.</summary>
-internal sealed record AcceptedUpload(StagedUpload Staged, BuiltInPackageFormat Format, PackageArchiveInspection Inspection, PackageFacts Facts);
+/// <summary>A pushed file that has been staged, recognised and verified: the temp file, its format, what the one pass over it learned, the package facts and its public values.</summary>
+internal sealed record AcceptedUpload(StagedUpload Staged, BuiltInPackageFormat Format, PackageArchiveInspection Inspection, PackageFacts Facts, FoundPublicValues PublicValues);
 
 /// <summary>Takes in a pushed file: stages it to disk, tells its format, and verifies it in one pass. Nothing later trusts an archive this has not accepted.</summary>
 internal interface IBuiltInUploadAcceptor : IScopedDependency
@@ -28,7 +29,7 @@ internal sealed class BuiltInUploadAcceptor(IBuiltInArchiveVerifier verifier) : 
             var format = BuiltInPackageFormats.Detect(staged.Path);
             var verified = await verifier.VerifyAsync(staged.Path, format, packageId, ct).ConfigureAwait(false);
 
-            return new AcceptedUpload(staged, format, verified.Inspection, verified.Facts);
+            return new AcceptedUpload(staged, format, verified.Inspection, verified.Facts, verified.PublicValues);
         }
         catch
         {

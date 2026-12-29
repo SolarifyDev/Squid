@@ -1,0 +1,39 @@
+{
+  "ProjectJson": "{\"squidPublish\":{\"packageId\":\"Acme.Web\",\"recipe\":\"kubernetes-containers\",\"planHash\":\"0c84226169542ccad17f2daecd2745de16e50270bf284c87f6c7b0e7f8d35414\"}}",
+  "Steps": [
+    {
+      "Name": "Deploy to Kubernetes",
+      "StepOrder": 1,
+      "StepType": "Action",
+      "Condition": "Success",
+      "StartTrigger": "StartAfterPrevious",
+      "PackageRequirement": "LetSquidDecide",
+      "IsDisabled": false,
+      "IsRequired": true,
+      "Properties": {
+        "Squid.Action.TargetRoles": "k8s",
+        "Squid.Publish.Owned": "true"
+      },
+      "Actions": [
+        {
+          "Name": "Deploy to Kubernetes",
+          "ActionType": "Squid.KubernetesDeployContainers",
+          "ActionOrder": 1,
+          "IsDisabled": false,
+          "IsRequired": true,
+          "WorkerPoolId": null,
+          "FeedId": null,
+          "PackageId": null,
+          "CanBeUsedForProjectVersioning": false,
+          "Properties": {
+            "Squid.Action.KubernetesContainers.Containers": "[{\"Name\":\"squid-acme-web\",\"Image\":\"#{Squid.Publish.Input.image | JsonEscape}\",\"Ports\":[{\"key\":\"http\",\"value\":\"8080\",\"option\":\"TCP\"}]}]",
+            "Squid.Action.KubernetesContainers.DeploymentName": "squid-acme-web-p#{Squid.Project.Id}-e#{Squid.Environment.Id}",
+            "Squid.Action.KubernetesContainers.Namespace": "#{if Squid.Publish.Input.namespace}#{Squid.Publish.Input.namespace}#{/if}#{unless Squid.Publish.Input.namespace}#{Squid.Action.Kubernetes.Namespace}#{/unless}",
+            "Squid.Action.KubernetesContainers.ServiceName": "squid-acme-web-p#{Squid.Project.Id}-e#{Squid.Environment.Id}",
+            "Squid.Action.KubernetesContainers.ServicePorts": "[{\"name\":\"http\",\"port\":\"8080\",\"targetPort\":\"8080\",\"protocol\":\"TCP\"}]"
+          }
+        }
+      ]
+    }
+  ]
+}

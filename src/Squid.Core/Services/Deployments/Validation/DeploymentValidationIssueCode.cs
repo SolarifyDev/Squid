@@ -13,5 +13,6 @@ public enum DeploymentValidationIssueCode
     AllRunnableActionsSkipped = 8,
     ProjectDisabled = 9,
     FeedNotFound = 10,
-    PackageNoLongerStored = 11
+    PackageNoLongerStored = 11,
+    PartsStillRunning = 12
 }

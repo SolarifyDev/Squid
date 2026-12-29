@@ -2,6 +2,7 @@ using Squid.Core.Extensions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Intents;
+using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Core.Services.DeploymentExecution.Validation;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Execution;
@@ -74,9 +75,17 @@ public class RunScriptActionHandler : IActionHandler
             ActionName = ctx.Action?.Name ?? string.Empty,
             ScriptBody = scriptBody,
             Syntax = syntax,
-            InjectRuntimeBundle = true
+            InjectRuntimeBundle = true,
+            Assets = VariablesFileOf(ctx)
         };
 
         return Task.FromResult<ExecutionIntent>(intent);
+    }
+
+    private static IReadOnlyList<DeploymentFile> VariablesFileOf(ActionExecutionContext ctx)
+    {
+        var prefix = ctx.Action.GetProperty(SpecialVariables.Action.ScriptVariablesFilePrefix);
+
+        return string.IsNullOrWhiteSpace(prefix) ? [] : [ScriptVariablesFile.Build(prefix.Trim(), ctx.Variables)];
     }
 }

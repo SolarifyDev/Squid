@@ -5,7 +5,9 @@ using Squid.Core.Services.Common.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.Publishing;
@@ -70,7 +72,7 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
     }
 
     /// <summary>The refusals publishing makes before it writes: anything else is a failure of the preview itself.</summary>
-    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
+    public static bool IsRefusal(Exception exception) => exception is BuiltInPackageNotFoundException or PublishPackageReplacedException or PublicValuesNotConfirmedException or PackageScriptsNotRunException or StepsChangedByHandException or BuiltInPackageNoLongerStoredException or BuiltInFeedNotFoundException or PublishFactsMissingException or PublishRecipeUnknownException or PublishNoRecipeFitsException or RecipeInputInvalidException or PublishDefaultsMissingException or PublishProjectNameConflictException or PublishTargetRolesConflictException or PublishRecipeTargetMismatchException or DeploymentValidationException or IResourceNotFoundException or PermissionDeniedException or CrossSpaceAccessDeniedException;
 
     public static PlanIssueDto BlockerOf(Exception exception) => exception switch
     {
@@ -78,7 +80,12 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         BuiltInFeedNotFoundException => Issue(PlanIssueCodes.BuiltInFeedNotFound, exception),
         PublishRecipeUnknownException => Issue(PlanIssueCodes.RecipeUnknown, exception),
         PublishNoRecipeFitsException or PublishFactsMissingException => Issue(PlanIssueCodes.NoRecipeFits, exception),
+        ReleaseWithoutSettingsException without => Issue(PlanIssueCodes.ReleaseWithoutSettings, exception, without.Input),
         RecipeInputInvalidException invalid => Issue(PlanIssueCodes.InputInvalid, exception, FieldOf(invalid.Input)),
+        PublicValuesNotConfirmedException => Issue(PlanIssueCodes.PublicValuesNotConfirmed, exception, PublicValuesNotConfirmedException.Field),
+        PublishPackageReplacedException => Issue(PlanIssueCodes.Conflict, exception, "packageSha256"),
+        PackageScriptsNotRunException => Issue(PlanIssueCodes.PackageScriptsNotRun, exception, PackageScriptsNotRunException.Field),
+        StepsChangedByHandException steps => StepsIssue(steps),
         PublishTargetRolesConflictException => Issue(PlanIssueCodes.TargetRolesConflict, exception, TargetRolesField),
         PublishRecipeTargetMismatchException => Issue(PlanIssueCodes.RecipeTargetMismatch, exception, nameof(PublishPackageCommand.RecipeKind)),
         DeploymentEntityNotFoundException { EntityType: "Environment" } => Issue(PlanIssueCodes.EnvironmentNotFound, exception, nameof(PublishPackageCommand.EnvironmentId)),
@@ -87,24 +94,77 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
         _ => PlanIssues.Single(exception)
     };
 
-    // The roles are a field of the request; every other input is a key of its inputs.
-    private static string FieldOf(string input) => input == TargetRolesField ? TargetRolesField : $"inputs.{input}";
+    // The roles, the variables and the parts are fields of the request; every other input is a key of its inputs.
+    private static string FieldOf(string input) => input is TargetRolesField or AppVariableService.Field or AppPartRules.Field ? input : $"inputs.{input}";
 
     /// <summary>What the publish will do, one line each, as a person reads it before confirming; every value is cleaned and cut.</summary>
     public static IEnumerable<string> DetailsOf(PublishPreviewDto publish)
     {
         yield return $"Package {V(publish.PackageId)} {V(publish.Version)}, recipe {V(publish.RecipeKind)}";
+
+        if (publish.Build?.LeavesOwnDockerfile == true) yield return "The package's own Dockerfile is not used: Squid builds this app with the one it writes. To use the package's own, write \"recipe: dockerfile\" in squid.yaml";
+
         yield return publish.Project.IsNew ? $"Create project \"{V(publish.Project.Name)}\"" : $"Use project \"{V(publish.Project.Name)}\" (#{publish.Project.Id})";
         yield return ProcessLine(publish);
+
+        foreach (var file in publish.PackageScripts?.Files ?? []) yield return $"{V(file)} is in the package. Squid {(publish.PackageScripts.RanBefore ? "no longer runs" : "does not run")} it on the target";
+
+        if (publish.ChangedSteps is { } changed) yield return changed.Answer == PublishStepsAnswers.Keep ? "The steps Squid made for this app were changed by hand and stay as they are, for the later versions too" : $"The steps {Join(changed.Names)} were changed by hand. Squid makes them again and what was changed is lost";
 
         for (var index = 0; index < publish.Steps.Count; index++) yield return StepLine(index + 1, publish.Steps[index]);
 
         foreach (var (name, value) in publish.Inputs) yield return $"Set {V(name)} = {V(value)} for {V(publish.Deployment.EnvironmentName)}";
 
+        foreach (var variable in publish.Variables) yield return $"{VariableAction(variable.Change)} {V(variable.Name)}{(variable.Part == null ? string.Empty : $" of the part {V(variable.Part)}")}{(variable.IsSensitive ? " (a secret)" : string.Empty)} for {V(publish.Deployment.EnvironmentName)}{(variable.AlsoOnVariablesPage ? ". The project's Variables page also has one by this name, which stays as it is. If that one is for certain targets, roles, steps or several environments, the app may get it instead" : string.Empty)}";
+
+        foreach (var part in publish.Parts ?? []) yield return PartLine(part);
+
+        foreach (var variable in publish.StoredPartVariables ?? []) yield return StoredVariableLine(variable);
+
         foreach (var line in ReleaseLines(publish.Release)) yield return line;
 
         yield return $"Deploy to {V(publish.Deployment.EnvironmentName)} (#{publish.Deployment.EnvironmentId}) on {Join(publish.Deployment.Targets)} (roles {Join(publish.Deployment.TargetRoles)})";
     }
+
+    // Whoever approves the plan reads what is built, started and opened, and for a changed part what it was. A value is never cut short: its end would be approved unseen.
+    private static string PartLine(PublishPreviewPartDto part) => part.Change switch
+    {
+        AppPartChange.Add => $"Add the part {V(part.Name)}{SettingsText(part.Now)}",
+        AppPartChange.Change => $"Change the part {V(part.Name)}: {string.Join("; ", ChangedSettings(part))}",
+        AppPartChange.Remove => $"Take away the part {V(part.Name)}",
+        _ => $"Keep the part {V(part.Name)}{SettingsText(part.Now)}"
+    };
+
+    private static string SettingsText(AppPart part)
+    {
+        var set = PartsOfApp.SettingsOf(part).Where(s => s.Value != null).Select(s => $"{s.Name}={PersonText.LongValue(s.Value)}").ToList();
+
+        return set.Count == 0 ? string.Empty : $", {string.Join(", ", set)}";
+    }
+
+    private static IEnumerable<string> ChangedSettings(PublishPreviewPartDto part)
+    {
+        return PartsOfApp.SettingsOf(part.Before).Zip(PartsOfApp.SettingsOf(part.Now)).Where(s => s.First.Value != s.Second.Value).Select(s => $"{s.First.Name} from {Text(s.First.Value)} to {Text(s.Second.Value)}");
+
+        static string Text(string value) => value == null ? "not set" : $"\"{PersonText.LongValue(value)}\"";
+    }
+
+    private static string StoredVariableLine(PublishPreviewStoredVariableDto variable)
+    {
+        if (variable.Name == null) return $"The part {V(variable.Part)} gets variables that were stored for an earlier part of this name. You may not see which";
+
+        var name = $"{V(variable.Name)}{(variable.IsSensitive ? " (a secret)" : string.Empty)}";
+
+        return variable.Used ? $"The part {V(variable.Part)} gets {name}, which was stored for an earlier part of this name" : $"{name} is still stored for the part {V(variable.Part)}, which the app no longer has: nothing uses it";
+    }
+
+    private static string VariableAction(AppVariableChange change) => change switch
+    {
+        AppVariableChange.Set => "Set the app's variable",
+        AppVariableChange.Generate => "Make a random value for the app's variable",
+        AppVariableChange.Remove => "Remove the app's variable",
+        _ => "Keep the app's variable"
+    };
 
     private static string ProcessLine(PublishPreviewDto publish) => publish.Process switch
     {
@@ -138,12 +198,15 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
 
         yield return $"Use release {V(release.Version)} (#{release.Id}): it deploys the process it was saved with: {Join(release.Steps)}";
 
-        if (release.RefreshesVariables) yield return $"Refresh release {V(release.Version)}'s variable snapshot (an input's value changes)";
+        if (release.RefreshesVariables) yield return $"Refresh release {V(release.Version)}'s variable snapshot";
     }
 
     private static string Join(IEnumerable<string> values) => string.Join(", ", values.Select(V));
 
     private static string V(string value) => PersonText.Value(value);
+
+    // An agent that may publish need not be allowed to read the process, so it gets here what the answer has to name.
+    private static PlanIssueDto StepsIssue(StepsChangedByHandException exception) => new() { Code = PlanIssueCodes.StepsChangedByHand, Field = StepsChangedByHandException.Field, Message = $"{exception.Message} ({StepsChangedByHandException.Sha256Field}: {exception.Steps.Sha256})" };
 
     private static PlanIssueDto Issue(string code, Exception exception, string field = null) => new() { Code = code, Field = field, Message = exception.Message };
 }

@@ -97,6 +97,8 @@ AddTeamMemberCommand | Shop in Test                                             
 AddTeamMemberCommand | the other space                                           : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x -YxxY-
 AddTeamMemberCommand | ids that do not exist                                     : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 AddTeamMemberCommand | a system team                                             : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- ----SSSS -YSSY-
+AdvanceAppSetupCommand | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+AnswerPackageAdviceCommand | in Main                                             : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in Main                                                       : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in Other                                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in no space                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -115,7 +117,29 @@ BuiltInPackageListRequest | in no space                                         
 BuiltInPackageVersionListRequest | in Main                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 BuiltInPackageVersionListRequest | in Other                                      : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
 BuiltInPackageVersionListRequest | in no space                                   : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+CancelAppSetupCommand | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y YYYYY-
+CancelAppSetupCommand | Shop in Test                                             : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- YYYYY-YY YYYYY-YY --Y--Y-Y YYY-Y-
+CancelAppSetupCommand | Billing in Production                                    : -------Y Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- Y--Y-YYY Y--Y-YYY -----Y-Y --Y-Y-
+CancelAppSetupCommand | the other space                                          : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x x-xxY-
+CancelAppSetupCommand | a deleted project                                        : -------Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- Y--Y---Y Y--Y---Y -----Y-Y --YYY-
+CancelAppSetupCommand | a deleted project of the other space                     : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x x-xxY-
+CancelAppSetupCommand | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y YYYYY-
 CancelAssistantRunCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CancelPackageAdviceCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CancelPackageAdviceCommand | Shop in Test                                        : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CancelPackageAdviceCommand | Billing in Production                               : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+CancelPackageAdviceCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CancelPackageAdviceCommand | a deleted project                                   : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+CancelPackageAdviceCommand | a deleted project of the other space                : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CancelPackageAdviceCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CancelRunbookRunCommand | naming nothing                                         : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+CancelRunbookRunCommand | Shop in Test                                           : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
+CancelRunbookRunCommand | Shop in Production                                     : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+CancelRunbookRunCommand | Billing in Production                                  : -------Y Y----YYY Y----YYY -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+CancelRunbookRunCommand | the other space                                        : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
+CancelRunbookRunCommand | a deleted project                                      : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+CancelRunbookRunCommand | a deleted project of the other space                   : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+CancelRunbookRunCommand | ids that do not exist                                  : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 CancelServerTaskCommand | naming nothing                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 CancelServerTaskCommand | Shop in Test                                           : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- -----Y-Y YYY-Y-
 CancelServerTaskCommand | Shop in Production                                     : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- -----Y-Y -YY-Y-
@@ -125,13 +149,42 @@ CancelServerTaskCommand | a deleted project                                     
 CancelServerTaskCommand | a deleted project of the other space                   : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- ----YYY- ----Y-
 CancelServerTaskCommand | ids that do not exist                                  : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ChangePasswordCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CheckPackageAdviceAccessRequest | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CheckPackageAdviceAccessRequest | Shop in Test                                   : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CheckPackageAdviceAccessRequest | Billing in Production                          : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+CheckPackageAdviceAccessRequest | the other space                                : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CheckPackageAdviceAccessRequest | a deleted project                              : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+CheckPackageAdviceAccessRequest | a deleted project of the other space           : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CheckPackageAdviceAccessRequest | ids that do not exist                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ConfirmOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ConfirmOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ConfirmOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 ConnectOctopusImportCommand | in Main                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ConnectOctopusImportCommand | in Other                                           : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ConnectOctopusImportCommand | in no space                                        : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+CopyAppVersionCommand | naming nothing                                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CopyAppVersionCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CopyAppVersionCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+CopyAppVersionCommand | the other space                                          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CopyAppVersionCommand | a deleted project                                        : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+CopyAppVersionCommand | a deleted project of the other space                     : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CopyAppVersionCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CopyRunbookCommand | naming nothing                                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+CopyRunbookCommand | Shop in Test                                                : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+CopyRunbookCommand | Billing in Production                                       : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+CopyRunbookCommand | Shop in Test with a Runbook of Billing                      : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+CopyRunbookCommand | the other space                                             : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+CopyRunbookCommand | a deleted project                                           : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+CopyRunbookCommand | a deleted project of the other space                        : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+CopyRunbookCommand | ids that do not exist                                       : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 CreateApiKeyCommand | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CreateAppUploadTicketCommand | naming nothing                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CreateAppUploadTicketCommand | Shop in Test                                      : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CreateAppUploadTicketCommand | Billing in Production                             : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+CreateAppUploadTicketCommand | the other space                                   : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CreateAppUploadTicketCommand | a deleted project                                 : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+CreateAppUploadTicketCommand | a deleted project of the other space              : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CreateAppUploadTicketCommand | ids that do not exist                             : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 CreateAssistantConversationCommand | in Main                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 CreateAssistantConversationCommand | in Other                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 CreateAssistantConversationCommand | in no space                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -172,6 +225,9 @@ CreateDeploymentStepCommand | the other space                                   
 CreateDeploymentStepCommand | a deleted project                                  : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
 CreateDeploymentStepCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 CreateDeploymentStepCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CreateDeploymentStepCommand | Runbook of Shop in Test                            : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+CreateDeploymentStepCommand | Runbook of Billing in Production                   : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+CreateDeploymentStepCommand | Runbook of the other space                         : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 CreateEnvironmentCommand | in Main                                               : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 CreateEnvironmentCommand | in Other                                              : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- ----YYY- -Y--Y-
 CreateEnvironmentCommand | in no space                                           : -------Y -------Y -------- -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
@@ -212,6 +268,13 @@ CreateReleaseCommand | the other space                                          
 CreateReleaseCommand | a deleted project                                         : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y Y--Y---Y -----Y-Y --YYY-
 CreateReleaseCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x --xxY-
 CreateReleaseCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y -YYYY-
+CreateRunbookCommand | naming nothing                                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+CreateRunbookCommand | Shop in Test                                              : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+CreateRunbookCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+CreateRunbookCommand | the other space                                           : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+CreateRunbookCommand | a deleted project                                         : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+CreateRunbookCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+CreateRunbookCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 CreateSpaceCommand | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 CreateTargetEnrollmentTicketCommand | naming nothing                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
 CreateTargetEnrollmentTicketCommand | Shop in Test                               : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- -------- -----Y-Y -YYYY-
@@ -234,12 +297,21 @@ CreateUserRoleCommand | in Other                                                
 CreateUserRoleCommand | in no space                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 CreateVariableSetCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 CreateVariableSetCommand | Shop in Test                                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+CreateVariableSetCommand | Shop in Production                                    : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 CreateVariableSetCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
 CreateVariableSetCommand | the other space                                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+CreateVariableSetCommand | the other space, naming a Environment                 : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x -YxxY-
 CreateVariableSetCommand | a deleted project                                     : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
 CreateVariableSetCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 CreateVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteApiKeyCommand | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+DeleteAppVersionCommand | naming nothing                                         : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+DeleteAppVersionCommand | Shop in Test                                           : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+DeleteAppVersionCommand | Billing in Production                                  : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+DeleteAppVersionCommand | the other space                                        : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+DeleteAppVersionCommand | a deleted project                                      : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+DeleteAppVersionCommand | a deleted project of the other space                   : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+DeleteAppVersionCommand | ids that do not exist                                  : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 DeleteAssistantConversationCommand | in Main                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 DeleteAssistantRunnerCommand | in Main                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 DeleteBuiltInPackageVersionCommand | in Main                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
@@ -283,6 +355,9 @@ DeleteDeploymentStepCommand | a deleted project                                 
 DeleteDeploymentStepCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 DeleteDeploymentStepCommand | Shop in Test and the other space                   : -------Y mmmmmmmm -------- mmmmmmmm -------- -------- -------- mmmmmmmm -------- --m--m-m -mmmY-
 DeleteDeploymentStepCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+DeleteDeploymentStepCommand | Runbook of Shop in Test                            : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+DeleteDeploymentStepCommand | Runbook of Billing in Production                   : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+DeleteDeploymentStepCommand | Runbook of the other space                         : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 DeleteEnvironmentsCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 DeleteEnvironmentsCommand | Shop in Test                                         : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY -------- -------- -------- -----Y-Y -YYYY-
 DeleteEnvironmentsCommand | Shop in Production                                   : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- -----Y-Y -YYYY-
@@ -297,6 +372,7 @@ DeleteExternalFeedsCommand | Shop in Test and Billing in Production             
 DeleteExternalFeedsCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x -YxxY-
 DeleteExternalFeedsCommand | Shop in Test and the other space                    : -------Y mmmmmmmm -------- -------- -------- -------- -------- mmmmmmmm -------- --m--m-m -mmmY-
 DeleteExternalFeedsCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+DeleteFinishedAppSetupsCommand | in Main                                         : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 DeleteLifeCyclesCommand | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteLifeCyclesCommand | Shop in Test                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteLifeCyclesCommand | Shop in Test and Billing in Production                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
@@ -353,6 +429,14 @@ DeleteReleaseCommand | the other space                                          
 DeleteReleaseCommand | a deleted project                                         : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
 DeleteReleaseCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
 DeleteReleaseCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DeleteRunbookCommand | naming nothing                                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DeleteRunbookCommand | Shop in Test                                              : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+DeleteRunbookCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+DeleteRunbookCommand | Shop in Test with a Runbook of Billing                    : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+DeleteRunbookCommand | the other space                                           : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteRunbookCommand | a deleted project                                         : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+DeleteRunbookCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteRunbookCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteSpaceCommand | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 DeleteSpaceCommand | in Other                                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 DeleteSpaceCommand | in no space                                                 : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -431,9 +515,33 @@ GetAppRequest | the other space                                                 
 GetAppRequest | a deleted project                                                : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
 GetAppRequest | a deleted project of the other space                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
 GetAppRequest | ids that do not exist                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppRunRetentionRequest | in Main                                              : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppRunRetentionRequest | in Other                                             : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppRunRetentionRequest | in no space                                          : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetAppServersRequest | in Main                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppServersRequest | in Other                                                  : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
 GetAppServersRequest | in no space                                               : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetAppSetupRequest | naming nothing                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppSetupRequest | Shop in Test                                                : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetAppSetupRequest | Billing in Production                                       : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetAppSetupRequest | the other space                                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetAppSetupRequest | a deleted project                                           : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetAppSetupRequest | a deleted project of the other space                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetAppSetupRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppStepsRequest | naming nothing                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetAppStepsRequest | Shop in Test                                                : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
+GetAppStepsRequest | Billing in Production                                       : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
+GetAppStepsRequest | the other space                                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetAppStepsRequest | a deleted project                                           : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
+GetAppStepsRequest | a deleted project of the other space                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetAppStepsRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetAppVariablesRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetAppVariablesRequest | Shop in Test                                            : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
+GetAppVariablesRequest | Billing in Production                                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
+GetAppVariablesRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetAppVariablesRequest | a deleted project                                       : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
+GetAppVariablesRequest | a deleted project of the other space                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetAppVariablesRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetAppsRequest | in Main                                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppsRequest | in Other                                                        : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 GetAppsRequest | in no space                                                     : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -508,6 +616,9 @@ GetDeploymentProcessRequest | the other space                                   
 GetDeploymentProcessRequest | a deleted project                                  : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
 GetDeploymentProcessRequest | a deleted project of the other space               : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
 GetDeploymentProcessRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetDeploymentProcessRequest | Runbook of Shop in Test                            : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetDeploymentProcessRequest | Runbook of Billing in Production                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetDeploymentProcessRequest | Runbook of the other space                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
 GetDeploymentProcessesRequest | naming nothing                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetDeploymentProcessesRequest | Shop in Test                                     : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
 GetDeploymentProcessesRequest | Billing in Production                            : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
@@ -538,6 +649,9 @@ GetDeploymentStepRequest | the other space                                      
 GetDeploymentStepRequest | a deleted project                                     : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
 GetDeploymentStepRequest | a deleted project of the other space                  : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
 GetDeploymentStepRequest | ids that do not exist                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetDeploymentStepRequest | Runbook of Shop in Test                               : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetDeploymentStepRequest | Runbook of Billing in Production                      : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetDeploymentStepRequest | Runbook of the other space                            : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
 GetDeploymentStepsRequest | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetDeploymentStepsRequest | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
 GetDeploymentStepsRequest | Billing in Production                                : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
@@ -545,6 +659,9 @@ GetDeploymentStepsRequest | the other space                                     
 GetDeploymentStepsRequest | a deleted project                                    : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
 GetDeploymentStepsRequest | a deleted project of the other space                 : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
 GetDeploymentStepsRequest | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetDeploymentStepsRequest | Runbook of Shop in Test                              : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetDeploymentStepsRequest | Runbook of Billing in Production                     : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetDeploymentStepsRequest | Runbook of the other space                           : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
 GetEnvironmentRequest | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetEnvironmentRequest | Shop in Test                                             : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YY-YYY YYYYY-
 GetEnvironmentRequest | Shop in Production                                       : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY -------- YYY--YYY YYY--YYY --YY-YYY YYYYY-
@@ -619,6 +736,9 @@ GetOctopusImportProjectsRequest | in no space                                   
 GetOctopusImportStatusRequest | in Main                                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 GetOctopusImportStatusRequest | in Other                                         : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 GetOctopusImportStatusRequest | in no space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetPackageAdviceRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetPackageAdviceRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
+GetPackageAdviceRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetPackageNotesRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetPackageNotesRequest | Shop in Test                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetPackageNotesRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx xYxxY-
@@ -717,6 +837,53 @@ GetReleasesRequest | a deleted project                                          
 GetReleasesRequest | a deleted project of the other space                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
 GetReleasesRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetResourceTypesRequest | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetRunbookEligibleEnvironmentsRequest | naming nothing                           : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+GetRunbookEligibleEnvironmentsRequest | Shop in Test                             : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
+GetRunbookEligibleEnvironmentsRequest | Billing in Production                    : -------Y Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+GetRunbookEligibleEnvironmentsRequest | Shop in Test with a Runbook of Billing   : -------Y Y--Y--YY Y--Y--YY -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+GetRunbookEligibleEnvironmentsRequest | the other space                          : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
+GetRunbookEligibleEnvironmentsRequest | a deleted project                        : -------Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+GetRunbookEligibleEnvironmentsRequest | a deleted project of the other space     : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
+GetRunbookEligibleEnvironmentsRequest | ids that do not exist                    : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+GetRunbookRequest | naming nothing                                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRequest | Shop in Test                                                 : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetRunbookRequest | Billing in Production                                        : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetRunbookRequest | Shop in Test with a Runbook of Billing                       : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetRunbookRequest | the other space                                              : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbookRequest | a deleted project                                            : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- ---Y-Y-Y Y-YYY-
+GetRunbookRequest | a deleted project of the other space                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbookRequest | ids that do not exist                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunLogsRequest | naming nothing                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunLogsRequest | Shop in Test                                          : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetRunbookRunLogsRequest | Shop in Production                                    : -------Y YYY---YY YYY---YY YYY---YY YYY---YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetRunbookRunLogsRequest | Billing in Production                                 : -------Y Y----YYY Y----YYY Y----YYY Y----YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetRunbookRunLogsRequest | the other space                                       : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbookRunLogsRequest | a deleted project                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunLogsRequest | a deleted project of the other space                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunLogsRequest | ids that do not exist                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunRequest | naming nothing                                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunRequest | Shop in Test                                              : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetRunbookRunRequest | Shop in Production                                        : -------Y YYY---YY YYY---YY YYY---YY YYY---YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetRunbookRunRequest | Billing in Production                                     : -------Y Y----YYY Y----YYY Y----YYY Y----YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetRunbookRunRequest | the other space                                           : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbookRunRequest | a deleted project                                         : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunRequest | a deleted project of the other space                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunRequest | ids that do not exist                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunsRequest | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbookRunsRequest | Shop in Test                                             : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetRunbookRunsRequest | Billing in Production                                    : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetRunbookRunsRequest | Shop in Test with a Runbook of Billing                   : -------Y Y--Y--YY Y--Y--YY Y--Y--YY Y--Y--YY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetRunbookRunsRequest | the other space                                          : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbookRunsRequest | a deleted project                                        : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- ---Y-Y-Y Y-YYY-
+GetRunbookRunsRequest | a deleted project of the other space                     : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbookRunsRequest | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbooksRequest | naming nothing                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
+GetRunbooksRequest | Shop in Test                                                : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+GetRunbooksRequest | Billing in Production                                       : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+GetRunbooksRequest | the other space                                             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbooksRequest | a deleted project                                           : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- ---Y-Y-Y Y-YYY-
+GetRunbooksRequest | a deleted project of the other space                        : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
+GetRunbooksRequest | ids that do not exist                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- -------- -------- ---Y-YYY YYYYY-
 GetSecretSlotRequest | in Main                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetServerCertificateRotationRequest | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetServerConfigurationRequest | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -841,6 +1008,9 @@ GetVariableSetsRequest | a deleted project of the other space                   
 GetVariableSetsRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 ListActionTypesRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListApiKeysRequest | in Main                                                     : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+ListAppSetupsRequest | in Main                                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+ListAppSetupsRequest | in Other                                                  : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
+ListAppSetupsRequest | in no space                                               : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 ListAssistantConversationsRequest | in Main                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListAssistantConversationsRequest | in Other                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListAssistantConversationsRequest | in no space                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -879,6 +1049,9 @@ ListDeploymentStepsRequest | the other space                                    
 ListDeploymentStepsRequest | a deleted project                                   : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
 ListDeploymentStepsRequest | a deleted project of the other space                : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
 ListDeploymentStepsRequest | ids that do not exist                               : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+ListDeploymentStepsRequest | Runbook of Shop in Test                             : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- -------- -------- ---Y-YYY YYY-Y-
+ListDeploymentStepsRequest | Runbook of Billing in Production                    : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- ---Y-Y-Y Y-Y-Y-
+ListDeploymentStepsRequest | Runbook of the other space                          : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- -------- -------- ---x-YYx x-xxY-
 ListEnvironmentsRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 ListEnvironmentsRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y ----YYY- -Y--Y-
 ListEnvironmentsRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -916,6 +1089,13 @@ ListPendingPlanApprovalsRequest | in Main                                       
 ListPendingPlanApprovalsRequest | in Other                                       : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListPendingPlanApprovalsRequest | in no space                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListPermissionsRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+ListProjectAccessCandidatesRequest | naming nothing                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+ListProjectAccessCandidatesRequest | Shop in Test                                : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+ListProjectAccessCandidatesRequest | Billing in Production                       : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+ListProjectAccessCandidatesRequest | the other space                             : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+ListProjectAccessCandidatesRequest | a deleted project                           : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+ListProjectAccessCandidatesRequest | a deleted project of the other space        : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+ListProjectAccessCandidatesRequest | ids that do not exist                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 ListProjectAccessChangesRequest | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 ListProjectAccessChangesRequest | Shop in Test                                   : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 ListProjectAccessChangesRequest | Billing in Production                          : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
@@ -1029,13 +1209,29 @@ PublishPackageCommand | Shop in Production                                      
 PublishPackageCommand | Billing in Production                                    : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
 PublishPackageCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 PublishPackageCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+PublishRunbookCommand | naming nothing                                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+PublishRunbookCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+PublishRunbookCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+PublishRunbookCommand | Shop in Test with a Runbook of Billing                   : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+PublishRunbookCommand | the other space                                          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+PublishRunbookCommand | a deleted project                                        : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+PublishRunbookCommand | a deleted project of the other space                     : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+PublishRunbookCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 PurgeIdempotencyRecordsCommand | in Main                                         : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PurgeSecretSlotsCommand | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+PushAppVersionCommand | naming nothing                                           : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+PushAppVersionCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+PushAppVersionCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+PushAppVersionCommand | the other space                                          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+PushAppVersionCommand | a deleted project                                        : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+PushAppVersionCommand | a deleted project of the other space                     : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+PushAppVersionCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 PushBuiltInPackageCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 PushBuiltInPackageCommand | in Other                                             : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 PushBuiltInPackageCommand | in no space                                          : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- -Y--Y-
 ReapStaleServerTasksCommand | in Main                                            : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 RecoverInterruptedOctopusImportConfirmationsCommand | in Main                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+RecoverUndispatchedRunbooksCommand | in Main                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 RegisterKubernetesAgentCommand | in Main                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- -------- -----Y-Y -YYYY-
 RegisterKubernetesAgentCommand | in Other                                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- ----YYY- -Y--Y-
 RegisterKubernetesAgentCommand | in no space                                     : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- -Y--Y-
@@ -1091,10 +1287,20 @@ ReorderDeploymentStepsCommand | the other space                                 
 ReorderDeploymentStepsCommand | a deleted project                                : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
 ReorderDeploymentStepsCommand | a deleted project of the other space             : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 ReorderDeploymentStepsCommand | ids that do not exist                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+ReorderDeploymentStepsCommand | Runbook of Shop in Test                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+ReorderDeploymentStepsCommand | Runbook of Billing in Production                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+ReorderDeploymentStepsCommand | Runbook of the other space                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 ReplaceCertificateCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 ReplaceCertificateCommand | Shop in Test                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 ReplaceCertificateCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- -----Y-x -YxxY-
 ReplaceCertificateCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
+RequestPackageAdviceCommand | naming nothing                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+RequestPackageAdviceCommand | Shop in Test                                       : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+RequestPackageAdviceCommand | Billing in Production                              : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+RequestPackageAdviceCommand | the other space                                    : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RequestPackageAdviceCommand | a deleted project                                  : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+RequestPackageAdviceCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RequestPackageAdviceCommand | ids that do not exist                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ResumeServerTaskCommand | naming nothing                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ResumeServerTaskCommand | Shop in Test                                           : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- -----Y-Y YYY-Y-
 ResumeServerTaskCommand | Shop in Production                                     : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- -----Y-Y -YY-Y-
@@ -1123,6 +1329,18 @@ RunMachineHealthCheckCommand | Shop in Production                               
 RunMachineHealthCheckCommand | Billing in Production                             : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
 RunMachineHealthCheckCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
 RunMachineHealthCheckCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
+RunRunbookCommand | naming nothing                                               : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+RunRunbookCommand | Shop in Test                                                 : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
+RunRunbookCommand | Shop in Production                                           : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+RunRunbookCommand | Billing in Production                                        : -------Y Y----YYY Y----YYY -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+RunRunbookCommand | Shop in Test with a Runbook of Billing                       : -------Y Y--Y--YY Y--Y--YY -------- -------- -------- -------- -------- -------- -----Y-- --Y-Y-
+RunRunbookCommand | the other space                                              : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
+RunRunbookCommand | a deleted project                                            : -------Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- -------- -------- -----Y-- --YYY-
+RunRunbookCommand | a deleted project of the other space                         : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
+RunRunbookCommand | ids that do not exist                                        : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+SaveAppRunRetentionCommand | in Main                                             : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+SaveAppRunRetentionCommand | in Other                                            : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+SaveAppRunRetentionCommand | in no space                                         : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 SaveDeploymentSettingsCommand | naming nothing                                   : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 SaveDeploymentSettingsCommand | Shop in Test                                     : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 SaveDeploymentSettingsCommand | Billing in Production                            : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
@@ -1159,6 +1377,21 @@ SetPackageVersionRuleCommand | naming nothing                                   
 SetPackageVersionRuleCommand | Shop in Test                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 SetPackageVersionRuleCommand | the other space                                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x -YxxY-
 SetPackageVersionRuleCommand | ids that do not exist                             : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StartAppSetupCommand | naming nothing                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StartAppSetupCommand | Shop in Test                                              : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+StartAppSetupCommand | Shop in Production                                        : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
+StartAppSetupCommand | Billing in Production                                     : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
+StartAppSetupCommand | the other space                                           : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+StartAppSetupCommand | a deleted project                                         : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
+StartAppSetupCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+StartAppSetupCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StoreAppSourceCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StoreAppSourceCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+StoreAppSourceCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+StoreAppSourceCommand | the other space                                          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+StoreAppSourceCommand | a deleted project                                        : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+StoreAppSourceCommand | a deleted project of the other space                     : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+StoreAppSourceCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 SubmitInterruptionCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 SubmitInterruptionCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
 SubmitInterruptionCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
@@ -1167,7 +1400,9 @@ SubmitInterruptionCommand | the other space                                     
 SubmitInterruptionCommand | a deleted project                                    : -------Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- -------- -------- -----Y-- --YYY-
 SubmitInterruptionCommand | a deleted project of the other space                 : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -----Y-x x-xxY-
 SubmitInterruptionCommand | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
+SweepAppSetupsCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 SweepOrphanedDataStreamsCommand | in Main                                        : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+SweepPackageAdviceCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 TakeResponsibilityCommand | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -----Y-Y YYYYY-
 TakeResponsibilityCommand | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- -------- -------- -----Y-Y YYY-Y-
 TakeResponsibilityCommand | Shop in Production                                   : -------Y YYY---YY YYY---YY -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
@@ -1251,6 +1486,9 @@ UpdateDeploymentStepCommand | the other space                                   
 UpdateDeploymentStepCommand | a deleted project                                  : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
 UpdateDeploymentStepCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 UpdateDeploymentStepCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+UpdateDeploymentStepCommand | Runbook of Shop in Test                            : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+UpdateDeploymentStepCommand | Runbook of Billing in Production                   : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateDeploymentStepCommand | Runbook of the other space                         : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 UpdateDeploymentStepOrderCommand | naming nothing                                : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 UpdateDeploymentStepOrderCommand | Shop in Test                                  : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 UpdateDeploymentStepOrderCommand | Billing in Production                         : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
@@ -1259,6 +1497,9 @@ UpdateDeploymentStepOrderCommand | the other space                              
 UpdateDeploymentStepOrderCommand | a deleted project                             : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
 UpdateDeploymentStepOrderCommand | a deleted project of the other space          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 UpdateDeploymentStepOrderCommand | ids that do not exist                         : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+UpdateDeploymentStepOrderCommand | Runbook of Shop in Test                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+UpdateDeploymentStepOrderCommand | Runbook of Billing in Production              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateDeploymentStepOrderCommand | Runbook of the other space                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 UpdateEnvironmentCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 UpdateEnvironmentCommand | Shop in Test                                          : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY -------- -------- -------- -----Y-Y -YYYY-
 UpdateEnvironmentCommand | Shop in Production                                    : -------Y YYY--YYY -------- -------- -------- YYY--YYY -------- -------- -------- -----Y-Y -YYYY-
@@ -1340,6 +1581,14 @@ UpdateRoleScopeCommand | Shop in Test                                           
 UpdateRoleScopeCommand | the other space                                         : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x -YxxY-
 UpdateRoleScopeCommand | ids that do not exist                                   : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateRoleScopeCommand | a system team                                           : SSSSSSSY SSSSSSSY -------- -------- -------- -------- -------- -------- -------- ----SSSS -YSSY-
+UpdateRunbookCommand | naming nothing                                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+UpdateRunbookCommand | Shop in Test                                              : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+UpdateRunbookCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateRunbookCommand | Shop in Test with a Runbook of Billing                    : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateRunbookCommand | the other space                                           : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateRunbookCommand | a deleted project                                         : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+UpdateRunbookCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateRunbookCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateSpaceAgentPolicyCommand | in Main                                          : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 UpdateSpaceAgentPolicyCommand | in Other                                         : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 UpdateSpaceAgentPolicyCommand | in no space                                      : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1357,9 +1606,11 @@ UpdateUserRoleCommand | in no space                                             
 UpdateUserStatusCommand | in Main                                                : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 UpdateVariableSetCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateVariableSetCommand | Shop in Test                                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+UpdateVariableSetCommand | Shop in Production                                    : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 UpdateVariableSetCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
 UpdateVariableSetCommand | Shop in Test with a VariableSet of Billing            : -------Y Y--Y--YY -------- Y--Y--YY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
 UpdateVariableSetCommand | the other space                                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateVariableSetCommand | the other space, naming a Environment                 : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 UpdateVariableSetCommand | the other space, naming a LibraryVariableSet          : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 UpdateVariableSetCommand | a deleted project                                     : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
 UpdateVariableSetCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
@@ -1370,6 +1621,13 @@ UpgradeMachineCommand | Shop in Production                                      
 UpgradeMachineCommand | Billing in Production                                    : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
 UpgradeMachineCommand | the other space                                          : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
 UpgradeMachineCommand | ids that do not exist                                    : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
+UploadAppVersionWithTicketCommand | naming nothing                               : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+UploadAppVersionWithTicketCommand | Shop in Test                                 : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+UploadAppVersionWithTicketCommand | Billing in Production                        : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+UploadAppVersionWithTicketCommand | the other space                              : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+UploadAppVersionWithTicketCommand | a deleted project                            : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+UploadAppVersionWithTicketCommand | a deleted project of the other space         : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+UploadAppVersionWithTicketCommand | ids that do not exist                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 UploadOctopusImportCommand | in Main                                             : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 UploadOctopusImportCommand | in Other                                            : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 UploadOctopusImportCommand | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-

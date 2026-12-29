@@ -8,6 +8,8 @@ HEALTH_TIMEOUT_SECONDS={{HealthTimeoutSeconds}}
 SITE_SUB_PATH={{SiteSubPath}}
 SERVER_IMAGE={{ServerImage}}
 IMAGE_REPO=""
+# The web server is known to run, and the site cannot crash it.
+WATCH_SECONDS=0
 
 read_squid_var INSTALL_DIR "the folder the package was extracted into" {{InstallDirB64}}
 read_squid_var PROJECT_ID "the project id" {{ProjectIdB64}}

@@ -22,6 +22,15 @@ public sealed class PackageArchiveScan
     /// <summary>Full paths of matching files too big to read.</summary>
     public HashSet<string> Oversized { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Full paths of files that match a pattern and were not read: too many, or too big.</summary>
+    public HashSet<string> PatternFilesNotRead { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The text of the environment files, by full path. Apart from <see cref="Texts"/>, where no inspector finds it: whatever an inspector is given may end up in the facts.</summary>
+    internal Dictionary<string, string> PrivateTexts { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Full paths of environment files that were not read: too big, or there more than once, so that it is not known which one counts.</summary>
+    internal HashSet<string> PrivateNotRead { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The relative paths the scan was asked to read, so a later read of anything else is known to be a different request.</summary>
     public IReadOnlySet<string> Reads { get; init; } = new HashSet<string>();
 }
@@ -32,9 +41,18 @@ public sealed class PackageArchiveScan
 /// its first top-level folder, which is the only folder that can turn out to be the effective root. The walk calls <see cref="Observe"/> for each file before it
 /// reads it, and <see cref="Captured"/> with the text when <see cref="Observe"/> asked for it.
 /// </summary>
-public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnlySet<string> reads)
+public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnlySet<string> reads, IReadOnlyCollection<string> privateReads = null)
 {
     public const int MaxRetainedNames = 5000;
+
+    /// <summary>The most files read for one pattern. The first ones in the archive are taken. Each pattern has its own count, so many project files do not hide a Dockerfile.</summary>
+    public const int MaxPatternFiles = 20;
+
+    /// <summary>The most text kept of the files read for one pattern. Its alone, so that they take nothing from another pattern or from a file looked for by its name.</summary>
+    public const int MaxPatternTextLength = 1024 * 1024;
+
+    /// <summary>The most text kept of the files read by name, all of them together. A file that would go over it counts as too big to read.</summary>
+    public const int MaxTotalTextLength = 4 * 1024 * 1024;
 
     // What macOS adds to an archive: a resource-fork copy of every file (its zip puts them under this folder, its tar next to the real one as "._name") and Finder's
     // .DS_Store. None of it is content, so it must not count or hide a wrapper folder.
@@ -43,6 +61,8 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
     private const string MacFolderSettings = ".DS_Store";
 
     private readonly PackageArchiveScan _scan = new() { Reads = reads };
+    private readonly PatternFiles[] _patterns = reads.Where(PackageFilePattern.IsPattern).Select(p => new PatternFiles(p)).ToArray();
+    private int _textLength;
     private bool _hasTopLevelFile;
     private bool _hasSecondFolder;
     private string _firstFolder;
@@ -54,20 +74,56 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 
         _scan.Count++;
 
-        if (_scan.Names.Count < MaxRetainedNames) _scan.Names.Add(path);
-
         TrackRoot(path);
+
+        // No file system can hold such a name, so the file gets another one when it is unpacked. Nothing is said about it under this one; only what a build could make public is still asked about.
+        if (path.Contains('\0')) return IsPrivate(path);
+
+        if (_scan.Names.Count < MaxRetainedNames) _scan.Names.Add(path);
 
         if (Matches(probes, path) || Matches(reads, path)) _scan.Present.Add(path);
 
-        return Matches(reads, path) && !_scan.Texts.ContainsKey(path) && !_scan.Oversized.Contains(path);
+        if (IsPrivate(path)) return true;
+
+        return (Matches(reads, path) || MatchesPattern(path)) && !_scan.Texts.ContainsKey(path) && !_scan.Oversized.Contains(path);
     }
 
     /// <summary>The text of a file <see cref="Observe"/> asked for, or null when it was too big to keep.</summary>
     public void Captured(string path, string text)
     {
-        if (text == null) _scan.Oversized.Add(path);
-        else _scan.Texts[path] = text;
+        if (IsPrivate(path))
+        {
+            KeepPrivate(Plain(path), text);
+            return;
+        }
+
+        if (Array.Find(_patterns, p => p.Paths.Contains(path)) is { } pattern) Keep(path, text, ref pattern.TextLength, MaxPatternTextLength, _scan.PatternFilesNotRead);
+        else Keep(path, text, ref _textLength, MaxTotalTextLength, _scan.Oversized);
+    }
+
+    // Each of these few files may be as big as any file that is read, so none is left out because of another one.
+    private void KeepPrivate(string path, string text)
+    {
+        if (text == null || !_scan.PrivateTexts.TryAdd(path, text)) _scan.PrivateNotRead.Add(path);
+    }
+
+    // Matched as a file system may: with a needless "." in the path, and in any case. One file too many only asks more.
+    private bool IsPrivate(string path) => privateReads != null && privateReads.Any(f => path.EndsWith(f, StringComparison.OrdinalIgnoreCase)) && privateReads.Contains(WithoutFirstFolder(Plain(path)), StringComparer.OrdinalIgnoreCase);
+
+    private static string WithoutFirstFolder(string path) => path[(path.IndexOf('/') + 1)..];
+
+    private static string Plain(string path) => string.Join('/', path.Split('/').Where(p => p is not ("" or ".")));
+
+    private void Keep(string path, string text, ref int total, int limit, HashSet<string> tooBig)
+    {
+        if (text == null || total + text.Length > limit)
+        {
+            tooBig.Add(path);
+            return;
+        }
+
+        total += text.Length;
+        _scan.Texts[path] = text;
     }
 
     public PackageArchiveScan Finish()
@@ -94,10 +150,31 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
         else if (!path.StartsWith(_firstFolder + "/", StringComparison.Ordinal)) _hasSecondFolder = true;
     }
 
+    private bool MatchesPattern(string path)
+    {
+        if (Array.Find(_patterns, p => PackageFilePattern.Matches(p.Pattern, path)) is not { } pattern) return false;
+
+        if (pattern.Paths.Count < MaxPatternFiles) return pattern.Paths.Add(path);
+
+        if (!pattern.Paths.Contains(path)) _scan.PatternFilesNotRead.Add(path);
+
+        return false;
+    }
+
     private bool Matches(IReadOnlySet<string> wanted, string path)
     {
         if (wanted.Count == 0) return false;
 
         return wanted.Contains(path) || (_firstFolder != null && path.StartsWith(_firstFolder + "/", StringComparison.Ordinal) && wanted.Contains(path[(_firstFolder.Length + 1)..]));
+    }
+
+    /// <summary>The files taken for one pattern so far, and how much text they had.</summary>
+    private sealed class PatternFiles(string pattern)
+    {
+        public string Pattern { get; } = pattern;
+
+        public HashSet<string> Paths { get; } = new(StringComparer.Ordinal);
+
+        public int TextLength;
     }
 }

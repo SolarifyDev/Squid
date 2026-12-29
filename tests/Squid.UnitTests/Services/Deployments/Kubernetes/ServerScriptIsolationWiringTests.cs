@@ -7,6 +7,7 @@ using Squid.Core;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Infrastructure;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.UnitTests.Support;
@@ -49,14 +50,15 @@ public sealed class ServerScriptIsolationWiringTests : IDisposable
         return builder.Build();
     }
 
-    private static async Task<List<string>> RunUserScriptAsync(ILocalProcessRunner runner)
+    private static async Task<List<string>> RunUserScriptAsync(ILocalProcessRunner runner, string script = "env", DeploymentFileCollection files = null)
     {
         var strategy = new LocalProcessExecutionStrategy(Mock.Of<ICalamariPayloadBuilder>(), runner);
 
         var request = new ScriptExecutionRequest
         {
             Machine = new Machine { Name = "local" },
-            ScriptBody = "env",
+            ScriptBody = script,
+            DeploymentFiles = files,
             ExecutionMode = ExecutionMode.DirectScript,
             Syntax = ScriptSyntax.Bash,
             ReleaseVersion = "1.0.0",
@@ -68,6 +70,23 @@ public sealed class ServerScriptIsolationWiringTests : IDisposable
         result.Success.ShouldBeTrue();
 
         return result.LogLines;
+    }
+
+    [Fact]
+    public async Task APrivateFile_IsTheScriptAccountsAlone_AndTheScriptReadsIt()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var container = BuildContainer(new Dictionary<string, string>());
+
+        var secret = DeploymentFile.Asset("private.txt", "line one"u8.ToArray()) with { IsPrivate = true };
+        var plain = DeploymentFile.Asset("plain.txt", "x"u8.ToArray());
+
+        var lines = await RunUserScriptAsync(container.Resolve<ILocalProcessRunner>(), "cat private.txt; echo; ls -l private.txt plain.txt | cut -c1-10", new DeploymentFileCollection([secret, plain]));
+
+        lines.ShouldContain("line one");
+        lines.ShouldContain("-rw-------");
+        lines.Count(l => l.StartsWith("-rw-", StringComparison.Ordinal)).ShouldBe(2, "the other file is written as before");
     }
 
     [Fact]

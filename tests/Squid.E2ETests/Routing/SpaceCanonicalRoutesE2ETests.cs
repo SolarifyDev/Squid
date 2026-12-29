@@ -90,6 +90,32 @@ public class SpaceCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Spac
     }
 
     [Fact]
+    public async Task AppRunRetention_IsSetOnTheSpaceOfTheRoute_AndNoAnswerOfASpaceChanges()
+    {
+        var target = await CreateSpaceAsync("retention");
+        var bystander = await CreateSpaceAsync("bystander");
+        var path = $"{Base}/{target}/app-run-retention-policy";
+        var before = (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{target}")).Raw;
+        var listedBefore = await InLegacyListAsync(target);
+
+        var unset = await _admin.SendAsync(_fixture.Client, Credential.ApiKey, HttpMethod.Get, path);
+        var set = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, path, new { spaceId = bystander, mode = "Days", quantity = 7 });
+        var refused = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, path, new { });
+        var notAllowed = await _person.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Put, path, new { mode = "Forever" });
+
+        unset.Data!.ToJsonString().ShouldBe("""{"mode":"Default","quantity":null}""");
+        set.Status.ShouldBe(HttpStatusCode.OK, set.Raw);
+        refused.Status.ShouldBe(HttpStatusCode.BadRequest, refused.Raw);
+        notAllowed.Status.ShouldBe(HttpStatusCode.Forbidden, notAllowed.Raw);
+        (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, path)).Data!.ToJsonString().ShouldBe("""{"mode":"Days","quantity":7}""");
+        (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{bystander}/app-run-retention-policy")).Data!["mode"]!.GetValue<string>().ShouldBe("Default");
+        (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{Missing}/app-run-retention-policy")).Status.ShouldBe(HttpStatusCode.NotFound);
+        (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, $"{Base}/{target}")).Raw.ShouldBe(before);
+        (await InLegacyListAsync(target)).ShouldBe(listedBefore);
+        System.Text.Json.Nodes.JsonNode.Parse(listedBefore)!.AsObject().Select(f => f.Key).ShouldBe(["id", "name", "slug", "description", "isDefault", "taskQueueStopped", "isPrivate"], "what 1.9.17 lists about a space without a runbook retention");
+    }
+
+    [Fact]
     public async Task DefaultSpace_RefusesDeletion_CanonicalAnswers409_WhereLegacyAnswers200WithCode500()
     {
         var canonical = await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Delete, $"{Base}/1");
@@ -179,6 +205,8 @@ public class SpaceCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Spac
 
     // The legacy lists carry no ORDER BY; the catalog (no ids) keeps its order, rows are compared in id order.
     private static List<string> InIdOrder(System.Text.Json.Nodes.JsonArray items) => items.OrderBy(i => i!["id"]?.GetValue<int>() ?? 0).Select(i => i!.ToJsonString()).ToList();
+
+    private async Task<string> InLegacyListAsync(int id) => (await _admin.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, "/api/spaces/list")).Data!.AsArray().Single(i => i!["id"]!.GetValue<int>() == id)!.ToJsonString();
 
     private static object Space(string name)
     {

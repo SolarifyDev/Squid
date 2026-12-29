@@ -3894,6 +3894,11 @@
           }
         ],
         "help": "Choose the script language; Python runs only on the Server and SSH targets; empty or unknown runs as Bash."
+      },
+      {
+        "key": "Squid.Action.Script.VariablesFilePrefix",
+        "type": "String",
+        "help": "Send the variables with this name prefix as the file squid-variables.txt beside the script: per line a name, a space and the value in Base64."
       }
     ],
     "example": {
@@ -3972,6 +3977,12 @@
         "type": "Bool",
         "default": "False",
         "help": "Set True to restore the previous version when the install fails."
+      },
+      {
+        "key": "Squid.Action.Package.RunPackageScripts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set False to leave the package's own PreDeploy and PostDeploy scripts unrun; without it they run."
       },
       {
         "key": "Squid.Action.Package.RetentionCount",

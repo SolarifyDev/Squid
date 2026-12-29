@@ -398,10 +398,11 @@ public class CancelFallbackReserveTests
         {
             _token = ct;
             Interlocked.Increment(ref _calls);
-            _started.TrySetResult();
 
-            if (HangUntilCancelled) await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
-            else if (Delay > TimeSpan.Zero) await Task.Delay(Delay, _clock, ct).ConfigureAwait(false);
+            // The delay is on the clock before the test hears of the start: a test that advances the clock at once would otherwise pass a timer that is not there yet.
+            var answer = HangUntilCancelled ? Task.Delay(Timeout.InfiniteTimeSpan, ct) : Task.Delay(Delay, _clock, ct);
+            _started.TrySetResult();
+            await answer.ConfigureAwait(false);
 
             return AgentAnswer;
         }

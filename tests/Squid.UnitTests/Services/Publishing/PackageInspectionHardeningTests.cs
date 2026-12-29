@@ -59,7 +59,7 @@ public class PackageInspectionHardeningTests
     [Fact]
     public async Task SquidYaml_TooManyEvents_IsAnErrorFact()
     {
-        var yaml = string.Concat(Enumerable.Range(0, SquidYamlInspector.MaxEvents).Select(i => $"k{i}: v\n"));
+        var yaml = string.Concat(Enumerable.Range(0, YamlScalars.MaxEvents).Select(i => $"k{i}: v\n"));
 
         (await Timed(yaml)).Facts.Get(PackageFactKeys.SquidError).ShouldContain("events");
     }
@@ -113,6 +113,50 @@ public class PackageInspectionHardeningTests
         var facts = await Inspect.ZipAsync(("squid.yaml", yaml));
 
         return (facts, clock.Elapsed);
+    }
+
+    // === text a database has no place for ===
+
+    [Theory]
+    [InlineData("api\0x/Dockerfile")]
+    [InlineData("api/Docker\0file")]
+    [InlineData("api\0/app.csproj")]
+    public async Task AFileWithANulInItsPath_IsCounted_AndNothingIsToldAboutIt(string path)
+    {
+        var facts = await Inspect.ZipAsync((path, "FROM x\nEXPOSE 8080\n"), ("index.html", "x"));
+        var without = await Inspect.ZipAsync(("other/readme", "FROM x\nEXPOSE 8080\n"), ("index.html", "x"));
+
+        without.Values[PackageFactKeys.FilesTruncated] = PackageFactKeys.True;
+
+        facts.Values.ShouldBe(without.Values, ignoreOrder: true);
+        (facts.Findings, facts.Variables, facts.Parts).ShouldBe((without.Findings, without.Variables, without.Parts));
+    }
+
+    [Fact]
+    public void AnEnvironmentFileBelowAFolderWithANul_IsStillAskedAbout()
+    {
+        var scanner = new PackageArchiveScanner(new HashSet<string>(), new HashSet<string>(), [".env"]);
+
+        scanner.Observe("app\0/.env").ShouldBeTrue();
+        scanner.Observe("app\0/index.html").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void StoredFacts_HoldNoNul_InAnyTextOrKey_AndNothingElseChanges()
+    {
+        var facts = new PackageFacts { Values = { ["a\0key"] = "one\0two", ["plain"] = "é \"<&>' \\u0000 \ud83d\ude00 \ud83d" } };
+
+        facts.Findings = [new PackageFinding { Key = "k", Value = "x\0", Source = new PackageFindingSource { File = "f\0" } }];
+
+        var stored = PackageFactsJson.Serialize(facts);
+
+        stored.ShouldBe(System.Text.Json.JsonSerializer.Serialize(facts).Replace("a\\u0000key", "a\\uFFFDkey").Replace("one\\u0000", "one\\uFFFD").Replace("x\\u0000", "x\\uFFFD").Replace("f\\u0000", "f\\uFFFD"));
+
+        var read = PackageFactsJson.Deserialize(stored);
+
+        read.Get("a\uFFFDkey").ShouldBe("one\uFFFDtwo");
+        read.Get("plain").ShouldBe("é \"<&>' \\u0000 \ud83d\ude00 \uFFFD");
+        read.Findings.Single().Source.File.ShouldBe("f\uFFFD");
     }
 
     // === value and size caps ===
@@ -415,9 +459,9 @@ public class PackageInspectionHardeningTests
     }
 
     [Fact]
-    public void PackageFacts_IsValuesOnlyData()
+    public void PackageFacts_IsDataOnly()
     {
-        typeof(PackageFacts).GetProperties().Select(p => p.Name).ShouldBe(["Values"]);
+        typeof(PackageFacts).GetProperties().Select(p => p.Name).ShouldBe(["Values", "Findings", "Variables", "Parts", "Dockerfiles"]);
         typeof(PackageFacts).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly).Where(m => !m.IsSpecialName).ShouldBeEmpty("recipes receive data, with no helper that works only at push time");
     }
 

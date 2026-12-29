@@ -669,7 +669,7 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
         ]);
     }
 
-    // The number of the process, the steps, and one per related table. It used to grow with every step and every action.
+    // The context guard loads the process and its project once, then paging and related data take eight queries.
     [Theory]
     [InlineData(1)]
     [InlineData(6)]
@@ -686,7 +686,9 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
         var steps = await ListStepsAsync(processId, capture.Registration(connectionString)).ConfigureAwait(false);
 
         steps.Count.ShouldBe(stepCount);
-        capture.Commands.Count.ShouldBe(8, string.Join("\n---\n", capture.Commands));
+        capture.Commands[0].ShouldContain("FROM deployment_process ");
+        capture.Commands[1].ShouldContain("FROM project ");
+        capture.Commands.Skip(2).Count().ShouldBe(8, string.Join("\n---\n", capture.Commands));
     }
 
     private async Task<List<DeploymentStepDto>> ListStepsAsync(int processId, Action<ContainerBuilder> registration = null)
@@ -808,7 +810,8 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
         await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
             var builder = new TestDataBuilder(repository, unitOfWork);
-            process = await builder.CreateDeploymentProcessAsync().ConfigureAwait(false);
+            process = await builder.CreateProjectDeploymentProcessAsync("Deployment Step Project")
+                .ConfigureAwait(false);
         }).ConfigureAwait(false);
 
         return process!.Id;

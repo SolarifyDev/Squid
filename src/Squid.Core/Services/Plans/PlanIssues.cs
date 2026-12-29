@@ -106,6 +106,18 @@ public static class PlanIssueCodes
 
     public const string InputInvalid = "InputInvalid";
 
+    /// <summary>Values that look private would become public; a person has to confirm each by name.</summary>
+    public const string PublicValuesNotConfirmed = Publishing.Exceptions.PublicValuesNotConfirmedException.ErrorKind;
+
+    /// <summary>The package has scripts an app never runs, and the publish does not say <c>withoutPackageScripts</c>; the message names them.</summary>
+    public const string PackageScriptsNotRun = Publishing.Exceptions.PackageScriptsNotRunException.ErrorKind;
+
+    /// <summary>A person changed the app's steps and this version would replace them; the publish says <c>steps</c> keep, or a person approves <c>replace</c>.</summary>
+    public const string StepsChangedByHand = Publishing.Exceptions.StepsChangedByHandException.ErrorKind;
+
+    /// <summary>The version was published before without what is asked for now, and that stays as it is; the message says what is missing.</summary>
+    public const string ReleaseWithoutSettings = Publishing.Exceptions.ReleaseWithoutSettingsException.ErrorKind;
+
     public const string TargetRolesConflict = "TargetRolesConflict";
 
     /// <summary>The chosen publish recipe runs on no kind of target the publish would deploy to.</summary>
@@ -148,7 +160,14 @@ public static class PlanIssues
     public static PlanIssueDto PreviewFailed(string message) => new() { Code = PlanIssueCodes.PreviewFailed, Message = $"The checks of {message} could not run; it cannot be planned until they can. The server log has the details." };
 
     /// <summary>The one issue of an exception that is not a validation failure: its code by kind (<see cref="PlanIssueCodes.Rejected"/> when no kind fits) and its message.</summary>
-    public static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = exception.Message };
+    public static PlanIssueDto Single(Exception exception) => new() { Code = CodeOf(exception), ErrorKind = ErrorKindOf(exception), Message = MessageOf(exception) };
+
+    // Keep missing-resource plan issues indistinguishable from cross-space ResourceNotFoundException so plans cannot act as an existence oracle.
+    private static string MessageOf(Exception exception) => exception switch
+    {
+        ResourceNotFoundException or IResourceNotFoundException => ResourceNotFoundException.PublicMessage,
+        _ => exception.Message
+    };
 
     private static string CodeOf(Exception exception) => exception switch
     {
@@ -163,7 +182,7 @@ public static class PlanIssues
         AssistantOperationNotAllowedException => PlanIssueCodes.AssistantOperationNotAllowed,
         AssistantProtectedEnvironmentException => PlanIssueCodes.AssistantProtectedEnvironment,
         ReferencesOutsideSpaceException => PlanIssueCodes.ReferencesOutsideSpace,
-        ResourceNotFoundException => PlanIssueCodes.NotFound,
+        ResourceNotFoundException or IResourceNotFoundException => PlanIssueCodes.NotFound,
         IResourceConflictException => PlanIssueCodes.Conflict,
         _ => PlanIssueCodes.Rejected
     };

@@ -1,5 +1,6 @@
 using Squid.Message.Attributes;
 using Squid.Message.Enums;
+using Squid.Message.Models.Publishing;
 using Squid.Message.Response;
 
 namespace Squid.Message.Commands.Apps;
@@ -18,7 +19,7 @@ namespace Squid.Message.Commands.Apps;
 [RequiresPermission(Permission.DeploymentCreate)]
 [MessageSummary("Publish a package as an app on one server: the environment, role and port are worked out.")]
 [ChangeRisk(ChangeRisk.High)]
-public class PublishAppCommand : ICommand, ISpaceScoped
+public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
 {
     public int? SpaceId { get; set; }
 
@@ -42,6 +43,39 @@ public class PublishAppCommand : ICommand, ISpaceScoped
 
     /// <summary>Optional: the page checked before a new version replaces the running one, when it is not the one its package declares.</summary>
     public string HealthPath { get; set; }
+
+    /// <summary>
+    /// Optional: the variables the app itself runs with, where it is published to. One that is not named here keeps what it has. For a new app whoever publishes it may give them, as they become its owner;
+    /// otherwise it needs the permission to edit the project's variables.
+    /// </summary>
+    public List<AppVariableModel> Variables { get; set; } = new();
+
+    /// <summary>Publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it such a package is refused, once per app, and the scripts are named.</summary>
+    public bool WithoutPackageScripts { get; set; }
+
+    /// <summary>Optional: publish only while the version's file is this one, by its SHA-256 in hexadecimal. A version can be uploaded again with another file.</summary>
+    public string PackageSha256 { get; set; }
+
+    /// <summary>
+    /// Optional: the names of values that look private and that the person says may be public (see <see cref="BuildPublicValue"/>). It counts only from a person who is signed in, or in a plan a person approved, and only together
+    /// with <see cref="PackageSha256"/>, the file they looked at. It is remembered for the package as long as the value stays the same.
+    /// </summary>
+    public List<string> ConfirmedPublicNames { get; set; } = new();
+
+    /// <summary>
+    /// Optional, for an app whose steps a person changed: one of <see cref="PublishStepsAnswers"/>. It is needed when this version would have Squid make the steps again. It does nothing for a version that was published before,
+    /// which runs with the steps it had then.
+    /// </summary>
+    public string Steps { get; set; }
+
+    /// <summary>With <c>replace</c>: the steps that may be lost, by the <c>stepsSha256</c> of the refusal. When they are others by now, it is asked again.</summary>
+    public string StepsSha256 { get; set; }
+
+    /// <summary>Optional, for a new version: the newest deployment the caller knows of. Refused when the app has a newer one, so nothing is published over what somebody else just did.</summary>
+    [ResourceScopeExempt("only compared with the ids of the scoped app's own deployments; nothing is read or changed by it")]
+    public int? SeenDeploymentId { get; set; }
+
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps)];
 }
 
 public class PublishAppResponse : SquidResponse<PublishAppResponseData>

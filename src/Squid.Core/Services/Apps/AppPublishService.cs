@@ -1,7 +1,6 @@
 using System.Globalization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps.Exceptions;
-using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Machines.Exceptions;
@@ -29,7 +28,7 @@ public interface IAppPublishService : IScopedDependency
     Task<PublishAppResponseData> PublishAsync(PublishAppCommand command, CancellationToken ct);
 }
 
-public sealed class AppPublishService(IAppPlacementDataProvider data, IPublishedProjectDataProvider publishedProjects, IPublishService publishing, IResourceScopeFilter scopeFilter, IMediator mediator) : IAppPublishService
+public sealed class AppPublishService(IAppPlacementDataProvider data, IPublishedProjectDataProvider publishedProjects, IPublishService publishing, IAppPackageGuard guard, IMediator mediator) : IAppPublishService
 {
     private const string DefaultsName = "Apps";
 
@@ -48,7 +47,7 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
         await EnsureProjectDefaultsAsync(ct).ConfigureAwait(false);
         await ResolveInputsAsync(ct).ConfigureAwait(false);
 
-        var published = await publishing.PublishAsync(BuildPackageCommand(), new PublishPlacement(_ctx.MachineIds, _ctx.App?.Id), ct).ConfigureAwait(false);
+        var published = await publishing.PublishAsync(BuildPackageCommand(), new PublishPlacement(_ctx.MachineIds, _ctx.App?.Id, command.PackageSha256, command.SeenDeploymentId), ct).ConfigureAwait(false);
 
         return new PublishAppResponseData { ProjectId = published.ProjectId, EnvironmentId = _ctx.EnvironmentId, ReleaseId = published.ReleaseId, DeploymentId = published.DeploymentId, TaskId = published.TaskId };
     }
@@ -57,7 +56,7 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
     {
         if (_ctx.Command.ProjectId is not { } projectId)
         {
-            await EnsurePackageIsNoAppAsync(ct).ConfigureAwait(false);
+            await guard.EnsureIsNoAppAsync(_ctx.SpaceId, _ctx.Command.PackageId, ct).ConfigureAwait(false);
             return;
         }
 
@@ -67,17 +66,6 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
 
         if (!string.Equals(packageId, _ctx.Command.PackageId?.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new RecipeInputInvalidException("packageId", $"a new version of {_ctx.App.Name} has to be uploaded as the package {packageId}");
-    }
-
-    private async Task EnsurePackageIsNoAppAsync(CancellationToken ct)
-    {
-        var existing = await publishedProjects.FindByPackageAsync(_ctx.SpaceId, _ctx.Command.PackageId?.Trim(), ct).ConfigureAwait(false);
-
-        if (existing == null) return;
-
-        var visible = await scopeFilter.FilterAsync([existing], ct).ConfigureAwait(false);
-
-        throw new AppAlreadyExistsException(_ctx.Command.PackageId, visible.SingleOrDefault()?.Name);
     }
 
     private async Task LoadLastPlacementAsync(CancellationToken ct)
@@ -189,7 +177,12 @@ public sealed class AppPublishService(IAppPlacementDataProvider data, IPublished
             EnvironmentId = _ctx.EnvironmentId,
             LifecycleId = _ctx.LifecycleId,
             TargetRoles = _ctx.Roles,
-            Inputs = _ctx.Inputs
+            Inputs = _ctx.Inputs,
+            Variables = _ctx.Command.Variables ?? [],
+            ConfirmedPublicNames = _ctx.Command.ConfirmedPublicNames ?? [],
+            WithoutPackageScripts = _ctx.Command.WithoutPackageScripts,
+            Steps = _ctx.Command.Steps,
+            StepsSha256 = _ctx.Command.StepsSha256
         };
     }
 

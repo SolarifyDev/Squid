@@ -1,9 +1,11 @@
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
@@ -18,6 +20,9 @@ public sealed record AppPublish(int DeploymentId, int ProjectId, int Environment
 /// <summary>A value publishing keeps for one environment of an app.</summary>
 public sealed record AppInputValue(int VariableSetId, string EnvironmentId, string Name, string Value);
 
+/// <summary>The stored package version a release of an app uses, with where it came from.</summary>
+public sealed record AppReleasePackage(int ReleaseId, int PackageRowId, string Origin, string Sha256, string UploadedBy);
+
 /// <summary>The reads behind the Apps pages, each narrowed to what the caller may see.</summary>
 public interface IAppQueryDataProvider : IScopedDependency
 {
@@ -28,6 +33,9 @@ public interface IAppQueryDataProvider : IScopedDependency
     Task<List<AppPublish>> GetLatestPublishesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct);
 
     Task<List<AppPublish>> GetPublishesAsync(int projectId, int environmentId, int limit, CancellationToken ct);
+
+    /// <summary>The versions of the app's own package its releases use, as far as they are still stored.</summary>
+    Task<List<AppReleasePackage>> GetReleasePackagesAsync(IReadOnlyCollection<int> releaseIds, int spaceId, string packageId, CancellationToken ct);
 
     Task<List<Machine>> GetMachinesAsync(int spaceId, CancellationToken ct);
 
@@ -62,6 +70,18 @@ public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeF
         var deployments = await DeploymentsAsync(d => d.ProjectId == projectId && d.EnvironmentId == environmentId, ct).ConfigureAwait(false);
 
         return await Publishes(deployments.OrderByDescending(d => d.Id).Take(limit)).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<AppReleasePackage>> GetReleasePackagesAsync(IReadOnlyCollection<int> releaseIds, int spaceId, string packageId, CancellationToken ct)
+    {
+        var lowered = packageId.ToLowerInvariant();
+        var selected = from s in repository.QueryNoTracking<ReleaseSelectedPackage>(s => releaseIds.Contains(s.ReleaseId))
+                       join p in repository.QueryNoTracking<BuiltInPackage>(p => p.SpaceId == spaceId && p.PackageId.ToLower() == lowered) on new { s.FeedId, s.Version } equals new { p.FeedId, p.Version }
+                       join u in repository.QueryNoTracking<UserAccount>(u => u.Id != CurrentUsers.InternalUser.Id) on p.PublishedBy equals u.Id into users
+                       from u in users.DefaultIfEmpty()
+                       select new AppReleasePackage(s.ReleaseId, p.Id, p.Origin, p.Sha256, string.IsNullOrEmpty(u.DisplayName) ? u.UserName : u.DisplayName);
+
+        return await selected.Distinct().ToListAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<List<Machine>> GetMachinesAsync(int spaceId, CancellationToken ct)

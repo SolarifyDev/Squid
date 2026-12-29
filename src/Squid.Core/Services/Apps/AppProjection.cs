@@ -2,6 +2,7 @@ using System.Globalization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Machines;
+using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.Recipes.Kubernetes;
@@ -24,6 +25,7 @@ public static class AppProjection
         var marker = PublishedProjectMarker.TryParse(facts.Project.Json);
         var servers = ServersOf(facts);
         var problem = ProblemOf(facts, servers);
+        if (problem != null) problem.Help = PublishHelp.For(problem.Code);
 
         return new T
         {
@@ -59,6 +61,14 @@ public static class AppProjection
         var failure = PublishOutcomeJson.Read(publish.TaskJson).FirstOrDefault(o => o.FailureCode != null);
 
         return new AppProblemDto { Code = CodeOf(publish.State, failure), Detail = failure?.FailureDetail, Version = publish.Version };
+    }
+
+    /// <summary>What may be said about where a stored version came from; null when nothing is known about the file it has now.</summary>
+    public static AppVersionOriginDto OriginOf(AppReleasePackage package)
+    {
+        if (package == null || PackageOrigins.Read(package.Origin, package.Sha256) is not { } origin) return null;
+
+        return new AppVersionOriginDto { Kind = origin.Kind, UploadedBy = package.UploadedBy, Repository = origin.Repository, Reference = origin.Reference, Folder = origin.Folder, Commit = origin.Commit };
     }
 
     /// <summary>The app's own setting for the environment; null when nothing was given and its package's own applies.</summary>

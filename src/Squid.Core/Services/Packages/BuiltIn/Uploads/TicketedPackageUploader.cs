@@ -3,6 +3,7 @@ using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
 using System.Text.RegularExpressions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums.BuiltInPackages;
 using Squid.Message.Enums.Events;
@@ -22,6 +23,12 @@ public interface ITicketedPackageUploader : IScopedDependency
     /// original caller. Every refusal is a specific exception.
     /// </summary>
     Task<PushBuiltInPackageResponseData> UploadAsync(UploadPackageWithTicketCommand command, CancellationToken ct);
+
+    /// <summary>
+    /// The same for a ticket issued for an app, which <see cref="UploadAsync"/> refuses as this refuses any other. <paramref name="findPackageAsync"/> answers the package the app may upload to now, or
+    /// throws why there is none: it is asked before a byte is read, and must still be the ticket's.
+    /// </summary>
+    Task<PushBuiltInPackageResponseData> UploadForAppAsync(UploadAppVersionWithTicketCommand command, Func<CancellationToken, Task<string>> findPackageAsync, CancellationToken ct);
 }
 
 // Flat pipeline: each step enriches _ctx or throws its own exception.
@@ -29,9 +36,16 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
 {
     private UploadContext _ctx;
 
-    public async Task<PushBuiltInPackageResponseData> UploadAsync(UploadPackageWithTicketCommand command, CancellationToken ct)
+    public Task<PushBuiltInPackageResponseData> UploadAsync(UploadPackageWithTicketCommand command, CancellationToken ct) => UploadAsync(new UploadContext(command), ct);
+
+    public Task<PushBuiltInPackageResponseData> UploadForAppAsync(UploadAppVersionWithTicketCommand command, Func<CancellationToken, Task<string>> findPackageAsync, CancellationToken ct)
     {
-        _ctx = new UploadContext(command);
+        return UploadAsync(new UploadContext(command) { ProjectId = command.ProjectId, FindPackageAsync = findPackageAsync }, ct);
+    }
+
+    private async Task<PushBuiltInPackageResponseData> UploadAsync(UploadContext context, CancellationToken ct)
+    {
+        _ctx = context;
 
         ReadTicket();
         EnsureIssuedToCaller();
@@ -45,7 +59,7 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
 
     private void ReadTicket() => _ctx.Ticket = codec.Read(_ctx.Command.Ticket, (time ?? TimeProvider.System).GetUtcNow());
 
-    private void EnsureIssuedToCaller() => PackageUploadTicketCodec.EnsureIssuedTo(_ctx.Ticket, currentUser.Id, _ctx.Command.SpaceId);
+    private void EnsureIssuedToCaller() => PackageUploadTicketCodec.EnsureIssuedTo(_ctx.Ticket, currentUser.Id, _ctx.Command.SpaceId, _ctx.ProjectId);
 
     // What can be refused before a byte is read (who sends it, what it declares, its announced size) is recorded on the ticket's status, so the
     // agent waiting on it can say why; the ticket is not taken and stays usable.
@@ -54,6 +68,7 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
         try
         {
             EnsureOwnerSignedInForPage();
+            await EnsurePackageOfAppAsync(ct).ConfigureAwait(false);
             ResolveExpectedFile();
             EnsureDeclaredSize();
         }
@@ -75,6 +90,15 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
             throw new PackageUploadSignInRequiredException();
     }
 
+    // What was asked when the ticket was issued may have changed since.
+    private async Task EnsurePackageOfAppAsync(CancellationToken ct)
+    {
+        if (_ctx.FindPackageAsync == null) return;
+
+        if (!string.Equals(await _ctx.FindPackageAsync(ct).ConfigureAwait(false), _ctx.Ticket.PackageId, StringComparison.OrdinalIgnoreCase))
+            throw new PackageUploadTicketInvalidException();
+    }
+
     // The file a ticket names, or, for one that names none, the file the page declares: the body is checked against it either way.
     private void ResolveExpectedFile()
     {
@@ -90,7 +114,7 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
             throw new PackageTooLargeException(_ctx.Ticket.MaxSizeBytes);
     }
 
-    internal static (long SizeBytes, string Sha256) DeclaredFile(UploadPackageWithTicketCommand command)
+    internal static (long SizeBytes, string Sha256) DeclaredFile(TicketedPackageUpload command)
     {
         if (command.FileSizeBytes is not > 0 || command.FileSha256 == null || !Sha256Hex.IsMatch(command.FileSha256.Trim()))
             throw new PackageUploadDeclarationMissingException();
@@ -120,7 +144,7 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
         {
             await using var body = new TicketBoundUploadStream(_ctx.Command.Content, _ctx.ExpectedFile.SizeBytes, _ctx.ExpectedFile.Sha256);
 
-            _ctx.Pushed = await push.PushAsync(BuildPush(body), ct).ConfigureAwait(false);
+            _ctx.Pushed = await PushAsync(BuildPush(body), ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -131,6 +155,8 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
 
         await uses.FinishAsync(_ctx.Ticket, _ctx.Pushed.Package, CancellationToken.None).ConfigureAwait(false);
     }
+
+    private Task<PushBuiltInPackageResponseData> PushAsync(PushBuiltInPackageCommand command, CancellationToken ct) => _ctx.ProjectId == 0 ? push.PushAsync(command, ct) : push.PushAppVersionAsync(command, ct);
 
     internal const string BrokeOff = "The upload broke off before the whole file arrived; nothing was stored.";
 
@@ -170,9 +196,11 @@ internal sealed class TicketedPackageUploader(PackageUploadTicketCodec codec, IP
 
     private RequestProvenance IssuedWith() => new(_ctx.Ticket.ApiKeyId == null ? EventIdentityEstablishedWith.SessionCookie : EventIdentityEstablishedWith.ApiKey, _ctx.Ticket.ApiKeyId, provenance.Current.UserAgent) { Origin = _ctx.Ticket.Origin };
 
-    private sealed class UploadContext(UploadPackageWithTicketCommand command)
+    private sealed class UploadContext(TicketedPackageUpload command)
     {
-        public UploadPackageWithTicketCommand Command { get; } = command;
+        public TicketedPackageUpload Command { get; } = command;
+        public int ProjectId { get; init; }
+        public Func<CancellationToken, Task<string>> FindPackageAsync { get; init; }
         public PackageUploadTicketPayload Ticket { get; set; }
         public (long SizeBytes, string Sha256) ExpectedFile { get; set; }
         public PushBuiltInPackageResponseData Pushed { get; set; }

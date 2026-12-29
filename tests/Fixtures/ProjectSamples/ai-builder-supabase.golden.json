@@ -1,0 +1,134 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "6",
+    "marker.index-html": "true",
+    "marker.index-html.dir": ".",
+    "node.package-json": "true",
+    "node.build-script": "true",
+    "node.package-manager": "npm",
+    "node.lock-file": "package-lock.json",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "env.file",
+      "Value": ".env",
+      "Source": {
+        "File": ".env"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "language",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "bun",
+      "Source": {
+        "File": "bun.lockb"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "package-manager",
+      "Value": "npm",
+      "Source": {
+        "File": "package-lock.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "vite",
+      "Source": {
+        "File": "package.json",
+        "Line": 8
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "supabase",
+      "Source": {
+        "File": "package.json",
+        "Line": 5
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Variables": [
+    {
+      "Name": "VITE_SUPABASE_URL",
+      "Kind": "Person",
+      "Secret": false,
+      "BuildTime": true,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": ".env.example",
+        "Line": 2
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Name": "VITE_SUPABASE_ANON_KEY",
+      "Kind": "Person",
+      "Secret": false,
+      "BuildTime": true,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": ".env.example",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 60,
+      "Reasons": [
+        "The package is a Node project without a Dockerfile, which Squid can build"
+      ],
+      "Steps": [
+        "Deploy package",
+        "Build and run"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        }
+      ]
+    },
+    {
+      "Kind": "static-site",
+      "Score": 10,
+      "Reasons": [
+        "The package has an index.html in '.'",
+        "It is the source of a vite site, which has to be built before it can be shown"
+      ],
+      "Problem": "The input 'package' is missing or invalid: it is the source of a vite site. Build it first (usually 'npm run build'), then upload the folder the build made, or the whole project with that folder in it"
+    }
+  ]
+}

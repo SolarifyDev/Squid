@@ -1,0 +1,59 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "2",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "go",
+      "Source": {
+        "File": "go.mod"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "language.go.version",
+      "Value": "1.23.4",
+      "Source": {
+        "File": "go.mod",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "gin",
+      "Source": {
+        "File": "go.mod",
+        "Line": 6
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "postgresql",
+      "Source": {
+        "File": "go.mod",
+        "Line": 7
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 5,
+      "Reasons": [
+        "The package is a project without a Dockerfile, and Squid cannot build this one"
+      ],
+      "Problem": "The input 'package' is missing or invalid: Squid cannot build a project in go yet. Add a Dockerfile to the project, then it works"
+    }
+  ]
+}
