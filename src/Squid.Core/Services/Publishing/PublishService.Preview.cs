@@ -54,6 +54,7 @@ public sealed partial class PublishService
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
+        await FindFilesElsewhereAsync(ct).ConfigureAwait(false);
         await EnsureReleaseHasWhatIsAskedAsync(ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);

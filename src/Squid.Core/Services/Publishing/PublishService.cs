@@ -364,6 +364,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         // What was stored for this environment until now: null when nothing ever was, empty when the app stopped keeping a folder.
         public string FolderBefore { get; set; }
 
+        // The servers with its files, when none of its targets has any.
+        public List<string> FilesElsewhere { get; set; }
+
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
         public OwnStepsReview OwnSteps { get; set; }

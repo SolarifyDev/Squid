@@ -1,7 +1,9 @@
 using System.Linq;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Snapshots;
@@ -119,6 +121,49 @@ public partial class PublishServiceTests
         var kept = (await Service().PreviewAsync(Keeping(given), CancellationToken.None)).KeptFiles;
 
         (kept?.Folder, kept?.FolderBefore, kept?.LimitMegabytes).ShouldBe((folder, before, folder == null && before == null ? null : 1024));
+    }
+
+    private readonly Mock<IServerVolumeStore> _volumes = new();
+
+    private void PreviewsAsTheApp() => _applier.Setup(a => a.PreviewAsync(It.IsAny<PlanApplication>(), It.IsAny<CancellationToken>())).ReturnsAsync((PlanApplication a, CancellationToken _) => new PlanApplicationPreview { ProjectId = 70, ProjectName = a.ProjectName, LifecycleId = 22, Process = PublishProcessChange.Rebuild, Plan = a.Plan });
+
+    private void WritesFiles()
+    {
+        var facts = DockerfileOnly();
+        facts.Findings = [new PackageFinding { Key = PackageFindingKeys.WritesFiles, Value = "/data", Source = new PackageFindingSource { File = "Dockerfile", Line = 3 } }];
+
+        StoredPackage(facts);
+    }
+
+    [Theory]
+    [InlineData(9, 5, "/data", true)]
+    [InlineData(1, 5, "/data", false)]     // on the target
+    [InlineData(9, 6, "/data", false)]     // of another environment
+    [InlineData(9, 5, "/other", false)]
+    public async Task ThePreview_NamesTheServerThatHasTheFiles_WhenTheTargetHasNone(int machine, int environment, string folder, bool isSaid)
+    {
+        GivenAnAppThatKeeps((5, "/data"));
+        PreviewsAsTheApp();
+        _volumes.Setup(v => v.FindFilesAsync(70, It.IsAny<CancellationToken>())).ReturnsAsync([new ServerVolume { MachineId = machine, MachineName = "office", EnvironmentId = environment, Folder = folder, Volume = "v" }]);
+
+        (await Service().PreviewAsync(Keeping(null), CancellationToken.None)).KeptFiles.OnlyOnServers.ShouldBe(isSaid ? ["office"] : null);
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(null, "", false)]          // a person said no before
+    [InlineData(null, "/data", false)]
+    [InlineData("", null, false)]
+    [InlineData("/data", null, false)]
+    public async Task ThePreviewOfAnAppThatIsOnline_AsksAboutFilesItWrites_UntilSomebodyAnswered(string given, string stored, bool isAsked)
+    {
+        GivenAnAppThatKeeps(stored == null ? [] : [(5, stored)]);
+        PreviewsAsTheApp();
+        WritesFiles();
+
+        var written = (await Service().PreviewAsync(Keeping(given), CancellationToken.None)).KeptFiles?.Written;
+
+        (written?.File, written?.Folders.Single()).ShouldBe(isAsked ? ("Dockerfile", "/data") : (null, null));
     }
 
     [Fact]
@@ -250,6 +295,7 @@ public partial class PublishServiceTests
         _person.Setup(p => p.IsThere).Returns(true);
         if (kept != null) Keeps((5, kept));
         _data.Setup(d => d.FindEnvironmentVariableValueAsync(71, KeepVariable, 5, It.IsAny<CancellationToken>())).ReturnsAsync(kept);
+        _targets = [Server(1)];
         var command = Answer("keep");
         if (asked != null) command.Inputs["keepFolder"] = asked;
 
