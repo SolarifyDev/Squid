@@ -321,7 +321,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         });
 
         dto.RequireTwoFactor.ShouldBeFalse();
-        dto.TwoFactorPolicyVersion.ShouldBe(1);
+        dto.TwoFactorPolicyVersion.ShouldBe(2);
         dto.TwoFactorEnforcedAt.ShouldBeNull();
 
         _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Never);
@@ -339,7 +339,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         refs.DocumentType.ShouldBe(nameof(AuthenticationSettings));
         refs.DocumentId.ShouldBe(AuthenticationSettings.SingletonId);
         refs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.RequireTwoFactor) && c.OldValue == "True" && c.NewValue == "False");
-        refs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.TwoFactorPolicyVersion) && c.OldValue == "1" && c.NewValue == "1");
+        refs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.TwoFactorPolicyVersion) && c.OldValue == "1" && c.NewValue == "2");
     }
 
     [Fact]
@@ -354,7 +354,7 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var dto = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand { RequireTwoFactor = true, OperatorVerificationCode = "333444" });
 
         dto.RequireTwoFactor.ShouldBeTrue();
-        dto.TwoFactorPolicyVersion.ShouldBe(2);
+        dto.TwoFactorPolicyVersion.ShouldBe(3);
         dto.TwoFactorEnforcedAt.ShouldBe(reEnabledAt);
     }
 
@@ -583,6 +583,48 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
 
         _mfaService.Verify(m => m.ExecuteWithVerifiedActiveFactorAsync(
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ExpectedPolicyVersionMismatch_ThrowsConflictBeforeConsumingTotp()
+    {
+        await SeedUsersAndMfaAsync();
+
+        var initial = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [2],
+            ExpectedPolicyVersion = 0,
+            OperatorVerificationCode = "111222"
+        });
+        initial.TwoFactorPolicyVersion.ShouldBe(1);
+
+        _mfaService.Invocations.Clear();
+
+        await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [3],
+            ExpectedPolicyVersion = 0,
+            OperatorVerificationCode = "222333"
+        }));
+
+        _mfaService.Verify(m => m.ExecuteWithVerifiedActiveFactorAsync(
+            It.IsAny<int>(), It.IsAny<string>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        var current = await _sut.GetAsync(1);
+        current.TwoFactorPolicyVersion.ShouldBe(1);
+        current.IncludedUserIds.ShouldBe([2]);
+
+        var updated = await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [2, 3],
+            ExpectedPolicyVersion = 1,
+            OperatorVerificationCode = "333444"
+        });
+        updated.TwoFactorPolicyVersion.ShouldBe(2);
+        updated.IncludedUserIds.ShouldBe([2, 3]);
     }
 
     private static Mock<IRepository> CreateRepositoryWithRow(AuthenticationSettings existingRow)

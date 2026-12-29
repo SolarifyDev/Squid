@@ -37,7 +37,7 @@ public class TwoFactorAuthenticationSetting : IConfigurationSetting
     public const int DefaultRateLimitBlockSeconds = 300;
     public const int MinRateLimitBlockSeconds = 60;
     public const int MaxRateLimitBlockSeconds = 3600;
-    public const int MaxRateLimitBackoffSeconds = 86400;
+    public const int MaxRateLimitBackoffSeconds = 3600;
     public const int RateLimitBackoffDecaySeconds = 86400;
 
     public const int MaxIssuerLength = 64;

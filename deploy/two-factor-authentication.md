@@ -41,6 +41,8 @@ WHERE user_name = 'admin';
 DELETE FROM user_account_mfa WHERE user_account_id = <ADMIN_USER_ID>;
 DELETE FROM mfa_recovery_code WHERE user_account_id = <ADMIN_USER_ID>;
 DELETE FROM mfa_auth_challenge WHERE user_account_id = <ADMIN_USER_ID>;
+-- Clear active MFA rate-limit lockouts (subjects are HMAC-hashed in mfa_rate_limit)
+DELETE FROM mfa_rate_limit;
 
 UPDATE user_account
 SET sign_in_version = sign_in_version + 1,
@@ -67,6 +69,7 @@ SET require_two_factor = false,
 WHERE id = 1;
 
 DELETE FROM user_two_factor_policy;
+DELETE FROM mfa_rate_limit;
 
 COMMIT;
 ```
@@ -88,6 +91,7 @@ COMMIT;
      DELETE FROM user_account_mfa;
      DELETE FROM mfa_recovery_code;
      DELETE FROM mfa_auth_challenge;
+     DELETE FROM mfa_rate_limit;
 
      COMMIT;
      ```

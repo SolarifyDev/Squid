@@ -36,6 +36,7 @@ public class AccountServiceTests
     private readonly Mock<ICacheManager> _cacheManager = new();
     private readonly Mock<IMfaLoginChallengeService> _mfaService = new();
     private readonly Mock<IMfaChallengeStore> _challengeStore = new();
+    private readonly Mock<IMfaRateLimiter> _mfaRateLimiter = new();
     private readonly AccountService _sut;
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
@@ -55,7 +56,7 @@ public class AccountServiceTests
             });
 
         _sut = new AccountService(_repository.Object, _unitOfWork.Object, _tokenService.Object, _teamDataProvider.Object,
-            _cacheManager.Object, _mfaService.Object, _challengeStore.Object);
+            _cacheManager.Object, _mfaService.Object, _challengeStore.Object, _mfaRateLimiter.Object);
     }
 
     #region CreateUser
@@ -203,6 +204,9 @@ public class AccountServiceTests
 
         user.SignInVersion.ShouldBe(5);
         _challengeStore.Verify(s => s.RevokeUserChallengesAsync(user.Id, It.IsAny<CancellationToken>()), Times.Once);
+        _mfaRateLimiter.Verify(
+            r => r.ResetAccountAsync(MfaServiceSupport.AccountSubject(user.Id), It.IsAny<CancellationToken>()),
+            isSelf ? Times.Never() : Times.Once());
     }
 
     [Fact]
