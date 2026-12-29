@@ -171,6 +171,21 @@ public partial class PublishPackageIntegrationTests
         (await PreviewAsync(space, published[0].ReleaseId)).BlockingReasons.ShouldContain(r => r.Contains("run on second"));
     }
 
+    // 1.0.1 has parts and was made before 1.0.3, which has none: whichever ran last says how the server was left.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OfTwoThatRan_TheOneThatRanLast_SaysWhetherPartsMayRun(bool partsRanLast)
+    {
+        var (space, published) = await AppWithHistoryAsync();
+        var server = (await ServersOfAsync(space)).Single();
+
+        await RanAsync(published[partsRanLast ? 3 : 1], server);
+        await RanAsync(published[partsRanLast ? 1 : 3], server);
+
+        (await LeftAloneAsync(space, published[0].ReleaseId)).ShouldBe(partsRanLast ? ["web-1"] : []);
+    }
+
     private Task<List<string>> LeftAloneAsync(Space space, int releaseId, params int[] servers) => Run<IRunningParts, List<string>>(p => p.FindLeftAloneAsync(releaseId, new PartsDestination(space.EnvironmentId, new DeploymentTargetFinder.DeploymentMachineSelection { SpecificMachineIds = servers.ToHashSet() }), CancellationToken.None));
 
     // Nothing ran when it was created. By the time it starts, the deployment before it has started the parts.

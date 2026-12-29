@@ -46,6 +46,15 @@ public class AppProjectionTests
             a => a.CanPublish.ShouldBeTrue());
     }
 
+    // Within one environment only the newest is read; an app in two environments has one of each.
+    [Fact]
+    public void OfTwoThatAreStillToEnd_TheNewerDescribesTheApp()
+    {
+        AppPublish[] publishes = [Publish(1, "1.0.0", TaskState.Pending), Publish(2, "1.0.1", TaskState.Pending) with { EnvironmentId = 6 }, Publish(3, "1.0.2", TaskState.Success)];
+
+        AppProjection.LatestOf(publishes).Version.ShouldBe("1.0.1");
+    }
+
     [Theory]
     [InlineData(ServerId, true)]
     [InlineData(ServerId + 1, false)]
