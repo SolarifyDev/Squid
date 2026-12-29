@@ -27,6 +27,7 @@ public class HumanOnlyMessagesGuardTests
         "CreateAssistantConversationCommand",
         "CreateAssistantRunnerPairingCommand",
         "CreateUserCommand",
+        "DeleteAppKeptFilesCommand",
         "DeleteAssistantConversationCommand",
         "DeleteAssistantRunnerCommand",
         "DeleteProjectRoleCommand",

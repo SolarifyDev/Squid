@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Persistence.Entities.Deployments;
 
 namespace Squid.Core.Services.Publishing.ServerVolumes;
 
@@ -9,11 +10,17 @@ public interface IServerVolumeStore : IScopedDependency
     /// <summary>The newest first.</summary>
     Task<List<ServerVolume>> FindFilesAsync(int projectId, CancellationToken ct);
 
+    /// <summary>Of the apps of the space whose project is gone, the newest first.</summary>
+    Task<List<ServerVolume>> FindFilesOfDeletedAppsAsync(int spaceId, CancellationToken ct);
+
     /// <summary>These are now the volumes with this folder of the app there, the current one last. Any other that was known for the folder is gone.</summary>
     Task RecordFilesAsync(IReadOnlyList<ServerVolume> volumes, CancellationToken ct);
 
     /// <summary>All the app has in that folder on that server, so also the volume of the version before. The one asked for; null when the app has no such volume.</summary>
     Task<ServerVolume> ForgetFilesAsync(int projectId, int id, CancellationToken ct);
+
+    /// <summary>Only this one, which is gone from its server.</summary>
+    Task RemoveAsync(int id, CancellationToken ct);
 }
 
 public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOfWork) : IServerVolumeStore
@@ -21,6 +28,13 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
     public async Task<List<ServerVolume>> FindFilesAsync(int projectId, CancellationToken ct)
     {
         return await repository.QueryNoTracking<ServerVolume>(v => v.ProjectId == projectId && v.Kind == ServerVolumeKinds.Files).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<ServerVolume>> FindFilesOfDeletedAppsAsync(int spaceId, CancellationToken ct)
+    {
+        var projects = repository.QueryNoTracking<Project>();
+
+        return await repository.QueryNoTracking<ServerVolume>(v => v.SpaceId == spaceId && v.Kind == ServerVolumeKinds.Files && !projects.Any(p => p.Id == v.ProjectId)).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
     }
 
     // First the new ones, then the old ones go: whatever happens in between, there is never none.
@@ -38,6 +52,8 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
 
         await repository.ExecuteDeleteAsync<ServerVolume>(v => v.MachineId == of.MachineId && v.ProjectId == of.ProjectId && v.EnvironmentId == of.EnvironmentId && v.Kind == ServerVolumeKinds.Files && v.Folder == of.Folder && !names.Contains(v.Volume), ct).ConfigureAwait(false);
     }
+
+    public async Task RemoveAsync(int id, CancellationToken ct) => await repository.ExecuteDeleteAsync<ServerVolume>(v => v.Id == id, ct).ConfigureAwait(false);
 
     public async Task<ServerVolume> ForgetFilesAsync(int projectId, int id, CancellationToken ct)
     {

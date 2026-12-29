@@ -1,8 +1,13 @@
 using System.Linq;
 using Shouldly;
+using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
+using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.ServerVolumes;
+using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Publishing;
 using Xunit;
 
@@ -565,6 +570,50 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
         Reported(app, await app.DeployAsync(new DockerfileRecipe(), App("1.0.0"), "1.0.0")).ShouldBe([Volume(app, 1)]);
         Reported(app, await app.DeployAsync(new DockerfileRecipe(), App("2.0.0"), "2.0.0")).ShouldBe([Volume(app, 1), Volume(app, 2)]);
         Reported(app, await app.DeployAsync(new DockerfileRecipe(), App("3.0.0"), "3.0.0")).ShouldBe([Volume(app, 2), Volume(app, 3)]);
+    }
+
+    // The script of the button on the app's page, on the real Docker. What another app has, or this one in another environment, is out of its reach.
+    [Fact]
+    public async Task APersonDeletesFiles_OnlyOnceNoContainerHasThem_AndOnlyThoseOfTheApp()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "head -c 3000000 /dev/zero > /data/f");
+        await DeployedAsync(app, "2.0.0");
+
+        var inUse = await OnServerAsync(app, Volume(app, 2), delete: false);
+        (inUse.State, inUse.UsedBy.Single(), inUse.Size).ShouldBe((KeptFilesAnswer.Present, app.ContainerName, "3MB"));
+
+        (await OnServerAsync(app, Volume(app, 2), delete: true)).State.ShouldBe(KeptFilesAnswer.Used);
+        Docker("stop", "-t", "0", app.ContainerName);
+        (await OnServerAsync(app, Volume(app, 2), delete: true)).State.ShouldBe(KeptFilesAnswer.Used, "a stopped container still has them");
+        (await OnServerAsync(app, Volume(app, 1), delete: true, environmentId: app.EnvironmentId + 1)).State.ShouldBe(KeptFilesAnswer.Foreign);
+        app.Volumes().ShouldBe([Volume(app, 1), Volume(app, 2)]);
+
+        (await OnServerAsync(app, Volume(app, 1), delete: true)).State.ShouldBe(KeptFilesAnswer.Deleted);
+        (await OnServerAsync(app, Volume(app, 1), delete: true)).State.ShouldBe(KeptFilesAnswer.Missing);
+        app.Volumes().ShouldBe([Volume(app, 2)]);
+    }
+
+    private static Task<KeptFilesAnswer> OnServerAsync(PublishedApp app, string volume, bool delete, int? environmentId = null)
+    {
+        var server = new KeptFilesOnServer(new ThisComputer(), new ServiceMessageParser());
+        var about = new ServerVolume { Volume = volume, ProjectId = app.ProjectId, EnvironmentId = environmentId ?? app.EnvironmentId };
+
+        return delete ? server.DeleteAsync(new Machine { Name = "here" }, about, CancellationToken.None) : server.LookAsync(new Machine { Name = "here" }, about, CancellationToken.None);
+    }
+
+    private sealed class ThisComputer : ITargetScriptRunner
+    {
+        public Task<ScriptExecutionResult> RunAsync(Machine machine, string scriptBody, ScriptSyntax syntax, CancellationToken ct)
+        {
+            var run = Run("/bin/bash", ["-c", scriptBody], null, TimeSpan.FromMinutes(1));
+
+            return Task.FromResult(new ScriptExecutionResult { Success = run.ExitCode == 0, ExitCode = run.ExitCode, LogLines = [.. run.Output.Split('\n')] });
+        }
     }
 
     private static IReadOnlyList<string> Reported(PublishedApp app, ScriptRun run)

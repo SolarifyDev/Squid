@@ -1,4 +1,5 @@
 using Squid.Core.Services.Packages.Reading.Exceptions;
+using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Core.Services.Publishing.Advice.Exceptions;
 using System.Net;
 using FluentValidation;
@@ -187,6 +188,8 @@ public static class SquidErrorResponses
         AppAlreadyExistsException => HttpStatusCode.Conflict,
         AppUploadRefusedException => HttpStatusCode.Conflict,
         AppVersionNotDeletableException => HttpStatusCode.Conflict,
+        KeptFilesNotDeletableException => HttpStatusCode.Conflict,
+        KeptFilesServerException => HttpStatusCode.Conflict,
         AppSetupInProgressException => HttpStatusCode.Conflict,
         AppSetupLimitReachedException => HttpStatusCode.Conflict,
         AppSetupFetchLimitReachedException => HttpStatusCode.Conflict,

@@ -132,4 +132,34 @@ public class AppController(IMediator mediator) : ControllerBase
 
         return Ok(response);
     }
+
+    /// <summary>What the server itself says about kept files: whether they are there, how large they are and which container has them.</summary>
+    [CanonicalRoute("GET", "{projectId:int}/kept-files/{keptFilesId:int}/state")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppKeptFilesStateResponse))]
+    public async Task<IActionResult> GetAppKeptFilesStateAsync([FromRoute] int projectId, [FromRoute] int keptFilesId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAppKeptFilesStateRequest, GetAppKeptFilesStateResponse>(new GetAppKeptFilesStateRequest { ProjectId = projectId, KeptFilesId = keptFilesId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Deletes kept files from the server for good. The body has the name of the app, typed by the person.</summary>
+    [CanonicalRoute("DELETE", "{projectId:int}/kept-files/{keptFilesId:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteAppKeptFilesResponse))]
+    public async Task<IActionResult> DeleteAppKeptFilesAsync([FromBody] DeleteAppKeptFilesCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<DeleteAppKeptFilesCommand, DeleteAppKeptFilesResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>The files that apps which were deleted left on the servers, the newest first.</summary>
+    [CanonicalRoute("GET", "deleted/kept-files")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetKeptFilesOfDeletedAppsResponse))]
+    public async Task<IActionResult> GetKeptFilesOfDeletedAppsAsync([FromQuery] GetKeptFilesOfDeletedAppsRequest request, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetKeptFilesOfDeletedAppsRequest, GetKeptFilesOfDeletedAppsResponse>(request, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
 }
