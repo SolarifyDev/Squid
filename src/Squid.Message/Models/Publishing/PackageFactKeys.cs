@@ -38,9 +38,9 @@ public static class PackageFactKeys
     public const string NodePackageManager = "node.package-manager";
     /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
     public const string NodeLockFile = "node.lock-file";
-    /// <summary>The number the format of pnpm's lock file has, such as 9: a pnpm reads only the formats of its time. Absent when it is not known.</summary>
+    /// <summary>The number the format of the lock file of pnpm or yarn has, such as 9; 1 is yarn 1. Each version of them reads only the formats of its time. Absent when it is not known.</summary>
     public const string NodeLockFileVersion = "node.lock-file.version";
-    /// <summary>package.json names <see cref="NodePackageManager"/> itself, with a version. pnpm then installs with that version.</summary>
+    /// <summary>The project says which version of <see cref="NodePackageManager"/> it wants: package.json names it, or it brings its own yarn. It is then installed with that version.</summary>
     public const string NodePackageManagerNamed = "node.package-manager.named";
     /// <summary>The start script runs a program of the development packages, or another script that may, so an image without them would not start.</summary>
     public const string NodeStartNeedsDevelopmentPackages = "node.start.needs-development-packages";

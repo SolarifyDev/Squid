@@ -23,7 +23,7 @@ public class BuildRecipeTests
     }
 
     [Theory]
-    [InlineData("package.json yarn.lock", "Squid cannot build with yarn yet")]
+    [InlineData("package.json yarn.lock", "which yarn made yarn.lock")]
     [InlineData("go.mod", "Squid cannot build a project in go yet")]
     [InlineData("pyproject.toml", "Squid cannot build a project in python yet")]
     [InlineData("notes.txt", "no package.json at its top")]

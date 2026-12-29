@@ -45,7 +45,13 @@ public enum BuildPackageManager
 {
     Npm = 0,
     Bun = 1,
-    Pnpm = 2
+    Pnpm = 2,
+
+    /// <summary>Yarn 1, whose lock file and commands the later ones do not share.</summary>
+    YarnClassic = 3,
+
+    /// <summary>Yarn 2 and later.</summary>
+    Yarn = 4
 }
 
 public enum AppStart

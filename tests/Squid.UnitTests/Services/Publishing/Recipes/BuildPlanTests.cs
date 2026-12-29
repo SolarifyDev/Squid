@@ -15,7 +15,13 @@ public class BuildPlanTests
 {
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "Fixtures", "BuildDockerfiles");
 
-    private const string InstallsPnpm = "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; npm install -g --ignore-scripts --no-audit --no-fund --no-update-notifier pnpm@" + BuildDockerfile.PnpmVersion;
+    // What installs a package manager, with all rights. A fixed text for each.
+    private static readonly string[] Installs =
+    [
+        "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; npm install -g --ignore-scripts --no-audit --no-fund --no-update-notifier pnpm@10.34.10",
+        "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; corepack enable yarn && corepack prepare yarn@1.22.22 --activate && chown -R node:node /usr/local/share/corepack",
+        "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; corepack enable yarn && corepack prepare yarn@4.12.0 --activate && chown -R node:node /usr/local/share/corepack"
+    ];
 
     public static readonly Dictionary<string, BuildChoices> Recorded = new()
     {
@@ -24,6 +30,8 @@ public class BuildPlanTests
         ["app-bun"] = new BuildChoices { PackageManager = BuildPackageManager.Bun, HasLockFile = true, HasBuildScript = true, Start = AppStart.ServerJs },
         ["app-pnpm"] = new BuildChoices { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
         ["app-pnpm-that-starts-with-it"] = new BuildChoices { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
+        ["app-yarn-classic"] = new BuildChoices { PackageManager = BuildPackageManager.YarnClassic, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
+        ["app-yarn-that-starts-with-it"] = new BuildChoices { PackageManager = BuildPackageManager.Yarn, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
         ["site-npm"] = new BuildChoices { Kind = BuildKind.Site, HasLockFile = true, HasBuildScript = true },
         ["site-bun"] = new BuildChoices { Kind = BuildKind.Site, PackageManager = BuildPackageManager.Bun, HasBuildScript = true }
     };
@@ -59,10 +67,10 @@ public class BuildPlanTests
             images.ShouldBe(BuildDockerfile.Images(choices).Order().ToList(), $"{choices}");
             images.ShouldAllBe(i => Regex.IsMatch(i, @":\d+\.\d+\.\d+$"));
             lines.Last(l => l.StartsWith("USER ")).ShouldBeOneOf("USER node", "USER 1000:1000");
-            lines.Where(l => l.StartsWith("RUN ") && Regex.IsMatch(l, "npm (install|ci|run|prune)|bun ")).ShouldAllBe(l => l.StartsWith("RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; "));
-            lines.TakeWhile(l => l != "USER node").Where(l => l != InstallsPnpm).ShouldNotContain(l => l.Contains("npm ") || l.Contains("bun run") || l.Contains("bun install"), "nothing of the project may run before the build gives up its rights");
+            lines.Where(l => l.StartsWith("RUN ") && Regex.IsMatch(l, "npm (install|ci|run|prune)|bun |yarn (install|run|prune)")).ShouldAllBe(l => l.StartsWith("RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; "));
+            lines.TakeWhile(l => l != "USER node").Where(l => !Installs.Contains(l)).ShouldNotContain(l => l.Contains("npm ") || l.Contains("yarn ") || l.Contains("bun run") || l.Contains("bun install"), "nothing of the project may run before the build gives up its rights");
 
-            if (lines.Contains(InstallsPnpm)) Array.IndexOf(lines, InstallsPnpm).ShouldBeLessThan(Array.FindIndex(lines, l => l.StartsWith("COPY")), "it has all rights, so nothing of the project may be there yet");
+            if (Array.FindIndex(lines, Installs.Contains) is >= 0 and var installs) installs.ShouldBeLessThan(Array.FindIndex(lines, l => l.StartsWith("COPY")), "it has all rights, so nothing of the project may be there yet");
         }
     }
 
@@ -72,8 +80,8 @@ public class BuildPlanTests
 
     // The part between the settings and what every container app shares, whichever files it is joined from. A change here rebuilds the process of every app Squid builds.
     [Theory]
-    [InlineData("app-npm", "b478d5ff6b4e591310b177212b69cf722d2f1c675621d8538a6dcad153149e32")]
-    [InlineData("site-bun", "8435cd124c95b5f5fd95cb70f4088787baad4aee59c065c4fe0e5649eebee57e")]
+    [InlineData("app-npm", "8c39b637edcc723d96e66ac8fef7b46825aef3ea39c810f689a4a27201199eae")]
+    [InlineData("site-bun", "2970b8001f4b9004a1cd33dcb0717885287e4d339a4c8ab9dfde0c698fa747a3")]
     public void TheBuildPartOfTheScript_IsThePinnedOne(string name, string pinned)
     {
         var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), NodeBuild.DraftOf(Recorded[name])));

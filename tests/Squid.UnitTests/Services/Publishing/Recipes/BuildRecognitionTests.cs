@@ -112,7 +112,11 @@ public class BuildRecognitionTests
     [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=lockfileVersion: 5.4", "\"packageManager\": \"pnpm@7.33.7\"")]
     [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=lockfileVersion: '6.0'", "\"packageManager\": \"pnpm@8.15.9\"")]
     [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=\npnpm-workspace.yaml=registry: https://npm.acme.example/", "pnpm-workspace.yaml names the private registry 'npm.acme.example'")]
-    [InlineData("package.json=" + Starts + "\nyarn.lock=", "with yarn")]
+    [InlineData("package.json=" + Starts + "\nyarn.lock=", "which yarn made yarn.lock")]
+    [InlineData("package.json=" + Starts + "\nyarn.lock=  version: 4", "\"packageManager\": \"yarn@2.4.3\"")]
+    [InlineData("package.json=" + Starts + "\nyarn.lock=  version: 6", "\"packageManager\": \"yarn@3.8.7\"")]
+    [InlineData("package.json=" + Starts + "\nyarn.lock=  version: 10", "\"packageManager\": \"yarn@4.19.0\"")]
+    [InlineData("package.json=" + Starts + "\nyarn.lock=  version: 8\n.yarnrc.yml=npmAuthToken: x", ".yarnrc.yml names the private registry 'registry.yarnpkg.com'")]
     [InlineData("package.json={}", "how the app starts")]
     [InlineData("""package.json={ "scripts": { "start": "bun run server.ts" } }""", "start script runs bun")]
     [InlineData("""package.json={ "scripts": { "start": "npm run serve", "serve": "bunx serve" } }""", "start script runs bun")]
@@ -148,6 +152,22 @@ public class BuildRecognitionTests
     [InlineData(Starts, "lockfileVersion: '9.0'")]
     [InlineData(Starts, "")]
     public async Task ALockFilePnpmCanRead_OrThatNamesItsPnpm_IsBuilt(string package, string lockFile) => (await ReadAsync(("package.json", package), ("pnpm-lock.yaml", lockFile))).Problem.ShouldBeNull();
+
+    [Theory]
+    [InlineData(null, "# yarn lockfile v1", null, BuildPackageManager.YarnClassic, true)]
+    [InlineData(null, "  version: 8", null, BuildPackageManager.Yarn, true)]
+    [InlineData("yarn@4.19.0", "  version: 10", null, BuildPackageManager.Yarn, true)]
+    [InlineData(null, "  version: 6", "yarnPath: .yarn/releases/yarn-3.8.7.cjs", BuildPackageManager.Yarn, true)]
+    [InlineData("yarn@3.8.7", null, null, BuildPackageManager.Yarn, false)]
+    public async Task WhichYarn_IsToldByItsLockFile(string named, string lockFile, string settings, BuildPackageManager manager, bool hasLock)
+    {
+        var package = System.Text.Json.JsonSerializer.Serialize(new { packageManager = named, scripts = new { start = "node server.js" } });
+        var build = await ReadAsync([("package.json", package), .. new[] { ("yarn.lock", lockFile), (".yarnrc.yml", settings) }.Where(f => f.Item2 != null)]);
+
+        build.Problem.ShouldBeNull();
+        build.Choices.ShouldBe(new BuildChoices { PackageManager = manager, HasLockFile = hasLock });
+        Shown(build, BuildChoiceNames.PackageManager).Value.ShouldBe("yarn");
+    }
 
     // Of a very large package not all names are known, so the submodule's files may be there.
     [Theory]

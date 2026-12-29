@@ -3,7 +3,7 @@
 # Files that often hold passwords are written anew with only the lines that may be public, or left out. A line is kept or dropped whole and never interpreted. Each file is
 # removed first and then created, so nothing is ever written through a link; a link itself is left out, because it can point at any file of the server.
 keep_only_what_may_be_built() {
-  local file ignore=$'**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/bunfig.toml\n**/pnpm-workspace.yaml\n'
+  local file ignore=$'**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/bunfig.toml\n**/pnpm-workspace.yaml\n**/.yarnrc*\n'
 
   for file in .env .env.local .env.production .env.production.local; do
     if keep_lines "$file" public_lines; then ignore="$ignore!$file"$'\n'; fi
@@ -12,6 +12,8 @@ keep_only_what_may_be_built() {
   if keep_lines .npmrc harmless_npm_lines; then ignore="$ignore!.npmrc"$'\n'; fi
   if keep_lines bunfig.toml settings_without_a_login; then ignore="$ignore!bunfig.toml"$'\n'; fi
   if keep_lines pnpm-workspace.yaml workspace_without_a_login; then ignore="$ignore!pnpm-workspace.yaml"$'\n'; fi
+  if keep_lines .yarnrc harmless_yarn_lines; then ignore="$ignore!.yarnrc"$'\n'; fi
+  if keep_lines .yarnrc.yml yarn_settings_without_a_login; then ignore="$ignore!.yarnrc.yml"$'\n'; fi
 
   rm -rf "$BUILD_DIR/.dockerignore"
   write_new "$BUILD_DIR/.dockerignore" "$ignore"
@@ -65,6 +67,25 @@ workspace_without_a_login() {
 
   if printf '%s' "$text" | grep -Eqi 'https?://[^/[:space:]]*@|://[^/[:space:]]*:[^/[:space:]]*@|:_(auth|authtoken|password)|tokenhelper'; then
     log "pnpm-workspace.yaml holds a login, so it is not used for the build." >&2
+    return 1
+  fi
+
+  printf '%s' "$text"
+}
+
+harmless_yarn_lines() {
+  grep -E \
+    -e '^(yarn-path|network-timeout|network-concurrency|ignore-engines|ignore-optional|ignore-platform|ignore-scripts|workspaces-experimental|workspaces-nohoist-experimental|--(install|add)\.[a-z-]+)[[:space:]]+"?[A-Za-z0-9._/-]*"?[[:space:]]*$' \
+    -e '^"?(@[A-Za-z0-9._~-]+:)?registry"?[[:space:]]+"?https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/%-]*)?"?[[:space:]]*$'
+}
+
+# A login that is empty when nobody gives one is none.
+yarn_settings_without_a_login() {
+  local text
+  text="$(cat)"
+
+  if printf '%s' "$text" | sed -E 's/npmAuth(Token|Ident)"?[[:space:]]*:[[:space:]]*["'"'"']?\$\{[A-Za-z0-9_]+:?-\}//g' | grep -Eqi 'npmAuth(Token|Ident)|https?://[^/[:space:]]*@|://[^/[:space:]]*:[^/[:space:]]*@|:_(auth|authtoken|password)'; then
+    log ".yarnrc.yml holds a login, so it is not used for the build." >&2
     return 1
   fi
 

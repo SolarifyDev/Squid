@@ -85,6 +85,31 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     public void TheWorkspaceOfPnpm_IsKeptAsAWhole_OrNotAtAll(string content, bool kept) => WhatIsKeptOf("pnpm-workspace.yaml", content).ShouldBe(kept ? content : null);
 
     [Theory]
+    [InlineData("yarn-path \".yarn/releases/yarn-1.22.19.cjs\"", true)]
+    [InlineData("network-timeout 600000", true)]
+    [InlineData("--install.ignore-engines true", true)]
+    [InlineData("registry \"https://registry.example/npm/\"", true)]
+    [InlineData("\"@acme:registry\" \"https://registry.example/\"", true)]
+    [InlineData("registry \"https://user:pass@registry.example/\"", false)]
+    [InlineData("\"//registry.example/:_authToken\" \"x\"", false)]
+    [InlineData("_auth x", false)]
+    [InlineData("username someone", false)]
+    [InlineData("lastUpdateCheck 1500000000000", false)]
+    public void ALineOfYarnrc_IsKeptOnlyWhenItHoldsNoLogin(string line, bool kept) => WhatIsKeptOf(".yarnrc", line).ShouldBe(kept ? line + "\n" : null);
+
+    [Theory]
+    [InlineData("nodeLinker: pnp\nyarnPath: .yarn/releases/yarn-4.5.0.cjs\nnpmAuthToken: \"${NPM_TOKEN-}\"\nnpmScopes: { a: { npmAuthIdent: '${B:-}' } }\n", true)]
+    [InlineData("npmRegistryServer: https://registry.example\n", true)]
+    [InlineData("npmRegistryServer: https://user:pass@registry.example\n", false)]
+    [InlineData("npmAuthToken: x\n", false)]
+    [InlineData("npmAuthToken:\n  x\n", false)]
+    [InlineData("npmAuthToken: \"${NPM_TOKEN-npm_x}\"\n", false)]
+    [InlineData("npmAuthToken: \"${NPM_TOKEN-}\"\nnpmScopes: { a: { \"npmAuthIdent\": \"x:y\" } }\n", false)]
+    public void TheSettingsOfYarn_AreKeptAsAWhole_OrNotAtAll(string content, bool kept) => WhatIsKeptOf(".yarnrc.yml", content).ShouldBe(kept ? content : null);
+
+    [Theory]
+    [InlineData(".yarnrc")]
+    [InlineData(".yarnrc.yml")]
     [InlineData("pnpm-workspace.yaml")]
     [InlineData(".env")]
     [InlineData(".npmrc")]
@@ -112,7 +137,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         Directory.CreateDirectory(Path.Combine(_folder, ".env.local"));
         WhatIsKeptOf(".env", "VITE_A=1");
 
-        File.ReadAllLines(Path.Combine(_folder, ".dockerignore")).ShouldBe(["**/.git", "**/node_modules", "**/.env*", "**/.npmrc", "**/bunfig.toml", "**/pnpm-workspace.yaml", "!.env"]);
+        File.ReadAllLines(Path.Combine(_folder, ".dockerignore")).ShouldBe(["**/.git", "**/node_modules", "**/.env*", "**/.npmrc", "**/bunfig.toml", "**/pnpm-workspace.yaml", "**/.yarnrc*", "!.env"]);
     }
 
     [Fact]

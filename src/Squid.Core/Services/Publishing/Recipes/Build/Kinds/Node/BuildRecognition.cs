@@ -18,7 +18,7 @@ public static class BuildRecognition
 
     private static readonly Dictionary<string, AppStart> Starts = new(StringComparer.Ordinal) { ["start"] = AppStart.StartScript, ["start:prod"] = AppStart.StartProdScript, ["server.js"] = AppStart.ServerJs, ["index.js"] = AppStart.IndexJs, ["app.js"] = AppStart.AppJs };
 
-    private static readonly Dictionary<string, BuildPackageManager> Managers = new(StringComparer.Ordinal) { ["npm"] = BuildPackageManager.Npm, ["pnpm"] = BuildPackageManager.Pnpm, ["bun"] = BuildPackageManager.Bun };
+    private static readonly Dictionary<string, BuildPackageManager> Managers = new(StringComparer.Ordinal) { ["npm"] = BuildPackageManager.Npm, ["pnpm"] = BuildPackageManager.Pnpm, ["bun"] = BuildPackageManager.Bun, ["yarn"] = BuildPackageManager.Yarn };
 
     public static RecognisedBuild Read(PackageFacts facts)
     {
@@ -37,7 +37,7 @@ public static class BuildRecognition
             Kind = isSite ? BuildKind.Site : BuildKind.App,
             Node = release,
             NodeIsNotTheOneAsked = !fits,
-            PackageManager = Managers[manager],
+            PackageManager = ManagerOf(facts),
             HasLockFile = lockFile != null,
             HasBuildScript = facts.Is(PackageFactKeys.NodeBuildScript),
             Start = isSite ? default : Starts[start.Value],
@@ -76,7 +76,7 @@ public static class BuildRecognition
 
         if (!Managers.ContainsKey(facts.Get(PackageFactKeys.NodePackageManager) ?? "")) return $"Squid cannot build with {facts.Get(PackageFactKeys.NodePackageManager)} yet. Add a Dockerfile to the project, then it works";
 
-        if (OlderPnpm(facts) is { } older) return $"pnpm-lock.yaml was made by an older pnpm, and pnpm {BuildDockerfile.PnpmVersion} cannot read it. Add \"packageManager\": \"pnpm@{older}\" to package.json, then Squid installs with that one; or run 'pnpm install' with pnpm 10 and upload the project again";
+        if (ProblemOfLockFile(facts) is { } unread) return unread;
 
         if (Find(facts, PackageFindingKeys.PrivateRegistry, f => f.NeedsPerson) is { } registry) return $"{registry.Source.File} names the private registry '{registry.Value}', and Squid cannot give the build a password yet. Add a Dockerfile to the project, or build it before you upload it";
 
@@ -87,12 +87,29 @@ public static class BuildRecognition
         return start == null ? "package.json has no 'start' script, and none of server.js, index.js and app.js is there, so Squid does not know how the app starts" : null;
     }
 
-    // The last pnpm that reads the lock file, when the one Squid installs does not. A project that names a version gets that one, whatever its lock file is.
-    private static string OlderPnpm(PackageFacts facts)
+    // Everything is another one for yarn 1. A project that names its version and has no lock file is built the way both understand.
+    private static BuildPackageManager ManagerOf(PackageFacts facts) => Managers[facts.Get(PackageFactKeys.NodePackageManager)] is var manager && manager == BuildPackageManager.Yarn && facts.Get(PackageFactKeys.NodeLockFileVersion) == "1" ? BuildPackageManager.YarnClassic : manager;
+
+    private static string ProblemOfLockFile(PackageFacts facts)
+    {
+        var file = facts.Get(PackageFactKeys.NodeLockFile);
+
+        if (file == "yarn.lock" && facts.Get(PackageFactKeys.NodeLockFileVersion) == null) return "Squid does not know which yarn made yarn.lock. Run 'yarn install' in the project, then upload it again";
+
+        return VersionToName(facts) is { } version ? $"{file} was made by a {version.Split('@')[0]} that Squid does not take by itself. Name yours in package.json, such as \"packageManager\": \"{version}\", and upload the project again" : null;
+    }
+
+    // A version that reads the lock file, when the one Squid installs does not. A project that names a version gets that one, whatever its lock file is.
+    private static string VersionToName(PackageFacts facts)
     {
         if (facts.Is(PackageFactKeys.NodePackageManagerNamed) || !int.TryParse(facts.Get(PackageFactKeys.NodeLockFileVersion), out var version)) return null;
 
-        return version switch { < 6 => "7.33.7", < 9 => "8.15.9", _ => null };
+        return facts.Get(PackageFactKeys.NodePackageManager) switch
+        {
+            "pnpm" => version switch { < 6 => "pnpm@7.33.7", < 9 => "pnpm@8.15.9", _ => null },
+            "yarn" => version switch { 1 or 8 => null, < 6 => "yarn@2.4.3", < 8 => "yarn@3.8.7", _ => "yarn@4.19.0" },
+            _ => null
+        };
     }
 
     private static string AppsToChooseFrom(PackageFacts facts)
