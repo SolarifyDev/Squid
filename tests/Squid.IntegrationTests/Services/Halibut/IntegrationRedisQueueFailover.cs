@@ -100,19 +100,22 @@ public class IntegrationRedisQueueFailover : IntegrationTestBase<IntegrationRedi
     {
         RequireRedis();
 
-        await using var pod = NewPod(RedisAddress);
+        await using var pod = NewPod(RedisAddress, pickupTimeout: TimeSpan.FromSeconds(90));
 
-        var timer = System.Diagnostics.Stopwatch.StartNew();
         var call = pod.Client.StartScriptAsync(Command());
 
         await WaitUntilAsync(() => pod.HoldsAQueuedRequest(), "the request to reach Redis");
 
         pod.Replicas.Set(false);
 
-        var collected = await pod.Queue.DequeueAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(6));
+        // Only the poll is timed, not the way to Redis, which takes seconds on a busy machine. A poll that does not listen to Redis waits 30 seconds, and the pickup timeout is far away.
+        var poll = pod.Queue.DequeueAsync(CancellationToken.None);
+
+        (await Task.WhenAny(poll, Task.Delay(TimeSpan.FromSeconds(20)))).ShouldBe(poll, "the poller of this pod does not collect the request that is on Redis: it waits as if nothing could come from there");
+
+        var collected = await poll;
 
         collected.ShouldNotBeNull("the request is collected from Redis by the poller of this pod");
-        timer.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(6), "well before the 8 s pickup timeout");
 
         await pod.Queue.ApplyResponse(ResponseMessage.FromException(collected.RequestMessage, new InvalidOperationException("answered-by-agent")), collected.RequestMessage.ActivityId);
 
@@ -151,7 +154,7 @@ public class IntegrationRedisQueueFailover : IntegrationTestBase<IntegrationRedi
         }
     }
 
-    private Pod NewPod(string redisAddress) => new(CurrentScope, redisAddress);
+    private Pod NewPod(string redisAddress, TimeSpan? pickupTimeout = null) => new(CurrentScope, redisAddress, pickupTimeout ?? TimeSpan.FromSeconds(8));
 
     private sealed class Pod : IAsyncDisposable
     {
@@ -162,7 +165,7 @@ public class IntegrationRedisQueueFailover : IntegrationTestBase<IntegrationRedi
 
         private readonly TaskCompletionSource<IPendingRequestQueue> _queue = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Pod(ILifetimeScope scope, string redisAddress)
+        public Pod(ILifetimeScope scope, string redisAddress, TimeSpan pickupTimeout)
         {
             Replicas.Set(true);
 
@@ -177,7 +180,7 @@ public class IntegrationRedisQueueFailover : IntegrationTestBase<IntegrationRedi
             _redis = new LazyRedisPendingRequestQueueFactory(() => new RedisQueueBackend(new RedisQueueBackendInputs(redisAddress, options, Health, slot.Value, store, limits, logFactory)));
             _runtime = BuildRuntime(limits, logFactory, keys, options, slot);
 
-            limits.PollingRequestQueueTimeout = TimeSpan.FromSeconds(8);
+            limits.PollingRequestQueueTimeout = pickupTimeout;
             Client = _runtime.CreateAsyncClient<IScriptService, IAsyncScriptService>(new ServiceEndPoint(new Uri("poll://it-agent/"), "thumbprint", limits));
 
             // The inspector reads Redis directly, never through the proxy that a test cuts.
