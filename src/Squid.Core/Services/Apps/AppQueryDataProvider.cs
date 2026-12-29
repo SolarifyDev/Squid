@@ -62,7 +62,7 @@ public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeF
         var runs = PublishOrder.WithTasks(deployments, repository.QueryNoTracking<ServerTaskEntity>());
 
         var unfinished = runs.Where(r => PublishOrder.Unfinished.Contains(r.Task.State)).GroupBy(r => new { r.Deployment.ProjectId, r.Deployment.EnvironmentId }).Select(g => g.Max(r => r.Deployment.Id));
-        var lastRun = runs.Where(r => r.Task == null || !PublishOrder.Unfinished.Contains(r.Task.State)).LastRunIds();
+        var lastRun = runs.LastRunIds();
         var lastGood = runs.Where(r => r.Task.State == TaskState.Success).LastRunIds();
         var ids = unfinished.Union(lastRun).Union(lastGood);
 
