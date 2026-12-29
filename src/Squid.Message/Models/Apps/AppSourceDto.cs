@@ -10,7 +10,7 @@ public class AppSourceDto
     public bool HasAccessToken { get; set; }
 
     /// <summary>The name of whoever gave the token, also once their account is disabled; null without one. Everybody who may publish the app publishes with it.</summary>
-    public string AccessTokenGivenBy { get; set; }
+    public string AccessGivenBy { get; set; }
 
     /// <summary>When the token was given; null without one.</summary>
     public DateTimeOffset? AccessTokenDate { get; set; }

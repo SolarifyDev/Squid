@@ -292,13 +292,13 @@ public partial class AppSetupIntegrationTests
         var projectId = await PublishedAsync(p);
         await SqlAsync($"UPDATE user_account SET is_disabled = true WHERE id = {p.Person.UserId}");
 
-        (await ShownSourceAsync(projectId)).AccessTokenGivenBy.ShouldBe(await NameOfAsync(p.Person));
+        (await ShownSourceAsync(projectId)).AccessGivenBy.ShouldBe(await NameOfAsync(p.Person));
         var colleague = await AddPersonAsync(p.World.SpaceId, WhoMayAlsoPush);
         (await PublishFromAsync(p, projectId: projectId, person: colleague)).Status.ShouldBe(AppSetupStatus.Waiting, "the token is the app's");
         await EndRunsAsync();
 
         await RemoveTokenAsync(p, projectId, colleague);
-        (await ShownSourceAsync(projectId)).AccessTokenGivenBy.ShouldBeNull();
+        (await ShownSourceAsync(projectId)).AccessGivenBy.ShouldBeNull();
     });
 
     // ── Taken away ────────────────────────────────────────
@@ -388,7 +388,7 @@ public partial class AppSetupIntegrationTests
             var run = await PublishFromAsync(p, GitHttpsServer.Token);
 
             run.Status.ShouldBe(AppSetupStatus.Waiting, $"{run.ResultCode} {run.ResultDetail}");
-            AppSetupSources.Read(run.Source).AccessTokenNotKept.ShouldBeTrue();
+            AppSetupSources.Read(run.Source).AccessNotKept.ShouldBeTrue();
             (await TokenWithRunAsync(run.Id)).ShouldBeNull();
             (await SourcesAsync()).ShouldBeEmpty();
         }

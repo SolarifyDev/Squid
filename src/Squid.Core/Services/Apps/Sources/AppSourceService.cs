@@ -34,7 +34,7 @@ public sealed class AppSourceService(IRepository repository, IUnitOfWork unitOfW
                       {
                           Address = s.Address,
                           HasAccessToken = s.ProtectedAccessToken != null,
-                          AccessTokenGivenBy = s.ProtectedAccessToken == null ? null : string.IsNullOrEmpty(u.DisplayName) ? u.UserName : u.DisplayName,
+                          AccessGivenBy = s.ProtectedAccessToken == null ? null : string.IsNullOrEmpty(u.DisplayName) ? u.UserName : u.DisplayName,
                           AccessTokenDate = s.AccessTokenDate,
                           AccessTokenRefusedDate = s.AccessTokenRefusedDate
                       };

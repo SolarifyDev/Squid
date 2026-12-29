@@ -28,7 +28,7 @@ public sealed record AppSetupSourceDto
     public int LinksLeftOutCount { get; init; }
 
     /// <summary>The version was published, but Squid could not keep the access token given with it: the next one asks for it again.</summary>
-    public bool AccessTokenNotKept { get; init; }
+    public bool AccessNotKept { get; init; }
 
     /// <summary>The repository has submodules; their files are missing.</summary>
     public bool HasSubmodules { get; init; }
