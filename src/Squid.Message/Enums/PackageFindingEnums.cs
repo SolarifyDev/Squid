@@ -15,7 +15,7 @@ public enum FindingConfidence
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum PackageVariableKind
 {
-    /// <summary>Squid knows it: the port, the public address, that this is production.</summary>
+    /// <summary>Squid knows it: the port, the public address, that this is production. A project with a Dockerfile of its own gets the port only if its image does not set one, which is known once it is built.</summary>
     Platform = 1,
 
     /// <summary>Any long random text does, as long as it stays the same.</summary>

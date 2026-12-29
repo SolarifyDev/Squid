@@ -116,7 +116,7 @@ prepare_image() {
   renew_file_times
 
   # The public part first, so that an image it shares has the app's own name.
-  build_part "$PUBLIC_PART"
+  build_part "$PUBLIC_PART"{{LookForPort}}
 
   for i in "${!PART_NAMES[@]}"; do build_part "$i"; done
 }

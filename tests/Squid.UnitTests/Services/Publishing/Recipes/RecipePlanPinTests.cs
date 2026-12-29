@@ -15,10 +15,10 @@ namespace Squid.UnitTests.Services.Publishing.Recipes;
 public class RecipePlanPinTests
 {
     [Theory]
-    [InlineData("dockerfile-expose", "0223d5d8df4565e1674af0f612522d322bc20f22ae97c38dcefac3859bffe0ed", "3d5e48deddafdba8aaa8d4bc1f9155efecb419b8071630eb8e6372b08a4a3822")]
-    [InlineData("dockerfile-yaml", "1b146204f6c7f6c1377a17050e80f9bd6056d85a0e7b55b4499ec5145fdcf10c", "00a266b4ab3277433c7c10ca83899dcd9a75210f876358d6492fe8686cdde7df")]
-    [InlineData("static-root", "2c6d06256cf4f40561c902b0cf64c6d4c92ba2f78a20a10ed3917b7cca9c0b7f", "021479fe98f8d50abac61b9d237371a982ea87fde5ea36414f20db4465b87a32")]
-    [InlineData("static-dist", "e948760386b9cdfa2c897e196f15b3534aaafc976b384a1f4edc5323a51aa004", "229b94bbbfc192ad10471fc11690220c9568efc7c3e37128bf3fa182b4ce7ba6")]
+    [InlineData("dockerfile-expose", "c446220fddb03b0da229e1c26cb9d196ef8aa00d406ba38bf72beb5f39fba8af", "9cd587398fd4a7e82579ca80927cd9f7d40aac8d89898cadf2b86c5c327d2c19")]
+    [InlineData("dockerfile-yaml", "fe8d12e158f03593183c5145ef0ad4266fc75818b36996f56de8c3408edd739a", "3d06d9b433039649a5a3220864f2aa06f415cb7b3c4e993e51bbefdffebc0752")]
+    [InlineData("static-root", "33b3f8b622ea3ae4a7dcd86dd63e02cd4dbde70a5ba41e65a0aabe5bc951b503", "0146b0af65490a6c4b13fe26aff77bbbf1883d36b9ef39a22b4691d55673fd85")]
+    [InlineData("static-dist", "71457a35f4d95e00a9640c17b5fd944f6abe085837dbeedc9f3854078aaf092a", "e08d5d349fde8dd1223b52b9d587fec11fe6714ecb3497179c37bb7d680dee1b")]
     public async Task TheRenderedPlan_IsByteIdentical(string fixture, string fingerprint, string planSha)
     {
         var plan = await RenderAsync(fixture);

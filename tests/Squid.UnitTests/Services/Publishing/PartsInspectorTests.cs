@@ -221,6 +221,15 @@ public class PartsInspectorTests
     }
 
     [Fact]
+    public async Task OnlyThePublicPart_IsSaidToGetItsPortFromSquid()
+    {
+        var facts = await WrittenAsync("  web:\n    public: true\n    variables: { PORT: 3000, NODE_ENV: test }\n  worker:\n    public: false\n    variables: { PORT: 3000 }\n");
+
+        facts.Parts.SelectMany(p => p.Variables.Select(v => (p.Name, v.Name, v.Kind, v.Value))).ShouldBe([("web", "PORT", PackageVariableKind.Platform, null), ("web", "NODE_ENV", PackageVariableKind.Person, null), ("worker", "PORT", PackageVariableKind.Person, null)]);
+        facts.Is(PackageFactKeys.PortNamed).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ACommandWithASecret_IsNotKept_AlsoFromTheAuthor()
     {
         var part = (await WrittenAsync("  a:\n    command: node a.js --token abc\n")).Parts.Single();
