@@ -1,9 +1,11 @@
 using System.IO;
 using Microsoft.Extensions.Configuration;
 using Squid.Tentacle.Commands;
+using Squid.Tentacle.Tests.Support.Collections;
 
 namespace Squid.Tentacle.Tests.Commands;
 
+[Collection(TentacleConsoleOutputCollection.Name)]
 public sealed class VersionCommandTests
 {
     [Fact]
