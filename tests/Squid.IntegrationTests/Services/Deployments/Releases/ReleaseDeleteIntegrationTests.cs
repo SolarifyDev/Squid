@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.IntegrationTests.Helpers;
@@ -101,6 +103,89 @@ public class ReleaseDeleteIntegrationTests : IntegrationTestBase<ReleaseDeleteIn
         deleted.ProjectId.ShouldBe(seeded.ProjectId);
         deleted.ReferencesJson.ShouldContain("Release");
         deleted.ReferencesJson.ShouldContain(seeded.ReleaseId.ToString());
+    }
+
+    // Observe actual waiters, not elapsed time: both deletes must have passed the initial existence check.
+    private static async Task WaitForReleaseLocksAsync(IRepository repository, int count)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (await repository.Database.SqlQuery<int>($"""
+                   SELECT count(DISTINCT pid)::int AS "Value" FROM pg_locks
+                   WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                     AND relation = 'release'::regclass AND mode = 'RowShareLock'
+                     AND cardinality(pg_blocking_pids(pid)) > 0
+                   """).SingleAsync(timeout.Token) < count)
+            await Task.Delay(20, timeout.Token);
+    }
+
+    [Fact]
+    public async Task ConcurrentDeletes_OneSucceeds_OneFindsNothing_AndOnlyOneDeletionIsAudited()
+    {
+        var seeded = await SeedAsync();
+        await Run<IRepository>(async repository =>
+        {
+            await using var gate = await repository.Database.BeginTransactionAsync();
+            await repository.SqlQueryRawAsync<int>("SELECT 1 FROM release WHERE id = {0} FOR SHARE", seeded.ReleaseId);
+
+            var first = Record.ExceptionAsync(() => DeleteAsync(seeded.ReleaseId));
+            var second = Record.ExceptionAsync(() => DeleteAsync(seeded.ReleaseId));
+            await WaitForReleaseLocksAsync(repository, 2);
+            await gate.CommitAsync();
+
+            var results = await Task.WhenAll(first, second);
+            results.Count(error => error == null).ShouldBe(1);
+            results.Single(error => error != null).ShouldBeOfType<ReleaseNotFoundException>();
+        });
+
+        (await DeletionEventsAsync(seeded.ReleaseId)).ShouldHaveSingleItem();
+        (await SelectedPackageCountAsync(seeded.ReleaseId)).ShouldBe(0);
+    }
+
+    private static Task AddDeploymentAsync(IDeploymentDataProvider provider, SeededRelease seeded) =>
+        provider.AddDeploymentWithTaskAsync(new Deployment
+        {
+            Name = "Concurrent deployment", SpaceId = SpaceId, ProjectId = seeded.ProjectId, EnvironmentId = seeded.EnvironmentId,
+            ReleaseId = seeded.ReleaseId, ChannelId = seeded.ChannelId, Json = "{}", CreatedDate = DateTimeOffset.UtcNow
+        }, new ServerTask
+        {
+            Name = "Deploy", Description = "Concurrent deployment", State = "Pending", ServerTaskType = "Deploy",
+            BusinessProcessState = "Queued", ConcurrencyTag = "deploy", SpaceId = SpaceId, ProjectId = seeded.ProjectId,
+            EnvironmentId = seeded.EnvironmentId, QueueTime = DateTimeOffset.UtcNow, LastModifiedDate = DateTimeOffset.UtcNow
+        });
+
+    [Fact]
+    public async Task DeploymentCommitsWhileDeleteWaits_DeleteRechecksHistoryAndRefuses()
+    {
+        var seeded = await SeedAsync();
+        await Run<IRepository, IDeploymentDataProvider>(async (repository, provider) =>
+        {
+            await using var transaction = await repository.Database.BeginTransactionAsync();
+            await AddDeploymentAsync(provider, seeded);
+            var delete = Record.ExceptionAsync(() => DeleteAsync(seeded.ReleaseId));
+            await WaitForReleaseLocksAsync(repository, 1);
+            await transaction.CommitAsync();
+            (await delete).ShouldBeOfType<ReleaseHasDeploymentsException>();
+        });
+
+        (await ReleaseExistsAsync(seeded.ReleaseId)).ShouldBeTrue();
+        (await DeletionEventsAsync(seeded.ReleaseId)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DeleteCommitsWhileDeploymentWaits_NoOrphanTaskOrDeploymentIsWritten()
+    {
+        var seeded = await SeedAsync();
+        await Run<IRepository>(async repository =>
+        {
+            await using var transaction = await repository.Database.BeginTransactionAsync();
+            await repository.ExecuteDeleteAsync<ReleaseEntity>(r => r.Id == seeded.ReleaseId, CancellationToken.None);
+            var create = Record.ExceptionAsync(() => Run<IDeploymentDataProvider>(provider => AddDeploymentAsync(provider, seeded)));
+            await WaitForReleaseLocksAsync(repository, 1);
+            await transaction.CommitAsync();
+            (await create).ShouldBeOfType<DeploymentEntityNotFoundException>();
+            (await repository.QueryNoTracking<Deployment>(d => d.ReleaseId == seeded.ReleaseId).AnyAsync()).ShouldBeFalse();
+            (await repository.QueryNoTracking<ServerTask>(t => t.ProjectId == seeded.ProjectId).AnyAsync()).ShouldBeFalse();
+        });
     }
 
     [Fact]

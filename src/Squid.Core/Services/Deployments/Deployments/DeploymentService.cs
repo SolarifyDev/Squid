@@ -141,12 +141,9 @@ public partial class DeploymentService : IDeploymentService
             ConcurrencyTag = $"deploy:env-{command.EnvironmentId}"
         };
 
-        await _serverTaskDataProvider.AddServerTaskAsync(serverTask, cancellationToken: cancellationToken).ConfigureAwait(false);
-
         var deployment = new Persistence.Entities.Deployments.Deployment
         {
             Name = command.Name ?? $"Deploy {release.Version}",
-            TaskId = serverTask.Id,
             SpaceId = release.SpaceId,
             ChannelId = release.ChannelId,
             ProjectId = release.ProjectId,
@@ -159,7 +156,7 @@ public partial class DeploymentService : IDeploymentService
             Json = JsonSerializer.Serialize(await AsStoredAsync(deploymentRequestPayload, command, release, environment, cancellationToken).ConfigureAwait(false))
         };
 
-        await _deploymentDataProvider.AddDeploymentAsync(deployment, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await _deploymentDataProvider.AddDeploymentWithTaskAsync(deployment, serverTask, cancellationToken).ConfigureAwait(false);
 
         var jobId = effectiveQueueTime > DateTimeOffset.UtcNow
             ? _backgroundJobClient.Schedule<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(serverTask.Id, CancellationToken.None), effectiveQueueTime)
