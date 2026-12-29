@@ -120,7 +120,7 @@ internal static class MfaServiceSupport
         mfa.UpdatedAt = now;
     }
 
-    public static UserAccountDto ToDto(UserAccount user) => new()
+    public static UserAccountDto ToDto(UserAccount user, bool twoFactorEnabled = false) => new()
     {
         Id = user.Id,
         UserName = user.UserName,
@@ -128,6 +128,7 @@ internal static class MfaServiceSupport
         IsSystem = user.IsSystem,
         IsDisabled = user.IsDisabled,
         IsService = user.IsService,
+        TwoFactorEnabled = twoFactorEnabled,
         CreatedDate = user.CreatedDate
     };
 

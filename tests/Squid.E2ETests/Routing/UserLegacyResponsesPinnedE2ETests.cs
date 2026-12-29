@@ -6,7 +6,8 @@ namespace Squid.E2ETests.Routing;
 /// <summary>
 /// High fidelity: the legacy user list of UserController over HTTP through the real API host on a fresh, isolated Postgres database, for an
 /// administrator and for a person without a role, compared with what the unmodified controller on main answered (captured once and pinned
-/// here). Only the deprecation headers a migration adds and the per-request X-Correlation-ID value may differ.
+/// here). Only the deprecation headers a migration adds, the per-request X-Correlation-ID value and the additive twoFactorEnabled flag on
+/// UserAccountDto (added with two-factor authentication) may differ.
 /// </summary>
 [Trait("Category", "E2E")]
 public class UserLegacyResponsesPinnedE2ETests : IClassFixture<ApiHostE2EFixture<UserLegacyResponsesPinnedE2ETests>>
@@ -33,7 +34,7 @@ public class UserLegacyResponsesPinnedE2ETests : IClassFixture<ApiHostE2EFixture
 
     private static IEnumerable<LegacyPin> AdministratorScript(string fixtureUser)
     {
-        yield return new LegacyPin("GET", "/api/users/list", null, $$"""200 [Content-Type: application/json; charset=utf-8 | X-Correlation-ID] {"data":[{"id":1,"userName":"admin","displayName":"Administrator","isSystem":false,"isDisabled":false,"isService":false,"createdDate":"<timestamp>"},{"id":2,"userName":"{{fixtureUser}}","displayName":"{{fixtureUser}}","isSystem":false,"isDisabled":false,"isService":false,"createdDate":"<timestamp>"},{"id":3,"userName":"pinned-admin","displayName":"pinned-admin","isSystem":false,"isDisabled":false,"isService":false,"createdDate":"<timestamp>"},{"id":4,"userName":"pinned-person","displayName":"pinned-person","isSystem":false,"isDisabled":false,"isService":false,"createdDate":"<timestamp>"}],"msg":"Success","code":200,"missingPermission":null,"suggestedRoles":null,"errorKind":null,"fieldErrors":null}""");
+        yield return new LegacyPin("GET", "/api/users/list", null, $$"""200 [Content-Type: application/json; charset=utf-8 | X-Correlation-ID] {"data":[{"id":1,"userName":"admin","displayName":"Administrator","isSystem":false,"isDisabled":false,"isService":false,"twoFactorEnabled":false,"createdDate":"<timestamp>"},{"id":2,"userName":"{{fixtureUser}}","displayName":"{{fixtureUser}}","isSystem":false,"isDisabled":false,"isService":false,"twoFactorEnabled":false,"createdDate":"<timestamp>"},{"id":3,"userName":"pinned-admin","displayName":"pinned-admin","isSystem":false,"isDisabled":false,"isService":false,"twoFactorEnabled":false,"createdDate":"<timestamp>"},{"id":4,"userName":"pinned-person","displayName":"pinned-person","isSystem":false,"isDisabled":false,"isService":false,"twoFactorEnabled":false,"createdDate":"<timestamp>"}],"msg":"Success","code":200,"missingPermission":null,"suggestedRoles":null,"errorKind":null,"fieldErrors":null}""");
     }
 
     private static IEnumerable<LegacyPin> PersonScript()

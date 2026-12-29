@@ -61,7 +61,7 @@ public sealed class MfaLoginChallengeService(
                     Stage = LoginStages.PasswordChangeRequired,
                     ChallengeToken = challenge.RawToken,
                     ChallengeExpiresAtUtc = challenge.ExpiresAtUtc,
-                    UserAccount = MfaServiceSupport.ToDto(user),
+                    UserAccount = MfaServiceSupport.ToDto(user, twoFactorEnabled: mfa?.EnabledAt != null),
                     MustChangePassword = true
                 };
             }
@@ -89,7 +89,7 @@ public sealed class MfaLoginChallengeService(
                 FactorType = mfa.FactorType,
                 ChallengeToken = challenge.RawToken,
                 ChallengeExpiresAtUtc = challenge.ExpiresAtUtc,
-                UserAccount = MfaServiceSupport.ToDto(user),
+                UserAccount = MfaServiceSupport.ToDto(user, twoFactorEnabled: true),
                 MustChangePassword = false
             };
         }
@@ -255,7 +255,7 @@ public sealed class MfaLoginChallengeService(
                 Stage = LoginStages.Authenticated,
                 AccessToken = token.AccessToken,
                 ExpiresAtUtc = token.ExpiresAtUtc,
-                UserAccount = MfaServiceSupport.ToDto(lockedUser),
+                UserAccount = MfaServiceSupport.ToDto(lockedUser, twoFactorEnabled: true),
                 MustChangePassword = false
             };
         }, ct).ConfigureAwait(false);

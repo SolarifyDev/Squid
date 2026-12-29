@@ -175,8 +175,9 @@ public class AccountService : IAccountService
     public async Task<List<UserAccountDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         var users = await ListableUsers().ToListAsync(cancellationToken).ConfigureAwait(false);
+        var enrolledUserIds = await LoadTwoFactorEnabledUserIdsAsync(users, cancellationToken).ConfigureAwait(false);
 
-        return users.Select(ToDto).ToList();
+        return users.Select(u => ToDto(u, enrolledUserIds.Contains(u.Id))).ToList();
     }
 
     public async Task<PagedResult<UserAccountDto>> ListAsync(PagedRequest page, CancellationToken cancellationToken = default)
@@ -185,8 +186,9 @@ public class AccountService : IAccountService
 
         var totalCount = await users.CountAsync(cancellationToken).ConfigureAwait(false);
         var items = await users.OrderBy(u => u.Id).Skip(page.Skip).Take(page.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var enrolledUserIds = await LoadTwoFactorEnabledUserIdsAsync(items, cancellationToken).ConfigureAwait(false);
 
-        return new PagedResult<UserAccountDto> { Items = items.Select(ToDto).ToList(), TotalCount = totalCount };
+        return new PagedResult<UserAccountDto> { Items = items.Select(u => ToDto(u, enrolledUserIds.Contains(u.Id))).ToList(), TotalCount = totalCount };
     }
 
     // The users every user list shows: everyone but the system accounts.
@@ -198,7 +200,11 @@ public class AccountService : IAccountService
 
         if (user == null) return null;
 
-        return ToDto(user);
+        var twoFactorEnabled = await _repository.AnyAsync<UserAccountMfa>(
+            m => m.UserAccountId == user.Id && m.EnabledAt != null,
+            cancellationToken).ConfigureAwait(false);
+
+        return ToDto(user, twoFactorEnabled);
     }
 
     public async Task<UserAccountDto?> GetByApiKeyAsync(string apiKey, CancellationToken cancellationToken = default)
@@ -459,7 +465,25 @@ public class AccountService : IAccountService
         return (userName ?? string.Empty).Trim();
     }
 
-    private static UserAccountDto ToDto(UserAccount user)
+    private async Task<HashSet<int>> LoadTwoFactorEnabledUserIdsAsync(IReadOnlyCollection<UserAccount> users, CancellationToken ct)
+    {
+        if (users.Count == 0)
+            return [];
+
+        var userIds = users.Select(u => u.Id).ToArray();
+        var query = _repository.QueryNoTracking<UserAccountMfa>(m => userIds.Contains(m.UserAccountId) && m.EnabledAt != null);
+        if (query == null)
+            return [];
+
+        var enrolledIds = await query
+            .Select(m => m.UserAccountId)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+
+        return enrolledIds.ToHashSet();
+    }
+
+    private static UserAccountDto ToDto(UserAccount user, bool twoFactorEnabled = false)
     {
         return new UserAccountDto
         {
@@ -469,6 +493,7 @@ public class AccountService : IAccountService
             IsSystem = user.IsSystem,
             IsDisabled = user.IsDisabled,
             IsService = user.IsService,
+            TwoFactorEnabled = twoFactorEnabled,
             CreatedDate = user.CreatedDate
         };
     }

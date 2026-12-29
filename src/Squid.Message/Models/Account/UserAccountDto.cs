@@ -15,5 +15,8 @@ public class UserAccountDto : IBaseModel
     /// <summary>A service account: it never logs in and is used through API keys only.</summary>
     public bool IsService { get; set; }
 
+    /// <summary>Whether the user currently has an active two-factor authentication factor enrolled.</summary>
+    public bool TwoFactorEnabled { get; set; }
+
     public DateTimeOffset CreatedDate { get; set; }
 }

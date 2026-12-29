@@ -716,6 +716,58 @@ public class AccountServiceTests
 
     #endregion
 
+    #region User Queries — TwoFactorEnabled
+
+    [Fact]
+    public async Task GetAllAndList_PopulateTwoFactorEnabledOnlyForActiveEnrollments()
+    {
+        var users = new List<UserAccount>
+        {
+            new() { Id = 1, UserName = "alice", DisplayName = "Alice", IsSystem = false },
+            new() { Id = 2, UserName = "bob", DisplayName = "Bob", IsSystem = false },
+            new() { Id = 3, UserName = "carol", DisplayName = "Carol", IsSystem = false }
+        };
+        var mfaRows = new List<UserAccountMfa>
+        {
+            new() { UserAccountId = 1, EnabledAt = DateTimeOffset.UtcNow },
+            new() { UserAccountId = 2, EnabledAt = null, PendingSecretCiphertext = "pending-only" }
+        };
+
+        _repository.Setup(r => r.Query(It.IsAny<Expression<Func<UserAccount, bool>>>()))
+            .Returns((Expression<Func<UserAccount, bool>> predicate) => users.AsQueryable().Where(predicate).BuildMock());
+        _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccountMfa, bool>>>()))
+            .Returns((Expression<Func<UserAccountMfa, bool>> predicate) => mfaRows.AsQueryable().Where(predicate).BuildMock());
+
+        var all = await _sut.GetAllAsync();
+        var paged = await _sut.ListAsync(new ListUsersRequest { Skip = 0, Take = 10 });
+
+        all.Single(u => u.Id == 1).TwoFactorEnabled.ShouldBeTrue();
+        all.Single(u => u.Id == 2).TwoFactorEnabled.ShouldBeFalse();
+        all.Single(u => u.Id == 3).TwoFactorEnabled.ShouldBeFalse();
+
+        paged.TotalCount.ShouldBe(3);
+        paged.Items.Single(u => u.Id == 1).TwoFactorEnabled.ShouldBeTrue();
+        paged.Items.Single(u => u.Id == 2).TwoFactorEnabled.ShouldBeFalse();
+        paged.Items.Single(u => u.Id == 3).TwoFactorEnabled.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetById_PopulatesTwoFactorEnabled(bool hasActiveMfa)
+    {
+        SetupFindUser(new UserAccount { Id = 7, UserName = "alice", DisplayName = "Alice" });
+        _repository.Setup(r => r.AnyAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(hasActiveMfa);
+
+        var dto = await _sut.GetByIdAsync(7);
+
+        dto.ShouldNotBeNull();
+        dto.TwoFactorEnabled.ShouldBe(hasActiveMfa);
+    }
+
+    #endregion
+
     #region Helpers
 
     private UserAccount CreateUserWithPassword(string password)

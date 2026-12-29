@@ -1060,6 +1060,71 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         parsed.Claims.Any(c => c.Type == SquidClaimTypes.MfaFactor).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task UserEndpoints_ReportTwoFactorEnabledAcrossEnrollmentAndAdminReset()
+    {
+        // Before enrollment: both Alice and Bob report twoFactorEnabled=false across canonical list, legacy list, and /me.
+        (await ReadUserTwoFactorEnabledFromCanonicalListAsync(_admin.Jwt, _alice.Id)).ShouldBeFalse();
+        (await ReadUserTwoFactorEnabledFromLegacyListAsync(_admin.Jwt, _alice.Id)).ShouldBeFalse();
+        (await SendJwtAsync(_alice.Jwt, HttpMethod.Get, "/api/v2/users/me")).Data["twoFactorEnabled"]!.GetValue<bool>().ShouldBeFalse();
+
+        // Pending enrollment (started, not yet confirmed) must still report twoFactorEnabled=false.
+        var aliceStart = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = Password });
+        aliceStart.Status.ShouldBe(HttpStatusCode.OK, aliceStart.Raw);
+        var aliceSecret = aliceStart.Data["manualEntryKey"]!.GetValue<string>();
+
+        (await ReadUserTwoFactorEnabledFromCanonicalListAsync(_admin.Jwt, _alice.Id)).ShouldBeFalse();
+        (await SendJwtAsync(_alice.Jwt, HttpMethod.Get, "/api/v2/users/me")).Data["twoFactorEnabled"]!.GetValue<bool>().ShouldBeFalse();
+
+        // After confirmation: Alice reports twoFactorEnabled=true everywhere while Bob remains false.
+        var aliceConfirm = await SendJwtAsync(_alice.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/confirm", new { code = ComputeTotp(aliceSecret) });
+        aliceConfirm.Status.ShouldBe(HttpStatusCode.OK, aliceConfirm.Raw);
+        aliceConfirm.Data["userAccount"]!["twoFactorEnabled"]!.GetValue<bool>().ShouldBeTrue();
+        var aliceMfaJwt = aliceConfirm.Data["accessToken"]!.GetValue<string>();
+
+        (await ReadUserTwoFactorEnabledFromCanonicalListAsync(_admin.Jwt, _alice.Id)).ShouldBeTrue();
+        (await ReadUserTwoFactorEnabledFromLegacyListAsync(_admin.Jwt, _alice.Id)).ShouldBeTrue();
+        (await ReadUserTwoFactorEnabledFromCanonicalListAsync(_admin.Jwt, _bob.Id)).ShouldBeFalse();
+        (await SendJwtAsync(aliceMfaJwt, HttpMethod.Get, "/api/v2/users/me")).Data["twoFactorEnabled"]!.GetValue<bool>().ShouldBeTrue();
+
+        // Admin enrolls and resets Alice's 2FA -> Alice immediately returns to twoFactorEnabled=false in user lists.
+        var adminStart = await SendJwtAsync(_admin.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/start", new { currentPassword = Password });
+        adminStart.Status.ShouldBe(HttpStatusCode.OK, adminStart.Raw);
+        var adminSecret = adminStart.Data["manualEntryKey"]!.GetValue<string>();
+        var adminConfirm = await SendJwtAsync(_admin.Jwt, HttpMethod.Post, "/api/v2/users/me/mfa/enrollment/confirm", new { code = ComputeTotp(adminSecret) });
+        adminConfirm.Status.ShouldBe(HttpStatusCode.OK, adminConfirm.Raw);
+        var adminMfaJwt = adminConfirm.Data["accessToken"]!.GetValue<string>();
+
+        AdvanceTimestep();
+        var reset = await SendJwtAsync(adminMfaJwt, HttpMethod.Post, $"/api/v2/users/{_alice.Id}/mfa/reset", new
+        {
+            operatorVerificationCode = ComputeTotp(adminSecret)
+        });
+        reset.Status.ShouldBe(HttpStatusCode.OK, reset.Raw);
+
+        (await ReadUserTwoFactorEnabledFromCanonicalListAsync(adminMfaJwt, _alice.Id)).ShouldBeFalse();
+        (await ReadUserTwoFactorEnabledFromLegacyListAsync(adminMfaJwt, _alice.Id)).ShouldBeFalse();
+        (await ReadUserTwoFactorEnabledFromCanonicalListAsync(adminMfaJwt, _admin.Id)).ShouldBeTrue();
+    }
+
+    private async Task<bool> ReadUserTwoFactorEnabledFromCanonicalListAsync(string jwt, int userId)
+    {
+        var response = await SendJwtAsync(jwt, HttpMethod.Get, "/api/v2/users?take=500");
+        response.Status.ShouldBe(HttpStatusCode.OK, response.Raw);
+
+        var user = response.Data["items"]!.AsArray().Single(u => u!["id"]!.GetValue<int>() == userId);
+        return user!["twoFactorEnabled"]!.GetValue<bool>();
+    }
+
+    private async Task<bool> ReadUserTwoFactorEnabledFromLegacyListAsync(string jwt, int userId)
+    {
+        var response = await SendJwtAsync(jwt, HttpMethod.Get, "/api/users/list");
+        response.Status.ShouldBe(HttpStatusCode.OK, response.Raw);
+
+        var user = response.Data.AsArray().Single(u => u!["id"]!.GetValue<int>() == userId);
+        return user!["twoFactorEnabled"]!.GetValue<bool>();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static void FailRateLimitReset(ContainerBuilder builder, Exception failure)

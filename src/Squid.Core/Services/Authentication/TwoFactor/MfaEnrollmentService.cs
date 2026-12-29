@@ -486,7 +486,7 @@ public sealed class MfaEnrollmentService(
                 FactorType = factorType,
                 AccessToken = token.AccessToken,
                 ExpiresAtUtc = token.ExpiresAtUtc,
-                UserAccount = MfaServiceSupport.ToDto(lockedUser),
+                UserAccount = MfaServiceSupport.ToDto(lockedUser, twoFactorEnabled: true),
                 RecoveryCodes = generatedCodes
             };
         }, ct).ConfigureAwait(false);
