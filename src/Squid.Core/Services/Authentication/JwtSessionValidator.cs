@@ -31,6 +31,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
 
         var settingsQuery = _repository.QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId);
         var mfaQuery = _repository.QueryNoTracking<UserAccountMfa>(m => m.UserAccountId == userId);
+        var policyQuery = _repository.QueryNoTracking<UserTwoFactorPolicy>(p => p.UserAccountId == userId);
 
         var session = await _repository.QueryNoTracking<UserAccount>(u => u.Id == userId)
             .Select(u => new
@@ -41,6 +42,7 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
                 u.MustChangePassword,
                 u.SignInVersion,
                 RequireTwoFactor = settingsQuery.Select(s => s.RequireTwoFactor).FirstOrDefault(),
+                UserPolicyMode = policyQuery.Select(p => p.PolicyMode).FirstOrDefault(),
                 Factor = mfaQuery.Select(m => new { Enabled = m.EnabledAt != null, m.ReenrollmentRequired }).FirstOrDefault()
             })
             .FirstOrDefaultAsync(ct)
@@ -49,7 +51,8 @@ public sealed class JwtSessionValidator : IJwtSessionValidator
         if (session == null || session.IsDisabled || session.IsService || session.IsSystem)
             return JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, SessionRevokedMessage);
 
-        var mfaMustBeVerified = session.RequireTwoFactor || session.Factor?.Enabled == true || session.Factor?.ReenrollmentRequired == true;
+        var requiredByPolicy = MfaServiceSupport.IsTwoFactorRequiredForUser(session.RequireTwoFactor, session.UserPolicyMode);
+        var mfaMustBeVerified = requiredByPolicy || session.Factor?.Enabled == true || session.Factor?.ReenrollmentRequired == true;
 
         var signInVersionClaim = principal.FindFirst(SquidClaimTypes.SignInVersion);
         if (signInVersionClaim != null)

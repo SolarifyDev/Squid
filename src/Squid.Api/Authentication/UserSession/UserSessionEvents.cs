@@ -59,7 +59,7 @@ public static class UserSessionEvents
         context.HttpContext.Items[JwtSessionChallengeHandledItemKey] = true;
         context.HandleResponse();
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        context.Response.Headers.WWWAuthenticate = JwtBearerDefaults.AuthenticationScheme;
+        context.Response.Headers.WWWAuthenticate = BuildWwwAuthenticateHeader(failed);
         context.Response.ContentType = "application/json; charset=utf-8";
 
         var payload = JsonSerializer.Serialize(new SquidResponse
@@ -71,6 +71,15 @@ public static class UserSessionEvents
 
         await context.Response.WriteAsync(payload, context.HttpContext.RequestAborted).ConfigureAwait(false);
     }
+
+    internal static string BuildWwwAuthenticateHeader(JwtSessionValidationResult failed) => failed.ErrorKind switch
+    {
+        TwoFactorErrorKinds.TwoFactorRequired =>
+            $"{JwtBearerDefaults.AuthenticationScheme} error=\"insufficient_user_authentication\", error_description=\"Two-factor authentication is required\"",
+        TwoFactorErrorKinds.SessionRevoked =>
+            $"{JwtBearerDefaults.AuthenticationScheme} error=\"invalid_token\", error_description=\"Your session is no longer valid\"",
+        _ => JwtBearerDefaults.AuthenticationScheme
+    };
 
     private static int? NumberOf(string claim) => int.TryParse(claim, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
 }

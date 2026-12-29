@@ -135,6 +135,28 @@ internal static class MfaServiceSupport
     public static Task<AuthenticationSettings> ReadAuthenticationSettingsAsync(IRepository repository, CancellationToken ct) =>
         repository.QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId).FirstOrDefaultAsync(ct);
 
+    public static Task<string> ReadUserTwoFactorPolicyModeNoTrackingAsync(IRepository repository, int userId, CancellationToken ct) =>
+        repository.QueryNoTracking<UserTwoFactorPolicy>(p => p.UserAccountId == userId)
+            .Select(p => p.PolicyMode)
+            .FirstOrDefaultAsync(ct);
+
+    /// <summary>
+    /// Evaluates effective forced-2FA policy for an interactive user.
+    /// Precedence: <see cref="TwoFactorPolicyModes.Exclude"/> (always false) &gt;
+    /// <see cref="TwoFactorPolicyModes.Include"/> (always true) &gt;
+    /// <paramref name="globalRequireTwoFactor"/>.
+    /// </summary>
+    public static bool IsTwoFactorRequiredForUser(bool globalRequireTwoFactor, string userPolicyMode)
+    {
+        if (string.Equals(userPolicyMode, TwoFactorPolicyModes.Exclude, StringComparison.Ordinal))
+            return false;
+
+        if (string.Equals(userPolicyMode, TwoFactorPolicyModes.Include, StringComparison.Ordinal))
+            return true;
+
+        return globalRequireTwoFactor;
+    }
+
     // Version changes use a targeted update. Detaching a tracked user after staging a reset
     // would also detach its dependent UserAccountMfa and discard the pending changes.
     public static Task<UserAccount> ReadUserSnapshotAsync(IRepository repository, int userId, CancellationToken ct) =>

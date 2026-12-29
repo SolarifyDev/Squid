@@ -242,7 +242,7 @@ GetAssistantRunRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaab
 GetAssistantRunRequest | in Main | a : AssistantConversationNotFoundException
 GetAssistantRunRequest | in Main | b : InteractiveSessionRequiredException
 GetAuthenticationSettingsRequest | in Main : abbbbbbbbbbbbbbbbbbbbbab
-GetAuthenticationSettingsRequest | in Main | a : Data(EnrolledUserCount=0 TotalInteractiveUserCount=83)
+GetAuthenticationSettingsRequest | in Main | a : Data(EnrolledUserCount=0 TotalInteractiveUserCount=83 IncludedUserIds[] ExcludedUserIds[])
 GetAuthenticationSettingsRequest | in Main | b : PermissionDeniedException
 GetAvailableProjectRolesRequest | naming nothing : aaaaaaaaabbbbbbababaaaab
 GetAvailableProjectRolesRequest | naming nothing | a : DeploymentEntityNotFoundException

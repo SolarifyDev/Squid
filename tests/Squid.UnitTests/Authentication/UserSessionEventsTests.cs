@@ -82,10 +82,29 @@ public class UserSessionEventsTests
 
         challenge.Handled.ShouldBeTrue();
         http.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
-        http.Response.Headers.WWWAuthenticate.ToString().ShouldBe(JwtBearerDefaults.AuthenticationScheme);
+        http.Response.Headers.WWWAuthenticate.ToString().ShouldBe(
+            "Bearer error=\"insufficient_user_authentication\", error_description=\"Two-factor authentication is required\"");
         http.Response.Body.Position = 0;
         using var doc = await JsonDocument.ParseAsync(http.Response.Body);
         doc.RootElement.GetProperty("errorKind").GetString().ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+        doc.RootElement.GetProperty("msg").GetString().ShouldBe("2FA needed");
+    }
+
+    [Fact]
+    public async Task WriteSessionFailureChallenge_ForSessionRevoked_SetsRfc6750InvalidTokenHeader()
+    {
+        var http = new DefaultHttpContext();
+        http.Response.Body = new MemoryStream();
+        http.Items[UserSessionEvents.JwtSessionValidationItemKey] = JwtSessionValidationResult.Failed(TwoFactorErrorKinds.SessionRevoked, "revoked");
+
+        var scheme = new AuthenticationScheme(JwtBearerDefaults.AuthenticationScheme, null, typeof(JwtBearerHandler));
+        var challenge = new JwtBearerChallengeContext(http, scheme, new JwtBearerOptions(), new AuthenticationProperties());
+        await UserSessionEvents.WriteSessionFailureChallengeAsync(challenge);
+
+        challenge.Handled.ShouldBeTrue();
+        http.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+        http.Response.Headers.WWWAuthenticate.ToString().ShouldBe(
+            "Bearer error=\"invalid_token\", error_description=\"Your session is no longer valid\"");
     }
 
     [Fact]

@@ -73,4 +73,8 @@ public class AuthenticationSettingsDto : IBaseModel
     public int TotalInteractiveUserCount { get; set; }
 
     public List<string> SupportedFactorTypes { get; set; } = [];
+
+    public List<int> IncludedUserIds { get; set; } = [];
+
+    public List<int> ExcludedUserIds { get; set; } = [];
 }

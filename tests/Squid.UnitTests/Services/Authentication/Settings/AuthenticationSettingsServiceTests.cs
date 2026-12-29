@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Linq.Expressions;
 using System.Text.Json;
+using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
@@ -442,6 +443,146 @@ public sealed class AuthenticationSettingsServiceTests : IDisposable
         var dto = await service.GetAsync(1);
 
         dto.SupportedFactorTypes.ShouldBe(["webauthn"]);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_IncludeAndExcludeLists_PersistNormalizedSortedLists_AuditDiff_AndSupportMovingAndClearing()
+    {
+        await SeedUsersAndMfaAsync();
+
+        // Global OFF + include alice (2) and carol (4) with duplicates/unsorted order + exclude bob (3) and disabled user (7).
+        var first = await _sut.UpdateAsync(callerUserId: 1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [4, 2, 4],
+            ExcludedUserIds = [7, 3],
+            OperatorVerificationCode = "123456"
+        });
+
+        first.RequireTwoFactor.ShouldBeFalse();
+        first.TwoFactorPolicyVersion.ShouldBe(1);
+        first.TwoFactorEnforcedAt.ShouldBeNull();
+        first.IncludedUserIds.ShouldBe([2, 4]);
+        first.ExcludedUserIds.ShouldBe([3, 7]);
+        _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
+
+        _recordedEvents.Count.ShouldBe(1);
+        var firstRefs = _recordedEvents[0].References.ShouldBeOfType<DocumentEventReferences>();
+        firstRefs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.IncludedUserIds) && c.OldValue == "[]" && c.NewValue == "[2,4]");
+        firstRefs.Changes.ShouldContain(c => c.Field == nameof(AuthenticationSettingsDto.ExcludedUserIds) && c.OldValue == "[]" && c.NewValue == "[3,7]");
+
+        // No-op when sending equivalent unsorted/duplicate lists.
+        _recordedEvents.Clear();
+        var noOp = await _sut.UpdateAsync(callerUserId: 1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [2, 4],
+            ExcludedUserIds = [3, 7],
+            OperatorVerificationCode = "222333"
+        });
+        noOp.TwoFactorPolicyVersion.ShouldBe(1);
+        _recordedEvents.ShouldBeEmpty();
+
+        // Partial update (ExcludedUserIds omitted -> preserved) and move/clear with both lists.
+        var partial = await _sut.UpdateAsync(callerUserId: 1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [2],
+            ExcludedUserIds = null,
+            OperatorVerificationCode = "333444"
+        });
+        partial.IncludedUserIds.ShouldBe([2]);
+        partial.ExcludedUserIds.ShouldBe([3, 7]);
+        partial.TwoFactorPolicyVersion.ShouldBe(2);
+
+        // Move user 3 from exclude to include in one atomic request and clear remaining excludes.
+        var moved = await _sut.UpdateAsync(callerUserId: 1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            IncludedUserIds = [2, 3],
+            ExcludedUserIds = [],
+            OperatorVerificationCode = "444555"
+        });
+        moved.RequireTwoFactor.ShouldBeTrue();
+        moved.IncludedUserIds.ShouldBe([2, 3]);
+        moved.ExcludedUserIds.ShouldBeEmpty();
+        moved.TwoFactorPolicyVersion.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_IncludeWhenMasterKeyNotReady_FailsClosedBeforeOperatorMfa()
+    {
+        await SeedUsersAndMfaAsync();
+        _secretProtector.Setup(p => p.EnsureMasterKeyReady()).Throws(new MfaMasterKeyRequiredException());
+
+        await Should.ThrowAsync<MfaMasterKeyRequiredException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [2],
+            OperatorVerificationCode = "123456"
+        }));
+
+        _mfaService.Verify(m => m.ExecuteWithVerifiedActiveFactorAsync(
+            It.IsAny<int>(), It.IsAny<string>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_InvalidOverlapUnknownOrNonInteractiveUsers_FailsBeforeOperatorMfa()
+    {
+        await SeedUsersAndMfaAsync();
+
+        // Seed user 3 in exclude list first.
+        await _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            ExcludedUserIds = [3],
+            OperatorVerificationCode = "111111"
+        });
+        _mfaService.Invocations.Clear();
+
+        // Overlap within same payload.
+        await Should.ThrowAsync<ValidationException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [2],
+            ExcludedUserIds = [2],
+            OperatorVerificationCode = "123456"
+        }));
+
+        // Overlap with existing persisted excluded user when ExcludedUserIds is omitted.
+        await Should.ThrowAsync<ValidationException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [3],
+            ExcludedUserIds = null,
+            OperatorVerificationCode = "123456"
+        }));
+
+        // Unknown user ID.
+        await Should.ThrowAsync<ValidationException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [999],
+            OperatorVerificationCode = "123456"
+        }));
+
+        // System account (id 5) and service account (id 6) are rejected.
+        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [5],
+            OperatorVerificationCode = "123456"
+        }));
+
+        await Should.ThrowAsync<MfaNotSupportedForAccountException>(() => _sut.UpdateAsync(1, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            ExcludedUserIds = [6],
+            OperatorVerificationCode = "123456"
+        }));
+
+        _mfaService.Verify(m => m.ExecuteWithVerifiedActiveFactorAsync(
+            It.IsAny<int>(), It.IsAny<string>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private static Mock<IRepository> CreateRepositoryWithRow(AuthenticationSettings existingRow)
