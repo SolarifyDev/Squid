@@ -27,7 +27,10 @@ public interface IServerHttpsService : IScopedDependency
 public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServerHttpsStore store, IHttpsProxyOnServer servers, ISquidBackgroundJobClient jobs, IEventService events, ICurrentUser currentUser, HttpsProxySetting setting, TimeProvider time = null) : IServerHttpsService
 {
     /// <summary>What a person agrees to. Said by the refusal too, so nobody agrees without having read it.</summary>
-    public const string Terms = "Ports 80 and 443 of the server are opened to everybody; Docker opens them also where ufw closes them. Every app's name is listed in public certificate logs for good, and with a name made from the IP address the server's address too. Such a name depends on sslip.io, a service of somebody else.";
+    public const string Terms = "Ports 80 and 443 of the server are opened to everybody; Docker opens them also where ufw closes them. Every app's name is listed in public certificate logs for good, and with a name made from the IP address the server's address too. Such a name depends on sslip.io, a service of somebody else. The certificates come from Let's Encrypt, whose terms at letsencrypt.org/repository then hold for you.";
+
+    // What only comes after the web server of before was removed. After any other failure it may still run, with the names of the apps.
+    private static readonly HashSet<string> SurelyOff = [ServerHttpsProblems.PortTaken, ServerHttpsProblems.NameNotFound, ServerHttpsProblems.NotReachable, ServerHttpsProblems.NotAllowedByDomain, ServerHttpsProblems.LimitReached, ServerHttpsProblems.NoCertificate];
 
     private DateTimeOffset Now => (time ?? TimeProvider.System).GetUtcNow();
 
@@ -59,7 +62,13 @@ public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServ
     {
         var https = await store.FindAsync(command.MachineId, ct).ConfigureAwait(false);
 
-        if (https == null || https.Attempt != command.Attempt || !ServerHttpsStore.Working.Contains(https.State) || IsLost(https)) return;
+        if (https == null || https.Attempt != command.Attempt || !ServerHttpsStore.Working.Contains(https.State)) return;
+
+        if (IsTooLate(https))
+        {
+            await store.EndAsync(https.MachineId, https.Attempt, new HttpsProxyAnswer(ServerHttpsStates.Failed, ServerHttpsProblems.Interrupted), ct).ConfigureAwait(false);
+            return;
+        }
 
         var machine = await FindMachineAsync(https.SpaceId, https.MachineId, ct).ConfigureAwait(false);
         var answer = https.State == ServerHttpsStates.Starting ? await servers.TurnOnAsync(machine, https.BaseDomain, ct).ConfigureAwait(false) : await servers.TurnOffAsync(machine, ct).ConfigureAwait(false);
@@ -108,9 +117,12 @@ public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServ
     // The apps have their names under the domain they were given.
     private static void EnsureSameDomain(ServerHttps known, string domain)
     {
-        if (known?.State == ServerHttpsStates.On && known.BaseDomain != domain)
+        if (known != null && known.BaseDomain != domain && !SurelyOff.Contains(known.ResultCode ?? string.Empty))
             throw new ServerHttpsRefusedException($"the apps have names under {known.BaseDomain}. Give back the ports first to use another domain.");
     }
+
+    // The script could still run when a person may ask again.
+    private bool IsTooLate(ServerHttps https) => Now - https.ChangedDate > setting.LostAfter - setting.Patience;
 
     private bool IsLost(ServerHttps https) => ServerHttpsStore.Working.Contains(https.State) && https.ChangedDate < Now - setting.LostAfter;
 

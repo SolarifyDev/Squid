@@ -78,7 +78,7 @@ public class ServerHttpsServiceTests
     public Task WithoutAYes_ItSaysWhatThePersonAgreesTo() => RefusedAsync(() => TurnOnAsync(accepted: false), ServerHttpsService.Terms);
 
     [Fact]
-    public void TheTerms_NameAllFourThings() => ServerHttpsService.Terms.ShouldSatisfyAllConditions(t => t.ShouldContain("80 and 443"), t => t.ShouldContain("ufw"), t => t.ShouldContain("public certificate logs for good"), t => t.ShouldContain(HttpsDomains.NamesFromIp));
+    public void TheTerms_NameEverything() => ServerHttpsService.Terms.ShouldSatisfyAllConditions(t => t.ShouldContain("80 and 443"), t => t.ShouldContain("ufw"), t => t.ShouldContain("public certificate logs for good"), t => t.ShouldContain(HttpsDomains.NamesFromIp), t => t.ShouldContain("Let's Encrypt, whose terms"));
 
     [Fact]
     public async Task AServerThatCannotRunApps_IsRefused_ButCanGiveBackItsPorts()
@@ -94,10 +94,15 @@ public class ServerHttpsServiceTests
     [Theory]
     [InlineData(ServerHttpsStates.On, "apps.example.com", true)]
     [InlineData(ServerHttpsStates.On, "other.example.com", false)]
-    [InlineData(ServerHttpsStates.Failed, "other.example.com", true)]
-    public async Task AnotherDomain_IsTakenOnlyWhileNoAppHasANameUnderTheOld(string state, string domain, bool taken)
+    [InlineData(ServerHttpsStates.Failed, "other.example.com", true, ServerHttpsProblems.NameNotFound)]
+    [InlineData(ServerHttpsStates.Failed, "other.example.com", true, ServerHttpsProblems.PortTaken)]
+    [InlineData(ServerHttpsStates.Failed, "other.example.com", false, ServerHttpsProblems.ServerDidNotAnswer)]     // it may be on
+    [InlineData(ServerHttpsStates.Failed, "other.example.com", false, ServerHttpsProblems.Unknown)]
+    [InlineData(ServerHttpsStates.Failed, "apps.example.com", true, ServerHttpsProblems.Unknown)]
+    [InlineData(ServerHttpsStates.Starting, "other.example.com", false)]
+    public async Task AnotherDomain_IsTakenOnlyWhenHttpsIsReallyOff(string state, string domain, bool taken, string code = null)
     {
-        Has(state);
+        Has(state, code: code);
 
         if (taken) (await TurnOnAsync(domain)).BaseDomain.ShouldBe(domain);
         else await RefusedAsync(() => TurnOnAsync(domain), "the apps have names under apps.example.com");
@@ -163,6 +168,22 @@ public class ServerHttpsServiceTests
         _server.VerifyNoOtherCalls();
     }
 
+    // 15 minutes until a person may ask again, and the script may take 10.
+    [Theory]
+    [InlineData(300, true)]
+    [InlineData(301, false)]
+    public async Task AJobThatCouldStillRunWhenAPersonAsksAgain_IsNotBegun(int secondsAgo, bool begins)
+    {
+        _server.Setup(s => s.TurnOnAsync(_machine, "apps.example.com", It.IsAny<CancellationToken>())).ReturnsAsync(new HttpsProxyAnswer(ServerHttpsStates.On));
+        Has(ServerHttpsStates.Starting, ago: TimeSpan.FromSeconds(secondsAgo));
+
+        await ApplyAsync(3);
+
+        _server.Verify(s => s.TurnOnAsync(_machine, "apps.example.com", It.IsAny<CancellationToken>()), begins ? Times.Once() : Times.Never());
+        var noted = begins ? new HttpsProxyAnswer(ServerHttpsStates.On) : new HttpsProxyAnswer(ServerHttpsStates.Failed, ServerHttpsProblems.Interrupted);
+        _store.Verify(s => s.EndAsync(41, 3, noted, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Theory]
     [InlineData(ServerHttpsStates.Starting, 14, ServerHttpsStates.Starting, null)]
     [InlineData(ServerHttpsStates.Starting, 16, ServerHttpsStates.Failed, ServerHttpsProblems.Interrupted)]
@@ -189,6 +210,9 @@ public class ServerHttpsServiceTests
         ServerHttpsWords.Of(ServerHttpsProblems.PortTaken, "80 nginx", "apps.example.com").ShouldStartWith("Port 80 on the server is already used by nginx,");
         ServerHttpsWords.Of(ServerHttpsProblems.PortTaken, "443", "apps.example.com").ShouldStartWith("Port 443 on the server is already used by another program,");
         ServerHttpsWords.Of(null, null, null).ShouldBeNull();
+        ServerHttpsWords.Of(ServerHttpsProblems.NotOurs, "container squid-proxy, network squid-proxy, volume squid-proxy-data", "x").ShouldContain("with: docker rm -f squid-proxy && docker network rm squid-proxy && docker volume rm squid-proxy-data. Then try again.");
+        ServerHttpsWords.Of(ServerHttpsProblems.ServerDidNotAnswer, "It may be busy with a deployment.", "x").ShouldBe("The server did not say how it went: It may be busy with a deployment. Ports 80 and 443 of the server may be open now. Try again, or turn https off, which closes them.");
+        ServerHttpsWords.Of(ServerHttpsProblems.Interrupted, null, "x").ShouldContain("turn https off, which closes them");
     }
 
     [Theory]

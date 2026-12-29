@@ -54,7 +54,7 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
 
     private string Blocker => $"squid-e2e-blocker-{_id}";
 
-    private HttpsProxyOnServer Proxy => new(_server, new ServiceMessageParser(), _setting);
+    private HttpsProxyOnServer Proxy => new(_server, new ServiceMessageParser(), new ThisInstallation(), _setting);
 
     private Task<HttpsProxyAnswer> TurnOnAsync() => Proxy.TurnOnAsync(_machine, Domain, CancellationToken.None);
 
@@ -69,7 +69,7 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
             Proxy.TurnOffAsync(_machine, CancellationToken.None).GetAwaiter().GetResult();
 
             foreach (var volume in new[] { "squid-proxy-config", "squid-proxy-data" })
-                if (Owner("volume", volume) == $"{_machine.Id}") Docker("volume", "rm", volume);
+                if (Owner("volume", volume) == $"e2e/{_machine.Id}") Docker("volume", "rm", volume);
 
             Docker("image", "rm", "-f", _setting.Image);
         }
@@ -104,7 +104,7 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
         var build = Run("docker", ["build", "-t", _setting.Image, _root], null, TimeSpan.FromMinutes(3));
         build.ExitCode.ShouldBe(0, build.Describe("the web server that trusts Pebble was not built"));
 
-        DockerWorks("network", "create", "--label", $"squid.https={_machine.Id}", "squid-proxy");
+        DockerWorks("network", "create", "--label", $"squid.https=e2e/{_machine.Id}", "squid-proxy");
         DockerWorks(["run", "-d", "--name", Pebble, "--network", "squid-proxy", "--network-alias", "pebble", "-e", "PEBBLE_VA_NOSLEEP=1", "-e", "PEBBLE_WFE_NONCEREJECT=0", .. hosts.SelectMany(h => new[] { "--add-host", h }), "-v", $"{_root}/pebble.json:/pebble.json:ro", PebbleImage, "-config", "/pebble.json"]);
     }
 
@@ -124,7 +124,17 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
         DockerWorks("exec", "squid-proxy", "sh", "-c", $"printf '{AppHost} {{\\n\\trespond \"the shop\"\\n}}\\n' > /etc/caddy/apps/shop.caddy && caddy reload --config /etc/caddy/Caddyfile");
         (await AnswerOfAsync(AppHost)).ShouldBe("the shop");
 
-        // Again, as after a server that was set up anew: the app's address is still there.
+        // On while it is on, and the certificate service is away: nothing changes.
+        var container = Docker("inspect", "--format", "{{.Id}}", "squid-proxy").Output;
+        DockerWorks("stop", Pebble);
+        var still = await TurnOnAsync();
+        still.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On), Everything(still));
+        Docker("inspect", "--format", "{{.Id}}", "squid-proxy").Output.ShouldBe(container);
+        (await AnswerOfAsync(AppHost)).ShouldBe("the shop");
+        DockerWorks("start", Pebble);
+
+        // Again, after somebody removed the container: the app's address is still there.
+        DockerWorks("rm", "-f", "squid-proxy");
         var again = await TurnOnAsync();
         again.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On), Everything(again));
         (await AnswerOfAsync(AppHost)).ShouldBe("the shop");
@@ -134,7 +144,7 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
 
         (IsThere("container", "squid-proxy"), IsThere("network", "squid-proxy")).ShouldBe((false, false));
         IsThere("container", Pebble).ShouldBeTrue("what was in the network goes on without it");
-        Owner("volume", "squid-proxy-data").ShouldBe($"{_machine.Id}", "the certificates stay: a service gives only so many a week");
+        Owner("volume", "squid-proxy-data").ShouldBe($"e2e/{_machine.Id}", "the certificates stay: a service gives only so many a week");
         IsFree(80).ShouldBeTrue();
         IsFree(443).ShouldBeTrue();
     }
@@ -181,7 +191,7 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
         (await Proxy.TurnOnAsync(other, Domain, CancellationToken.None)).ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.Failed, ServerHttpsProblems.NotOurs, "network squid-proxy"));
         (await Proxy.TurnOffAsync(other, CancellationToken.None)).Code.ShouldBe(ServerHttpsProblems.NotOurs);
 
-        Owner("network", "squid-proxy").ShouldBe($"{_machine.Id}");
+        Owner("network", "squid-proxy").ShouldBe($"e2e/{_machine.Id}");
     }
 
     // The certificate is Pebble's, which nobody trusts; that one was issued for this very name is what the handshake shows.
@@ -228,6 +238,11 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
         {
             return true;
         }
+    }
+
+    private sealed class ThisInstallation : IInstallation
+    {
+        public Task<string> GetIdAsync(CancellationToken ct) => Task.FromResult("e2e");
     }
 
     /// <summary>The target's side of a script, without the Tentacle.</summary>

@@ -11,7 +11,7 @@ using Squid.Message.Models.Machines;
 
 namespace Squid.Core.Services.Publishing.Https;
 
-/// <summary>Starts and removes, on the server itself, the web server that gives its apps https. It waits its turn behind a deployment there, so the two never meet. Never throws, but when it is cancelled.</summary>
+/// <summary>Starts and removes, on the server itself, the web server that gives its apps https. It waits its turn behind a deployment there, so the two never meet. A server that does not answer is an answer too, not an exception.</summary>
 public interface IHttpsProxyOnServer : IScopedDependency
 {
     Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct);
@@ -22,19 +22,19 @@ public interface IHttpsProxyOnServer : IScopedDependency
 /// <summary>How it ended: <see cref="ServerHttpsStates.On"/>, <see cref="ServerHttpsStates.Off"/>, or <see cref="ServerHttpsStates.Failed"/> with one of <see cref="ServerHttpsProblems"/>.</summary>
 public sealed record HttpsProxyAnswer(string State, string Code = null, string Detail = null);
 
-public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMessageParser parser, HttpsProxySetting setting) : IHttpsProxyOnServer
+public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMessageParser parser, IInstallation installation, HttpsProxySetting setting) : IHttpsProxyOnServer
 {
     private const string Shared = "HttpsProxy";
     private const string Verb = "httpsAnswer";
     private const int MaxDetailLength = 300;
 
-    public Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct) => RunAsync(machine, OnScript(machine.Id, baseDomain, setting), ServerHttpsStates.On, ct);
+    public Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct) => RunAsync(machine, owner => OnScript(owner, baseDomain, setting), ServerHttpsStates.On, ct);
 
-    public Task<HttpsProxyAnswer> TurnOffAsync(Machine machine, CancellationToken ct) => RunAsync(machine, OffScript(machine.Id), ServerHttpsStates.Off, ct);
+    public Task<HttpsProxyAnswer> TurnOffAsync(Machine machine, CancellationToken ct) => RunAsync(machine, OffScript, ServerHttpsStates.Off, ct);
 
-    internal static string OnScript(int machineId, string baseDomain, HttpsProxySetting setting) => RecipeScript.RenderAlone("HttpsProxyOn", new Dictionary<string, string>
+    internal static string OnScript(string owner, string baseDomain, HttpsProxySetting setting) => RecipeScript.RenderAlone("HttpsProxyOn", new Dictionary<string, string>
     {
-        ["OwnerB64"] = Base64(machineId),
+        ["OwnerB64"] = Base64(owner),
         ["DomainB64"] = Base64(baseDomain),
         ["ImageB64"] = Base64(setting.Image),
         ["AuthorityB64"] = Base64(setting.Authority),
@@ -43,16 +43,19 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
         ["MemoryMegabytes"] = Number(setting.MemoryMegabytes)
     }, Shared);
 
-    internal static string OffScript(int machineId) => RecipeScript.RenderAlone("HttpsProxyOff", new Dictionary<string, string> { ["OwnerB64"] = Base64(machineId) }, Shared);
+    internal static string OffScript(string owner) => RecipeScript.RenderAlone("HttpsProxyOff", new Dictionary<string, string> { ["OwnerB64"] = Base64(owner) }, Shared);
 
-    private async Task<HttpsProxyAnswer> RunAsync(Machine machine, string script, string wanted, CancellationToken ct)
+    private async Task<HttpsProxyAnswer> RunAsync(Machine machine, Func<string, string> script, string wanted, CancellationToken ct)
     {
+        // Two installations can have a server under the same number.
+        var owner = $"{await installation.GetIdAsync(ct).ConfigureAwait(false)}/{machine.Id}";
+
         using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
         patience.CancelAfter(setting.Patience);
 
         try
         {
-            return Read(await scripts.RunAsync(machine, script, ScriptSyntax.Bash, patience.Token).ConfigureAwait(false), wanted);
+            return Read(await scripts.RunAsync(machine, script(owner), ScriptSyntax.Bash, patience.Token).ConfigureAwait(false), wanted);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -80,5 +83,5 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-    private static string Base64(object value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(Convert.ToString(value, CultureInfo.InvariantCulture)!));
+    private static string Base64(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
 }

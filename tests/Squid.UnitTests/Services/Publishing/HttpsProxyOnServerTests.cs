@@ -16,13 +16,13 @@ namespace Squid.UnitTests.Services.Publishing;
 /// <summary>What turning https on and off does on a server, and what Squid makes of the answer. The scripts run in a real bash, with a <c>docker</c> that answers from a folder; the real Docker has its own test.</summary>
 public class HttpsProxyOnServerTests : IDisposable
 {
-    // container/, network/ and volume/ hold a file for each, with the number of the server it belongs to. "fail" names the command that fails, "says" what it says, "logs" what the web server says.
+    // container/, network/ and volume/ hold a file for each, with the installation and the number of the server it belongs to. "fail" names the command that fails, "says" what it says, "logs" what the web server says.
     private const string StubDocker = """
         #!/bin/bash
         cd "$(dirname "$0")"
         last="${!#}"
         echo "$*" >> calls
-        if [ -s fail ] && [[ "$*" == $(cat fail)* ]]; then cat says >&2 2>/dev/null; if [ "$1 $2" = "run -d" ]; then echo 41 > container/squid-proxy; fi; exit 1; fi
+        if [ -s fail ] && [[ "$*" == $(cat fail)* ]]; then cat says >&2 2>/dev/null; if [ "$1 $2" = "run -d" ]; then echo me/41 > container/squid-proxy; fi; exit 1; fi
         case "$1 $2" in
           "ps -q") ;;
           "ps -a") ls container ;;
@@ -36,11 +36,11 @@ public class HttpsProxyOnServerTests : IDisposable
           "network rm") rm "network/$3" ;;
           "image inspect") [ -f has-image ] ;;
           "pull --quiet") touch has-image ;;
-          "run --rm") cat > "caddyfile-test" ;;
-          "run -d") echo 41 > container/squid-proxy ;;
+          "run --rm") cat > "caddyfile-test"; rm -f domain ;;
+          "run -d") echo me/41 > container/squid-proxy ;;
           "rm -f") rm "container/$3" ;;
-          "exec squid-proxy") case "$3" in sh) [ -f certificate ] ;; *) echo reloaded ;; esac ;;
-          "exec -i") cat > caddyfile-real ;;
+          "exec squid-proxy") case "$3" in sh) [ -f certificate ] ;; cat) cat domain 2>/dev/null ;; *) echo reloaded ;; esac ;;
+          "exec -i") case "$*" in *squid-domain*) cat > domain ;; *) cat > caddyfile-real ;; esac ;;
           "logs --tail") cat logs 2>/dev/null ;;
           "inspect --format") if [ -f stopped ]; then echo false; else echo true; fi ;;
           *) echo "not expected: $*" >&2; exit 9 ;;
@@ -73,7 +73,7 @@ public class HttpsProxyOnServerTests : IDisposable
 
     private bool IsThere(string file) => File.Exists(Path.Combine(_server, file));
 
-    private HttpsProxyOnServer Server() => new(_scripts.Object, new ServiceMessageParser(), _setting);
+    private HttpsProxyOnServer Server() => new(_scripts.Object, new ServiceMessageParser(), Mock.Of<IInstallation>(i => i.GetIdAsync(It.IsAny<CancellationToken>()) == Task.FromResult("me")), _setting);
 
     private Task<HttpsProxyAnswer> TurnOnAsync() => Server().TurnOnAsync(_machine, "apps.example.com", CancellationToken.None);
 
@@ -109,7 +109,7 @@ public class HttpsProxyOnServerTests : IDisposable
         Read("caddyfile-real").ShouldSatisfyAllConditions(c => c.ShouldContain($"dir {_setting.Authority}\n"), c => c.ShouldNotContain("squid-check"), c => c.ShouldNotContain(_setting.TestAuthority), c => c.ShouldContain("import /etc/caddy/apps/*.caddy"));
         Read("calls").Split('\n').Single(l => l.StartsWith("run -d")).ShouldSatisfyAllConditions(
             c => c.ShouldContain("-p 80:80 -p 443:443"), c => c.ShouldContain("--restart unless-stopped"), c => c.ShouldContain("--memory 256m"), c => c.ShouldContain("--cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges"),
-            c => c.ShouldNotContain("docker.sock"), c => c.ShouldNotContain("2019"));
+            c => c.ShouldContain("--log-driver json-file --log-opt max-size=10m --log-opt max-file=3"), c => c.ShouldNotContain("docker.sock"), c => c.ShouldNotContain("2019"));
     }
 
     [Theory]
@@ -174,7 +174,7 @@ public class HttpsProxyOnServerTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
 
-        foreach (var owner in new[] { "42\n", "\n" })
+        foreach (var owner in new[] { "me/42\n", "another/41\n", "\n" })
         {
             Write(file, owner);
 
@@ -188,16 +188,46 @@ public class HttpsProxyOnServerTests : IDisposable
     }
 
     [Fact]
-    public async Task ASecondTime_ItStartsAnew_WithWhatIsThere()
+    public async Task EverythingInTheWay_IsNamedAtOnce()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        foreach (var file in new[] { "container/squid-proxy", "network/squid-proxy", "volume/squid-proxy-data" }) Write(file, "me/7\n");
+
+        (await TurnOnAsync()).Detail.ShouldBe("container squid-proxy, network squid-proxy, volume squid-proxy-data");
+    }
+
+    // The test service would say no now, and that must not take https from the apps.
+    [Fact]
+    public async Task ASecondTime_NothingChanges()
     {
         if (OperatingSystem.IsWindows()) return;
 
         await TurnOnAsync();
         Write("calls", "");
+        File.Delete(Path.Combine(_server, "certificate"));
 
-        (await TurnOnAsync()).State.ShouldBe(ServerHttpsStates.On);
+        (await TurnOnAsync()).ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On));
 
-        Read("calls").ShouldSatisfyAllConditions(c => c.ShouldContain("rm -f squid-proxy"), c => c.ShouldNotContain(" create "), c => c.ShouldNotContain("pull"));
+        IsThere("container/squid-proxy").ShouldBeTrue();
+        Read("calls").ShouldSatisfyAllConditions(c => c.ShouldNotContain("rm "), c => c.ShouldNotContain("run "), c => c.ShouldNotContain("-i"));
+    }
+
+    [Theory]
+    [InlineData("stopped", "")]
+    [InlineData("domain", "other.example.com")]
+    [InlineData("domain", "")]       // stopped before the end, so it still asks the test service
+    public async Task WhatIsNotOnToTheEnd_StartsAnew_WithWhatIsThere(string file, string content)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await TurnOnAsync();
+        Write("calls", "");
+        Write(file, content);
+
+        await TurnOnAsync();
+
+        Read("calls").ShouldSatisfyAllConditions(c => c.ShouldContain("rm -f squid-proxy"), c => c.ShouldContain("run -d"), c => c.ShouldNotContain(" create "), c => c.ShouldNotContain("pull"));
     }
 
     [Fact]
@@ -207,8 +237,8 @@ public class HttpsProxyOnServerTests : IDisposable
 
         await TurnOnAsync();
         Write("members", "squid-shop-p1-e1 squid-blog-p2-e1 ");
-        Write("network/squid-proxy-2", "41\n");
-        Write("container/squid-proxy-2", "41\n");
+        Write("network/squid-proxy-2", "me/41\n");
+        Write("container/squid-proxy-2", "me/41\n");
 
         (await TurnOffAsync()).ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.Off));
 
@@ -287,7 +317,7 @@ public class HttpsProxyOnServerTests : IDisposable
     }
 
     [Fact]
-    public void TheDomain_ReachesTheScriptOnlyAsBase64() => HttpsProxyOnServer.OnScript(41, "x'; rm -rf / #{A}", _setting).ShouldSatisfyAllConditions(s => s.ShouldNotContain("x'; rm"), s => s.ShouldNotContain("#{A}"));
+    public void TheDomain_ReachesTheScriptOnlyAsBase64() => HttpsProxyOnServer.OnScript("me/41", "x'; rm -rf / #{A}", _setting).ShouldSatisfyAllConditions(s => s.ShouldNotContain("x'; rm"), s => s.ShouldNotContain("#{A}"));
 
     [Fact]
     public void TheDefaults()

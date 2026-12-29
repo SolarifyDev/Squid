@@ -115,6 +115,14 @@ public class ServerHttpsIntegrationTests : IntegrationTestBase<ServerHttpsIntegr
     }
 
     [Fact]
+    public async Task ThisInstallation_HasOneIdThatStays()
+    {
+        var ids = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Run<IInstallation, string>(i => i.GetIdAsync(CancellationToken.None))));
+
+        ids.Distinct().ShouldHaveSingleItem().Length.ShouldBe(32);
+    }
+
+    [Fact]
     public async Task AServerThatIsDeleted_TakesItsRowAlong()
     {
         var machine = await MachineAsync();

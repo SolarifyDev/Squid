@@ -39,7 +39,7 @@ public static class ServerHttpsProblems
     /// <summary>The detail is the port and, when it can be told, the program.</summary>
     public const string PortTaken = "port_taken";
 
-    /// <summary>There is a container, network or volume of that name which this server entry did not make; the detail is its name.</summary>
+    /// <summary>There are containers, networks or volumes of these names which this server entry did not make; the detail lists them, "kind name" each.</summary>
     public const string NotOurs = "not_ours";
 
     /// <summary>The name does not lead anywhere.</summary>

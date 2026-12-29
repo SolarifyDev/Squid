@@ -13,3 +13,9 @@ CREATE TABLE IF NOT EXISTS server_https (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_server_https_machine ON server_https (machine_id);
+
+-- One row, made when it is first needed: tells this installation of Squid from others that use the same server.
+CREATE TABLE IF NOT EXISTS installation (
+    id   integer PRIMARY KEY CHECK (id = 1),
+    uid  text NOT NULL
+);

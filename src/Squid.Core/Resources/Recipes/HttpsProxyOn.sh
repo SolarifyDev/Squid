@@ -26,6 +26,13 @@ trap on_exit EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+# With this domain, and to the end: the note is the last thing that is written. Then there is nothing to do, and trying again could only take https from the apps.
+is_on() {
+  is_there container "$PROXY" || return 1
+
+  [ "$(docker inspect --format '{{.State.Running}}' "$PROXY" 2>/dev/null)" = "true" ] && [ "$(docker exec "$PROXY" cat /etc/caddy/squid-domain 2>/dev/null)" = "$DOMAIN" ]
+}
+
 # make KIND NAME: the network or volume, unless it is there; then it is ours, see require_ours.
 make() {
   if is_there "$1" "$2"; then return 0; fi
@@ -73,7 +80,7 @@ with_volumes() { docker run --rm -i --network none -v "$CONFIG:/etc/caddy" -v "$
 # A certificate of an earlier check would answer for this one.
 prepare_check() {
   write_config "$TEST_AUTHORITY" "$(printf '\n%s {\n\trespond "squid"\n}\n' "$CHECK_HOST")" |
-    with_volumes 'mkdir -p /etc/caddy/apps && rm -rf /data/caddy/certificates/*/"$1" && cat > /etc/caddy/Caddyfile' - "$CHECK_HOST" ||
+    with_volumes 'mkdir -p /etc/caddy/apps && rm -f /etc/caddy/squid-domain && rm -rf /data/caddy/certificates/*/"$1" && cat > /etc/caddy/Caddyfile' - "$CHECK_HOST" ||
     refuse unknown "" "The web server's settings could not be written."
 }
 
@@ -82,7 +89,7 @@ start_proxy() {
 
   STARTED=1
   if error="$(docker run -d --name "$PROXY" --restart unless-stopped --label "squid.https=$OWNER" --network "$NETWORK" --memory "${MEMORY_MEGABYTES}m" --cap-drop ALL --cap-add NET_BIND_SERVICE \
-    --security-opt no-new-privileges -p 80:80 -p 443:443 -v "$CONFIG:/etc/caddy" -v "$DATA:/data" "$IMAGE" 2>&1 >/dev/null)"; then return 0; fi
+    --security-opt no-new-privileges --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 -p 80:80 -p 443:443 -v "$CONFIG:/etc/caddy" -v "$DATA:/data" "$IMAGE" 2>&1 >/dev/null)"; then return 0; fi
 
   log "$error" | sed 's/^/  /'
 
@@ -129,10 +136,18 @@ use_real_service() {
   shown docker exec "$PROXY" caddy reload --config /etc/caddy/Caddyfile || refuse unknown "" "The web server did not take its settings."
 
   if [ "$(docker inspect --format '{{.State.Running}}' "$PROXY" 2>/dev/null)" != "true" ]; then refuse unknown "" "The web server stopped."; fi
+
+  printf '%s' "$DOMAIN" | docker exec -i "$PROXY" sh -c 'cat > /etc/caddy/squid-domain' || refuse unknown "" "The web server's settings could not be written."
 }
 
 require_docker
 require_ours
+
+if is_on; then
+  log "The apps of this server get https addresses under $DOMAIN already. Nothing was changed."
+  answer on
+  exit 0
+fi
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   log "Fetching $IMAGE."

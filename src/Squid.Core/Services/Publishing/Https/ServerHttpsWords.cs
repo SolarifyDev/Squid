@@ -11,16 +11,27 @@ public static class ServerHttpsWords
         ServerHttpsProblems.NoDocker => "Docker on the server does not answer. Start it, then try again.",
         ServerHttpsProblems.ImageUnavailable => $"The server could not fetch {detail}. Check that it reaches the internet, then try again.",
         ServerHttpsProblems.PortTaken => PortTaken(detail, domain),
-        ServerHttpsProblems.NotOurs => $"There is a {detail} on the server that Squid did not make for it. Remove it if nothing needs it, then try again.",
+        ServerHttpsProblems.NotOurs => NotOurs(detail),
         ServerHttpsProblems.NameNotFound => $"{detail} does not lead anywhere. In the DNS of the domain, let *.{domain} point to the server; it can take an hour until everybody sees it. Then try again.",
         ServerHttpsProblems.NotReachable => $"This server cannot be reached from the internet at {detail}, so it cannot get a certificate. Check that *.{domain} points to it and that a firewall lets ports 80 and 443 in. The apps are still at their other address.",
         ServerHttpsProblems.NotAllowedByDomain => "The CAA record of the domain does not allow certificates of Let's Encrypt. Allow letsencrypt.org there, then try again.",
         ServerHttpsProblems.LimitReached => "Let's Encrypt has had too many requests for this domain. Try again in an hour.",
         ServerHttpsProblems.NoCertificate => "No certificate arrived in time. Check that the server reaches the internet, then try again.",
-        ServerHttpsProblems.ServerDidNotAnswer => $"The server did not say how it went. {detail}".TrimEnd(),
-        ServerHttpsProblems.Interrupted => "Squid stopped while it was working on this. Try again.",
+        ServerHttpsProblems.ServerDidNotAnswer => $"The server did not say how it went{(string.IsNullOrEmpty(detail) ? string.Empty : $": {detail.TrimEnd('.')}")}. {MayBeOpen}",
+        ServerHttpsProblems.Interrupted => $"Squid stopped before this was done. {MayBeOpen}",
         _ => "It did not work. Try again; if it keeps happening, look at Docker on the server."
     };
+
+    private const string MayBeOpen = "Ports 80 and 443 of the server may be open now. Try again, or turn https off, which closes them.";
+
+    // Also what is left of a server that was deleted in Squid and added again.
+    private static string NotOurs(string detail)
+    {
+        var things = (detail ?? string.Empty).Split(", ").Select(t => t.Split(' ', 2)).Where(t => t.Length == 2).ToList();
+        var commands = things.Select(t => t[0] == "container" ? $"docker rm -f {t[1]}" : $"docker {t[0]} rm {t[1]}");
+
+        return $"On the server there is already: {detail}. This Squid did not make it for this server as it is now. If nothing needs it, remove it there with: {string.Join(" && ", commands)}. Then try again.";
+    }
 
     private static string PortTaken(string detail, string domain)
     {

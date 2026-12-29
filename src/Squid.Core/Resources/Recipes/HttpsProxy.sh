@@ -1,6 +1,6 @@
 
 # ---- What Squid's web server on this server is called, and whose it is --------------------------------------------------------
-# Everything has a fixed name and a label with the number of this server in Squid. What has the name and not the label is somebody else's, and is never touched.
+# Everything has a fixed name and a label with the installation of Squid and the number this server has in it. What has the name and not the label is somebody else's, and is never touched.
 PROXY=squid-proxy
 NETWORK=squid-proxy
 CONFIG=squid-proxy-config
@@ -48,13 +48,15 @@ owner_of() {
 }
 
 require_ours() {
-  local thing owner
+  local thing owner foreign=""
 
   for thing in "container $PROXY" "network $NETWORK" "volume $CONFIG" "volume $DATA"; do
     owner="$(owner_of ${thing})" || { printf '%s\n' "$owner"; exit 1; }
 
-    if [ -n "$owner" ] && [ "$owner" != "$OWNER" ]; then refuse not_ours "$thing" "The $thing on this server was not made for it by Squid. Nothing was changed."; fi
+    if [ -n "$owner" ] && [ "$owner" != "$OWNER" ]; then foreign="$foreign, $thing"; fi
   done
+
+  if [ -n "$foreign" ]; then refuse not_ours "${foreign#, }" "On this server there is already: ${foreign#, }. This Squid did not make it for this server. Nothing was changed."; fi
 }
 
 remove_proxy() {
