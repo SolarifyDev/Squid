@@ -12,6 +12,7 @@ FILES_BEFORE=""
 FILES_NEW=""
 COPIED_FROM=""
 FILES_MB=0
+FILES_NAME=""
 FILES_TO_COPY=0
 FILES_MOUNT=()
 
@@ -139,6 +140,9 @@ find_kept_files() {
 # The running version's folder as an archive. "/." is what is in the folder, also when it is a link.
 files_as_archive() { docker cp "$LIVE_ID:$KEEP_FOLDER/." -; }
 
+# The same with the folder itself, which has an owner and rights too.
+folder_as_archive() { docker cp -L "$LIVE_ID:$KEEP_FOLDER" -; }
+
 # Read once while the running version is still online, and no further than the limit: how much it is decides how long the app is offline.
 measure_kept_files() {
   local errors bytes limit=$((KEEP_LIMIT_MB * 1024 * 1024)) said
@@ -162,6 +166,14 @@ measure_kept_files() {
   if [ "$bytes" -gt "$limit" ]; then
     fail_because kept_files_too_large "$KEEP_LIMIT_MB" "The folder '$KEEP_FOLDER' holds more than $KEEP_LIMIT_MB MB. The app would be offline for too long while it is copied, so nothing was changed. Remove what is not needed, or keep a smaller folder."
   fi
+
+  # What the folder is called in an archive of its own: the name of its target when it is a link. The beginning of the archive is enough.
+  FILES_NAME="$({ folder_as_archive 2>/dev/null | head -c 4096 | tar -tf - 2>/dev/null || true; } | head -n 1)"
+  FILES_NAME="${FILES_NAME%/}"
+
+  case "$FILES_NAME" in
+    ''|.|..|*[!A-Za-z0-9._-]*) fail "The folder '$KEEP_FOLDER' of the running version could not be read as a folder; nothing was changed." ;;
+  esac
 
   FILES_TO_COPY=1
   FILES_MB=$((bytes / 1024 / 1024 + 1))
@@ -235,7 +247,8 @@ require_room_for_files() {
   fi
 }
 
-copy_files() { files_as_archive | docker cp - "$CONTAINER_NAME-files-copy:$KEEP_FOLDER"; }
+# Docker leaves out the owner and the rights of the folder it copies into, so it copies into the one above. That one is ours, so nothing the image has can lead the files elsewhere.
+copy_files() { folder_as_archive | docker cp - "$CONTAINER_NAME-files-copy:/squid-kept"; }
 
 # Between the stop of the old version and the start of the new one: nobody writes now.
 take_files_over() {
@@ -260,7 +273,7 @@ take_files_over() {
   # And from then on exactly the ones of the version before: without the image's, some that were deleted would come back.
   FILES_MOUNT[1]="${FILES_MOUNT[1]},volume-nocopy=true"
   log "Copying the files in '$KEEP_FOLDER' for the new version (about $FILES_MB MB)."
-  make_copy_container "${FILES_MOUNT[1]}"
+  make_copy_container "${FILES_MOUNT[1]/,dst=$KEEP_FOLDER,/,dst=/squid-kept/$FILES_NAME,}"
 
   # In the background, so that a script that is stopped goes back at once.
   shown copy_files &

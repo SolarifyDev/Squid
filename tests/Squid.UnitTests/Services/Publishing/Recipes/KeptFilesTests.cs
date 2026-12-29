@@ -67,7 +67,7 @@ public class KeptFilesTests
         var copies = (await ScriptAsync(new DockerfileRecipe(), keeps: true)).Split('\n').Where(l => l.Contains("docker cp", StringComparison.Ordinal)).ToList();
 
         copies.Count.ShouldBeGreaterThanOrEqualTo(2);
-        copies.ShouldAllBe(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"docker cp\s+-\w"));
+        copies.ShouldAllBe(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"docker cp\s.*(-\w*a|--archive)\b"));
     }
 
     [Fact]
