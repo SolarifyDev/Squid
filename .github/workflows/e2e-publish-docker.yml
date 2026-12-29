@@ -26,9 +26,19 @@ concurrency:
 
 jobs:
   publish-docker-e2e:
-    name: Publish on Docker E2E
+    name: Publish on Docker E2E (${{ matrix.tests }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
+    # Two jobs over one condition: the first runs what it names, the second everything else, so every test runs in exactly one of them. DockerHostTests holds this.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tests: apps of several parts
+            is: '~'
+          - tests: everything else
+            is: '!~'
 
     env:
       NUGET_CONFIG: ${{ github.workspace }}/NuGet.Config
@@ -99,4 +109,4 @@ jobs:
       - name: Run the tests
         run: >-
           dotnet test tests/Squid.E2ETests/Squid.E2ETests.csproj --configuration Release --no-build
-          --filter Category=PublishRecipeDockerE2E --logger "console;verbosity=normal"
+          --filter "Category=PublishRecipeDockerE2E&FullyQualifiedName${{ matrix.is }}.PublishRecipeParts" --logger "console;verbosity=normal"

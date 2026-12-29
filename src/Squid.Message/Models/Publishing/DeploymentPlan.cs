@@ -11,6 +11,10 @@ public class DeploymentPlan
     public List<PlanStep> Steps { get; set; } = new();
 
     public List<PlanInput> Inputs { get; set; } = new();
+
+    /// <summary>How the project is built, when Squid does that with a Dockerfile of its own; null otherwise. Only to be shown: the steps hold everything that runs.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildDescription Build { get; set; }
 }
 
 public class PlanStep
@@ -100,5 +104,21 @@ public static class AppVariableNames
 {
     public const string Prefix = "Squid.Publish.Env.";
 
-    public static string Name(string variable) => Prefix + variable;
+    /// <summary>Those of one part of the app only: the part's name and a dot come next, and a part's name has no dot.</summary>
+    public const string PartPrefix = "Squid.Publish.PartEnv.";
+
+    public static string Name(string variable, string part = null) => part == null ? Prefix + variable : $"{PartPrefix}{part}.{variable}";
+
+    /// <summary>What <see cref="Name"/> made the name from, or a null variable when it is no variable of an app. Case does not matter in a variable's name, so a part written <c>API</c> on the Variables page is the part <c>api</c>.</summary>
+    public static (string Part, string Variable) Parse(string name)
+    {
+        if (After(name, Prefix) is { } variable) return (null, variable);
+
+        var rest = After(name, PartPrefix);
+        var dot = rest?.IndexOf('.') ?? -1;
+
+        return dot > 0 && dot < rest.Length - 1 ? (rest[..dot].ToLowerInvariant(), rest[(dot + 1)..]) : (null, null);
+    }
+
+    private static string After(string name, string prefix) => name.Length > prefix.Length && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? name[prefix.Length..] : null;
 }

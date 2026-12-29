@@ -16,6 +16,9 @@ public interface IBuiltInPackageDataProvider : IScopedDependency
 
     Task<List<BuiltInPackage>> ListVersionsAsync(int feedId, string packageId, CancellationToken ct);
 
+    /// <summary>The newest version of the package <paramref name="packageId"/> and of each whose id is that and a dash and more.</summary>
+    Task<List<BuiltInPackage>> ListNewestAsync(int feedId, string packageId, CancellationToken ct);
+
     /// <summary>The packages whose id contains <paramref name="filter"/> (all when empty), ordered by id.</summary>
     Task<List<BuiltInPackageDto>> ListPackagesAsync(int feedId, string filter, int take, CancellationToken ct);
 
@@ -34,6 +37,9 @@ public interface IBuiltInPackageDataProvider : IScopedDependency
     /// Throws <c>PackageVersionAlreadyExistsException</c> and changes nothing when the row is stored again already or holds other content.
     /// </summary>
     Task RestoreContentAsync(int id, BuiltInPackage content, CancellationToken ct);
+
+    /// <summary>Stores the facts and the public values of the version anew. Changes nothing when the version holds another file by now.</summary>
+    Task LearnAsync(BuiltInPackage package, CancellationToken ct);
 
     /// <summary>Makes an ephemeral version a kept one. False, changing nothing, when its file was removed first.</summary>
     Task<bool> KeepAsync(int id, CancellationToken ct);

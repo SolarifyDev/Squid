@@ -4,6 +4,7 @@ using Autofac.Core;
 using Autofac.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using Squid.Core.Middlewares.SpaceScope;
+using Squid.Core.Services.Plans.Approvals;
 
 namespace Squid.Core.Services.Identity.Acting;
 
@@ -41,6 +42,8 @@ public sealed class ActingPersonRunner(ILifetimeScope scope, IHttpContextAccesso
 
         try
         {
+            using var decided = person.HasDecided ? workScope.Resolve<IPersonBehindCall>().RunApprovedPlan() : null;
+
             return await work(workScope.Resolve<IMediator>(), ct).ConfigureAwait(false);
         }
         finally

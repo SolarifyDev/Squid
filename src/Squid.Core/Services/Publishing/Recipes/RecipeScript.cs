@@ -12,12 +12,19 @@ public static class RecipeScript
     private const string ResourcePrefix = "Squid.Core.Resources.Recipes.";
     private const string PreludeTemplate = "Prelude";
     private const string ContainerAppTemplate = "ContainerApp";
+    private const string RunOneTemplate = "ContainerAppRun";
+    private const string RunPartsTemplate = "ContainerParts";
 
     private static readonly Regex Placeholder = new(@"\{\{(\w+)\}\}", RegexOptions.Compiled);
 
-    public static string Render(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts)
+    public static string Render(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts) => Render(recipeTemplate, RunOneTemplate, values, parts);
+
+    /// <summary>The script for an app of several parts: it replaces them all, or none.</summary>
+    public static string RenderParts(string recipeTemplate, IReadOnlyDictionary<string, string> values, params string[] parts) => Render(recipeTemplate, RunPartsTemplate, values, parts);
+
+    private static string Render(string recipeTemplate, string runTemplate, IReadOnlyDictionary<string, string> values, string[] parts)
     {
-        var template = Load(PreludeTemplate) + Load(recipeTemplate) + string.Concat(parts.Select(Load)) + Load(ContainerAppTemplate);
+        var template = Load(PreludeTemplate) + Load(recipeTemplate) + string.Concat(parts.Select(Load)) + Load(ContainerAppTemplate) + Load(runTemplate);
 
         return Placeholder.Replace(template, match => ValueOf(match.Groups[1].Value, values));
     }

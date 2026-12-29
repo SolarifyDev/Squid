@@ -14,8 +14,11 @@ using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.Core.Services.Apps;
 
-/// <summary>One publish of an app: a deployment with its release and the state of its task.</summary>
-public sealed record AppPublish(int DeploymentId, int ProjectId, int EnvironmentId, int ReleaseId, string Version, int? TaskId, string State, string TaskJson, string DeploymentJson, DateTimeOffset At, DateTimeOffset? CompletedTime = null);
+/// <summary>One publish of an app: a deployment with its release and the state of its task. <paramref name="StartedAt"/> is null for one that never started.</summary>
+public sealed record AppPublish(int DeploymentId, int ProjectId, int EnvironmentId, int ReleaseId, string Version, int? TaskId, string State, string TaskJson, string DeploymentJson, DateTimeOffset At, DateTimeOffset? StartedAt)
+{
+    public bool IsUnfinished => PublishOrder.Unfinished.Contains(State);
+}
 
 /// <summary>A value publishing keeps for one environment of an app.</summary>
 public sealed record AppInputValue(int VariableSetId, string EnvironmentId, string Name, string Value);
@@ -29,7 +32,7 @@ public interface IAppQueryDataProvider : IScopedDependency
     /// <summary>The projects publishing made, by name.</summary>
     Task<List<ProjectEntity>> GetAppsAsync(int spaceId, CancellationToken ct);
 
-    /// <summary>For each app the newest requested publish and the last to complete successfully, per environment.</summary>
+    /// <summary>For each app and environment, the newest unfinished publish, the last run and the last successful run.</summary>
     Task<List<AppPublish>> GetLatestPublishesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct);
 
     Task<List<AppPublish>> GetPublishesAsync(int projectId, int environmentId, int limit, CancellationToken ct);
@@ -56,16 +59,12 @@ public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeF
     public async Task<List<AppPublish>> GetLatestPublishesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct)
     {
         var deployments = await DeploymentsAsync(d => projectIds.Contains(d.ProjectId), ct).ConfigureAwait(false);
-        var succeeded = from d in deployments
-                        join t in repository.QueryNoTracking<ServerTaskEntity>(t => t.State == TaskState.Success) on d.TaskId equals t.Id
-                        select new { d.Id, d.ProjectId, d.EnvironmentId, Finished = t.CompletedTime ?? d.CreatedDate };
+        var runs = PublishOrder.WithTasks(deployments, repository.QueryNoTracking<ServerTaskEntity>());
 
-        var newest = await deployments.GroupBy(d => new { d.ProjectId, d.EnvironmentId }).Select(g => g.Max(d => d.Id)).ToListAsync(ct).ConfigureAwait(false);
-        // Queued publishes can run out of request order. The last successful swap is the one online.
-        var lastSucceeded = await succeeded.GroupBy(d => new { d.ProjectId, d.EnvironmentId })
-            .Select(g => g.OrderByDescending(d => d.Finished).ThenByDescending(d => d.Id).Select(d => d.Id).First())
-            .ToListAsync(ct).ConfigureAwait(false);
-        var ids = newest.Union(lastSucceeded).ToList();
+        var unfinished = runs.Where(r => PublishOrder.Unfinished.Contains(r.Task.State)).GroupBy(r => new { r.Deployment.ProjectId, r.Deployment.EnvironmentId }).Select(g => g.Max(r => r.Deployment.Id));
+        var lastRun = runs.LastRunIds();
+        var lastGood = runs.Where(r => r.Task.State == TaskState.Success).LastRunIds();
+        var ids = unfinished.Union(lastRun).Union(lastGood);
 
         return await Publishes(repository.QueryNoTracking<Deployment>(d => ids.Contains(d.Id))).ToListAsync(ct).ConfigureAwait(false);
     }
@@ -115,6 +114,6 @@ public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeF
                join t in repository.QueryNoTracking<ServerTaskEntity>() on d.TaskId equals t.Id into tasks
                from t in tasks.DefaultIfEmpty()
                orderby d.Id descending
-               select new AppPublish(d.Id, d.ProjectId, d.EnvironmentId, d.ReleaseId, r.Version, d.TaskId, t.State, t.JSON, d.Json, d.CreatedDate, t.CompletedTime);
+               select new AppPublish(d.Id, d.ProjectId, d.EnvironmentId, d.ReleaseId, r.Version, d.TaskId, t.State, t.JSON, d.Json, d.CreatedDate, t.StartTime);
     }
 }

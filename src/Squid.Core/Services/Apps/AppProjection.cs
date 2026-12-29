@@ -17,7 +17,7 @@ namespace Squid.Core.Services.Apps;
 /// <summary>What the Apps pages say about an app, worked out from its publishes, servers and settings. No reads, no state.</summary>
 public static class AppProjection
 {
-    /// <summary>Everything known about one app: its newest requested publish, the last to complete successfully in the same environment, the machines the caller sees, and its settings there.</summary>
+    /// <summary>Everything known about one app: its <see cref="LatestOf">latest</see> publish, the one that succeeded last in the same environment, the machines of the space the caller sees, and its settings there.</summary>
     public sealed record AppFacts(ProjectEntity Project, AppPublish Latest, AppPublish Online, IReadOnlyDictionary<int, Machine> Machines, IReadOnlyList<AppInputValue> Inputs);
 
     public static T Describe<T>(AppFacts facts) where T : AppDto, new()
@@ -25,6 +25,7 @@ public static class AppProjection
         var marker = PublishedProjectMarker.TryParse(facts.Project.Json);
         var servers = ServersOf(facts);
         var problem = ProblemOf(facts, servers);
+        if (problem != null) problem.Help = PublishHelp.For(problem.Code);
 
         return new T
         {
@@ -43,6 +44,17 @@ public static class AppProjection
             EnvironmentId = facts.Latest?.EnvironmentId
         };
     }
+
+    /// <summary>The publish an app is described by: the newest that is still to end, and else the one that ran last. An older one that waits behind a newer means the app is not settled yet.</summary>
+    public static AppPublish LatestOf(IEnumerable<AppPublish> publishes)
+    {
+        var all = publishes.ToList();
+
+        return all.Where(p => p.IsUnfinished).MaxBy(p => p.DeploymentId) ?? LastRunOf(all);
+    }
+
+    /// <summary>By the rule of <see cref="PublishOrder"/>.</summary>
+    public static AppPublish LastRunOf(IEnumerable<AppPublish> publishes) => publishes.MaxBy(p => (PublishOrder.RanAtOf(p.At, p.StartedAt), p.DeploymentId));
 
     public static AppStatus StatusOf(AppFacts facts, AppProblemDto problem)
     {
@@ -67,7 +79,7 @@ public static class AppProjection
     {
         if (package == null || PackageOrigins.Read(package.Origin, package.Sha256) is not { } origin) return null;
 
-        return new AppVersionOriginDto { Kind = origin.Kind, UploadedBy = package.UploadedBy, Commit = origin.Commit };
+        return new AppVersionOriginDto { Kind = origin.Kind, UploadedBy = package.UploadedBy, Repository = origin.Repository, Reference = origin.Reference, Folder = origin.Folder, Commit = origin.Commit };
     }
 
     /// <summary>The app's own setting for the environment; null when nothing was given and its package's own applies.</summary>
@@ -79,7 +91,7 @@ public static class AppProjection
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
-    private static bool IsRunning(AppPublish publish) => publish != null && publish.State is TaskState.Pending or TaskState.Executing or TaskState.Cancelling;
+    private static bool IsRunning(AppPublish publish) => publish?.IsUnfinished == true;
 
     private static string CodeOf(string state, PublishOutcome failure) => state switch
     {

@@ -21,11 +21,14 @@ public sealed class NodeBuildInspector : IPackageInspector
     private const string NpmSettings = ".npmrc";
     private const string BuildScript = "build";
     private const string Page = "index.html";
+    private const string Dockerfile = "Dockerfile";
+    private const string IgnoreFile = ".dockerignore";
+
+    private static readonly string[] Bun = ["bun", "bunx"];
 
     // In order of preference: a project with a script for production means that one.
     private static readonly string[] StartScripts = ["start:prod", "start"];
     private static readonly string[] StartFiles = ["server.js", "index.js", "app.js"];
-    private static readonly string[] Scripts = [.. StartScripts, BuildScript];
 
     // In order of preference, for a project with several lock files that does not say which one counts.
     private static readonly (string Manager, string File)[] LockFiles = [("npm", "package-lock.json"), ("npm", "npm-shrinkwrap.json"), ("pnpm", "pnpm-lock.yaml"), ("yarn", "yarn.lock"), ("bun", "bun.lock"), ("bun", "bun.lockb")];
@@ -37,10 +40,13 @@ public sealed class NodeBuildInspector : IPackageInspector
     // Anybody can install from these: npm's own and its public mirrors.
     private static readonly string[] PublicRegistries = ["registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "npm.jsr.io"];
 
+    // They start other scripts and packages, not all of which can be told from the text ("run-s start:*").
+    private static readonly string[] RunOthers = ["npm", "npx", "bun", "bunx", "pnpm", "yarn", "run-s", "run-p", "npm-run-all"];
+
     private static readonly Regex Registry = StackRules.Pattern(@"^\s*(?:@[^:=\s]+:)?registry\s*=\s*(?<address>\S+)");
     private static readonly Regex Credential = StackRules.Pattern(@"^\s*//(?<host>[A-Za-z0-9.-]+)[^=\s]*:(?:_authToken|_auth|_password)\s*=");
 
-    public IReadOnlyCollection<string> FilesToProbe { get; } = [.. LockFiles.Select(l => l.File), .. StartFiles, Page];
+    public IReadOnlyCollection<string> FilesToProbe { get; } = [.. LockFiles.Select(l => l.File), .. StartFiles, Page, Dockerfile, IgnoreFile];
 
     public IReadOnlyCollection<string> FilesToRead => [Manifest, InAnyFolder, NpmSettings];
 
@@ -50,18 +56,21 @@ public sealed class NodeBuildInspector : IPackageInspector
 
         if (root != null) RecordRoot(context, root);
 
-        RecordApps(context, root != null && IsApp(context, root));
+        RecordApps(context, root != null && (IsApp(context, root) || StartFileOf(context) != null));
 
         return Task.CompletedTask;
     }
 
-    private static PackageJson Read(string text) => PackageJson.Read(text, Scripts, Managers);
+    private static PackageJson Read(string text) => PackageJson.Read(text, Managers);
 
     private static void RecordRoot(PackageInspectionContext context, PackageJson root)
     {
         RecordPackageManager(context, root);
         RecordStart(context, root);
         RecordRegistries(context);
+
+        // With a Dockerfile of its own the project is built with that, and then Docker does use the file.
+        if (context.HasFile(IgnoreFile) && !context.HasFile(Dockerfile)) context.AddFinding(Finding(PackageFindingKeys.IgnoreFileNotUsed, IgnoreFile, IgnoreFile));
     }
 
     private static void RecordPackageManager(PackageInspectionContext context, PackageJson root)
@@ -77,36 +86,61 @@ public sealed class NodeBuildInspector : IPackageInspector
 
     private static void RecordStart(PackageInspectionContext context, PackageJson root)
     {
-        if (StartOf(root) is { } script) context.AddFinding(Finding(PackageFindingKeys.NodeStart, script, Manifest));
+        if (StartOf(root) is { } script) RecordStartScript(context, root, script);
         else if (StartFileOf(context) is { } file) context.AddFinding(Finding(PackageFindingKeys.NodeStart, file, file));
     }
 
-    private static string StartOf(PackageJson package) => StartScripts.FirstOrDefault(package.Scripts.Contains);
+    private static void RecordStartScript(PackageInspectionContext context, PackageJson root, string script)
+    {
+        context.AddFinding(Finding(PackageFindingKeys.NodeStart, script, Manifest));
+
+        var words = root.WordsOf(script);
+
+        if (NeedsDevelopmentPackages(root, words)) context.SetTrue(PackageFactKeys.NodeStartNeedsDevelopmentPackages);
+        if (Bun.Any(words.Contains)) context.SetTrue(PackageFactKeys.NodeStartRunsBun);
+    }
+
+    // A program of a package usually has the package's name (tsx, nodemon, vite); TypeScript's does not. Too often yes only makes an image larger, wrongly no breaks the app.
+    private static bool NeedsDevelopmentPackages(PackageJson root, IReadOnlySet<string> words)
+    {
+        return words.Any(w => root.DevelopmentPackages.Contains(w) || RunOthers.Contains(w) || (w == "tsc" && root.DevelopmentPackages.Contains("typescript")));
+    }
+
+    private static string StartOf(PackageJson package) => StartScripts.FirstOrDefault(package.Scripts.ContainsKey);
 
     private static string StartFileOf(PackageInspectionContext context, string folder = "") => StartFiles.FirstOrDefault(file => context.HasFile(folder + file));
 
     private static void RecordApps(PackageInspectionContext context, bool rootIsApp)
     {
-        var folders = context.TextsOf(InAnyFolder).Where(f => f.Path.Contains('/')).Select(f => (Folder: f.Path[..f.Path.LastIndexOf('/')], f.Text)).Where(f => !IsSideFolder(f.Folder) && IsApp(context, Read(f.Text), f.Folder + "/")).Select(f => f.Folder).ToList();
+        var folders = context.TextsOf(InAnyFolder).Where(f => f.Path.Contains('/')).Select(f => (Folder: f.Path[..f.Path.LastIndexOf('/')], f.Text)).Where(f => !IsSideFolder(f.Folder)).Select(f => (f.Folder, Package: Read(f.Text))).ToList();
+        var apps = folders.Where(f => IsApp(context, f.Package, f.Folder + "/")).ToList();
 
-        foreach (var folder in folders) context.AddFinding(Finding(PackageFindingKeys.App, PackageInspectionContext.Cap(folder), $"{folder}/{Manifest}", needsPerson: rootIsApp || folders.Count > 1));
+        foreach (var (folder, _) in apps) context.AddFinding(Finding(PackageFindingKeys.App, PackageInspectionContext.Cap(folder), $"{folder}/{Manifest}", needsPerson: rootIsApp || apps.Count > 1));
+
+        foreach (var (folder, _) in folders.Except(apps)) if (StartFileOf(context, folder + "/") is { } file) context.AddFinding(PerhapsAnApp(folder, file));
+    }
+
+    private static PackageFinding PerhapsAnApp(string folder, string file)
+    {
+        var finding = Finding(PackageFindingKeys.App, PackageInspectionContext.Cap(folder), $"{folder}/{file}");
+
+        finding.Confidence = FindingConfidence.Medium;
+
+        return finding;
     }
 
     private static bool IsSideFolder(string folder) => folder.Split('/').Any(SideFolders.Contains);
 
-    // One rule for the root and for folders: it starts, or it builds a page of its own. A library has a build too, but no page. A library with an index.js counts as well: asking once too often is better than
-    // publishing the wrong one unasked. The files of a folder are found only among the names that are kept of a package (PackageArchiveScanner.MaxRetainedNames); those of the root always.
-    private static bool IsApp(PackageInspectionContext context, PackageJson package, string folder = "")
-    {
-        return StartOf(package) != null || StartFileOf(context, folder) != null || (package.Scripts.Contains(BuildScript) && context.HasFile(folder + Page));
-    }
+    // A folder starts, or it builds a page of its own. One with only a file such as index.js is more often a library, so it is reported as less sure and nobody has to choose because of it.
+    // The files of a folder are found only among the names that are kept of a package (PackageArchiveScanner.MaxRetainedNames); those of the root always.
+    private static bool IsApp(PackageInspectionContext context, PackageJson package, string folder = "") => StartOf(package) != null || (package.Scripts.ContainsKey(BuildScript) && context.HasFile(folder + Page));
 
     // Only the host: the rest of the address, and the lines about it, may hold a password.
     private static void RecordRegistries(PackageInspectionContext context)
     {
         foreach (var file in context.TextsOf(NpmSettings))
             foreach (var (host, line) in PrivateHosts(file.Text).DistinctBy(h => h.Host).Take(MaxRegistries))
-                context.AddFinding(Finding(PackageFindingKeys.PrivateRegistry, PackageInspectionContext.Cap(host), NpmSettings, line, needsPerson: true));
+                context.AddFinding(Finding(PackageFindingKeys.PrivateRegistry, PackageInspectionContext.Cap(host), NpmSettings, line, needsPerson: !PublicRegistries.Contains(host)));
     }
 
     private static IEnumerable<(string Host, int Line)> PrivateHosts(string text)

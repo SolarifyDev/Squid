@@ -26,6 +26,26 @@ public class PublishPreviewDto
     /// <summary>What happens to each of the app's own variables the request names, without their values.</summary>
     public List<PublishPreviewVariableDto> Variables { get; set; } = new();
 
+    /// <summary>What happens to each of the app's parts; left out for an app that is one program and never had any.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PublishPreviewPartDto> Parts { get; set; }
+
+    /// <summary>Variables stored for parts the app gets back or no longer has; left out when there are none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PublishPreviewStoredVariableDto> StoredPartVariables { get; set; }
+
+    /// <summary>How Squid builds the project, when the recipe writes the Dockerfile itself; left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildDescription Build { get; set; }
+
+    /// <summary>The package's scripts this publish is the first to leave out. Null when there is nothing to say: the package has none, the app was asked before, or the version has a release already.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
+
+    /// <summary>The steps a person changed and what becomes of them; left out when there are none, or when this publish does not touch them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishPreviewChangedStepsDto ChangedSteps { get; set; }
+
     public PublishPreviewReleaseDto Release { get; set; }
 
     public PublishPreviewDeploymentDto Deployment { get; set; }
@@ -36,6 +56,14 @@ public class PublishPreviewDto
     /// </summary>
     [JsonIgnore]
     public string StateStamp { get; set; }
+}
+
+public class PublishPreviewPackageScriptsDto
+{
+    public List<string> Files { get; set; } = new();
+
+    /// <summary>The app's steps as they are now run such scripts, so an app that relies on them behaves differently after this publish.</summary>
+    public bool RanBefore { get; set; }
 }
 
 public class PublishPreviewProjectDto
@@ -124,4 +152,13 @@ public enum PublishStepSource
 
     /// <summary>A step a person added to the process, kept where it is.</summary>
     Person = 3
+}
+
+public class PublishPreviewChangedStepsDto
+{
+    /// <summary>All the steps Squid made. Which of them was changed cannot be told.</summary>
+    public IReadOnlyList<string> Names { get; set; } = [];
+
+    /// <summary>One of <see cref="PublishStepsAnswers"/>.</summary>
+    public string Answer { get; set; }
 }

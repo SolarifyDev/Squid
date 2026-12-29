@@ -13,5 +13,8 @@ public enum AppSetupStep
     Publish = 1,
 
     /// <summary>The deployment runs on the server.</summary>
-    Verify = 2
+    Verify = 2,
+
+    /// <summary>Before <see cref="Prepare"/>, only for a run from a repository: what it publishes is being fetched and stored.</summary>
+    Fetch = 3
 }

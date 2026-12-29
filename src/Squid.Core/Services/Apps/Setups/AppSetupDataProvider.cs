@@ -13,10 +13,20 @@ using SpaceEntity = Squid.Core.Persistence.Entities.Deployments.Space;
 namespace Squid.Core.Services.Apps.Setups;
 
 /// <summary>A run with its newest attempt; no attempt before it published. <paramref name="TaskState"/>: of the attempt's deployment, null without one.</summary>
-public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt, string TaskState = null);
+public sealed record AppSetupState(AppSetupRun Run, AppSetupAttempt Attempt, string TaskState = null)
+{
+    /// <summary>Every attempt, oldest first.</summary>
+    public IReadOnlyList<AppSetupAttempt> Attempts { get; init; } = Attempt == null ? [] : [Attempt];
+
+    /// <summary>The run failed and the app was published again since, by a run or otherwise.</summary>
+    public bool IsOutdated { get; init; }
+
+    /// <summary>The newest deployment it made or knew of.</summary>
+    public int NewestDeploymentId => Math.Max(Run.SeenDeploymentId, Attempts.Max(a => a.DeploymentId) ?? 0);
+}
 
 /// <summary>A deployment made after a run was started: its version, and who asked for it.</summary>
-public sealed record AppSetupRival(int DeploymentId, int? TaskId, int DeployedBy, string Version);
+public sealed record AppSetupRival(int DeploymentId, int? TaskId, int DeployedBy, string Version, int EnvironmentId);
 
 /// <summary>The reads of the runs that publish apps.</summary>
 public interface IAppSetupDataProvider : IScopedDependency
@@ -97,7 +107,7 @@ public sealed class AppSetupDataProvider(IRepository repository, IResourceScopeF
         var newer = from d in repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.Id > deploymentId)
                     join r in repository.QueryNoTracking<ReleaseEntity>() on d.ReleaseId equals r.Id
                     orderby d.Id
-                    select new AppSetupRival(d.Id, d.TaskId, d.DeployedBy, r.Version);
+                    select new AppSetupRival(d.Id, d.TaskId, d.DeployedBy, r.Version, d.EnvironmentId);
 
         return await newer.ToListAsync(ct).ConfigureAwait(false);
     }
@@ -112,6 +122,39 @@ public sealed class AppSetupDataProvider(IRepository repository, IResourceScopeF
                    select new { Attempt = a, TaskState = t.State };
         var attempts = await read.ToListAsync(ct).ConfigureAwait(false);
 
-        return runs.Select(r => (Run: r, Last: attempts.LastOrDefault(a => a.Attempt.RunId == r.Id))).Select(x => new AppSetupState(x.Run, x.Last?.Attempt, x.Last?.TaskState)).ToList();
+        var byRun = attempts.ToLookup(a => a.Attempt.RunId);
+
+        return await MarkOutdatedAsync(runs.Select(r => (Run: r, Last: byRun[r.Id].LastOrDefault())).Select(x => new AppSetupState(x.Run, x.Last?.Attempt, x.Last?.TaskState) { Attempts = byRun[x.Run.Id].Select(a => a.Attempt).ToList() }).ToList(), ct).ConfigureAwait(false);
     }
+
+    // Only failed runs are asked about, so a page that follows one that goes on costs nothing more.
+    private async Task<List<AppSetupState>> MarkOutdatedAsync(List<AppSetupState> states, CancellationToken ct)
+    {
+        var failed = states.Where(s => s.Run.Status == AppSetupStatus.Failed).ToList();
+
+        if (failed.Count == 0) return states;
+
+        var newestRuns = await NewestRunsAsync(failed, ct).ConfigureAwait(false);
+        var newestDeployments = await NewestDeploymentsAsync(failed, ct).ConfigureAwait(false);
+
+        return states.Select(s => s.Run.Status == AppSetupStatus.Failed ? s with { IsOutdated = newestRuns.GetValueOrDefault(PackageOf(s.Run)) > s.Run.Id || s.Run.ProjectId is { } app && newestDeployments.GetValueOrDefault(app) > s.NewestDeploymentId } : s).ToList();
+    }
+
+    private async Task<Dictionary<(int, string), int>> NewestRunsAsync(List<AppSetupState> failed, CancellationToken ct)
+    {
+        var spaces = failed.Select(s => s.Run.SpaceId).Distinct().ToList();
+        var names = failed.Select(s => s.Run.PackageId.ToLowerInvariant()).Distinct().ToList();
+        var newest = await repository.QueryNoTracking<AppSetupRun>(r => spaces.Contains(r.SpaceId) && names.Contains(r.PackageId.ToLower())).GroupBy(r => new { r.SpaceId, Name = r.PackageId.ToLower() }).Select(g => new { g.Key.SpaceId, g.Key.Name, Id = g.Max(r => r.Id) }).ToListAsync(ct).ConfigureAwait(false);
+
+        return newest.ToDictionary(n => (n.SpaceId, n.Name), n => n.Id);
+    }
+
+    private Task<Dictionary<int, int>> NewestDeploymentsAsync(List<AppSetupState> failed, CancellationToken ct)
+    {
+        var apps = failed.Where(s => s.Run.ProjectId != null).Select(s => s.Run.ProjectId.Value).Distinct().ToList();
+
+        return repository.QueryNoTracking<Deployment>(d => apps.Contains(d.ProjectId)).GroupBy(d => d.ProjectId).Select(g => new { g.Key, Id = g.Max(d => d.Id) }).ToDictionaryAsync(g => g.Key, g => g.Id, ct);
+    }
+
+    private static (int, string) PackageOf(AppSetupRun run) => (run.SpaceId, run.PackageId.ToLowerInvariant());
 }

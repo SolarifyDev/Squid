@@ -259,6 +259,39 @@ public class LoggerSpecificationTests
         rendered.ShouldContain("plain-note");
     }
 
+    // Logged before anything has looked at it, so also a command that is refused for the secret in it. In a plan it is JSON without a type.
+    [Theory]
+    [MemberData(nameof(RequestsWithAPart))]
+    public async Task BeforeExecute_ThePartsOfAnApp_AreLoggedWithoutWhatTheyAreStartedWith(IMessage message, string shown)
+    {
+        var (sink, context, sut) = CreateHarness(message);
+
+        await sut.BeforeExecute(context.Object, CancellationToken.None);
+
+        var rendered = sink.Events.Single().RenderMessage();
+        rendered.ShouldNotContain("hunter2");
+        rendered.ShouldContain(shown);
+        rendered.ShouldContain("not logged");
+    }
+
+    public static TheoryData<IMessage, string> RequestsWithAPart()
+    {
+        var publish = new Squid.Message.Commands.Publishing.PublishPackageCommand { PackageId = "Acme.Web", Parts = [new() { Name = "worker", Command = "work --password hunter2" }] };
+        var operation = new PlanOperationDto { OperationId = "PublishPackage", Body = System.Text.Json.JsonSerializer.SerializeToElement(publish) };
+
+        return new() { { publish, "worker" }, { new Squid.Message.Requests.Plans.CreatePlanRequest { Operations = [operation] }, "PublishPackage" }, { new ApplyPlanCommand { Operations = [operation] }, "PublishPackage" } };
+    }
+
+    // An agent writes the command into its plan: as a secret field the plan would be refused, and whoever approves could not read it.
+    [Fact]
+    public void ThePartsCommand_IsNoSecretField()
+    {
+        var command = typeof(Squid.Message.Models.Publishing.AppPart).GetProperty("Command")!;
+
+        Attribute.IsDefined(command, typeof(NotLoggedAttribute)).ShouldBeTrue();
+        Attribute.IsDefined(command, typeof(SecretFieldAttribute)).ShouldBeFalse();
+    }
+
     private sealed class MarkedCommand : ICommand
     {
         public string Name { get; set; }

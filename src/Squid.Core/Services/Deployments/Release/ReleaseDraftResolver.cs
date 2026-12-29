@@ -23,6 +23,9 @@ public sealed record ReleaseDraftOptions
     /// <summary>Use the package selections already frozen by the trigger. Leave any unresolved references for deployment.</summary>
     internal bool UseFrozenPackageSelections { get; init; }
 
+    /// <summary>The file publishing asked about before it made the release, by its SHA-256: no other file is taken for confirmed. Null: nobody asked.</summary>
+    public string AskedPackageSha256 { get; init; }
+
     /// <summary>The channel id is a placeholder for an earlier plan operation's result: no default channel, and no version or package worked out from it.</summary>
     public bool ChannelFromEarlierOperation { get; init; }
 
