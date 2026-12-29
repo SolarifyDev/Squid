@@ -36,13 +36,13 @@ public class HttpsProxyOnServerTests : IDisposable
           "network rm") rm "network/$3" ;;
           "image inspect") [ -f has-image ] ;;
           "pull --quiet") touch has-image ;;
-          "run --rm") cat > "caddyfile-test"; rm -f domain ;;
-          "run -d") echo me/41 > container/squid-proxy ;;
+          "run --rm") case "$*" in *validate*) [ ! -f invalid ] ;; *) cat > "caddyfile-test"; rm -f domain ;; esac ;;
+          "run -d") if [ "$last" = "$(cat refuses 2>/dev/null)" ]; then echo "exec format error" >&2; exit 1; fi; echo me/41 > container/squid-proxy; echo "$last" > image ;;
           "rm -f") rm "container/$3" ;;
           "exec squid-proxy") case "$3" in sh) [ -f certificate ] ;; cat) cat domain 2>/dev/null ;; *) echo reloaded ;; esac ;;
           "exec -i") case "$*" in *squid-domain*) cat > domain ;; *) cat > caddyfile-real ;; esac ;;
           "logs --tail") cat logs 2>/dev/null ;;
-          "inspect --format") case "$3" in *Status*) if [ -f stopped ]; then echo exited; else echo running; fi ;; *) if [ -f stopped ]; then echo false; else echo true; fi ;; esac ;;
+          "inspect --format") case "$3" in *Config.Image*) cat image ;; *Status*) if [ -f stopped ]; then echo exited; else echo running; fi ;; *) if [ -f stopped ]; then echo false; else echo true; fi ;; esac ;;
           *) echo "not expected: $*" >&2; exit 9 ;;
         esac
         """;
@@ -144,7 +144,7 @@ public class HttpsProxyOnServerTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         await TurnOnAsync();
-        (await ApplyAsync()).Server.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On));
+        (await ApplyAsync()).Server.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On) { Image = _setting.Image });
         if (files.Length == 0) File.Delete(Path.Combine(_server, "container/squid-proxy"));
         foreach (var file in files) Write(file, file.StartsWith("listening") ? "LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=7,fd=6))" : "");
         Write("calls", "");
@@ -268,6 +268,59 @@ public class HttpsProxyOnServerTests : IDisposable
 
         IsThere("container/squid-proxy").ShouldBeTrue();
         Read("calls").ShouldSatisfyAllConditions(c => c.ShouldNotContain("rm "), c => c.ShouldNotContain("run "), c => c.ShouldNotContain("-i"));
+    }
+
+    [Fact]
+    public async Task ANewerWebServer_TakesOver_WithoutAnotherCheckOfTheNames()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await TurnOnAsync();
+        _setting.Image = "caddy:newer";
+        Write("calls", "");
+        File.Delete(Path.Combine(_server, "certificate"));      // the test service would say no
+
+        (await TurnOnAsync()).ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On));
+
+        Read("image").Trim().ShouldBe("caddy:newer");
+        Read("domain").ShouldBe("apps.example.com");
+        Read("calls").Split('\n').Where(c => c.StartsWith("rm -f") || c.StartsWith("run ") || c.StartsWith("volume rm") || c.StartsWith("network rm")).Select(c => c.Contains("validate") ? "check" : c.Split(' ')[0]).ShouldBe(["check", "rm", "run"], "looked at before the one that runs is touched");
+        Write("certificate", "");
+        (await ApplyAsync()).Server.Image.ShouldBe("caddy:newer");
+    }
+
+    [Theory]
+    [InlineData("fail", "pull", "image_unavailable", "caddy:newer", false)]
+    [InlineData("invalid", "", "web_server_not_renewed", null, false)]
+    [InlineData("refuses", "caddy:newer", "web_server_not_renewed", null, true)]
+    [InlineData("fail", "exec squid-proxy caddy", "web_server_not_renewed", null, true)]        // it starts and does not answer
+    public async Task WhenTheNewerOneDoesNotWork_TheOneBeforeRunsOn(string file, string content, string code, string detail, bool replaced)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await TurnOnAsync();
+        var before = _setting.Image;
+        _setting.Image = "caddy:newer";
+        if (code == "image_unavailable") File.Delete(Path.Combine(_server, "has-image"));
+        Write("calls", "");
+        Write(file, content);
+
+        (await TurnOnAsync()).ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On, code, detail));
+
+        (IsThere("container/squid-proxy"), Read("image").Trim(), Read("domain")).ShouldBe((true, before, "apps.example.com"));
+        Read("calls").Contains("rm -f squid-proxy").ShouldBe(replaced);
+    }
+
+    [Fact]
+    public async Task WhenNeitherStarts_ItIsNotSaidToBeOn()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        await TurnOnAsync();
+        _setting.Image = "caddy:newer";
+        Write("fail", "run -d");
+
+        (await TurnOnAsync()).ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.Failed, ServerHttpsProblems.WebServerGone));
     }
 
     [Theory]

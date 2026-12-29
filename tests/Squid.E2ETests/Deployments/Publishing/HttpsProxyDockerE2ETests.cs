@@ -55,6 +55,8 @@ public sealed partial class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, 
 
     private string Pebble => $"squid-e2e-pebble-{_id}";
 
+    private string BrokenImage => $"squid-e2e-https:{_id}-broken";
+
     private string Blocker => $"squid-e2e-blocker-{_id}";
 
     private HttpsProxyOnServer Proxy => new(_server, new ServiceMessageParser(), new ThisInstallation(), _setting);
@@ -74,7 +76,7 @@ public sealed partial class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, 
             foreach (var volume in new[] { "squid-proxy-config", "squid-proxy-data" })
                 if (Owner("volume", volume) == $"e2e/{_machine.Id}") Docker("volume", "rm", volume);
 
-            Docker("image", "rm", "-f", _setting.Image);
+            Docker("image", "rm", "-f", $"squid-e2e-https:{_id}", BrokenImage);
         }
 
         Directory.Delete(_root, recursive: true);

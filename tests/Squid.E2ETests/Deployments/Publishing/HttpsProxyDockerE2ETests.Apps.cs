@@ -140,6 +140,39 @@ public sealed partial class HttpsProxyDockerE2ETests
         (await app.GetAsync("/")).ShouldBe("one", "its other address stays");
     }
 
+    private void BuildWebServer(string image, string lines)
+    {
+        File.WriteAllText(Path.Combine(_root, "Dockerfile"), $"FROM {new Core.Settings.Publishing.HttpsProxySetting().Image}\n{lines}\n");
+
+        var build = Run("docker", ["build", "-t", image, _root], null, TimeSpan.FromMinutes(3));
+        build.ExitCode.ShouldBe(0, build.Describe($"{image} was not built"));
+    }
+
+    [Fact]
+    public async Task ANewerWebServer_TakesOver_AndOneThatDoesNotStart_GivesWayToTheOneBefore()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+        await PublishAsync(app, "one");
+        StartWebServer();
+        await DeployedAsync(app, "renewed");
+        var newer = _setting.Image;
+        BuildWebServer(newer, "LABEL newer=yes");
+        BuildWebServer(BrokenImage, "RUN printf '#!/bin/sh\\n[ \"$1\" = validate ]\\n' > /usr/bin/caddy");
+
+        var renewed = await TurnOnAsync();
+        renewed.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On), _server.LastOutput);
+        Docker("inspect", "--format", "{{.Config.Image}}", "squid-proxy").Output.Trim().ShouldBe(newer);
+        (await AnswerOfAsync($"renewed.{Domain}", 443, OwnIssuer)).ShouldBe("one", "neither the app nor its name changed");
+
+        _setting.Image = BrokenImage;
+        var stayed = await TurnOnAsync();
+        stayed.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On, ServerHttpsProblems.WebServerNotRenewed), _server.LastOutput);
+        Docker("inspect", "--format", "{{.Config.Image}}", "squid-proxy").Output.Trim().ShouldBe(newer);
+        (await AnswerOfAsync($"renewed.{Domain}", 443, OwnIssuer)).ShouldBe("one");
+    }
+
     [Fact]
     public async Task OfAnAppWithParts_OnlyThePublicOneJoins()
     {

@@ -23,6 +23,9 @@ read_optional_squid_var WAIT_FOR "the name to wait for" {{WaitForB64}}
 
 in_proxy() { docker exec "$PROXY" "$@"; }
 
+# With the image it runs, so that Squid can offer a newer one.
+answer_on() { answer on image "$(docker inspect --format '{{.Config.Image}}' "$PROXY" 2>/dev/null || true)"; }
+
 # Only looked at: whoever took the ports keeps them, and starting it again is for a person to say.
 require_proxy() {
   local port holder
@@ -196,7 +199,7 @@ read_old_sites
 
 if has_newer; then
   log "The web server has a newer list of the apps than this one. Nothing was changed."
-  answer on
+  answer_on
   exit 0
 fi
 
@@ -225,4 +228,4 @@ for app in $JOINED; do
 done
 wait
 
-answer on
+answer_on

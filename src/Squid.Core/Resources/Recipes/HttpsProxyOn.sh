@@ -5,6 +5,7 @@
 CERTIFICATE_SECONDS={{CertificateSeconds}}
 MEMORY_MEGABYTES={{MemoryMegabytes}}
 STARTED=0
+GO_BACK_TO=""
 
 read_squid_var DOMAIN "the domain" {{DomainB64}}
 read_squid_var IMAGE "the image" {{ImageB64}}
@@ -17,6 +18,7 @@ on_exit() {
   local code=$?
   trap - EXIT
 
+  if [ -n "$GO_BACK_TO" ]; then go_back || true; fi
   if [ "$STARTED" = "1" ]; then docker rm -f "$PROXY" >/dev/null 2>&1 || log "The container '$PROXY' could not be removed; it still holds ports 80 and 443."; fi
 
   exit "$code"
@@ -125,8 +127,72 @@ use_real_service() {
   printf '%s' "$DOMAIN" | docker exec -i "$PROXY" sh -c 'cat > /etc/caddy/squid-domain' || refuse unknown "" "The web server's settings could not be written."
 }
 
+image_of_proxy() { docker inspect --format '{{.Config.Image}}' "$PROXY" 2>/dev/null; }
+
+fetch_image() {
+  if docker image inspect "$IMAGE" >/dev/null 2>&1; then return 0; fi
+
+  log "Fetching $IMAGE."
+  shown docker pull --quiet "$IMAGE"
+}
+
+# ---- A newer one ----
+# stays_on CODE DETAIL MESSAGE: the apps have their addresses as before, and why there is no newer web server is said.
+stays_on() {
+  log "$3 The one that ran goes on."
+  answer on code "$1" detail "$2"
+  exit 0
+}
+
+# It answers its own control interface and has taken the settings.
+has_started() {
+  local try
+
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    if docker exec "$PROXY" caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+
+  return 1
+}
+
+go_back() {
+  IMAGE="$GO_BACK_TO"
+  GO_BACK_TO=""
+  docker rm -f "$PROXY" >/dev/null 2>&1 || true
+  (start_proxy)
+}
+
+# Everything it knows is in its volumes, so another container can take over at once, and so can the one before. Names were proven to lead here, so nobody is asked again.
+renew_proxy() {
+  local before
+  before="$(image_of_proxy)" && [ -n "$before" ] || stays_on web_server_not_renewed "" "Docker did not say which web server runs."
+
+  fetch_image || stays_on image_unavailable "$IMAGE" "The image $IMAGE could not be fetched."
+  shown with_volumes 'caddy validate --config /etc/caddy/Caddyfile' < /dev/null || stays_on web_server_not_renewed "" "The newer web server does not take the settings."
+
+  log "Changing the web server from $before to $IMAGE."
+  GO_BACK_TO="$before"
+  remove_proxy
+
+  if (start_proxy) && has_started; then
+    GO_BACK_TO=""
+    return 0
+  fi
+
+  shown docker logs --tail 20 "$PROXY" || true
+  go_back || refuse web_server_gone "" "Neither the newer web server nor the one before could be started."
+  stays_on web_server_not_renewed "" "The newer web server did not start."
+}
+
 require_docker
 require_ours
+
+if is_on && [ "$(image_of_proxy)" != "$IMAGE" ]; then
+  renew_proxy
+  answer on
+  exit 0
+fi
 
 if is_on; then
   log "The apps of this server get https addresses under $DOMAIN already. Nothing was changed."
@@ -134,10 +200,7 @@ if is_on; then
   exit 0
 fi
 
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  log "Fetching $IMAGE."
-  shown docker pull --quiet "$IMAGE" || refuse image_unavailable "$IMAGE" "The image $IMAGE could not be fetched. Nothing was changed."
-fi
+fetch_image || refuse image_unavailable "$IMAGE" "The image $IMAGE could not be fetched. Nothing was changed."
 
 remove_proxy
 require_free_ports
