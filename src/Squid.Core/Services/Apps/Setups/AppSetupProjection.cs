@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Publishing.Outcomes;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
@@ -21,6 +22,7 @@ public static class AppSetupProjection
         Source = AppSetupSources.Read(state.Run.Source),
         MachineId = state.Run.MachineId,
         HadVariables = state.Run.HadVariables,
+        Parts = PartsJson.TryRead(state.Run.Parts),
         Status = state.Run.Status,
         Step = state.Run.Step,
         TaskId = state.Attempt?.TaskId,

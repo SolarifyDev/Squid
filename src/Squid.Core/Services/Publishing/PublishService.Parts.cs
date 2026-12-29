@@ -10,6 +10,9 @@ public sealed partial class PublishService
     // Going back to a version means going back to what it was, so its release says what the parts are when the request does not. A refused one is published as a new version instead, with those the app has.
     private async Task ChoosePartsAsync(CancellationToken ct)
     {
+        _ctx.GivenInputs = new Dictionary<string, string>(_ctx.Command.Inputs ?? []);
+        PartInputs.AddTo(_ctx.GivenInputs, _ctx.Command.Parts);
+
         var app = PublishedProjectMarker.TryParse(_ctx.Project?.Json);
 
         _ctx.PartsBefore = app?.Parts;
