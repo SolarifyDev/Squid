@@ -25,6 +25,9 @@ public static class PackageFactKeys
     // Dockerfile
     public const string DockerfileExposePort = "dockerfile.expose.port";
 
+    /// <summary>The project's files name the variable PORT, so it expects to be told where to listen. Absent when they do not, and from a package pushed before this was recorded.</summary>
+    public const string PortNamed = "port.named";
+
     // Node
     public const string NodePackageJson = "node.package-json";
     public const string NodeBuildScript = "node.build-script";

@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
-    # Two jobs over one condition: the first runs what it names, the second everything else, so every test runs in exactly one of them. PublishDockerWorkflowTests holds this.
+    # Two jobs over one condition: the first runs what it names, the second everything else, so every test runs in exactly one of them. DockerHostTests holds this.
     strategy:
       fail-fast: false
       matrix:
