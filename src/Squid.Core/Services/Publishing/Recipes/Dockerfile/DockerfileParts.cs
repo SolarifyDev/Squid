@@ -34,7 +34,7 @@ internal static class DockerfileParts
         values["Parts"] = string.Join('\n', parts.Select(AddPart).Append($"PUBLIC_PART={parts.ToList().FindIndex(p => p.Public).ToString(CultureInfo.InvariantCulture)}"));
 
         AppVariables.AddValues(context, values);
-        AppPort.AddValues(context, values);
+        AppPort.AddValues(context, values, "${PART_IMAGES[$PUBLIC_PART]}");
 
         var plan = ContainerAppPlan.Build(context, declaration, runStepName, RecipeScript.RenderParts(Template, values, [.. AppVariables.ScriptParts(context), .. AppPort.ScriptParts(context)]));
 

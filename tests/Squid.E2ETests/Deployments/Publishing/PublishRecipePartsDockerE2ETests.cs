@@ -46,10 +46,12 @@ public class PublishRecipePartsDockerE2ETests : PublishRecipePartsDockerTest
     }
 
     [Theory]
-    [InlineData(null, null, "PORT=8080")]
-    [InlineData("web", "1234", "PORT=1234")]
-    [InlineData("worker", "1234", "PORT=8080")]
-    public async Task OnlyThePublicPart_IsToldItsPort(string partWithItsOwn, string value, string ofThePublicPart)
+    [InlineData(null, null, null, "PORT=8080")]
+    [InlineData("web", "1234", null, "PORT=1234")]
+    [InlineData("worker", "1234", null, "PORT=8080")]
+    [InlineData(null, null, "web", "PORT=3000")]
+    [InlineData(null, null, "worker", "PORT=8080")]
+    public async Task OnlyThePublicPart_IsToldItsPort_UnlessItsImageSetsOne(string partWithItsOwn, string value, string imageWithItsOwn, string ofThePublicPart)
     {
         if (!DockerHost.IsUsable()) return;
 
@@ -57,10 +59,12 @@ public class PublishRecipePartsDockerE2ETests : PublishRecipePartsDockerTest
 
         if (partWithItsOwn != null) app.PartVariables = new() { [(partWithItsOwn, "PORT")] = value };
 
-        await DeployedAsync(app, "1.0.0", [.. FilesOf(app, "1.0.0"), ("app/.env.example", "PORT=3000\n")]);
+        var files = FilesOf(app, "1.0.0").Select(f => f.Path == $"app/{imageWithItsOwn}/Dockerfile" ? (f.Path, f.Content + "ENV PORT=3000\n") : f);
+
+        await DeployedAsync(app, "1.0.0", [.. files, ("app/.env.example", "PORT=3000\n")]);
 
         PortOf(app.ContainerName).ShouldBe([ofThePublicPart]);
-        PortOf(app.PartContainer("worker")).ShouldBe(partWithItsOwn == "worker" ? [$"PORT={value}"] : []);
+        PortOf(app.PartContainer("worker")).ShouldBe(partWithItsOwn == "worker" ? [$"PORT={value}"] : imageWithItsOwn == "worker" ? ["PORT=3000"] : []);
 
         string[] PortOf(string container) => System.Text.Json.JsonSerializer.Deserialize<string[]>(Docker("inspect", "--format", "{{json .Config.Env}}", container).Output).Where(v => v.StartsWith("PORT=")).ToArray();
     }

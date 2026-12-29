@@ -485,6 +485,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>The state of a container never says that it ran out of memory, as after Docker has started it again.</summary>
         public bool ForgetsMemory { get; set; }
 
+        /// <summary>Docker does not say what environment an image has.</summary>
+        public bool HidesImageEnvironment { get; set; }
+
         /// <summary>What happens before Docker answers with its events, as a line of bash.</summary>
         public string BeforeEvents { get; set; }
 
@@ -512,12 +515,13 @@ public abstract class PublishRecipeDockerTest
             ["SHIM_RUN_ARGUMENTS"] = RunArguments ?? string.Empty,
             ["SHIM_FAIL_RESTART_COUNT"] = FailRestartCount?.ToString() ?? string.Empty,
             ["SHIM_FORGETS_MEMORY"] = ForgetsMemory ? "1" : string.Empty,
+            ["SHIM_HIDES_IMAGE_ENVIRONMENT"] = HidesImageEnvironment ? "1" : string.Empty,
             ["SHIM_BEFORE_EVENTS"] = BeforeEvents ?? string.Empty
         };
 
         private static string RealDocker() => Run("/bin/bash", ["-c", "command -v docker"], null, TimeSpan.FromSeconds(10)).Output.Trim();
 
-        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\nif [ \"$sub\" = events ]; then eval \"$SHIM_BEFORE_EVENTS\"; fi\nif [ \"$sub\" = inspect ] && [ -n \"$SHIM_FORGETS_MEMORY\" ]; then\n  set -- \"${@//\\{\\{.State.OOMKilled\\}\\}/false}\"\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  if [ -z \"$SHIM_PAUSE_SECONDS\" ]; then exec sleep 300; fi\n  sleep \"$SHIM_PAUSE_SECONDS\"\n  echo \"" + PauseEnded + "\" >> \"$state/arguments\"\nfi\nexit $code\n";
+        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\nif [ \"$sub\" = image ] && [ -n \"$SHIM_HIDES_IMAGE_ENVIRONMENT\" ] && [[ \"$4\" = *.Config.Env* ]]; then exit 1; fi\nif [ \"$sub\" = events ]; then eval \"$SHIM_BEFORE_EVENTS\"; fi\nif [ \"$sub\" = inspect ] && [ -n \"$SHIM_FORGETS_MEMORY\" ]; then\n  set -- \"${@//\\{\\{.State.OOMKilled\\}\\}/false}\"\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  if [ -z \"$SHIM_PAUSE_SECONDS\" ]; then exec sleep 300; fi\n  sleep \"$SHIM_PAUSE_SECONDS\"\n  echo \"" + PauseEnded + "\" >> \"$state/arguments\"\nfi\nexit $code\n";
     }
 
     /// <summary>A script started in the background: it can be waited for, or signalled while it sits at the shim's pause.</summary>
