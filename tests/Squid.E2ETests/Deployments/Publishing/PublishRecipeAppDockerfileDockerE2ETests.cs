@@ -87,6 +87,65 @@ public class PublishRecipeAppDockerfileDockerE2ETests : PublishRecipeDockerTest
         pages[2].ShouldBe(pages[1]);
     }
 
+    // What a build downloads can be newer and broken. The version that is online goes on running, and has to be the one that a changed setting, or going back later, starts again.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AnImageBuiltAgain_ThatNeverCameOnline_IsNotUsedByTheNextPublish(bool buildKit, bool anotherVersionBetween)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp { Dockerfile = $"FROM {Image}\nRUN mkdir /www && head -c 8 /dev/urandom | od -An -tx1 > /www/index.html\nEXPOSE 8080\nCMD [\"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n" };
+
+        async Task<ScriptRun> PublishAsync(string version, string again = null, int? port = null)
+        {
+            (app.BuildAgain, app.ContainerPort) = (again, port);
+
+            return await (await app.StartAsync(new DockerfileRecipe(), [("app/main.txt", "x")], app.NewShim(s => s.BuildKit = buildKit), version)).WaitForExitAsync();
+        }
+
+        async Task PublishedAsync(string version, string again = null)
+        {
+            var ended = await PublishAsync(version, again);
+            ended.ExitCode.ShouldBe(0, ended.Describe($"{version}, asked for with '{again}'"));
+        }
+
+        await PublishedAsync("1.0.0");
+        var working = await app.GetAsync("/");
+
+        // Nothing listens on that port, so the new image does not come online.
+        var failed = await PublishAsync("1.0.0", "1.0.0 00aa", port: 9999);
+        failed.ExitCode.ShouldNotBe(0);
+        failed.Output.ShouldContain("anew, as asked");
+        (await app.GetAsync("/")).ShouldBe(working);
+
+        if (anotherVersionBetween) await PublishedAsync("2.0.0");
+        await PublishedAsync("1.0.0");
+        (await app.GetAsync("/")).ShouldBe(working);
+    }
+
+    // The second try of the same request, as when the port is repaired, starts the image that was just built.
+    [Fact]
+    public async Task ASecondTryOfTheRequest_UsesTheImageJustBuilt()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp { Dockerfile = Says("up") };
+        (await app.DeployAsync(new DockerfileRecipe(), [("app/main.txt", "x")], "1.0.0")).ExitCode.ShouldBe(0);
+
+        (app.BuildAgain, app.ContainerPort) = ("1.0.0 00aa", 9999);
+        (await app.DeployAsync(new DockerfileRecipe(), [("app/main.txt", "x")], "1.0.0")).ExitCode.ShouldNotBe(0);
+
+        app.ContainerPort = 8080;
+        var second = await app.DeployAsync(new DockerfileRecipe(), [("app/main.txt", "x")], "1.0.0");
+
+        second.ExitCode.ShouldBe(0, second.Describe("the second try"));
+        second.Output.ShouldContain("built here before");
+        app.Inspect("{{index .Config.Labels \"squid.build-again\"}}").Trim().ShouldBe("00aa");
+    }
+
     [Fact]
     public async Task ADockerfileOfTheProject_IsBuiltInstead_AndTheRunSaysSo()
     {

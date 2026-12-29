@@ -79,23 +79,41 @@ build_checksum() {
 }
 
 # An image of this app that was built for the same version from the same files is used again. So going back to a version whose image was kept never builds it anew, with packages that may be newer.
-# A person can ask for a version to be built anew. Then only an image of that same request is used again.
+# A person can ask for a version to be built anew. Then only an image of that same request is used again. The one with the version's name goes first: a newer one without it was built and did not work.
 reuse_built_image() {
   local id
 
-  # The version it was asked for, a space, and a value that is new each time.
+  # The version it was asked for, a space, and what names the request.
   case "$BUILD_AGAIN" in
     "$RELEASE_VERSION "*) BUILD_AGAIN="${BUILD_AGAIN##* }" ;;
     *) BUILD_AGAIN='' ;;
   esac
 
+  give_name_back
+
   if [ -z "$BUILD_CHECKSUM" ]; then return 1; fi
 
-  id="$(docker images -q ${BUILD_AGAIN:+--filter "label=squid.build-again=$BUILD_AGAIN"} --filter "label=squid.app=$CONTAINER_NAME" --filter "label=squid.build=$BUILD_CHECKSUM" 2>/dev/null | head -n 1 || true)"
+  id="$(built_image "$IMAGE")"
+  if [ -z "$id" ]; then id="$(built_image)"; fi
 
   if [ -z "$id" ] || ! docker tag "$id" "$IMAGE" 2>/dev/null; then return 1; fi
 
   log "This version was built here before, so its image is used again."
+}
+
+# built_image [IMAGE]: the newest of the images that fit, or this one if it does.
+built_image() {
+  docker images -q ${BUILD_AGAIN:+--filter "label=squid.build-again=$BUILD_AGAIN"} --filter "label=squid.app=$CONTAINER_NAME" --filter "label=squid.build=$BUILD_CHECKSUM" "$@" 2>/dev/null | head -n 1 || true
+}
+
+# A version that is built anew takes the name of its image from the one that is online. When the new one does not work the old one stays online, without its name: it gets it back here.
+give_name_back() {
+  local online
+  online="$(docker container inspect --format '{{.Image}} {{.Config.Image}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+
+  case "${online#* }" in
+    "$IMAGE_REPO:"*) docker tag "${online%% *}" "${online#* }" 2>/dev/null || true ;;
+  esac
 }
 
 # ---- Room ----

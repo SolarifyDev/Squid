@@ -50,9 +50,21 @@ public partial class PublishServiceTests
 
         var values = _applications.Select(a => a.InputValues["buildAgain"]).ToList();
 
-        values.ShouldAllBe(v => System.Text.RegularExpressions.Regex.IsMatch(v, @"^1\.2\.3 [0-9a-f]{16}$"));
+        values.ShouldAllBe(v => System.Text.RegularExpressions.Regex.IsMatch(v, @"^1\.2\.3 [0-9a-f]{32}$"));
         values.Distinct().Count().ShouldBe(2);
         RecipeFacts.ScriptOf(_applications[0].Plan).ShouldContain("#{Squid.Publish.Input.buildAgain | ToBase64}");
+    }
+
+    // A run publishes more than once when it repairs something, and is one request.
+    [Fact]
+    public async Task PublishesOfOneRequest_GiveTheSameValue()
+    {
+        GivenABuiltApp();
+        var placement = new PublishPlacement([1], BuildAgainRequest: Guid.Parse("00112233-4455-6677-8899-aabbccddeeff"));
+
+        for (var i = 0; i < 2; i++) await Service().PublishAsync(Again(), placement, CancellationToken.None);
+
+        _applications.Select(a => a.InputValues["buildAgain"]).ShouldBe(["1.2.3 00112233445566778899aabbccddeeff", "1.2.3 00112233445566778899aabbccddeeff"]);
     }
 
     // It counts for one publish. An app that never had it gets no empty variable.

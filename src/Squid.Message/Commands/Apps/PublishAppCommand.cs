@@ -63,6 +63,9 @@ public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
     /// </summary>
     public bool BuildAgain { get; set; }
 
+    /// <summary>Optional, with <see cref="BuildAgain"/>: names the request. Publishes with the same one build the image once and use it from then on, such as a second try with another port. Left out, every publish is a request of its own.</summary>
+    public Guid? BuildAgainRequest { get; set; }
+
     /// <summary>Publish although the package has PreDeploy or PostDeploy scripts, which an app never runs. Without it such a package is refused, once per app, and the scripts are named.</summary>
     public bool WithoutPackageScripts { get; set; }
 

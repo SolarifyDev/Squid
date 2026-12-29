@@ -25,9 +25,11 @@ public class AppSetupRun : IEntity<int>
     public int? ContainerPort { get; set; }
     public string HealthPath { get; set; }
     public bool WithoutPackageScripts { get; set; }
-    public bool BuildAgain { get; set; }
     public string Steps { get; set; }
     public string StepsSha256 { get; set; }
+
+    // Whoever started it asked for the image to be built anew: one value for all of its publishes, so that they build once. Null: nobody asked.
+    public Guid? BuildAgainRequest { get; set; }
 
     // Known also once the variables themselves are gone. Null: from before this was recorded.
     public bool? HadVariables { get; set; }

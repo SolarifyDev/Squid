@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Message.Models.Publishing;
@@ -9,15 +8,13 @@ namespace Squid.Core.Services.Publishing;
 /// <summary>Building a version anew that was built from the same files before. The script uses an image again that it knows; it does not when it is given a value no image has yet.</summary>
 public sealed partial class PublishService
 {
-    private const int BuildAgainBytes = 8;
-
     // The value goes with the version, so another release whose variables are refreshed by hand does not take it for its own. The next publish clears it, and nothing is written for an app that never had one.
     private async Task DecideAboutBuildingAgainAsync(CancellationToken ct)
     {
         if (_ctx.Command.BuildAgain)
         {
             EnsureSquidBuildsIt();
-            _ctx.InputValues[PlanInputNames.BuildAgain] = $"{_ctx.Package.Version} {Convert.ToHexString(RandomNumberGenerator.GetBytes(BuildAgainBytes)).ToLowerInvariant()}";
+            _ctx.InputValues[PlanInputNames.BuildAgain] = $"{_ctx.Package.Version} {_ctx.Placement?.BuildAgainRequest ?? Guid.NewGuid():N}";
         }
         else if (await HasBuiltAgainAsync(ct).ConfigureAwait(false))
         {

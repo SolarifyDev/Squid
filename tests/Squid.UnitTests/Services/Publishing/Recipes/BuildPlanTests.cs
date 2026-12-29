@@ -65,8 +65,8 @@ public class BuildPlanTests
 
     // The part between the settings and what every container app shares, whichever files it is joined from. A change here rebuilds the process of every app Squid builds.
     [Theory]
-    [InlineData("app-npm", "7dd41bf412e3128cc64c3a4ef6a1eddb7b9d0913147cc2a08e840243bbc3e872")]
-    [InlineData("site-bun", "7e0826a4b271558c208d3c6367e78e4e860dfb6da64989c3c4c6d9295546a12a")]
+    [InlineData("app-npm", "f1d265f3aa208b740cc59c6f7c7e4c3a96b0c47947c393ed00527eae2e9d8df9")]
+    [InlineData("site-bun", "7d0e8df34130d91a8e1073d3444c3382ab22e4a6acff14b94b84b3df2750cb43")]
     public void TheBuildPartOfTheScript_IsThePinnedOne(string name, string pinned)
     {
         var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), Recorded[name]));
