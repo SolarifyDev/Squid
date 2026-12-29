@@ -73,6 +73,7 @@ public class MfaServiceTests
             .Returns(("mfa-jwt", TokenExpiry));
 
         SetupAuthSettings(null);
+        SetupUserPolicies();
         SetupUserMfas();
         SetupUsers();
 
@@ -1939,12 +1940,94 @@ public class MfaServiceTests
                 (predicate == null ? rows.AsQueryable() : rows.AsQueryable().Where(predicate)).BuildMock());
     }
 
+    [Fact]
+    public async Task EvaluatePostPasswordLogin_IncludedUserWhenGlobalOff_RequiresEnrollment()
+    {
+        var user = CreateUser(201, "included-user");
+        SetupUsers(user);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false });
+        SetupUserPolicies(new UserTwoFactorPolicy { UserAccountId = user.Id, PolicyMode = TwoFactorPolicyModes.Include });
+        _challengeStore.Setup(s => s.CreateAsync(user.Id, MfaChallengePurposes.Enrollment, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssuedMfaChallenge(Guid.NewGuid(), "enroll-token", FixedNow.AddMinutes(5)));
+
+        var response = await _loginChallenge.EvaluatePostPasswordLoginAsync(user);
+
+        response.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+        response.ChallengeToken.ShouldBe("enroll-token");
+        _secretProtector.Verify(p => p.EnsureMasterKeyReady(), Times.Once);
+    }
+
+    [Fact]
+    public async Task EvaluatePostPasswordLogin_ExcludedUserWhenGlobalOn_BypassesForcedEnrollmentUnlessSelfEnrolled()
+    {
+        var user = CreateUser(202, "excluded-user");
+        SetupUsers(user);
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true });
+        SetupUserPolicies(new UserTwoFactorPolicy { UserAccountId = user.Id, PolicyMode = TwoFactorPolicyModes.Exclude });
+
+        // Not enrolled -> password-only login succeeds directly.
+        var direct = await _loginChallenge.EvaluatePostPasswordLoginAsync(user);
+        direct.Stage.ShouldBe(LoginStages.Authenticated);
+        direct.AccessToken.ShouldBe("pwd-jwt");
+
+        // Voluntarily enrolled -> still verifies own 2FA factor.
+        SetupUserMfas(CreateEnabledMfa(user.Id));
+        _challengeStore.Setup(s => s.CreateAsync(user.Id, MfaChallengePurposes.LoginVerify, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssuedMfaChallenge(Guid.NewGuid(), "verify-token", FixedNow.AddMinutes(5)));
+
+        var verify = await _loginChallenge.EvaluatePostPasswordLoginAsync(user);
+        verify.Stage.ShouldBe(LoginStages.MfaRequired);
+        verify.ChallengeToken.ShouldBe("verify-token");
+    }
+
+    [Fact]
+    public async Task GetMyStatusAndDisableSelf_RespectPerUserIncludeAndExcludeOverrides()
+    {
+        var includedUser = CreateUser(203, "included-self", password: "Password123!");
+        var excludedUser = CreateUser(204, "excluded-self", password: "Password123!");
+        SetupUsers(includedUser, excludedUser);
+        SetupUserMfas(CreateEnabledMfa(includedUser.Id), CreateEnabledMfa(excludedUser.Id));
+        SetupUserPolicies(
+            new UserTwoFactorPolicy { UserAccountId = includedUser.Id, PolicyMode = TwoFactorPolicyModes.Include },
+            new UserTwoFactorPolicy { UserAccountId = excludedUser.Id, PolicyMode = TwoFactorPolicyModes.Exclude });
+
+        // Global OFF: included user is still required by policy and cannot disable self.
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = false });
+        var includedStatus = await _accountManagement.GetMyStatusAsync(includedUser.Id);
+        includedStatus.RequiredByPolicy.ShouldBeTrue();
+        await Should.ThrowAsync<MfaDisableForbiddenByPolicyException>(() => _accountManagement.DisableSelfAsync(
+            includedUser.Id,
+            new DisableSelfMfaCommand { CurrentPassword = "Password123!", Code = "123456" }));
+
+        // Global ON: excluded user is NOT required by policy and can disable their own voluntary 2FA.
+        SetupAuthSettings(new AuthenticationSettings { RequireTwoFactor = true });
+        var excludedStatus = await _accountManagement.GetMyStatusAsync(excludedUser.Id);
+        excludedStatus.RequiredByPolicy.ShouldBeFalse();
+
+        _secretProtector.Setup(p => p.Unprotect("ENC:ACTIVE", excludedUser.Id)).Returns("RAW");
+        _totpProvider.Setup(p => p.Verify("RAW", "123456", FixedNow, null)).Returns(TwoFactorVerificationResult.Matched(100));
+        SetupMfaExecuteUpdate(CreateEnabledMfa(excludedUser.Id));
+
+        await _accountManagement.DisableSelfAsync(
+            excludedUser.Id,
+            new DisableSelfMfaCommand { CurrentPassword = "Password123!", Code = "123456" });
+
+        _recoveryCodeStore.Verify(r => r.RevokeAllAsync(excludedUser.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private void SetupAuthSettings(AuthenticationSettings settings)
     {
         var rows = settings == null ? Array.Empty<AuthenticationSettings>() : new[] { settings };
 
         _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<AuthenticationSettings, bool>>>()))
             .Returns((Expression<Func<AuthenticationSettings, bool>> predicate) =>
+                (predicate == null ? rows.AsQueryable() : rows.AsQueryable().Where(predicate)).BuildMock());
+    }
+
+    private void SetupUserPolicies(params UserTwoFactorPolicy[] rows)
+    {
+        _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserTwoFactorPolicy, bool>>>()))
+            .Returns((Expression<Func<UserTwoFactorPolicy, bool>> predicate) =>
                 (predicate == null ? rows.AsQueryable() : rows.AsQueryable().Where(predicate)).BuildMock());
     }
 

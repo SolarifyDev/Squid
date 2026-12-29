@@ -319,12 +319,66 @@ public sealed class JwtSessionValidatorTests
         result.ErrorKind.ShouldBe(TwoFactorErrorKinds.SessionRevoked);
     }
 
+    [Fact]
+    public async Task ValidateAsync_IncludedUser_WhenGlobalPolicyOff_RejectsPasswordTokenAndAcceptsMfaToken()
+    {
+        var user = CreateUser(id: 21, authVersion: 1);
+        var policies = new List<UserTwoFactorPolicy> { new() { UserAccountId = 21, PolicyMode = TwoFactorPolicyModes.Include } };
+        var validatorWithoutMfa = BuildValidator(
+            [user],
+            [new AuthenticationSettings { RequireTwoFactor = false }],
+            mfaRows: [],
+            policyRows: policies);
+
+        var pwdPrincipal = CreatePrincipal(userId: "21", authVersion: "1", authMethods: [AuthMethodValues.Password]);
+        var blocked = await validatorWithoutMfa.ValidateAsync(pwdPrincipal);
+        blocked.IsValid.ShouldBeFalse();
+        blocked.ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+
+        var validatorWithMfa = BuildValidator(
+            [user],
+            [new AuthenticationSettings { RequireTwoFactor = false }],
+            mfaRows: [new UserAccountMfa { UserAccountId = 21, EnabledAt = DateTimeOffset.UtcNow }],
+            policyRows: policies);
+
+        var mfaPrincipal = CreatePrincipal(userId: "21", authVersion: "1", authMethods: [AuthMethodValues.Password, AuthMethodValues.Mfa, MfaFactorTypes.Totp]);
+        (await validatorWithMfa.ValidateAsync(mfaPrincipal)).IsValid.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ValidateAsync_ExcludedUser_WhenGlobalPolicyOn_AllowsPasswordTokenUnlessSelfEnrolled()
+    {
+        var user = CreateUser(id: 22, authVersion: 0);
+        var policies = new List<UserTwoFactorPolicy> { new() { UserAccountId = 22, PolicyMode = TwoFactorPolicyModes.Exclude } };
+        var pwdPrincipal = CreatePrincipal(userId: "22", authVersion: "0", authMethods: [AuthMethodValues.Password]);
+        var mfaPrincipal = CreatePrincipal(userId: "22", authVersion: "0", authMethods: [AuthMethodValues.Password, AuthMethodValues.Mfa, MfaFactorTypes.Totp]);
+
+        var validatorNotEnrolled = BuildValidator(
+            [user],
+            [new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 1 }],
+            mfaRows: [],
+            policyRows: policies);
+        (await validatorNotEnrolled.ValidateAsync(pwdPrincipal)).IsValid.ShouldBeTrue();
+
+        var validatorSelfEnrolled = BuildValidator(
+            [user],
+            [new AuthenticationSettings { RequireTwoFactor = true, TwoFactorPolicyVersion = 1 }],
+            mfaRows: [new UserAccountMfa { UserAccountId = 22, EnabledAt = DateTimeOffset.UtcNow }],
+            policyRows: policies);
+        var pwdBlocked = await validatorSelfEnrolled.ValidateAsync(pwdPrincipal);
+        pwdBlocked.IsValid.ShouldBeFalse();
+        pwdBlocked.ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+        (await validatorSelfEnrolled.ValidateAsync(mfaPrincipal)).IsValid.ShouldBeTrue();
+    }
+
     private static JwtSessionValidator BuildValidator(
         List<UserAccount> users,
         List<AuthenticationSettings> settings,
-        List<UserAccountMfa> mfaRows = null)
+        List<UserAccountMfa> mfaRows = null,
+        List<UserTwoFactorPolicy> policyRows = null)
     {
         var mfaStore = mfaRows ?? [];
+        var policyStore = policyRows ?? [];
         var repository = new Mock<IRepository>();
 
         repository.Setup(r => r.QueryNoTracking<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>()))
@@ -348,6 +402,14 @@ public sealed class JwtSessionValidatorTests
             {
                 var compiled = predicate?.Compile();
                 var filtered = compiled == null ? mfaStore.ToList() : mfaStore.Where(compiled).ToList();
+                return filtered.AsQueryable().BuildMock();
+            });
+
+        repository.Setup(r => r.QueryNoTracking<UserTwoFactorPolicy>(It.IsAny<Expression<Func<UserTwoFactorPolicy, bool>>>()))
+            .Returns((Expression<Func<UserTwoFactorPolicy, bool>> predicate) =>
+            {
+                var compiled = predicate?.Compile();
+                var filtered = compiled == null ? policyStore.ToList() : policyStore.Where(compiled).ToList();
                 return filtered.AsQueryable().BuildMock();
             });
 

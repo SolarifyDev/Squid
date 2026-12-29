@@ -673,6 +673,111 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         executed.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task PerUserIncludeAndExcludePolicy_EnforcesPrecedenceAcrossLoginDisableSessionAndAuditOnPostgres()
+    {
+        await Run<IRepository>(async repo =>
+        {
+            await repo.ExecuteDeleteAsync<UserTwoFactorPolicy>(_ => true);
+            await repo.ExecuteDeleteAsync<AuthenticationSettings>(_ => true);
+        });
+
+        var adminId = await AddUserAsync("policy-override-admin");
+        var includedId = await AddUserAsync("policy-override-included", plainPassword: "IncludedPassword123!");
+        var excludedId = await AddUserAsync("policy-override-excluded", plainPassword: "ExcludedPassword123!");
+        var normalId = await AddUserAsync("policy-override-normal");
+
+        var adminSecret = await EnrollSelfAsync(adminId);
+        var includedSecret = await EnrollSelfAsync(includedId);
+        var excludedSecret = await EnrollSelfAsync(excludedId);
+
+        // 1) Global OFF + IncludedUserIds=[includedId], ExcludedUserIds=[excludedId]
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var updatedOff = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [includedId],
+            ExcludedUserIds = [excludedId],
+            OperatorVerificationCode = ComputeTotp(adminSecret)
+        }));
+
+        updatedOff.RequireTwoFactor.ShouldBeFalse();
+        updatedOff.IncludedUserIds.ShouldBe([includedId]);
+        updatedOff.ExcludedUserIds.ShouldBe([excludedId]);
+
+        // Included user: RequiredByPolicy=true and cannot disable self even though global is OFF.
+        var includedStatus = await Run<IMfaAccountManagementService, MfaStatusDto>(s => s.GetMyStatusAsync(includedId));
+        includedStatus.RequiredByPolicy.ShouldBeTrue();
+        await Should.ThrowAsync<MfaDisableForbiddenByPolicyException>(() => Run<IMfaAccountManagementService>(s => s.DisableSelfAsync(includedId, new DisableSelfMfaCommand
+        {
+            CurrentPassword = "IncludedPassword123!",
+            Code = ComputeTotp(includedSecret)
+        })));
+
+        // Normal user (not enrolled, not included): login succeeds directly when global is OFF.
+        var normalUser = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == normalId).SingleAsync());
+        var normalLoginOff = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(normalUser));
+        normalLoginOff.Stage.ShouldBe(LoginStages.Authenticated);
+
+        // 2) Turn Global ON while keeping ExcludedUserIds=[excludedId] (omitting lists preserves overrides).
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var updatedOn = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = true,
+            OperatorVerificationCode = ComputeTotp(adminSecret)
+        }));
+
+        updatedOn.RequireTwoFactor.ShouldBeTrue();
+        updatedOn.IncludedUserIds.ShouldBe([includedId]);
+        updatedOn.ExcludedUserIds.ShouldBe([excludedId]);
+
+        // Excluded user: RequiredByPolicy=false even though global is ON, can disable self-enrolled 2FA, and then logs in without 2FA.
+        var excludedStatus = await Run<IMfaAccountManagementService, MfaStatusDto>(s => s.GetMyStatusAsync(excludedId));
+        excludedStatus.RequiredByPolicy.ShouldBeFalse();
+
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        await Run<IMfaAccountManagementService>(s => s.DisableSelfAsync(excludedId, new DisableSelfMfaCommand
+        {
+            CurrentPassword = "ExcludedPassword123!",
+            Code = ComputeTotp(excludedSecret)
+        }));
+
+        var excludedUser = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == excludedId).SingleAsync());
+        var excludedLoginOn = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(excludedUser));
+        excludedLoginOn.Stage.ShouldBe(LoginStages.Authenticated);
+
+        // Normal user (not excluded): forced into enrollment when global is ON.
+        var normalLoginOn = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(normalUser));
+        normalLoginOn.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+
+        // 3) Move excludedId into IncludedUserIds while turning Global OFF -> immediately forced into enrollment!
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var moved = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [excludedId],
+            ExcludedUserIds = [],
+            OperatorVerificationCode = ComputeTotp(adminSecret)
+        }));
+
+        moved.RequireTwoFactor.ShouldBeFalse();
+        moved.IncludedUserIds.ShouldBe([excludedId]);
+        moved.ExcludedUserIds.ShouldBeEmpty();
+
+        var movedLogin = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(excludedUser));
+        movedLogin.Stage.ShouldBe(LoginStages.EnrollmentRequired);
+
+        // Cleanup so subsequent tests in the shared database are unaffected.
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.UpdateAsync(adminId, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [],
+            ExcludedUserIds = [],
+            OperatorVerificationCode = ComputeTotp(adminSecret)
+        }));
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private async Task<NpgsqlConnection> OpenConnectionAsync()

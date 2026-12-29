@@ -37,8 +37,10 @@ public sealed class MfaLoginChallengeService(
 
         var mfa = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
         var settings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);
+        var userPolicyMode = await MfaServiceSupport.ReadUserTwoFactorPolicyModeNoTrackingAsync(repository, user.Id, ct).ConfigureAwait(false);
+        var requiredByPolicy = MfaServiceSupport.IsTwoFactorRequiredForUser(settings?.RequireTwoFactor == true, userPolicyMode);
         var reenrollmentRequired = mfa?.ReenrollmentRequired == true;
-        var mfaApplies = mfa?.EnabledAt != null || reenrollmentRequired || settings?.RequireTwoFactor == true;
+        var mfaApplies = mfa?.EnabledAt != null || reenrollmentRequired || requiredByPolicy;
 
         if (checkRateLimit && mfaApplies)
         {
@@ -92,7 +94,7 @@ public sealed class MfaLoginChallengeService(
             };
         }
 
-        if (reenrollmentRequired || settings?.RequireTwoFactor == true)
+        if (reenrollmentRequired || requiredByPolicy)
         {
             secretProtector.EnsureMasterKeyReady();
             return await CreateEnrollmentChallengeAsync(user, ct).ConfigureAwait(false);

@@ -42,6 +42,7 @@ public sealed class MfaAccountManagementService(
 
         var mfa = await MfaServiceSupport.ReadUserMfaNoTrackingAsync(repository, userId, ct).ConfigureAwait(false);
         var settings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);
+        var userPolicyMode = await MfaServiceSupport.ReadUserTwoFactorPolicyModeNoTrackingAsync(repository, userId, ct).ConfigureAwait(false);
         var unusedCodes = await recoveryCodeStore.CountUnusedAsync(userId, ct).ConfigureAwait(false);
         var enabled = mfa?.EnabledAt != null;
         var isInteractiveAccount = user is { IsSystem: false, IsService: false };
@@ -52,7 +53,7 @@ public sealed class MfaAccountManagementService(
             FactorType = enabled ? mfa!.FactorType : null,
             EnabledAt = mfa?.EnabledAt,
             UnusedRecoveryCodeCount = unusedCodes,
-            RequiredByPolicy = isInteractiveAccount && settings?.RequireTwoFactor == true
+            RequiredByPolicy = isInteractiveAccount && MfaServiceSupport.IsTwoFactorRequiredForUser(settings?.RequireTwoFactor == true, userPolicyMode)
         };
     }
 
@@ -61,8 +62,9 @@ public sealed class MfaAccountManagementService(
         ArgumentNullException.ThrowIfNull(command);
 
         var settings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);
+        var userPolicyMode = await MfaServiceSupport.ReadUserTwoFactorPolicyModeNoTrackingAsync(repository, userId, ct).ConfigureAwait(false);
 
-        if (settings?.RequireTwoFactor == true)
+        if (MfaServiceSupport.IsTwoFactorRequiredForUser(settings?.RequireTwoFactor == true, userPolicyMode))
             throw new MfaDisableForbiddenByPolicyException();
 
         var user = await MfaServiceSupport.LoadInteractiveUserForSelfAsync(repository, userId, ct).ConfigureAwait(false);
@@ -74,8 +76,8 @@ public sealed class MfaAccountManagementService(
         await factorVerification.ExecuteWithVerifiedActiveFactorAsync(userId, command.Code, async token =>
         {
             // Acquire a row-level FOR SHARE lock on PostgreSQL (or re-read in tests) to close the READ COMMITTED TOCTOU window
-            // if an administrator enables global 2FA concurrently.
-            if (await ReadRequireTwoFactorWithShareLockAsync(token).ConfigureAwait(false))
+            // if an administrator updates global 2FA or per-user include/exclude overrides concurrently.
+            if (await IsTwoFactorRequiredForUserWithShareLockAsync(user.Id, token).ConfigureAwait(false))
                 throw new MfaDisableForbiddenByPolicyException();
 
             var mfa = await MfaServiceSupport.FindUserMfaAsync(repository, user.Id, token).ConfigureAwait(false);
@@ -259,8 +261,10 @@ public sealed class MfaAccountManagementService(
         return totalDeleted;
     }
 
-    private async Task<bool> ReadRequireTwoFactorWithShareLockAsync(CancellationToken ct)
+    private async Task<bool> IsTwoFactorRequiredForUserWithShareLockAsync(int userId, CancellationToken ct)
     {
+        bool globalRequired;
+
         if (repository.Database != null && repository.Database.IsRelational())
         {
             // The migration seeds the singleton. Lock it directly, since even an INSERT that
@@ -269,20 +273,33 @@ public sealed class MfaAccountManagementService(
                 "SELECT require_two_factor AS \"Value\" FROM authentication_settings WHERE id = {0} FOR SHARE",
                 AuthenticationSettings.SingletonId);
             var existing = await policy.ToListAsync(ct).ConfigureAwait(false);
+
             if (existing.Count != 0)
-                return existing.Single();
+            {
+                globalRequired = existing.Single();
+            }
+            else
+            {
+                await repository.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO authentication_settings (id, require_two_factor, two_factor_policy_version)
+                    VALUES ({AuthenticationSettings.SingletonId}, false, 0)
+                    ON CONFLICT (id) DO NOTHING
+                    """, ct).ConfigureAwait(false);
 
-            await repository.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO authentication_settings (id, require_two_factor, two_factor_policy_version)
-                VALUES ({AuthenticationSettings.SingletonId}, false, 0)
-                ON CONFLICT (id) DO NOTHING
-                """, ct).ConfigureAwait(false);
-
-            return (await policy.ToListAsync(ct).ConfigureAwait(false)).Single();
+                globalRequired = (await policy.ToListAsync(ct).ConfigureAwait(false)).Single();
+            }
+        }
+        else
+        {
+            var latestSettings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);
+            globalRequired = latestSettings?.RequireTwoFactor == true;
         }
 
-        var latestSettings = await MfaServiceSupport.ReadAuthenticationSettingsAsync(repository, ct).ConfigureAwait(false);
-        return latestSettings?.RequireTwoFactor == true;
+        // AuthenticationSettingsService acquires FOR UPDATE on authentication_settings before editing
+        // user_two_factor_policy, so reading the override after FOR SHARE sees the committed override state.
+        var userPolicyMode = await MfaServiceSupport.ReadUserTwoFactorPolicyModeNoTrackingAsync(repository, userId, ct).ConfigureAwait(false);
+
+        return MfaServiceSupport.IsTwoFactorRequiredForUser(globalRequired, userPolicyMode);
     }
 
     private async Task VerifyCurrentPasswordAsync(UserAccount user, string currentPassword, CancellationToken ct)

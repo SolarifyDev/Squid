@@ -446,6 +446,32 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
         (await countedValidator.ValidateAsync(pwdPrincipal)).ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
         (await countedValidator.ValidateAsync(mfaPrincipal)).ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
         counter.ExecutedCommands.ShouldBe(3);
+
+        // Verify per-user include/exclude overrides also execute in strictly 1 SQL query on PostgreSQL.
+        var overrideUserId = await AddUserAsync("jwt-override-single-query");
+        var overridePwdPrincipal = BuildPrincipal(overrideUserId, signInVersion: 0, AuthMethodValues.Password);
+
+        // Global OFF + include -> rejected with TwoFactorRequired in 1 query.
+        await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+        {
+            await repo.InsertAsync(new UserTwoFactorPolicy { UserAccountId = overrideUserId, PolicyMode = TwoFactorPolicyModes.Include });
+            await uow.SaveChangesAsync();
+        });
+        var includeResult = await countedValidator.ValidateAsync(overridePwdPrincipal);
+        includeResult.IsValid.ShouldBeFalse();
+        includeResult.ErrorKind.ShouldBe(TwoFactorErrorKinds.TwoFactorRequired);
+        counter.ExecutedCommands.ShouldBe(4);
+
+        // Global ON + exclude -> allowed in 1 query.
+        await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+        {
+            await repo.InsertAsync(new AuthenticationSettings { Id = AuthenticationSettings.SingletonId, RequireTwoFactor = true, TwoFactorPolicyVersion = 1 });
+            await repo.ExecuteUpdateAsync<UserTwoFactorPolicy>(p => p.UserAccountId == overrideUserId, s => s.SetProperty(p => p.PolicyMode, TwoFactorPolicyModes.Exclude));
+            await uow.SaveChangesAsync();
+        });
+        var excludeResult = await countedValidator.ValidateAsync(overridePwdPrincipal);
+        excludeResult.IsValid.ShouldBeTrue();
+        counter.ExecutedCommands.ShouldBe(5);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
