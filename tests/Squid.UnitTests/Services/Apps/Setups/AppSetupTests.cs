@@ -11,6 +11,7 @@ using Squid.Core.Persistence.Entities.Apps;
 using Squid.Api.Errors;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Apps;
 using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.Git;
@@ -232,6 +233,33 @@ public class AppSetupTests
     }
 
     // The mark is what keeps a value out of the log, the audit, the API description and a plan.
+    // Many proxies and MCP clients give up after 60 seconds, and a call that applies a plan does both.
+    [Fact]
+    public void AskingForTheCommitAndReadingTheRepository_FitIntoOneCall()
+    {
+        var setting = new AppSetupSetting();
+
+        (setting.CheckSourceWithin + setting.ReadSourceWithin).ShouldBeLessThanOrEqualTo(TimeSpan.FromSeconds(45));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("0123456789abcdef0123456789abcdef01234567", true)]
+    [InlineData("0123456", false)]
+    [InlineData("main", false)]
+    [InlineData("--upload-pack=x", false)]
+    public async Task ThePublishedCommit_IsAFullId_OrLeftForThePreviewToName(string commit, bool isValid) => (await new PublishAppSourceCommandValidator().ValidateAsync(new PublishAppSourceCommand { ProjectId = 1, SeenCommit = commit })).IsValid.ShouldBe(isValid);
+
+    [Fact]
+    public void PublishingTheAppsRepository_AsksForWhatPublishingANewVersionAsksFor()
+    {
+        static IEnumerable<string> Permissions(Type command) => command.GetCustomAttributes<RequiresPermissionAttribute>().Where(p => p.UnlessNamed == null).Select(p => p.Permission.ToString());
+
+        Permissions(typeof(PublishAppSourceCommand)).ShouldBe(Permissions(typeof(PublishAppCommand)), ignoreOrder: true);
+        typeof(PublishAppSourceCommand).GetCustomAttribute<ChangeRiskAttribute>()!.Risk.ShouldBe(ChangeRisk.High);
+    }
+
     [Theory]
     [InlineData(nameof(StartAppSetupCommand.AccessToken))]
     [InlineData(nameof(StartAppSetupCommand.AccessTokenUser))]
@@ -389,7 +417,7 @@ public class AppSetupTests
         var people = new Mock<IActingPersonRunner>(MockBehavior.Strict);
         store.Setup(s => s.BeginPublishAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         store.Setup(s => s.ReadVariablesAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync((false, null));
-        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), Mock.Of<IServerTaskDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<IAppSetupRepairer>(), Mock.Of<IAppSourceService>(), Mock.Of<ISquidBackgroundJobClient>(), new AppSetupSetting());
+        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<IAppSetupRepairer>(), Mock.Of<IAppSourceService>(), Mock.Of<IAppDeploymentStarter>(), new AppSetupSetting());
 
         (await publisher.PublishAsync(new AppSetupState(new AppSetupRun { Id = 7, SpaceId = 1, PackageId = "Acme", CreatedDate = DateTimeOffset.UtcNow }, null), 3, CancellationToken.None)).ShouldBeNull();
 

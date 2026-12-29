@@ -1203,6 +1203,13 @@ PublishAppCommand | the other space                                             
 PublishAppCommand | a deleted project                                            : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
 PublishAppCommand | a deleted project of the other space                         : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 PublishAppCommand | ids that do not exist                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+PublishAppSourceCommand | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+PublishAppSourceCommand | Shop in Test                                           : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+PublishAppSourceCommand | Billing in Production                                  : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+PublishAppSourceCommand | the other space                                        : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+PublishAppSourceCommand | a deleted project                                      : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+PublishAppSourceCommand | a deleted project of the other space                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+PublishAppSourceCommand | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 PublishPackageCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 PublishPackageCommand | Shop in Test                                             : -------Y Y-YY---Y -------- -------- -------- -------- -------- Y-YY---Y -------- -----Y-- --Y-Y-
 PublishPackageCommand | Shop in Production                                       : -------Y Y-Y----Y -------- -------- -------- -------- -------- Y-Y----Y -------- -----Y-Y --Y-Y-

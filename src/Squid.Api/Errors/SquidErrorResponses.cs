@@ -192,6 +192,7 @@ public static class SquidErrorResponses
         AppSetupFetchLimitReachedException => HttpStatusCode.Conflict,
         AppSourcePackageTakenException => HttpStatusCode.Conflict,
         AppSetupBusyException => HttpStatusCode.Conflict,
+        AppSourcePublishRefusedException => HttpStatusCode.Conflict,
         PackageContentChangedException => HttpStatusCode.Conflict,
         PackageAdviceNotAvailableException => HttpStatusCode.Conflict,
         PackageAdviceProviderChangedException => HttpStatusCode.Conflict,
@@ -283,6 +284,7 @@ public static class SquidErrorResponses
         PackageScriptsNotRunException => PackageScriptsNotRunException.ErrorKind,
         StepsChangedByHandException => StepsChangedByHandException.ErrorKind,
         ReleaseWithoutSettingsException => ReleaseWithoutSettingsException.ErrorKind,
+        AppSourcePublishRefusedException refused => refused.Code,
         _ => null
     };
 

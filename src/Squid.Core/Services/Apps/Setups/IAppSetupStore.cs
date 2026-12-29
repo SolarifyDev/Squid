@@ -4,13 +4,17 @@ using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.Core.Services.Publishing.PublicValueChecks;
+using Squid.Core.Settings.Apps;
 using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Apps;
 
 namespace Squid.Core.Services.Apps.Setups;
 
 /// <summary>How many runs may be open at once.</summary>
-public sealed record AppSetupLimits(int PerPerson, int PerSpace, int FetchingPerPerson, int FetchingPerSpace, int Fetching);
+public sealed record AppSetupLimits(int PerPerson, int PerSpace, int FetchingPerPerson, int FetchingPerSpace, int Fetching)
+{
+    public static AppSetupLimits Of(AppSetupSetting setting) => new(setting.MaxOpenPerPerson, setting.MaxOpenPerSpace, setting.MaxFetchingPerPerson, setting.MaxFetchingPerSpace, setting.MaxFetching);
+}
 
 /// <summary>What a run from a repository publishes, once it is stored: the version, its file, and what the source turned out to be.</summary>
 public sealed record AppSetupFetched(string Version, string PackageSha256, string Source, AppSourcePlace Place);

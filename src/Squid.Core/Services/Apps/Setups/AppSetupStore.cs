@@ -16,7 +16,14 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
 
     private const string LockSpaceSql = "SELECT pg_advisory_xact_lock(hashtext('app_setup_run'), $1)";
 
-    private const string CountOpenSql = "SELECT count(*) FILTER (WHERE user_id = $2), count(*), count(*) FILTER (WHERE user_id = $2 AND step = 'Fetch'), count(*) FILTER (WHERE step = 'Fetch'), (SELECT count(*) FROM app_setup_run WHERE step = 'Fetch' AND status IN ('Queued', 'Running', 'Waiting')) FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')";
+    /// <summary>What is open, and how many repositories are being read: by runs, and by requests.</summary>
+    private const string CountOpenSql = """
+        SELECT count(*) FILTER (WHERE user_id = $2), count(*),
+            count(*) FILTER (WHERE user_id = $2 AND step = 'Fetch') + (SELECT count(*) FROM app_source_read WHERE space_id = $1 AND user_id = $2 AND until > now()),
+            count(*) FILTER (WHERE step = 'Fetch') + (SELECT count(*) FROM app_source_read WHERE space_id = $1 AND until > now()),
+            (SELECT count(*) FROM app_setup_run WHERE step = 'Fetch' AND status IN ('Queued', 'Running', 'Waiting')) + (SELECT count(*) FROM app_source_read WHERE until > now())
+        FROM app_setup_run WHERE space_id = $1 AND status IN ('Queued', 'Running', 'Waiting')
+        """;
 
     private const string InsertSql = """
         INSERT INTO app_setup_run (space_id, user_id, api_key_id, sign_in_version, project_id, name, machine_id, package_id, version, container_port, health_path, protected_variables, status, step, seen_project_id, seen_deployment_id, source, package_sha256, max_publishes, approved_until, without_package_scripts, steps, steps_sha256, had_variables, protected_access_token)
@@ -128,7 +135,6 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
         await using var connection = await db.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        await AssistantDb.ExecuteAsync(connection, transaction, LockSpaceSql, run.SpaceId).ConfigureAwait(false);
         await EnsureWithinLimitsAsync(connection, transaction, run, limits, ct).ConfigureAwait(false);
 
         try
@@ -148,15 +154,30 @@ public sealed class AppSetupStore(AssistantDb db, ILiveSignal live) : IAppSetupS
         }
     }
 
+    private sealed record OpenRuns(long Person, long Space, long PersonFetching, long SpaceFetching, long Fetching);
+
     private static async Task EnsureWithinLimitsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AppSetupRun run, AppSetupLimits limits, CancellationToken ct)
     {
-        var open = (await AssistantDb.QueryAsync(connection, transaction, CountOpenSql, [run.SpaceId, run.UserId], r => (Person: r.GetInt64(0), Space: r.GetInt64(1), PersonFetching: r.GetInt64(2), SpaceFetching: r.GetInt64(3), Fetching: r.GetInt64(4)), ct).ConfigureAwait(false)).Single();
+        var open = await CountOpenAsync(connection, transaction, run.SpaceId, run.UserId, ct).ConfigureAwait(false);
 
         if (open.Person >= limits.PerPerson) throw new AppSetupLimitReachedException(limits.PerPerson, true);
         if (open.Space >= limits.PerSpace) throw new AppSetupLimitReachedException(limits.PerSpace, false);
 
-        if (run.Source == null) return;
+        if (run.Source != null) EnsureMayFetch(open, limits);
+    }
 
+    /// <summary>Asks the limits of reading a repository, for a read that is no run. The lock it takes holds until the transaction ends, so what is added in it is counted.</summary>
+    internal static async Task EnsureMayFetchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, int spaceId, int userId, AppSetupLimits limits, CancellationToken ct) => EnsureMayFetch(await CountOpenAsync(connection, transaction, spaceId, userId, ct).ConfigureAwait(false), limits);
+
+    private static async Task<OpenRuns> CountOpenAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, int spaceId, int userId, CancellationToken ct)
+    {
+        await AssistantDb.ExecuteAsync(connection, transaction, LockSpaceSql, spaceId).ConfigureAwait(false);
+
+        return (await AssistantDb.QueryAsync(connection, transaction, CountOpenSql, [spaceId, userId], r => new OpenRuns(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4)), ct).ConfigureAwait(false)).Single();
+    }
+
+    private static void EnsureMayFetch(OpenRuns open, AppSetupLimits limits)
+    {
         if (open.PersonFetching >= limits.FetchingPerPerson) throw new AppSetupFetchLimitReachedException(limits.FetchingPerPerson, $"You are already publishing {limits.FetchingPerPerson} apps whose repositories are still being read. Wait until one of them is read.");
         if (open.SpaceFetching >= limits.FetchingPerSpace) throw new AppSetupFetchLimitReachedException(limits.FetchingPerSpace, $"{limits.FetchingPerSpace} repositories are already being read in this space. Wait until one of them is read.");
 

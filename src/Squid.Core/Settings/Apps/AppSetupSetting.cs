@@ -36,6 +36,12 @@ public class AppSetupSetting : IConfigurationSetting
     /// <summary>The same for all spaces together: they share the workers of the servers with the deployments.</summary>
     public int MaxFetching { get; set; } = 10;
 
+    /// <summary>How long a request may ask a repository which commit it is at. A call that applies a plan does that and then reads the repository, and many callers and proxies give up after 60 seconds: the two together leave room for the rest.</summary>
+    public TimeSpan CheckSourceWithin { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a request may read a repository. A larger one is published by a run, which has more time.</summary>
+    public TimeSpan ReadSourceWithin { get; set; } = TimeSpan.FromSeconds(35);
+
     /// <summary>How long the access token of a publish that made no app is kept, so that the same person need not enter it again when they try once more.</summary>
     public TimeSpan KeepUnusedSource { get; set; } = TimeSpan.FromDays(1);
 
