@@ -22,4 +22,10 @@ public class ServerHttps : IEntity<int>
 
     public int ChangedBy { get; set; }
     public DateTimeOffset ChangedDate { get; set; }
+
+    /// <summary>When the web server is next told which name leads to which app. Null: now.</summary>
+    public DateTimeOffset? AppsDueDate { get; set; }
+
+    /// <summary>Goes up with every change to those names, so the server can tell an older list from a newer one.</summary>
+    public long AppsRevision { get; set; }
 }

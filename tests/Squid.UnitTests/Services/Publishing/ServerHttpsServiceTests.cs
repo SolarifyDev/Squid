@@ -40,7 +40,7 @@ public class ServerHttpsServiceTests
         _machines.Setup(m => m.FindMachineAsync(1, 41, It.IsAny<CancellationToken>())).ReturnsAsync(_machine);
         _store.Setup(s => s.FindAsync(41, It.IsAny<CancellationToken>())).ReturnsAsync(() => _row);
         _store.Setup(s => s.BeginAsync(It.IsAny<ServerHttps>(), It.IsAny<CancellationToken>())).ReturnsAsync((ServerHttps wanted, CancellationToken _) => { wanted.Attempt = (_row?.Attempt ?? 0) + 1; _row = wanted; return wanted.Attempt; });
-        _names.Setup(n => n.FindOnServerAsync(41, It.IsAny<CancellationToken>())).ReturnsAsync([(new AppAddress { Host = "shop.apps.example.com" }, "shop"), (new AppAddress { Host = "blog.apps.example.com" }, "blog")]);
+        _names.Setup(n => n.FindOnServerAsync(41, It.IsAny<CancellationToken>())).ReturnsAsync([new AppAddress { Host = "shop.apps.example.com" }, new AppAddress { Host = "blog.apps.example.com" }]);
         _user.Setup(u => u.Id).Returns(5);
         _time.Setup(t => t.GetUtcNow()).Returns(Now);
     }

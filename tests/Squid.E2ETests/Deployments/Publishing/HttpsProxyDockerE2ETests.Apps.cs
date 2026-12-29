@@ -21,7 +21,11 @@ public sealed partial class HttpsProxyDockerE2ETests
 {
     private const string OwnIssuer = "Caddy Local Authority";
 
+    // The longest an older agent takes until Squid knows that the script of the deployment has ended.
+    private static readonly TimeSpan AgentDelay = TimeSpan.FromSeconds(10);
+
     private readonly NamesInAList _names = new();
+    private readonly CountingSchedule _schedule = new();
     private int _httpsPort;
 
     private void StartWebServer()
@@ -49,9 +53,9 @@ public sealed partial class HttpsProxyDockerE2ETests
     private async Task<AppAddress> DeployedAsync(PublishedApp app, string name, params Machine[] servers)
     {
         var project = new Project { Id = app.ProjectId, Name = name, Json = new PublishedProjectMarker(app.PackageId, DockerfileRecipe.RecipeKind, "h").ToJson() };
-        _names.Packages[app.ProjectId] = app.PackageId;
+        var deployed = new DeployedApp(project, new Environment { Id = app.EnvironmentId, Name = "Production" }, servers.Length == 0 ? [_machine] : servers, 1);
 
-        await new AppAddresses(new OnServer(Domain), _names, Proxy).DeployedAsync(project, new Environment { Id = app.EnvironmentId, Name = "Production" }, servers.Length == 0 ? [_machine] : servers, CancellationToken.None);
+        await new AppAddresses(new OnServer(Domain), _names, _schedule, Proxy, null, null).DeployedAsync(deployed, true, CancellationToken.None);
 
         return await _names.FindAsync(app.ProjectId, app.EnvironmentId, CancellationToken.None);
     }
@@ -95,6 +99,7 @@ public sealed partial class HttpsProxyDockerE2ETests
         using var stop = new CancellationTokenSource();
         var visits = VisitAsync("my-shop", stop.Token);
         await PublishAsync(app, "two", "1.0.1");
+        await Task.Delay(AgentDelay);
         IsJoined(app.ContainerName).ShouldBeFalse("the app's own script knows nothing of https, whichever release it is of");
         await DeployedAsync(app, "My Shop");
         (await AtItsNameAsync("my-shop")).ShouldBe("two");
@@ -181,22 +186,101 @@ public sealed partial class HttpsProxyDockerE2ETests
         (await AtItsNameAsync("shop")).ShouldBe("the shop");
     }
 
+    private Task<HttpsAppsAnswer> ApplyAsync(long revision, params HttpsApp[] apps) => Proxy.ApplyAppsAsync(_machine, new HttpsApps(Domain, revision, apps, null), CancellationToken.None);
+
     [Theory]
-    [InlineData("other.example.com", "app-p1-e1 squid-x-p1-e1 shop.other.example.com")]             // not the domain of this server
-    [InlineData(Domain, "app-p1-e1 squid-x-p1-e1 shop.example.com")]
-    [InlineData(Domain, "app-p1-e1 squid-x-p1-e1 a.b." + Domain)]
-    [InlineData(Domain, "app-p1-e1 squid-x-p1-e1 shop{." + Domain)]
-    public async Task ANameThatIsNotRight_ChangesNothing(string domain, string app)
+    [InlineData("shop.example.com")]
+    [InlineData("a.b." + Domain)]
+    [InlineData("shop{." + Domain)]
+    [InlineData("-shop." + Domain)]
+    [InlineData("blog." + Domain)]      // the name of another
+    public async Task ANameThatIsNotRight_IsSaidOfItsApp_AndTheOthersAreServed(string name)
     {
         if (!DockerHost.IsUsable()) return;
 
+        using var blog = new PublishedApp();
+        await PublishAsync(blog, "the blog");
         StartWebServer();
-        var words = app.Split(' ');
+        var good = new HttpsApp("app-p1-e1", blog.ContainerName, $"blog.{Domain}");
 
-        var answer = await Proxy.ApplyAppsAsync(_machine, new HttpsApps(domain, [new HttpsApp(words[0], words[1], words[2])], null), CancellationToken.None);
+        // The certificate is there with the second try.
+        await ApplyAsync(1, good);
+        (await AtItsNameAsync("blog")).ShouldBe("the blog");
+        var answer = await ApplyAsync(2, good, new HttpsApp("app-p2-e1", "squid-x-p2-e1", name));
 
-        answer.Server.State.ShouldBe(ServerHttpsStates.Failed, _server.LastOutput);
-        Docker("exec", "squid-proxy", "ls", "/etc/caddy/apps").Output.Trim().ShouldBeEmpty();
+        answer.Server.State.ShouldBe(ServerHttpsStates.On, _server.LastOutput);
+        answer.Apps[name].State.ShouldBe(name == good.Host ? AppHttpsStates.Ready : AppHttpsStates.Failed, _server.LastOutput);
+        answer.Apps[good.Host].State.ShouldBe(AppHttpsStates.Ready, _server.LastOutput);
+        (await AtItsNameAsync("blog")).ShouldBe("the blog");
+    }
+
+    [Fact]
+    public async Task OnlyANewerWholeListForThisDomain_ChangesTheNames()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var shop = new PublishedApp();
+        await PublishAsync(shop, "the shop");
+        StartWebServer();
+        var app = new HttpsApp("app-p1-e1", shop.ContainerName, $"shop.{Domain}");
+        (await ApplyAsync(5, app)).Server.State.ShouldBe(ServerHttpsStates.On, _server.LastOutput);
+        var before = Sites();
+        before.ShouldContain("shop.");
+
+        // An older list, that comes late.
+        var older = await ApplyAsync(4);
+        (older.Server.State, older.Apps.Count).ShouldBe((ServerHttpsStates.On, 0), _server.LastOutput);
+        Sites().ShouldBe(before);
+
+        // One line of it was lost on the way.
+        var cut = HttpsProxyOnServer.AppsScript($"e2e/{_machine.Id}", new HttpsApps(Domain, 6, [app], null), new Core.Settings.Publishing.HttpsProxySetting()).Replace("APP_COUNT=1", "APP_COUNT=2");
+        (await _server.RunAsync(_machine, cut, Squid.Message.Models.Deployments.Execution.ScriptSyntax.Bash, CancellationToken.None)).Success.ShouldBeFalse();
+        Sites().ShouldBe(before);
+
+        (await Proxy.ApplyAppsAsync(_machine, new HttpsApps("other.example.com", 7, [], null), CancellationToken.None)).Server.State.ShouldBe(ServerHttpsStates.Failed);
+        Sites().ShouldBe(before);
+
+        // What cannot be read is not taken for empty.
+        DockerWorks("exec", "squid-proxy", "sh", "-c", "mv /etc/caddy/apps/squid.caddy /etc/caddy/kept && mkdir /etc/caddy/apps/squid.caddy");
+        (await ApplyAsync(8)).Server.State.ShouldBe(ServerHttpsStates.Failed, _server.LastOutput);
+        IsJoined(shop.ContainerName).ShouldBeTrue();
+        DockerWorks("exec", "squid-proxy", "sh", "-c", "rmdir /etc/caddy/apps/squid.caddy && mv /etc/caddy/kept /etc/caddy/apps/squid.caddy");
+
+        (await ApplyAsync(9)).Server.State.ShouldBe(ServerHttpsStates.On, _server.LastOutput);
+        Sites().ShouldNotContain("shop.");
+        IsJoined(shop.ContainerName).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AnAppThatDoesNotAnswerAtItsName_IsNotSaidToBeReady()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var shop = new PublishedApp();
+        await PublishAsync(shop, "the shop");
+        StartWebServer();
+        (await DeployedAsync(shop, "shop")).State.ShouldBe(AppHttpsStates.Ready, _server.LastOutput);
+
+        DockerWorks("stop", "-t", "1", shop.ContainerName);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        (await ApplyAsync(100, new HttpsApp($"app-p{shop.ProjectId}-e{shop.EnvironmentId}", shop.ContainerName, $"shop.{Domain}"))).Apps[$"shop.{Domain}"].ShouldBe(new HttpsAppState(AppHttpsStates.Failed, AppHttpsProblems.AppNotThere), _server.LastOutput);
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(45), "the web server itself waits a minute for an app; asking it does not");
+    }
+
+    private sealed class CountingSchedule : IAppAddressSchedule
+    {
+        private long _revision;
+
+        public Task ExpectChangeAsync(IReadOnlyCollection<int> machineIds, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<List<int>> FindDueAsync(int atMost, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<long?> TakeAsync(int machineId, bool onlyWhenDue, CancellationToken ct) => Task.FromResult<long?>(++_revision);
+
+        public Task<bool> IsDeployingAsync(int machineId, int? exceptTaskId, CancellationToken ct) => Task.FromResult(false);
+
+        public Task EndAsync(int machineId, long revision, bool again, CancellationToken ct) => Task.CompletedTask;
     }
 
     private sealed class OnServer(string domain) : IServerHttpsStore
@@ -212,11 +296,9 @@ public sealed partial class HttpsProxyDockerE2ETests
     {
         private readonly List<AppAddress> _rows = [];
 
-        public Dictionary<int, string> Packages { get; } = new();
-
         public Task<AppAddress> FindAsync(int projectId, int environmentId, CancellationToken ct) => Task.FromResult(_rows.FirstOrDefault(r => r.ProjectId == projectId && r.EnvironmentId == environmentId));
 
-        public Task<List<(AppAddress Address, string PackageId)>> FindOnServerAsync(int machineId, CancellationToken ct) => Task.FromResult(_rows.Select(r => (r, Packages[r.ProjectId])).ToList());
+        public Task<List<AppAddress>> FindOnServerAsync(int machineId, CancellationToken ct) => Task.FromResult(_rows.ToList());
 
         public Task<AppAddress> GiveAsync(AppAddress wanted, IReadOnlyList<string> hosts, CancellationToken ct)
         {

@@ -23,8 +23,8 @@ public interface IHttpsProxyOnServer : IScopedDependency
     Task<HttpsAppsAnswer> ApplyAppsAsync(Machine machine, HttpsApps apps, CancellationToken ct);
 }
 
-/// <summary>The apps with a name under the domain, and the name whose certificate is waited for: null for none.</summary>
-public sealed record HttpsApps(string Domain, IReadOnlyList<HttpsApp> Apps, string WaitFor);
+/// <summary>The apps with a name under the domain, and the name whose certificate is waited for: null for none. A server that was told a list with a higher <paramref name="Revision"/> keeps that one.</summary>
+public sealed record HttpsApps(string Domain, long Revision, IReadOnlyList<HttpsApp> Apps, string WaitFor);
 
 /// <summary>What an app is called on the network of the web server, its container, and its name.</summary>
 public sealed record HttpsApp(string Alias, string Container, string Host);
@@ -68,6 +68,8 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
     {
         ["OwnerB64"] = Base64(owner),
         ["DomainB64"] = Base64(apps.Domain),
+        ["Revision"] = apps.Revision.ToString(CultureInfo.InvariantCulture),
+        ["AppCount"] = Number(apps.Apps.Count),
         ["AppsB64"] = Optional(string.Join('\n', apps.Apps.Select(a => $"{a.Alias} {a.Container} {a.Host}"))),
         ["WaitForB64"] = Optional(apps.WaitFor),
         ["CertificateSeconds"] = Number((int)setting.CertificatePatience.TotalSeconds),

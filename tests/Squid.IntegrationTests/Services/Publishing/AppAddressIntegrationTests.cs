@@ -5,6 +5,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Https;
 using Squid.IntegrationTests.Helpers;
@@ -61,11 +62,11 @@ public class AppAddressIntegrationTests : IntegrationTestBase<AppAddressIntegrat
         public Task<HttpsAppsAnswer> ApplyAppsAsync(Machine machine, HttpsApps apps, CancellationToken ct) => Task.FromResult(new HttpsAppsAnswer(new HttpsProxyAnswer(ServerHttpsStates.On), apps.Apps.ToDictionary(a => a.Host, _ => new HttpsAppState(AppHttpsStates.Ready))));
     }
 
-    private Task DeployedAsync(Project app, Environment environment, params Machine[] servers) => Run<IAppAddresses>(a => a.DeployedAsync(app, environment, servers, CancellationToken.None), b => b.RegisterType<ReadyServer>().As<IHttpsProxyOnServer>());
+    private Task DeployedAsync(Project app, Environment environment, params Machine[] servers) => Run<IAppAddresses>(a => a.DeployedAsync(new DeployedApp(app, environment, servers, 0), true, CancellationToken.None), b => b.RegisterType<ReadyServer>().As<IHttpsProxyOnServer>());
 
     private Task<AppAddress> FindAsync(Project app, Environment environment) => Run<IAppAddressStore, AppAddress>(s => s.FindAsync(app.Id, environment.Id, CancellationToken.None));
 
-    private async Task<List<string>> NamesOnAsync(Machine server) => (await Run<IAppAddressStore, List<(AppAddress Address, string PackageId)>>(s => s.FindOnServerAsync(server.Id, CancellationToken.None))).Select(a => $"{a.PackageId} {a.Address.Host}").ToList();
+    private async Task<List<string>> NamesOnAsync(Machine server) => (await Run<IAppAddressStore, List<AppAddress>>(s => s.FindOnServerAsync(server.Id, CancellationToken.None))).Select(a => $"{a.Container} {a.Host}").ToList();
 
     [Fact]
     public async Task ANameIsGivenOnce_AndStays_AndTheNextOneGetsAnother()
@@ -113,7 +114,7 @@ public class AppAddressIntegrationTests : IntegrationTestBase<AppAddressIntegrat
         await DeployedAsync(app, environment, to);
 
         (await NamesOnAsync(from)).ShouldBeEmpty();
-        (await NamesOnAsync(to)).ShouldBe([$"acme.shop shop.{Domain}"]);
+        (await NamesOnAsync(to)).ShouldBe([$"squid-acme-shop-p{app.Id}-e{environment.Id} shop.{Domain}"]);
     }
 
     [Theory]
@@ -157,6 +158,126 @@ public class AppAddressIntegrationTests : IntegrationTestBase<AppAddressIntegrat
 
         (await NamesOnAsync(server)).Count.ShouldBe(left);
         (await NamesOnAsync(another)).Count.ShouldBe(1);
+    }
+
+    // ── What is still to be told ──
+
+    private Task<T> ScheduleAsync<T>(Func<IAppAddressSchedule, Task<T>> ask) => Run<IAppAddressSchedule, T>(ask);
+
+    private Task<bool> IsDueAsync(Machine server) => ScheduleAsync(async s => (await s.FindDueAsync(1000, CancellationToken.None)).Contains(server.Id));
+
+    private Task SetDueAsync(Machine server, TimeSpan fromNow) => Run<IRepository>(r => r.ExecuteUpdateAsync<ServerHttps>(h => h.MachineId == server.Id, s => s.SetProperty(h => h.AppsDueDate, DateTimeOffset.UtcNow + fromNow)));
+
+    private Task<TimeSpan> DueInAsync(Machine server) => Run<IServerHttpsStore, TimeSpan>(async s => (await s.FindAsync(server.Id, CancellationToken.None)).AppsDueDate.GetValueOrDefault() - DateTimeOffset.UtcNow);
+
+    [Fact]
+    public async Task ADueServer_IsTakenOnce_AndComesBackWhenNobodyEndsIt()
+    {
+        var server = await ServerAsync();
+        (await IsDueAsync(server)).ShouldBeTrue("nothing was told yet");
+
+        var taken = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => ScheduleAsync(s => s.TakeAsync(server.Id, true, CancellationToken.None))));
+
+        taken.Count(t => t != null).ShouldBe(1);
+        (await IsDueAsync(server)).ShouldBeFalse();
+        (await DueInAsync(server)).ShouldBeInRange(TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(5));
+    }
+
+    [Theory]
+    [InlineData(true, 1, 3)]
+    [InlineData(false, 55, 61)]
+    public async Task AfterAnEnd_ItIsDueAgain_SoonOrInAnHour(bool again, int from, int to)
+    {
+        var server = await ServerAsync();
+        var revision = await ScheduleAsync(s => s.TakeAsync(server.Id, true, CancellationToken.None));
+
+        await Run<IAppAddressSchedule>(s => s.EndAsync(server.Id, revision!.Value, again, CancellationToken.None));
+
+        (await DueInAsync(server)).ShouldBeInRange(TimeSpan.FromMinutes(from), TimeSpan.FromMinutes(to));
+    }
+
+    [Fact]
+    public async Task AChangeWhileAServerIsTold_IsNotForgotten()
+    {
+        var server = await ServerAsync();
+        var revision = await ScheduleAsync(s => s.TakeAsync(server.Id, true, CancellationToken.None));
+
+        await Run<IAppAddressSchedule>(s => s.ExpectChangeAsync([server.Id], CancellationToken.None));
+        await Run<IAppAddressSchedule>(s => s.EndAsync(server.Id, revision!.Value, false, CancellationToken.None));
+
+        (await DueInAsync(server)).ShouldBeLessThan(TimeSpan.FromMinutes(3));
+    }
+
+    [Fact]
+    public async Task EachNumberIsHigher_AlsoAfterABackupWasRestored()
+    {
+        var server = await ServerAsync();
+        var first = await ScheduleAsync(s => s.TakeAsync(server.Id, false, CancellationToken.None));
+        var second = await ScheduleAsync(s => s.TakeAsync(server.Id, false, CancellationToken.None));
+        await Run<IRepository>(r => r.ExecuteUpdateAsync<ServerHttps>(h => h.MachineId == server.Id, s => s.SetProperty(h => h.AppsRevision, 0)));
+
+        var third = await ScheduleAsync(s => s.TakeAsync(server.Id, false, CancellationToken.None));
+
+        second!.Value.ShouldBeGreaterThan(first!.Value);
+        third!.Value.ShouldBeGreaterThan(second.Value);
+    }
+
+    [Theory]
+    [InlineData(ServerHttpsStates.Starting)]
+    [InlineData(ServerHttpsStates.Stopping)]
+    [InlineData(ServerHttpsStates.Failed)]
+    public async Task AServerWhoseHttpsIsNotOn_IsNeverTold(string state)
+    {
+        var server = await ServerAsync(state);
+
+        (await IsDueAsync(server)).ShouldBeFalse();
+        (await ScheduleAsync(s => s.TakeAsync(server.Id, false, CancellationToken.None))).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(TaskState.Executing, true)]
+    [InlineData(TaskState.Cancelling, true)]
+    [InlineData(TaskState.Paused, true)]
+    [InlineData(TaskState.Cancelled, false)]
+    [InlineData(TaskState.Failed, false)]
+    public async Task ADeploymentThatCanStillChangeContainers_IsSeen(string state, bool expected)
+    {
+        var (server, another) = (await ServerAsync(), await ServerAsync());
+        var environment = await EnvironmentAsync("Production");
+        var (app, blog) = (await AppAsync("shop"), await AppAsync("blog"));
+        await DeployedAsync(app, environment, server);
+        await DeployedAsync(blog, environment, another);
+        var task = await MakeAsync(async (repository, unitOfWork) =>
+        {
+            var made = await new TestDataBuilder(repository, unitOfWork).CreateServerTaskAsync(state);
+            (made.ProjectId, made.EnvironmentId) = (app.Id, environment.Id);
+            await unitOfWork.SaveChangesAsync();
+
+            return made;
+        });
+
+        (await ScheduleAsync(s => s.IsDeployingAsync(server.Id, null, CancellationToken.None))).ShouldBe(expected);
+        (await ScheduleAsync(s => s.IsDeployingAsync(server.Id, task.Id, CancellationToken.None))).ShouldBeFalse();
+        (await ScheduleAsync(s => s.IsDeployingAsync(another.Id, null, CancellationToken.None))).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ADeploymentThatWasStopped_IsFollowedByTheNextSweep()
+    {
+        var server = await ServerAsync();
+        var environment = await EnvironmentAsync("Production");
+        var app = await AppAsync("shop");
+
+        await Run<IAppAddresses>(a => a.DeployingAsync(new DeployedApp(app, environment, [server], 0), CancellationToken.None));
+        (await FindAsync(app, environment)).State.ShouldBe(AppHttpsStates.Waiting);
+        (await DueInAsync(server)).ShouldBeLessThan(TimeSpan.FromMinutes(3));
+
+        await SetDueAsync(server, TimeSpan.FromSeconds(-1));
+        await Run<IRepository>(r => r.ExecuteUpdateAsync<Machine>(m => m.Id == server.Id, s => s.SetProperty(m => m.Endpoint, """{"CommunicationStyle":"TentaclePolling"}""")));
+        await Run<IAppAddresses>(a => a.ApplyDueAsync(server.Id, CancellationToken.None), b => b.RegisterType<ReadyServer>().As<IHttpsProxyOnServer>());
+
+        (await FindAsync(app, environment)).State.ShouldBe(AppHttpsStates.Ready);
+        (await IsDueAsync(server)).ShouldBeFalse();
     }
 
     [Theory]

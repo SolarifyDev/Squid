@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS app_address (
     machine_id      integer      NOT NULL REFERENCES machine (id) ON DELETE CASCADE,
     project_id      integer      NOT NULL REFERENCES project (id) ON DELETE CASCADE,
     environment_id  integer      NOT NULL REFERENCES environment (id) ON DELETE CASCADE,
+    container       text         NOT NULL,
     host            text         NOT NULL,
     state           varchar(20)  NOT NULL,
     problem_code    varchar(50)  NULL
@@ -12,3 +13,7 @@ CREATE TABLE IF NOT EXISTS app_address (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_app_address_host ON app_address (host);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_app_address_app ON app_address (project_id, environment_id);
 CREATE INDEX IF NOT EXISTS ix_app_address_machine ON app_address (machine_id);
+
+-- When the web server of a server is next told which name leads to which app (nothing: now), and the number of the last change, which goes up only: the server refuses an older list than the one it has.
+ALTER TABLE server_https ADD COLUMN IF NOT EXISTS apps_due_date timestamptz NULL;
+ALTER TABLE server_https ADD COLUMN IF NOT EXISTS apps_revision bigint NOT NULL DEFAULT 0;

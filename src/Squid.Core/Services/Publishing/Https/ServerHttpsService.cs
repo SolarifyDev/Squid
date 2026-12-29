@@ -139,7 +139,7 @@ public sealed class ServerHttpsService(IAppPlacementDataProvider machines, IServ
 
         var apps = await names.FindOnServerAsync(machine.Id, ct).ConfigureAwait(false);
 
-        return new ServerHttpsDto { State = state, Names = apps.Select(a => a.Address.Host).Order(StringComparer.Ordinal).ToList(), BaseDomain = https.BaseDomain, Code = code, Message = ServerHttpsWords.Of(code, https.ResultDetail, https.BaseDomain), ChangedDate = https.ChangedDate, Refusal = refusal };
+        return new ServerHttpsDto { State = state, Names = apps.Select(a => a.Host).Order(StringComparer.Ordinal).ToList(), BaseDomain = https.BaseDomain, Code = code, Message = ServerHttpsWords.Of(code, https.ResultDetail, https.BaseDomain), ChangedDate = https.ChangedDate, Refusal = refusal };
     }
 
     private static RecordEventRequest ChangedEvent(Machine machine, string domain, string state) => new()

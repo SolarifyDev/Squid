@@ -105,7 +105,7 @@ public class HttpsProxyOnServerTests : IDisposable
 
         _scripts.Setup(s => s.RunAsync(_machine, It.IsAny<string>(), ScriptSyntax.Bash, It.IsAny<CancellationToken>())).ReturnsAsync(new ScriptExecutionResult { Success = true, LogLines = [Line("a", "waiting"), Line("a", "ready"), Line("b", "failed", "limit_reached"), Line("c", "failed", "nonsense"), Line("d", "nonsense"), Line("", "ready"), Line("e", "failed", "app_not_there"), $"##squid[httpsAnswer state=\"{B64("on")}\"]"] });
 
-        var answer = await Server().ApplyAppsAsync(_machine, new HttpsApps("apps.example.com", [], null), CancellationToken.None);
+        var answer = await Server().ApplyAppsAsync(_machine, new HttpsApps("apps.example.com", 1, [], null), CancellationToken.None);
 
         answer.Server.ShouldBe(new HttpsProxyAnswer(ServerHttpsStates.On));
         answer.Apps.OrderBy(a => a.Key).Select(a => (a.Key, a.Value.State, a.Value.Code)).ShouldBe([("a", "ready", null), ("b", "failed", "limit_reached"), ("c", "failed", "unknown"), ("e", "failed", "app_not_there")]);
