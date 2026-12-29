@@ -18,6 +18,9 @@ public static class BuildPlan
 
     private const string Template = "Build";
 
+    /// <summary>Builds an image from a Dockerfile text and a folder beside it. The template before it sets the settings and defines <c>prepare_image</c> and <c>open_build_folder</c>.</summary>
+    private const string ImageTemplate = "BuildImage";
+
     /// <summary>What the container recipes declare, and that the app gets its variables.</summary>
     public static RecipeDeclaration Declaration { get; } = new()
     {
@@ -44,7 +47,7 @@ public static class BuildPlan
 
         AppVariables.AddValues(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, AppVariables.ScriptParts(context)));
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, [ImageTemplate, .. AppVariables.ScriptParts(context)]));
 
         return AppVariables.AskFor(context, plan);
     }

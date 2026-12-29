@@ -14,7 +14,7 @@ internal sealed record PublicValue(string Name, string File, int Line, string Va
 }
 
 /// <summary>
-/// Finds the lines of an environment file that reach a build, exactly those the build script keeps (<c>public_lines</c> in Build.sh), and says which hold something that does not belong there.
+/// Finds the lines of an environment file that reach a build, exactly those the build script keeps (<c>public_lines</c> in BuildImage.sh), and says which hold something that does not belong there.
 /// It judges each line by itself, as the script does: a key over several lines is told by its first one.
 /// </summary>
 internal static class PublicValues
