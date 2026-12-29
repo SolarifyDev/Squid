@@ -1468,6 +1468,25 @@ GetServerCertificateRotationRequest | in Main | a : Data(RetiredThumbprints[] Co
 GetServerCertificateRotationRequest | in Main | b : PermissionDeniedException
 GetServerConfigurationRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 GetServerConfigurationRequest | in Main | a : answered
+GetServerHttpsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetServerHttpsRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetServerHttpsRequest | naming nothing | b : PermissionDeniedException
+GetServerHttpsRequest | Shop in Test : aaaaaabaaabbaabaaaaaaaab
+GetServerHttpsRequest | Shop in Test | a : answered
+GetServerHttpsRequest | Shop in Test | b : PermissionDeniedException
+GetServerHttpsRequest | Shop in Production : aaaabbaaaabbaabaaaaaaaab
+GetServerHttpsRequest | Shop in Production | a : answered
+GetServerHttpsRequest | Shop in Production | b : PermissionDeniedException
+GetServerHttpsRequest | Billing in Production : aaaabbaaaabbaabaaaaaaaab
+GetServerHttpsRequest | Billing in Production | a : answered
+GetServerHttpsRequest | Billing in Production | b : PermissionDeniedException
+GetServerHttpsRequest | the other space : abbbbbbbabccbbcaabbabbac
+GetServerHttpsRequest | the other space | a : DeploymentEntityNotFoundException
+GetServerHttpsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetServerHttpsRequest | the other space | c : PermissionDeniedException
+GetServerHttpsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetServerHttpsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetServerHttpsRequest | ids that do not exist | b : PermissionDeniedException
 GetServerTaskDetailsRequest | naming nothing : abbbbbbbabbbbbbbbbbabbab
 GetServerTaskDetailsRequest | naming nothing | a : answered
 GetServerTaskDetailsRequest | naming nothing | b : PermissionDeniedException

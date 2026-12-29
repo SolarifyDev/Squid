@@ -1,0 +1,25 @@
+namespace Squid.Core.Persistence.Entities.Deployments;
+
+/// <summary>That a server gives its apps an https address, by a web server Squid runs there.</summary>
+public class ServerHttps : IEntity<int>
+{
+    public int Id { get; set; }
+
+    public int SpaceId { get; set; }
+    public int MachineId { get; set; }
+
+    /// <summary>Every name under it leads to this server.</summary>
+    public string BaseDomain { get; set; }
+
+    /// <summary>One of <see cref="Squid.Message.Models.Machines.ServerHttpsStates"/>, never "off": then there is no row.</summary>
+    public string State { get; set; }
+
+    public string ResultCode { get; set; }
+    public string ResultDetail { get; set; }
+
+    /// <summary>Goes up with everything a person asks for, so what an earlier request ended with is not taken for the answer to this one.</summary>
+    public int Attempt { get; set; }
+
+    public int ChangedBy { get; set; }
+    public DateTimeOffset ChangedDate { get; set; }
+}

@@ -271,6 +271,36 @@ public class MachineController : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>Whether the apps of a server get https addresses, how far turning it on is, and why it did not work.</summary>
+    [CanonicalRoute("GET", "{machineId:int}/https")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetServerHttpsResponse))]
+    public async Task<IActionResult> GetServerHttpsAsync([FromRoute] int machineId, CancellationToken ct)
+    {
+        var response = await _mediator.RequestAsync<GetServerHttpsRequest, GetServerHttpsResponse>(new GetServerHttpsRequest { MachineId = machineId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Starts a web server on ports 80 and 443 that gives the apps https addresses. Answers at once; the GET says how it went.</summary>
+    [CanonicalRoute("PUT", "{machineId:int}/https")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TurnOnServerHttpsResponse))]
+    public async Task<IActionResult> TurnOnServerHttpsAsync([FromBody] TurnOnServerHttpsCommand command, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TurnOnServerHttpsCommand, TurnOnServerHttpsResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Gives back ports 80 and 443. Answers at once; the GET says how it went.</summary>
+    [CanonicalRoute("DELETE", "{machineId:int}/https")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(TurnOffServerHttpsResponse))]
+    public async Task<IActionResult> TurnOffServerHttpsAsync([FromRoute] int machineId, CancellationToken ct)
+    {
+        var response = await _mediator.SendAsync<TurnOffServerHttpsCommand, TurnOffServerHttpsResponse>(new TurnOffServerHttpsCommand { MachineId = machineId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     [HttpPost("{machineId:int}/health-check")]
     [CanonicalRoute("POST", "{machineId:int}/health-checks")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(RunMachineHealthCheckResponse))]

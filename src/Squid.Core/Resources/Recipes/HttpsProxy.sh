@@ -1,0 +1,64 @@
+
+# ---- What Squid's web server on this server is called, and whose it is --------------------------------------------------------
+# Everything has a fixed name and a label with the number of this server in Squid. What has the name and not the label is somebody else's, and is never touched.
+PROXY=squid-proxy
+NETWORK=squid-proxy
+CONFIG=squid-proxy-config
+DATA=squid-proxy-data
+
+read_squid_var OWNER "the number of the server" {{OwnerB64}}
+
+# answer STATE [KEY VALUE ...]: what the server reads.
+answer() { report httpsAnswer state "$@"; }
+
+# refuse CODE DETAIL MESSAGE: ends, and says why.
+refuse() {
+  answer failed code "$1" detail "$2"
+  fail "$3"
+}
+
+require_docker() {
+  command -v docker >/dev/null 2>&1 || refuse no_docker "" "Docker was not found on this server."
+  docker ps -q >/dev/null || refuse no_docker "" "Docker did not answer."
+}
+
+# is_there KIND NAME: by its exact name.
+is_there() {
+  local names
+
+  case "$1" in
+    container) names="$(docker ps -a --format '{{.Names}}')" ;;
+    *) names="$(docker "$1" ls --format '{{.Name}}')" ;;
+  esac || refuse unknown "" "Docker did not say which $1s there are."
+
+  case $'\n'"$names"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; esac
+
+  return 1
+}
+
+# owner_of KIND NAME: empty when it is not there, "?" when it says nothing of an owner.
+owner_of() {
+  local labels=.Labels owner
+
+  is_there "$1" "$2" || return 0
+  if [ "$1" = container ]; then labels=.Config.Labels; fi
+
+  owner="$(docker "$1" inspect --format "{{index $labels \"squid.https\"}}" "$2")" || refuse unknown "" "Docker did not say whose $1 '$2' is."
+  printf '%s' "${owner:-?}"
+}
+
+require_ours() {
+  local thing owner
+
+  for thing in "container $PROXY" "network $NETWORK" "volume $CONFIG" "volume $DATA"; do
+    owner="$(owner_of ${thing})" || { printf '%s\n' "$owner"; exit 1; }
+
+    if [ -n "$owner" ] && [ "$owner" != "$OWNER" ]; then refuse not_ours "$thing" "The $thing on this server was not made for it by Squid. Nothing was changed."; fi
+  done
+}
+
+remove_proxy() {
+  if ! is_there container "$PROXY"; then return 0; fi
+
+  docker rm -f "$PROXY" >/dev/null || refuse unknown "" "Docker did not remove the container '$PROXY'."
+}

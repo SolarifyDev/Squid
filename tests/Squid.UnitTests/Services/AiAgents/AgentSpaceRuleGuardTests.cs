@@ -22,6 +22,7 @@ public class AgentSpaceRuleGuardTests
     [
         "AdvanceAppSetupCommand",
         "AnswerPackageAdviceCommand",
+        "ApplyServerHttpsCommand",
         "ApprovePlanCommand",
         "CancelAssistantRunCommand",
         "ChangePasswordCommand",

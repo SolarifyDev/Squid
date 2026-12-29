@@ -23,7 +23,7 @@ public class DockerHostTests
         var builds = from node in Enum.GetValues<NodeRelease>() from manager in Enum.GetValues<BuildPackageManager>() from kind in Enum.GetValues<BuildKind>() select BuildDockerfile.Images(new BuildChoices { Node = node, PackageManager = manager, Kind = kind });
         var pulled = LinesOfTheWorkflow().Single(l => l.Trim().StartsWith("IMAGES: ", StringComparison.Ordinal)).Trim()["IMAGES: ".Length..].Split(' ');
 
-        pulled.ShouldBe(builds.SelectMany(i => i).Append("busybox:latest").Distinct(), ignoreOrder: true);
+        pulled.ShouldBe(builds.SelectMany(i => i).Append("busybox:latest").Append(HttpsProxyDockerE2ETests.PebbleImage).Distinct(), ignoreOrder: true);
     }
 
     // One condition and its opposite: whatever is added later runs in one of the two jobs, and in no more than one.

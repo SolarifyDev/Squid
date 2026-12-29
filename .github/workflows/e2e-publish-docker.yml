@@ -43,7 +43,7 @@ jobs:
     env:
       NUGET_CONFIG: ${{ github.workspace }}/NuGet.Config
       # Every image the tests use. They are here before the tests start, so a slow registry fails no test.
-      IMAGES: busybox:latest caddy:2.11.9 node:22.24.0 node:24.24.0 oven/bun:1.5.0
+      IMAGES: busybox:latest caddy:2.11.9 node:22.24.0 node:24.24.0 oven/bun:1.5.0 ghcr.io/letsencrypt/pebble:2.10.3
 
     services:
       postgres:

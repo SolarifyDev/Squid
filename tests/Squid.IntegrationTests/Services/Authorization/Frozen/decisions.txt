@@ -102,6 +102,7 @@ AnswerPackageAdviceCommand | in Main                                            
 ApplyPlanCommand | in Main                                                       : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in Other                                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApplyPlanCommand | in no space                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+ApplyServerHttpsCommand | in Main                                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ApprovePlanCommand | in Main                                                     : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 AssignRoleToTeamCommand | naming nothing                                         : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 AssignRoleToTeamCommand | Shop in Test                                           : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
@@ -918,6 +919,12 @@ GetRunbooksRequest | ids that do not exist                                      
 GetSecretSlotRequest | in Main                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetServerCertificateRotationRequest | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetServerConfigurationRequest | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetServerHttpsRequest | naming nothing                                           : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetServerHttpsRequest | Shop in Test                                             : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY --YY-YYY YYYYY-
+GetServerHttpsRequest | Shop in Production                                       : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YY-YYY YYYYY-
+GetServerHttpsRequest | Billing in Production                                    : -------Y YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY YYY--YYY --YY-YYY YYYYY-
+GetServerHttpsRequest | the other space                                          : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY --xx-YYx xYxxY-
+GetServerHttpsRequest | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetServerTaskDetailsRequest | naming nothing                                     : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- -Y--Y-
 GetServerTaskDetailsRequest | Shop in Test                                       : YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
 GetServerTaskDetailsRequest | Shop in Production                                 : YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY YYY---YY -------- YYY---YY YYY---YY --YY-YYY YYY-Y-
@@ -1484,6 +1491,18 @@ TestSavedDeploymentAccountCommand | naming nothing                              
 TestSavedDeploymentAccountCommand | Shop in Test                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 TestSavedDeploymentAccountCommand | the other space                              : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- -----Y-x -YxxY-
 TestSavedDeploymentAccountCommand | ids that do not exist                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
+TurnOffServerHttpsCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
+TurnOffServerHttpsCommand | Shop in Test                                         : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY -----Y-Y -YYYY-
+TurnOffServerHttpsCommand | Shop in Production                                   : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
+TurnOffServerHttpsCommand | Billing in Production                                : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
+TurnOffServerHttpsCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
+TurnOffServerHttpsCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
+TurnOnServerHttpsCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
+TurnOnServerHttpsCommand | Shop in Test                                          : -------Y YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY -------- YYYYY-YY -----Y-Y -YYYY-
+TurnOnServerHttpsCommand | Shop in Production                                    : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
+TurnOnServerHttpsCommand | Billing in Production                                 : -------Y YYY--YYY -------- -------- -------- YYY--YYY YYY--YYY -------- YYY--YYY -----Y-Y -YYYY-
+TurnOnServerHttpsCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
+TurnOnServerHttpsCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 UpdateAssistantEngineSettingsCommand | in Main                                   : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 UpdateAssistantModelSettingsCommand | in Main                                    : -------Y -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 UpdateCertificateCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-

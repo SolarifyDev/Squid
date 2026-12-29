@@ -35,6 +35,7 @@ public class MessagesWithoutPermissionTests
         ["AdvanceAppSetupCommand"] = Because.SentOnlyBySquid,
         ["AnswerPackageAdviceCommand"] = Because.SentOnlyBySquid,
         ["ApplyPlanCommand"] = Because.ChecksInside,
+        ["ApplyServerHttpsCommand"] = Because.SentOnlyBySquid,
         ["ApprovePlanCommand"] = Because.OnlyTheCallersOwn,
         ["CancelAssistantRunCommand"] = Because.OnlyTheCallersOwn,
         ["ChangePasswordCommand"] = Because.ChecksInside,

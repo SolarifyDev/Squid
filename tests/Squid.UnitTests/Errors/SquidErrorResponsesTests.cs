@@ -36,6 +36,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Packages.Storage.Exceptions;
 using Squid.Core.Services.Packages.Versioning.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
+using Squid.Core.Services.Publishing.Https;
 using Squid.Core.Services.Publishing.ServerVolumes;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Spaces.Exceptions;
@@ -153,6 +154,7 @@ public class SquidErrorResponsesTests
         { typeof(AppAlreadyExistsException), HttpStatusCode.Conflict },
         { typeof(AppUploadRefusedException), HttpStatusCode.Conflict },
         { typeof(AppVersionNotDeletableException), HttpStatusCode.Conflict },
+        { typeof(ServerHttpsRefusedException), HttpStatusCode.Conflict },
         { typeof(KeptFilesNotDeletableException), HttpStatusCode.Conflict },
         { typeof(KeptFilesServerException), HttpStatusCode.Conflict },
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
