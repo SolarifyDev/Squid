@@ -111,6 +111,13 @@ AssignRoleToTeamCommand | a system team                                         
 AutoMachineHealthCheckCommand | in Main                                          : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 AutoMachineHealthCheckCommand | in Other                                         : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------Y ----YYY- -Y--Y-
 AutoMachineHealthCheckCommand | in no space                                      : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+BackUpAppDatabaseCommand | naming nothing                                        : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y YYYYY-
+BackUpAppDatabaseCommand | Shop in Test                                          : -------Y YYYYY-YY YYYYY-YY -------- -------- -------- -------- YYYYY-YY YYYYY-YY --Y--Y-Y YYY-Y-
+BackUpAppDatabaseCommand | Billing in Production                                 : -------Y Y--Y-YYY Y--Y-YYY -------- -------- -------- -------- Y--Y-YYY Y--Y-YYY -----Y-Y --Y-Y-
+BackUpAppDatabaseCommand | the other space                                       : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x x-xxY-
+BackUpAppDatabaseCommand | a deleted project                                     : -------Y Y--Y---Y Y--Y---Y -------- -------- -------- -------- Y--Y---Y Y--Y---Y -----Y-Y --YYY-
+BackUpAppDatabaseCommand | a deleted project of the other space                  : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x x-xxY-
+BackUpAppDatabaseCommand | ids that do not exist                                 : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y YYYYY-
 BuiltInPackageListRequest | in Main                                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 BuiltInPackageListRequest | in Other                                             : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
 BuiltInPackageListRequest | in no space                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -522,6 +529,13 @@ GenerateTentacleInstallScriptCommand | in Other                                 
 GenerateTentacleInstallScriptCommand | in no space                               : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- -Y--Y-
 GetActionTypeRequest | in Main                                                   : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 GetAgentContextRequest | in Main                                                 : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetAppDatabasesRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetAppDatabasesRequest | Shop in Test                                            : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetAppDatabasesRequest | Billing in Production                                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetAppDatabasesRequest | the other space                                         : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetAppDatabasesRequest | a deleted project                                       : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetAppDatabasesRequest | a deleted project of the other space                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetAppDatabasesRequest | ids that do not exist                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppKeptFilesRequest | naming nothing                                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetAppKeptFilesRequest | Shop in Test                                            : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
 GetAppKeptFilesRequest | Billing in Production                                   : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
@@ -1332,6 +1346,13 @@ RequestPackageAdviceCommand | the other space                                   
 RequestPackageAdviceCommand | a deleted project                                  : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
 RequestPackageAdviceCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 RequestPackageAdviceCommand | ids that do not exist                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+RestoreAppDatabaseCommand | naming nothing                                       : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+RestoreAppDatabaseCommand | Shop in Test                                         : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+RestoreAppDatabaseCommand | Billing in Production                                : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+RestoreAppDatabaseCommand | the other space                                      : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+RestoreAppDatabaseCommand | a deleted project                                    : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+RestoreAppDatabaseCommand | a deleted project of the other space                 : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+RestoreAppDatabaseCommand | ids that do not exist                                : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 ResumeServerTaskCommand | naming nothing                                         : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ResumeServerTaskCommand | Shop in Test                                           : YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- -------- -------- -----Y-Y YYY-Y-
 ResumeServerTaskCommand | Shop in Production                                     : YYY---YY YYY---YY YYY---YY -------- -------- YYY---YY -------- -------- -------- -----Y-Y -YY-Y-
@@ -1416,6 +1437,7 @@ StartAppSetupCommand | the other space                                          
 StartAppSetupCommand | a deleted project                                         : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
 StartAppSetupCommand | a deleted project of the other space                      : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
 StartAppSetupCommand | ids that do not exist                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+StartDueAppDatabaseBackupsCommand | in Main                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 StoreAppSourceCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 StoreAppSourceCommand | Shop in Test                                             : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 StoreAppSourceCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
@@ -1686,3 +1708,4 @@ WaitServerTaskProgressRequest | the other space                                 
 WaitServerTaskProgressRequest | a deleted project                                : Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- Y--Y---Y Y--Y---Y ---Y-Y-- Y-YYY-
 WaitServerTaskProgressRequest | a deleted project of the other space             : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y ----YYY- ----Y-
 WaitServerTaskProgressRequest | ids that do not exist                            : -------Y -------Y -------Y -------Y -------Y -------Y -------- -------Y -------Y -------- -Y--Y-
+WorkOnAppDatabaseCommand | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY

@@ -8,76 +8,11 @@ using Xunit;
 namespace Squid.E2ETests.Deployments.Publishing;
 
 /// <summary>
-/// The database Squid makes for an app, whatever happens in between. Fidelity tier: HIGH, see <see cref="PublishRecipeDockerTest"/>. On GitHub with the PostgreSQL a new database really gets; a developer's
-/// machine that has only an older one uses that.
+/// The database Squid makes for an app, whatever happens in between. Fidelity tier: HIGH, see <see cref="PublishRecipeDockerTest"/>
 /// </summary>
 [Trait("Category", "PublishRecipeDockerE2E")]
-public class PublishDatabaseDockerE2ETests : PublishRecipeDockerTest
+public class PublishDatabaseDockerE2ETests : PublishDatabaseDockerTest
 {
-    private static readonly int Version = OnThisMachine();
-
-    // Counts its starts in the database, and shows the number and what it was given.
-    private const string CountsInTheDatabase = "psql -q \"$DATABASE_URL\" -c 'create table if not exists starts (at timestamptz default now())' -c 'insert into starts default values' && psql -tA \"$DATABASE_URL\" -c 'select count(*) from starts' > /shown; exec nc -lk -p 8080 -e /answer";
-
-    private static readonly string Client = $"postgres:{Version}-alpine";
-
-    private static int OnThisMachine()
-    {
-        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" || HasImage(AppDatabase.Version) || !HasImage(16)) return AppDatabase.Version;
-
-        return 16;
-    }
-
-    private static bool HasImage(int version) => DockerHost.IsUsable() && Docker("image", "inspect", $"postgres:{version}-alpine").ExitCode == 0;
-
-    private static ScriptRun Docker(params string[] arguments) => Run("docker", arguments, null, TimeSpan.FromSeconds(90));
-
-    private static PublishedApp NewApp() => WithConnection(new PublishedApp { Database = AppDatabaseKinds.PostgreSql });
-
-    // As the deployment does: the variable names the password's variable, which is filled in when the script is given its file.
-    private static PublishedApp WithConnection(PublishedApp app)
-    {
-        app.Variables = DatabaseConnection.For(DatabaseConnection.UsualVariable).ToDictionary(v => v.Name, v => v.Value.Replace("#{" + AppDatabase.PasswordVariable + "}", app.DatabasePassword));
-
-        return app;
-    }
-
-    private const string Answer = "#!/bin/sh\nwhile IFS= read -r line && [ \"${line%?}\" ]; do :; done\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Length: %s\\r\\nConnection: close\\r\\n\\r\\n' \"$(wc -c < /shown)\"\ncat /shown\n";
-
-    private static (string Path, string Content)[] App() => [("app/Dockerfile", $"FROM {Client}\nCOPY --chmod=755 answer /answer\nEXPOSE 8080\nENTRYPOINT []\nCMD {Shell(CountsInTheDatabase)}\n"), ("app/answer", Answer)];
-
-    private static async Task<ScriptRun> MadeAsync(PublishedApp app)
-    {
-        var run = await app.RunDatabaseStepAsync(Version);
-
-        run.ExitCode.ShouldBe(0, run.Describe("the database must be there"));
-
-        return run;
-    }
-
-    private static async Task<ScriptRun> RefusedAsync(PublishedApp app, string code)
-    {
-        var run = await app.RunDatabaseStepAsync(Version);
-
-        run.ExitCode.ShouldNotBe(0, run.Describe("it must be refused"));
-        Outcome(run).FailureCode.ShouldBe(code, run.Describe("the reason"));
-
-        return run;
-    }
-
-    private static string Sql(PublishedApp app, string statement, string database = "app", string user = "app")
-    {
-        var run = Docker("exec", app.DatabaseContainer, "psql", "-h", "127.0.0.1", "-U", user, "-d", database, "-tA", "-c", statement);
-
-        run.ExitCode.ShouldBe(0, run.Describe(statement));
-
-        return run.Output.Trim();
-    }
-
-    private static string[] VolumesOf(PublishedApp app) => Docker("volume", "ls", "-q", "--filter", $"name={app.ContainerName}").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal).ToArray();
-
-    private static string StartOf(string container) => Docker("inspect", "--format", "{{.State.StartedAt}} {{.Id}}", container).Output.Trim();
-
     [Fact]
     public async Task AnApp_KeepsItsDataFromVersionToVersion_AndItsDatabaseIsLeftAlone()
     {

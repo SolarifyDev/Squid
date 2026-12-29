@@ -80,10 +80,12 @@ public class MessagesWithoutPermissionTests
         ["SaveSecretSlotValueCommand"] = Because.OnlyTheCallersOwn,
         ["SearchOperationsRequest"] = Because.SaysNothingAboutTheInstallation,
         ["SendAssistantMessageCommand"] = Because.OnlyTheCallersOwn,
+        ["StartDueAppDatabaseBackupsCommand"] = Because.SentOnlyBySquid,
         ["SweepAppSetupsCommand"] = Because.SentOnlyBySquid,
         ["SweepOrphanedDataStreamsCommand"] = Because.SentOnlyBySquid,
         ["SweepPackageAdviceCommand"] = Because.SentOnlyBySquid,
-        ["WaitPackageUploadRequest"] = Because.OnlyTheCallersOwn
+        ["WaitPackageUploadRequest"] = Because.OnlyTheCallersOwn,
+        ["WorkOnAppDatabaseCommand"] = Because.SentOnlyBySquid
     };
 
     [Fact]

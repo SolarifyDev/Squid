@@ -7,11 +7,15 @@ namespace Squid.Core.Services.Publishing.Databases;
 /// <summary>Making a database on somebody's server, and no longer giving an app the one it has, are for a person to decide. An agent can propose either in a plan.</summary>
 public interface IAppDatabaseGuard : IScopedDependency
 {
+    bool IsPersonThere { get; }
+
     void EnsureMayChange(string before, string asked);
 }
 
 public sealed class AppDatabaseGuard(IPersonBehindCall person) : IAppDatabaseGuard
 {
+    public bool IsPersonThere => person.IsThere;
+
     public void EnsureMayChange(string before, string asked)
     {
         if (asked == null || Plain(asked) == Plain(before) || person.IsThere) return;

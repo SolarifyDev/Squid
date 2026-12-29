@@ -154,6 +154,7 @@ public class SquidErrorResponsesTests
         { typeof(AppUploadRefusedException), HttpStatusCode.Conflict },
         { typeof(AppVersionNotDeletableException), HttpStatusCode.Conflict },
         { typeof(KeptFilesNotDeletableException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Publishing.Databases.AppDatabaseRefusedException), HttpStatusCode.Conflict },
         { typeof(KeptFilesServerException), HttpStatusCode.Conflict },
         { typeof(PackageStoreConcurrentChangeException), HttpStatusCode.Conflict },
         { typeof(InvalidPackageBlobKeyException), HttpStatusCode.BadRequest },
