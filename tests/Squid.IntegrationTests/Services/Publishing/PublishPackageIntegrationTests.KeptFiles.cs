@@ -51,7 +51,7 @@ public partial class PublishPackageIntegrationTests
 
         var app = await PublishKeepingAsync(space, "1.0.0", null);
         var environment = PublishCommand(space).EnvironmentId;
-        (await KeptFoldersAsync(app.ProjectId)).Values.ShouldAllBe(v => string.IsNullOrEmpty(v));
+        (await KeptFoldersAsync(app.ProjectId)).ShouldBeEmpty("nobody said anything about a folder");
 
         (await PublishKeepingAsync(space, "1.0.1", "/data/")).ProcessUpdated.ShouldBeTrue("the script now takes the files along");
         (await KeptFoldersAsync(app.ProjectId))[environment].ShouldBe("/data");
@@ -117,7 +117,7 @@ public partial class PublishPackageIntegrationTests
         (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBe("/data", "a new version that says nothing about it keeps it");
 
         await Run<IMediator>(mediator => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.2", KeepFolder = "" }), APersonIsThere);
-        (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBeNull();
+        (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBeEmpty("somebody said that it keeps none");
     }
 
     [Fact]

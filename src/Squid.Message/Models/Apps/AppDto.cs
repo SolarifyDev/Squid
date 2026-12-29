@@ -119,7 +119,7 @@ public class AppDetailDto : AppDto
     /// <summary>The page given to check it by; null when its package's own is used.</summary>
     public string HealthPath { get; set; }
 
-    /// <summary>The folder whose files go along to its next versions, as its path in the container; left out when it keeps none.</summary>
+    /// <summary>The folder whose files go along to its next versions, as its path in the container. Empty when somebody said that it keeps none, left out when nobody said.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string KeepFolder { get; set; }
 
