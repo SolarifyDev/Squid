@@ -15,6 +15,11 @@ public static class BuildDockerfile
     private const string Node24Image = "node:24.24.0";
     private const string BunImage = "oven/bun:1.5.0";
 
+    /// <summary>Installs packages whose own install scripts nobody approved and says so; from 11 on pnpm stops there. A project that names another version in package.json gets it from pnpm itself.</summary>
+    public const string PnpmVersion = "10.34.10";
+
+    private const string PnpmFolder = "/usr/local/lib/node_modules/pnpm";
+
     /// <summary>
     /// When memory runs out, Linux ends the process with the highest score. A build raises its own, so it ends and not an app that is running on the same server. Where that is not
     /// allowed the build goes on without it. Not in a subshell: the score belongs to a process, and what it starts takes it over.
@@ -72,6 +77,13 @@ public static class BuildDockerfile
 
         if (choices.PackageManager == BuildPackageManager.Bun) Line(text, $"COPY --from={BunImage} /usr/local/bin/bun /usr/local/bin/bun");
 
+        // The project is not there yet, so nothing of it runs with these rights. A project may have pnpm's lock file and name another package manager.
+        if (choices.PackageManager == BuildPackageManager.Pnpm)
+        {
+            Line(text, $"RUN {EndMeFirst}npm install -g --ignore-scripts --no-audit --no-fund --no-update-notifier pnpm@{PnpmVersion}");
+            Line(text, "ENV COREPACK_ENABLE_STRICT=0");
+        }
+
         Line(text, "RUN mkdir /app && chown node:node /app");
         Line(text, "USER node");
         Line(text, "WORKDIR /app");
@@ -82,7 +94,7 @@ public static class BuildDockerfile
 
         // The version is part of what follows, so Docker builds each one anew, also when no file changed: a build can fetch the content of a site from somewhere else.
         Line(text, "ARG SQUID_VERSION");
-        Line(text, $"RUN {EndMeFirst}{(choices.Kind == BuildKind.Site ? RememberPages : "")}{(choices.PackageManager == BuildPackageManager.Bun ? "bun" : "npm")} run build");
+        Line(text, $"RUN {EndMeFirst}{(choices.Kind == BuildKind.Site ? RememberPages : "")}{Program(choices.PackageManager)} run build");
     }
 
     private static void AppendSite(StringBuilder text)
@@ -100,15 +112,20 @@ public static class BuildDockerfile
 
     private static void AppendApp(StringBuilder text, BuildChoices choices)
     {
-        // Packages bun installed are not npm's to remove.
-        var prune = choices.PackageManager == BuildPackageManager.Npm && !choices.StartNeedsDevelopmentPackages ? "npm prune --omit=dev && " : "";
-
-        Line(text, $"RUN {EndMeFirst}{prune}rm -f .env .env.local .env.production .env.production.local .npmrc bunfig.toml");
+        Line(text, $"RUN {EndMeFirst}{(choices.StartNeedsDevelopmentPackages ? "" : Prune(choices.PackageManager))}rm -f .env .env.local .env.production .env.production.local .npmrc bunfig.toml");
         Line(text, "");
         Line(text, $"FROM {NodeImage(choices.Node)}");
         Line(text, "WORKDIR /app");
         Line(text, $"ENV NODE_ENV=production PORT={BuildPlan.Port} HOSTNAME=0.0.0.0 NPM_CONFIG_UPDATE_NOTIFIER=false");
         Line(text, "COPY --from=build --chown=node:node /app ./");
+
+        var startMayCallPnpm = choices.PackageManager == BuildPackageManager.Pnpm && choices.StartNeedsDevelopmentPackages;
+
+        if (startMayCallPnpm) Line(text, $"COPY --from=build {PnpmFolder} {PnpmFolder}");
+
+        // It would fetch the version the project names each time the app starts.
+        if (startMayCallPnpm) Line(text, $"RUN ln -s {PnpmFolder}/bin/pnpm.cjs /usr/local/bin/pnpm && mkdir -p /home/node/.config/pnpm && printf '%s\\n' manage-package-manager-versions=false package-manager-strict=false > /home/node/.config/pnpm/rc && chown -R node:node /home/node/.config");
+
         Line(text, "USER node");
         Line(text, $"EXPOSE {BuildPlan.Port}");
         Line(text, $"CMD {Command(choices.Start)}");
@@ -120,7 +137,19 @@ public static class BuildDockerfile
         (BuildPackageManager.Npm, false) => "npm install --no-audit --no-fund",
         (BuildPackageManager.Bun, true) => "bun install --frozen-lockfile",
         (BuildPackageManager.Bun, false) => "bun install",
+        (BuildPackageManager.Pnpm, true) => "pnpm install --frozen-lockfile",
+        (BuildPackageManager.Pnpm, false) => "pnpm install",
         _ => throw new ArgumentOutOfRangeException(nameof(choices), choices.PackageManager, "Squid has no way to install with this package manager")
+    };
+
+    private static string Program(BuildPackageManager manager) => manager switch { BuildPackageManager.Bun => "bun", BuildPackageManager.Pnpm => "pnpm", _ => "npm" };
+
+    // Packages bun installed are not npm's to remove. pnpm would run the project's own install scripts once more, which often need what was just removed; without a terminal it asks nothing only in CI.
+    private static string Prune(BuildPackageManager manager) => manager switch
+    {
+        BuildPackageManager.Npm => "npm prune --omit=dev && ",
+        BuildPackageManager.Pnpm => "CI=true pnpm prune --prod --ignore-scripts && ",
+        _ => ""
     };
 
     private static string Command(AppStart start) => start switch

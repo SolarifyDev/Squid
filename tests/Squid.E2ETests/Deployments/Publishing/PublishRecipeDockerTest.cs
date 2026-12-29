@@ -404,6 +404,8 @@ public abstract class PublishRecipeDockerTest
 
             if (_standInImage != null) Run("docker", ["rmi", "-f", _standInImage], null, TimeSpan.FromSeconds(60));
 
+            RemoveWhatABuildLeft();
+
             try
             {
                 Directory.Delete(_root, recursive: true);
@@ -412,6 +414,25 @@ public abstract class PublishRecipeDockerTest
             {
                 // best effort: a temp folder left behind is harmless
             }
+        }
+
+        // A build that failed, and one without BuildKit, leave containers and images without a name. The label says which are of this app.
+        private void RemoveWhatABuildLeft()
+        {
+            var containers = IdsOf("ps", "-aq");
+
+            if (containers.Length > 0) Run("docker", ["rm", "-f", .. containers], null, TimeSpan.FromSeconds(60));
+
+            var images = IdsOf("images", "-aq");
+
+            if (images.Length > 0) Run("docker", ["rmi", "-f", .. images], null, TimeSpan.FromMinutes(2));
+        }
+
+        private string[] IdsOf(string list, string ids)
+        {
+            var listed = Run("docker", [list, ids, "--no-trunc", "--filter", $"label=squid.app={ContainerName}"], null, TimeSpan.FromSeconds(30));
+
+            return listed.ExitCode == 0 ? listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToArray() : [];
         }
     }
 

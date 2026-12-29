@@ -19,6 +19,9 @@ public sealed class PackageArchiveScan
     /// <summary>The text of the files that match a read, by full path.</summary>
     public Dictionary<string, string> Texts { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The first characters of the files of which only the start is wanted, by full path.</summary>
+    public Dictionary<string, string> Starts { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Full paths of matching files too big to read.</summary>
     public HashSet<string> Oversized { get; } = new(StringComparer.Ordinal);
 
@@ -41,7 +44,7 @@ public sealed class PackageArchiveScan
 /// its first top-level folder, which is the only folder that can turn out to be the effective root. The walk calls <see cref="Observe"/> for each file before it
 /// reads it, and <see cref="Captured"/> with the text when <see cref="Observe"/> asked for it.
 /// </summary>
-public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnlySet<string> reads, IReadOnlyCollection<string> privateReads = null)
+public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnlySet<string> reads, IReadOnlyCollection<string> privateReads = null, IReadOnlySet<string> starts = null)
 {
     public const int MaxRetainedNames = 5000;
 
@@ -53,6 +56,9 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
 
     /// <summary>The most text kept of the files read by name, all of them together. A file that would go over it counts as too big to read.</summary>
     public const int MaxTotalTextLength = 4 * 1024 * 1024;
+
+    /// <summary>How many bytes are read of a file of which only the start is wanted.</summary>
+    public const int MaxStartBytes = 1024;
 
     // What macOS adds to an archive: a resource-fork copy of every file (its zip puts them under this folder, its tar next to the real one as "._name") and Finder's
     // .DS_Store. None of it is content, so it must not count or hide a wrapper folder.
@@ -100,6 +106,11 @@ public sealed class PackageArchiveScanner(IReadOnlySet<string> probes, IReadOnly
         if (Array.Find(_patterns, p => p.Paths.Contains(path)) is { } pattern) Keep(path, text, ref pattern.TextLength, MaxPatternTextLength, _scan.PatternFilesNotRead);
         else Keep(path, text, ref _textLength, MaxTotalTextLength, _scan.Oversized);
     }
+
+    /// <summary>Whether the first <see cref="MaxStartBytes"/> of the file are wanted, however big it is: the caller then passes them to <see cref="CapturedStart"/>.</summary>
+    public bool WantsStartOf(string path) => starts != null && Matches(starts, path);
+
+    public void CapturedStart(string path, string text) => _scan.Starts[path] = text;
 
     // Each of these few files may be as big as any file that is read, so none is left out because of another one.
     private void KeepPrivate(string path, string text)

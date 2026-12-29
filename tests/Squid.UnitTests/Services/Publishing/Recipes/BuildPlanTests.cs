@@ -15,11 +15,15 @@ public class BuildPlanTests
 {
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "Fixtures", "BuildDockerfiles");
 
+    private const string InstallsPnpm = "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; npm install -g --ignore-scripts --no-audit --no-fund --no-update-notifier pnpm@" + BuildDockerfile.PnpmVersion;
+
     public static readonly Dictionary<string, BuildChoices> Recorded = new()
     {
         ["app-npm"] = new BuildChoices { HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
         ["app-npm-tsx-node22"] = new BuildChoices { Node = NodeRelease.Node22, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
         ["app-bun"] = new BuildChoices { PackageManager = BuildPackageManager.Bun, HasLockFile = true, HasBuildScript = true, Start = AppStart.ServerJs },
+        ["app-pnpm"] = new BuildChoices { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
+        ["app-pnpm-that-starts-with-it"] = new BuildChoices { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
         ["site-npm"] = new BuildChoices { Kind = BuildKind.Site, HasLockFile = true, HasBuildScript = true },
         ["site-bun"] = new BuildChoices { Kind = BuildKind.Site, PackageManager = BuildPackageManager.Bun, HasBuildScript = true }
     };
@@ -55,8 +59,10 @@ public class BuildPlanTests
             images.ShouldBe(BuildDockerfile.Images(choices).Order().ToList(), $"{choices}");
             images.ShouldAllBe(i => Regex.IsMatch(i, @":\d+\.\d+\.\d+$"));
             lines.Last(l => l.StartsWith("USER ")).ShouldBeOneOf("USER node", "USER 1000:1000");
-            lines.Where(l => l.StartsWith("RUN ") && Regex.IsMatch(l, "npm |bun ")).ShouldAllBe(l => l.StartsWith("RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; "));
-            lines.TakeWhile(l => l != "USER node").ShouldNotContain(l => l.Contains("npm ") || l.Contains("bun run") || l.Contains("bun install"), "nothing of the project may run before the build gives up its rights");
+            lines.Where(l => l.StartsWith("RUN ") && Regex.IsMatch(l, "npm (install|ci|run|prune)|bun ")).ShouldAllBe(l => l.StartsWith("RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; "));
+            lines.TakeWhile(l => l != "USER node").Where(l => l != InstallsPnpm).ShouldNotContain(l => l.Contains("npm ") || l.Contains("bun run") || l.Contains("bun install"), "nothing of the project may run before the build gives up its rights");
+
+            if (lines.Contains(InstallsPnpm)) Array.IndexOf(lines, InstallsPnpm).ShouldBeLessThan(Array.FindIndex(lines, l => l.StartsWith("COPY")), "it has all rights, so nothing of the project may be there yet");
         }
     }
 
@@ -66,8 +72,8 @@ public class BuildPlanTests
 
     // The part between the settings and what every container app shares, whichever files it is joined from. A change here rebuilds the process of every app Squid builds.
     [Theory]
-    [InlineData("app-npm", "f1d265f3aa208b740cc59c6f7c7e4c3a96b0c47947c393ed00527eae2e9d8df9")]
-    [InlineData("site-bun", "7d0e8df34130d91a8e1073d3444c3382ab22e4a6acff14b94b84b3df2750cb43")]
+    [InlineData("app-npm", "b478d5ff6b4e591310b177212b69cf722d2f1c675621d8538a6dcad153149e32")]
+    [InlineData("site-bun", "8435cd124c95b5f5fd95cb70f4088787baad4aee59c065c4fe0e5649eebee57e")]
     public void TheBuildPartOfTheScript_IsThePinnedOne(string name, string pinned)
     {
         var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), NodeBuild.DraftOf(Recorded[name])));

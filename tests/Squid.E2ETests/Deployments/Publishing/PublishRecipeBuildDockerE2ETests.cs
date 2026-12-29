@@ -44,6 +44,69 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         "(function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = d + '/' + e.name; if (e.isDirectory()) walk(p); else if (!/\\.(js|json)$/.test(p) && !p.endsWith('.dockerignore')) out.push(p + ': ' + fs.readFileSync(p, 'utf8').trim()); } })('.');\n" +
         "fs.writeFileSync('seen.txt', out.join('\\n') + '\\n');\n";
 
+    private const string LockFileOfAWorkspace = """
+        lockfileVersion: '9.0'
+
+        settings:
+          autoInstallPeers: false
+          excludeLinksFromLockfile: false
+
+        importers:
+
+          .:
+            dependencies:
+              lib:
+                specifier: workspace:*
+                version: link:lib
+            devDependencies:
+              husky:
+                specifier: 9.1.7
+                version: 9.1.7
+
+          lib:
+            dependencies:
+              ms:
+                specifier: 2.1.3
+                version: 2.1.3
+
+        packages:
+
+          husky@9.1.7:
+            resolution: {integrity: sha512-5gs5ytaNjBrh5Ow3zrvdUUY+0VxIuWVL4i9irt6friV+BqdCfmV11CQTWMiBYWHbXhco+J1kHfTOUkePhCDvMA==}
+            engines: {node: '>=18'}
+            hasBin: true
+
+          ms@2.1.3:
+            resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
+
+        snapshots:
+
+          husky@9.1.7: {}
+
+          ms@2.1.3: {}
+
+        """;
+
+    private const string OlderLockFile = """
+        lockfileVersion: '6.0'
+
+        settings:
+          autoInstallPeers: true
+          excludeLinksFromLockfile: false
+
+        dependencies:
+          ms:
+            specifier: 2.1.3
+            version: 2.1.3
+
+        packages:
+
+          /ms@2.1.3:
+            resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
+            dev: false
+
+        """;
+
     private static string Package(string build = "node build.js", string start = "node server.js") => System.Text.Json.JsonSerializer.Serialize(new { name = "sample", version = "1.0.0", scripts = new { build, start } });
 
     private static (string, string)[] SeeingApp(params (string, string)[] more) => [("app/package.json", Package()), ("app/build.js", WriteWhatIsSeen), ("app/server.js", Server), .. more];
@@ -332,9 +395,10 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
     // The packages most likely to miss a library in an image, one that generates code while it is built, and a start script that runs a program of the development packages.
     [Theory]
-    [InlineData(AppStart.StartProdScript, false)]
-    [InlineData(AppStart.StartScript, true)]
-    public async Task PackagesWithNativeParts_WorkInTheFinishedImage(AppStart start, bool startNeedsDevelopmentPackages)
+    [InlineData(BuildPackageManager.Npm, AppStart.StartProdScript, false)]
+    [InlineData(BuildPackageManager.Npm, AppStart.StartScript, true)]
+    [InlineData(BuildPackageManager.Pnpm, AppStart.StartProdScript, false)]
+    public async Task PackagesWithNativeParts_WorkInTheFinishedImage(BuildPackageManager manager, AppStart start, bool startNeedsDevelopmentPackages)
     {
         if (!DockerHost.IsUsable()) return;
 
@@ -345,16 +409,87 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         const string server = "require('http').createServer(async (q, s) => {\n  const picture = await require('sharp')({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer();\n  const hash = await require('bcrypt').hash('a', 4);\n" +
             "  const { PrismaClient } = require('@prisma/client');\n  const rows = await new PrismaClient().$queryRawUnsafe('select 1 as x');\n  s.end(`picture ${picture.length > 0} hash ${hash.length} rows ${rows.length}`);\n}).listen(process.env.PORT);\n";
 
-        var choices = App with { Start = start, StartNeedsDevelopmentPackages = startNeedsDevelopmentPackages };
+        var choices = App with { PackageManager = manager, Start = start, StartNeedsDevelopmentPackages = startNeedsDevelopmentPackages };
         var ended = await app.DeployAsync(new ChosenBuild(choices), [("package.json", package), ("prisma/schema.prisma", schema), ("server.js", server), ("server.ts", server)]);
 
         ended.ExitCode.ShouldBe(0, ended.Describe("the packages must load in the finished image"));
         (await app.GetAsync("/")).ShouldBe("picture true hash 60 rows 1");
     }
 
+    // A workspace whose lock file was made with a setting of .npmrc, a script of the project that is gone once the development packages are removed, and a start that runs pnpm itself.
+    [Theory]
+    [InlineData(AppStart.StartProdScript, false)]
+    [InlineData(AppStart.StartScript, true)]
+    public async Task AWorkspaceOfPnpm_RunsWithAndWithoutPnpmInTheImage(AppStart start, bool startsWithPnpm)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        const string package = """{"name":"shop","version":"1.0.0","packageManager":"yarn@1.22.22","scripts":{"prepare":"husky","build":"pnpm run note","note":"echo built > note.txt","start:prod":"node server.js","start":"pnpm run start:prod"},"dependencies":{"lib":"workspace:*"},"devDependencies":{"husky":"9.1.7"}}""";
+        const string server = "const fs = require('fs');\nrequire('http').createServer((q, s) => s.end([require('lib'), fs.readFileSync('note.txt', 'utf8').trim(), fs.existsSync('node_modules/husky'), process.getuid()].join(' '))).listen(process.env.PORT);\n";
+
+        var ended = await app.DeployAsync(new ChosenBuild(App with { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, Start = start, StartNeedsDevelopmentPackages = startsWithPnpm }),
+        [
+            ("package.json", package), ("server.js", server), (".npmrc", "auto-install-peers=false\n"), ("pnpm-lock.yaml", LockFileOfAWorkspace), ("pnpm-workspace.yaml", "packages:\n  - lib\n"),
+            ("lib/package.json", """{"name":"lib","version":"1.0.0","main":"i.js","dependencies":{"ms":"2.1.3"}}"""), ("lib/i.js", "module.exports = require('ms')('1h');\n")
+        ]);
+
+        ended.ExitCode.ShouldBe(0, ended.Describe("the workspace must be installed as its lock file says, and start"));
+        (await app.GetAsync("/")).ShouldBe($"3600000 built {(startsWithPnpm ? "true" : "false")} 1000");
+        FilesOfTheApp(app).ShouldNotContain(".pnpm-store", "every package would be in the image twice");
+    }
+
+    // pnpm 10 does not read this lock file; the one the project names does, and is fetched for the build only.
+    [Fact]
+    public async Task AProjectThatNamesAnOlderPnpm_IsInstalledWithThatOne()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        const string package = """{"name":"old","version":"1.0.0","packageManager":"pnpm@8.15.9","scripts":{"start":"node server.js"},"dependencies":{"ms":"2.1.3"}}""";
+        var ended = await app.DeployAsync(new ChosenBuild(App with { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, HasBuildScript = false }),
+            [("package.json", package), ("pnpm-lock.yaml", OlderLockFile), ("server.js", "require('http').createServer((q, s) => s.end(String(require('ms')('1h')))).listen(process.env.PORT);\n")]);
+
+        ended.ExitCode.ShouldBe(0, ended.Describe("pnpm 8 must install it"));
+        (await app.GetAsync("/")).ShouldBe("3600000");
+    }
+
+    // Wherever pnpm looks for a login. What the build says when it fails is shown to people, so it must not name one either.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ALoginInTheSettingsOfPnpm_IsNeitherInTheImageNorInWhatIsSaid(bool buildKit, bool fails)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        const string workspace = "registries:\n  '@acme': https://robot:private-1@registry.example/\n";
+        var files = new (string, string)[]
+        {
+            ("app/package.json", Package(fails ? "node build.js && cat seen.txt && exit 3" : "node build.js && cat seen.txt")), ("app/build.js", WriteWhatIsSeen), ("app/server.js", Server),
+            ("app/pnpm-workspace.yaml", workspace), ("app/lib/pnpm-workspace.yaml", "'//registry.example/:_authToken': private-2\n"),
+            ("app/.npmrc", "node-linker=hoisted\n//registry.example/:_authToken=private-3\n@acme:registry=https://robot:private-4@registry.example/\n"), ("app/lib/.npmrc", "_auth=private-5\n")
+        };
+        var ended = await (await app.StartAsync(new ChosenBuild(App with { PackageManager = BuildPackageManager.Pnpm }), files, app.NewShim(s => s.BuildKit = buildKit))).WaitForExitAsync();
+
+        (ended.ExitCode != 0).ShouldBe(fails, ended.Describe(fails ? "the build ends with 3" : "it must be built without these settings"));
+        ended.Output.ShouldSatisfyAllConditions(o => o.ShouldContain("./.npmrc: node-linker=hoisted"), o => o.ShouldContain("pnpm-workspace.yaml holds a login"), o => o.ShouldNotContain("private-"));
+        app.FilesHolding("private-1").ShouldBeEmpty();
+
+        if (fails) return;
+
+        app.ImageHistory().ShouldNotContain("private-");
+        Run("docker", ["exec", app.ContainerName, "grep", "-rl", "private-", "/app", "/home", "/tmp"], null, TimeSpan.FromSeconds(60)).Output.Trim().ShouldBeEmpty();
+    }
+
     // The sample does not handle the stop signal, as most small servers do not.
     [Theory]
     [InlineData(BuildPackageManager.Bun, AppStart.StartScript)]
+    [InlineData(BuildPackageManager.Pnpm, AppStart.StartScript)]
     [InlineData(BuildPackageManager.Npm, AppStart.ServerJs)]
     public async Task AnApp_StopsWhenItIsAskedTo(BuildPackageManager manager, AppStart start)
     {

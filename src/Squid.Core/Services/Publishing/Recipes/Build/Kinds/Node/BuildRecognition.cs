@@ -18,7 +18,7 @@ public static class BuildRecognition
 
     private static readonly Dictionary<string, AppStart> Starts = new(StringComparer.Ordinal) { ["start"] = AppStart.StartScript, ["start:prod"] = AppStart.StartProdScript, ["server.js"] = AppStart.ServerJs, ["index.js"] = AppStart.IndexJs, ["app.js"] = AppStart.AppJs };
 
-    private static readonly Dictionary<string, BuildPackageManager> Managers = new(StringComparer.Ordinal) { ["npm"] = BuildPackageManager.Npm, ["bun"] = BuildPackageManager.Bun };
+    private static readonly Dictionary<string, BuildPackageManager> Managers = new(StringComparer.Ordinal) { ["npm"] = BuildPackageManager.Npm, ["pnpm"] = BuildPackageManager.Pnpm, ["bun"] = BuildPackageManager.Bun };
 
     public static RecognisedBuild Read(PackageFacts facts)
     {
@@ -76,6 +76,8 @@ public static class BuildRecognition
 
         if (!Managers.ContainsKey(facts.Get(PackageFactKeys.NodePackageManager) ?? "")) return $"Squid cannot build with {facts.Get(PackageFactKeys.NodePackageManager)} yet. Add a Dockerfile to the project, then it works";
 
+        if (OlderPnpm(facts) is { } older) return $"pnpm-lock.yaml was made by an older pnpm, and pnpm {BuildDockerfile.PnpmVersion} cannot read it. Add \"packageManager\": \"pnpm@{older}\" to package.json, then Squid installs with that one; or run 'pnpm install' with pnpm 10 and upload the project again";
+
         if (Find(facts, PackageFindingKeys.PrivateRegistry, f => f.NeedsPerson) is { } registry) return $"{registry.Source.File} names the private registry '{registry.Value}', and Squid cannot give the build a password yet. Add a Dockerfile to the project, or build it before you upload it";
 
         if (isSite) return facts.Is(PackageFactKeys.NodeBuildScript) ? null : "package.json has no 'build' script, so Squid does not know how the site is made";
@@ -83,6 +85,14 @@ public static class BuildRecognition
         if (facts.Is(PackageFactKeys.NodeStartRunsBun)) return "the start script runs bun. Squid installs and builds with bun, but runs the app with Node. Let the script start the app with node, or add a Dockerfile to the project";
 
         return start == null ? "package.json has no 'start' script, and none of server.js, index.js and app.js is there, so Squid does not know how the app starts" : null;
+    }
+
+    // The last pnpm that reads the lock file, when the one Squid installs does not. A project that names a version gets that one, whatever its lock file is.
+    private static string OlderPnpm(PackageFacts facts)
+    {
+        if (facts.Is(PackageFactKeys.NodePackageManagerNamed) || !int.TryParse(facts.Get(PackageFactKeys.NodeLockFileVersion), out var version)) return null;
+
+        return version switch { < 6 => "7.33.7", < 9 => "8.15.9", _ => null };
     }
 
     private static string AppsToChooseFrom(PackageFacts facts)

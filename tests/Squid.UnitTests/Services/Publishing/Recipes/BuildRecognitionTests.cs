@@ -95,6 +95,7 @@ public class BuildRecognitionTests
     [InlineData("package-lock.json", BuildPackageManager.Npm, true, "npm")]
     [InlineData("npm-shrinkwrap.json", BuildPackageManager.Npm, true, "npm")]
     [InlineData("bun.lock", BuildPackageManager.Bun, true, "bun")]
+    [InlineData("pnpm-lock.yaml", BuildPackageManager.Pnpm, true, "pnpm")]
     [InlineData("", BuildPackageManager.Npm, false, "npm")]
     public async Task ThePackageManager_IsShownWithItsLockFile_AndNoLockFileIsNoReasonToRefuse(string file, BuildPackageManager manager, bool hasLock, string value)
     {
@@ -108,7 +109,9 @@ public class BuildRecognitionTests
 
     [Theory]
     [InlineData("package.json={", "not valid JSON")]
-    [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=", "with pnpm")]
+    [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=lockfileVersion: 5.4", "\"packageManager\": \"pnpm@7.33.7\"")]
+    [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=lockfileVersion: '6.0'", "\"packageManager\": \"pnpm@8.15.9\"")]
+    [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=\npnpm-workspace.yaml=registry: https://npm.acme.example/", "pnpm-workspace.yaml names the private registry 'npm.acme.example'")]
     [InlineData("package.json=" + Starts + "\nyarn.lock=", "with yarn")]
     [InlineData("package.json={}", "how the app starts")]
     [InlineData("""package.json={ "scripts": { "start": "bun run server.ts" } }""", "start script runs bun")]
@@ -138,6 +141,13 @@ public class BuildRecognitionTests
 
         (await ReadAsync([("package.json", Starts), .. more])).Problem.ShouldBeNull();
     }
+
+    // Without a number the version was uploaded before Squid looked for it, or is not known: pnpm itself says then what it cannot read.
+    [Theory]
+    [InlineData("""{ "scripts": { "start": "node server.js" }, "packageManager": "pnpm@8.15.9" }""", "lockfileVersion: '6.0'")]
+    [InlineData(Starts, "lockfileVersion: '9.0'")]
+    [InlineData(Starts, "")]
+    public async Task ALockFilePnpmCanRead_OrThatNamesItsPnpm_IsBuilt(string package, string lockFile) => (await ReadAsync(("package.json", package), ("pnpm-lock.yaml", lockFile))).Problem.ShouldBeNull();
 
     // Of a very large package not all names are known, so the submodule's files may be there.
     [Theory]

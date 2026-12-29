@@ -292,18 +292,18 @@ public partial class PublishServiceTests
     [InlineData("build", "node", null, null, "build")]
     [InlineData("build", "node dockerfile", null, null, "build")]
     [InlineData("build", "node dockerfile", "dockerfile", null, "dockerfile")]
-    [InlineData("build", "pnpm dockerfile", null, null, "dockerfile")] // what the refusal of the version before said to do
-    [InlineData("build", "pnpm dockerfile", "build", null, null)]
-    [InlineData("build", "pnpm dockerfile", null, "build", null)]
-    [InlineData("build", "pnpm", null, null, null)]
-    [InlineData("static-site", "pnpm dockerfile", null, null, "dockerfile")]
+    [InlineData("build", "yarn dockerfile", null, null, "dockerfile")] // what the refusal of the version before said to do
+    [InlineData("build", "yarn dockerfile", "build", null, null)]
+    [InlineData("build", "yarn dockerfile", null, "build", null)]
+    [InlineData("build", "yarn", null, null, null)]
+    [InlineData("static-site", "yarn dockerfile", null, null, "dockerfile")]
     [InlineData("static-site", "page dockerfile", null, null, "dockerfile")]
     [InlineData("gone", "node", null, null, "build")]
     public async Task AnAppThatIsOnline_ComesToTheBuildRecipe_OrLeavesIt_OnlyWhenItIsNamed(string used, string package, string named, string inSquidYaml, string expected)
     {
         var facts = package.StartsWith("page", StringComparison.Ordinal) ? StaticOnly() : RecipeFacts.Node(site: false);
 
-        if (package.StartsWith("pnpm", StringComparison.Ordinal)) facts.Values[PackageFactKeys.NodePackageManager] = "pnpm"; // which Squid cannot build with
+        if (package.StartsWith("yarn", StringComparison.Ordinal)) facts.Values[PackageFactKeys.NodePackageManager] = "yarn"; // which Squid cannot build with
 
         if (package.EndsWith("dockerfile", StringComparison.Ordinal)) (facts.Values[PackageFactKeys.MarkerDockerfile], facts.Values[PackageFactKeys.DockerfileExposePort]) = ("true", "8080");
         if (inSquidYaml != null) facts.Values[PackageFactKeys.SquidRecipe] = inSquidYaml;
@@ -311,7 +311,7 @@ public partial class PublishServiceTests
         StoredPackage(facts);
         if (used != null) _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, Json = new PublishedProjectMarker("Acme.Web", used, "").ToJson() });
 
-        if (expected == null) (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Command(named), CancellationToken.None))).Message.ShouldContain("pnpm");
+        if (expected == null) (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Command(named), CancellationToken.None))).Message.ShouldContain("yarn");
         else (await Service().PublishAsync(Command(named), CancellationToken.None)).RecipeKind.ShouldBe(expected);
     }
 

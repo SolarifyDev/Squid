@@ -38,6 +38,10 @@ public static class PackageFactKeys
     public const string NodePackageManager = "node.package-manager";
     /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
     public const string NodeLockFile = "node.lock-file";
+    /// <summary>The number the format of pnpm's lock file has, such as 9: a pnpm reads only the formats of its time. Absent when it is not known.</summary>
+    public const string NodeLockFileVersion = "node.lock-file.version";
+    /// <summary>package.json names <see cref="NodePackageManager"/> itself, with a version. pnpm then installs with that version.</summary>
+    public const string NodePackageManagerNamed = "node.package-manager.named";
     /// <summary>The start script runs a program of the development packages, or another script that may, so an image without them would not start.</summary>
     public const string NodeStartNeedsDevelopmentPackages = "node.start.needs-development-packages";
     /// <summary>The start script, or one it runs, calls bun. An app Squid builds runs with Node, in an image without bun.</summary>

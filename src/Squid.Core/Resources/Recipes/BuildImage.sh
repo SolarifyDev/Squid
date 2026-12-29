@@ -3,7 +3,7 @@
 # Files that often hold passwords are written anew with only the lines that may be public, or left out. A line is kept or dropped whole and never interpreted. Each file is
 # removed first and then created, so nothing is ever written through a link; a link itself is left out, because it can point at any file of the server.
 keep_only_what_may_be_built() {
-  local file ignore=$'**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/bunfig.toml\n'
+  local file ignore=$'**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/bunfig.toml\n**/pnpm-workspace.yaml\n'
 
   for file in .env .env.local .env.production .env.production.local; do
     if keep_lines "$file" public_lines; then ignore="$ignore!$file"$'\n'; fi
@@ -11,6 +11,7 @@ keep_only_what_may_be_built() {
 
   if keep_lines .npmrc harmless_npm_lines; then ignore="$ignore!.npmrc"$'\n'; fi
   if keep_lines bunfig.toml settings_without_a_login; then ignore="$ignore!bunfig.toml"$'\n'; fi
+  if keep_lines pnpm-workspace.yaml workspace_without_a_login; then ignore="$ignore!pnpm-workspace.yaml"$'\n'; fi
 
   rm -rf "$BUILD_DIR/.dockerignore"
   write_new "$BUILD_DIR/.dockerignore" "$ignore"
@@ -36,10 +37,12 @@ write_new() { (set -o noclobber; printf '%s' "$2" > "$1") || fail "The file ${1#
 
 public_lines() { grep -E "^[[:space:]]*(export[[:space:]]+)?($PUBLIC_PREFIXES)[A-Za-z0-9_]+[[:space:]]*="; }
 
-# Settings that say how to install, and a registry whose address has no login in it.
+# Settings that say how to install, some of which have to be as they were when the lock file was made, and a registry whose address has no login in it.
 harmless_npm_lines() {
   grep -E \
     -e '^[[:space:]]*(legacy-peer-deps|strict-peer-deps|engine-strict|ignore-scripts|install-links|install-strategy|prefer-dedupe|save-exact|fund|audit|progress|package-lock)[[:space:]]*(=[[:space:]]*[A-Za-z0-9._-]*[[:space:]]*)?$' \
+    -e '^[[:space:]]*(auto-install-peers|dedupe-direct-deps|dedupe-peer-dependents|exclude-links-from-lockfile|hoist|hoist-workspace-packages|inject-workspace-packages|link-workspace-packages|node-linker|prefer-workspace-packages|resolution-mode|resolve-peers-from-workspace-root|shamefully-hoist|shared-workspace-lockfile|strict-peer-dependencies)[[:space:]]*=[[:space:]]*[A-Za-z0-9._-]*[[:space:]]*$' \
+    -e '^[[:space:]]*(public-)?hoist-pattern\[\][[:space:]]*=[[:space:]]*"?[A-Za-z0-9._@/*!-]*"?[[:space:]]*$' \
     -e '^[[:space:]]*(@[A-Za-z0-9._~-]+:)?registry[[:space:]]*=[[:space:]]*"?https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/%-]*)?"?[[:space:]]*$'
 }
 
@@ -51,6 +54,19 @@ settings_without_a_login() {
   case "$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]')" in
     *token*|*password*|*username*|*'$'*|*://*@*) log "bunfig.toml holds a login, so it is not used for the build." >&2; return 1 ;;
   esac
+
+  printf '%s' "$text"
+}
+
+# Names the packages of the project next to its settings, so it cannot be cut either.
+workspace_without_a_login() {
+  local text
+  text="$(cat)"
+
+  if printf '%s' "$text" | grep -Eqi 'https?://[^/[:space:]]*@|://[^/[:space:]]*:[^/[:space:]]*@|:_(auth|authtoken|password)|tokenhelper'; then
+    log "pnpm-workspace.yaml holds a login, so it is not used for the build." >&2
+    return 1
+  fi
 
   printf '%s' "$text"
 }

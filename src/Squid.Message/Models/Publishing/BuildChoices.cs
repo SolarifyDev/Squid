@@ -44,7 +44,8 @@ public enum NodeRelease
 public enum BuildPackageManager
 {
     Npm = 0,
-    Bun = 1
+    Bun = 1,
+    Pnpm = 2
 }
 
 public enum AppStart

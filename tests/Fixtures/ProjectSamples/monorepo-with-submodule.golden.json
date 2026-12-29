@@ -6,6 +6,8 @@
     "node.package-json": "true",
     "node.package-manager": "pnpm",
     "node.lock-file": "pnpm-lock.yaml",
+    "node.package-manager.named": "true",
+    "node.lock-file.version": "9",
     "package.scripts": "none"
   },
   "Findings": [

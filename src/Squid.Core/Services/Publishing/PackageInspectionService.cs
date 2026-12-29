@@ -12,7 +12,7 @@ internal sealed class PackageInspectionService(IEnumerable<IPackageInspector> in
 
     private const string ContextStep = "Context";
 
-    public PackageArchiveScanner CreateScanner() => new(Paths(i => i.FilesToProbe.Concat(i.FilesToRead)), Paths(i => i.FilesToRead), PublicValues.Files);
+    public PackageArchiveScanner CreateScanner() => new(Paths(i => i.FilesToProbe.Concat(i.FilesToRead)), Paths(i => i.FilesToRead), PublicValues.Files, Paths(i => i.FilesToReadTheStartOf));
 
     public async Task<PackageFacts> InspectAsync(string path, BuiltInPackageFormat format, PackageArchiveScan scan, CancellationToken ct)
     {

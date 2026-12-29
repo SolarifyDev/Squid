@@ -9,6 +9,7 @@
     "node.engines": ">=20.9",
     "node.package-manager": "pnpm",
     "node.lock-file": "pnpm-lock.yaml",
+    "node.lock-file.version": "9",
     "package.scripts": "none"
   },
   "Findings": [
@@ -159,11 +160,31 @@
   "Plans": [
     {
       "Kind": "build",
-      "Score": 5,
+      "Score": 60,
       "Reasons": [
-        "The package is a project without a Dockerfile, and Squid cannot build this one"
+        "The package is a Node project without a Dockerfile, which Squid can build"
       ],
-      "Problem": "The input 'package' is missing or invalid: Squid cannot build with pnpm yet. Add a Dockerfile to the project, then it works"
+      "Steps": [
+        "Deploy package",
+        "Build and run"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        },
+        {
+          "Name": "containerPort",
+          "Type": "TcpPort",
+          "Optional": true
+        }
+      ]
     }
   ]
 }

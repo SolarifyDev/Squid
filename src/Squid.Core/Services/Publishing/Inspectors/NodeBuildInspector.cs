@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
+using YamlDotNet.Core;
 
 namespace Squid.Core.Services.Publishing.Inspectors;
 
@@ -19,6 +20,8 @@ public sealed class NodeBuildInspector : IPackageInspector
     private const string Manifest = "package.json";
     private const string InAnyFolder = "*/package.json";
     private const string NpmSettings = ".npmrc";
+    private const string PnpmLock = "pnpm-lock.yaml";
+    private const string PnpmWorkspace = "pnpm-workspace.yaml";
     private const string BuildScript = "build";
     private const string Page = "index.html";
     private const string Dockerfile = "Dockerfile";
@@ -31,7 +34,7 @@ public sealed class NodeBuildInspector : IPackageInspector
     private static readonly string[] StartFiles = ["server.js", "index.js", "app.js"];
 
     // In order of preference, for a project with several lock files that does not say which one counts.
-    private static readonly (string Manager, string File)[] LockFiles = [("npm", "package-lock.json"), ("npm", "npm-shrinkwrap.json"), ("pnpm", "pnpm-lock.yaml"), ("yarn", "yarn.lock"), ("bun", "bun.lock"), ("bun", "bun.lockb")];
+    private static readonly (string Manager, string File)[] LockFiles = [("npm", "package-lock.json"), ("npm", "npm-shrinkwrap.json"), ("pnpm", PnpmLock), ("yarn", "yarn.lock"), ("bun", "bun.lock"), ("bun", "bun.lockb")];
     private static readonly string[] Managers = LockFiles.Select(l => l.Manager).Distinct().ToArray();
 
     // Their packages are there to show or test the project.
@@ -40,15 +43,21 @@ public sealed class NodeBuildInspector : IPackageInspector
     // Anybody can install from these: npm's own and its public mirrors.
     private static readonly string[] PublicRegistries = ["registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "npm.jsr.io"];
 
+    // Where pnpm-workspace.yaml names them.
+    private static readonly string[] RegistrySettings = ["registry", "registries", "namedRegistries"];
+
     // They start other scripts and packages, not all of which can be told from the text ("run-s start:*").
     private static readonly string[] RunOthers = ["npm", "npx", "bun", "bunx", "pnpm", "yarn", "run-s", "run-p", "npm-run-all"];
 
+    private static readonly Regex PnpmLockVersion = StackRules.Pattern(@"^lockfileVersion:\s*['""]?(?<version>[0-9]{1,3})(?:\.[0-9]{1,3})?['""]?\s*$");
     private static readonly Regex Registry = StackRules.Pattern(@"^\s*(?:@[^:=\s]+:)?registry\s*=\s*(?<address>\S+)");
     private static readonly Regex Credential = StackRules.Pattern(@"^\s*//(?<host>[A-Za-z0-9.-]+)[^=\s]*:(?:_authToken|_auth|_password)\s*=");
 
     public IReadOnlyCollection<string> FilesToProbe { get; } = [.. LockFiles.Select(l => l.File), .. StartFiles, Page, Dockerfile, IgnoreFile];
 
-    public IReadOnlyCollection<string> FilesToRead => [Manifest, InAnyFolder, NpmSettings];
+    public IReadOnlyCollection<string> FilesToRead => [Manifest, InAnyFolder, NpmSettings, PnpmWorkspace];
+
+    public IReadOnlyCollection<string> FilesToReadTheStartOf => [PnpmLock];
 
     public Task InspectAsync(PackageInspectionContext context, CancellationToken ct)
     {
@@ -81,8 +90,13 @@ public sealed class NodeBuildInspector : IPackageInspector
         context.Set(PackageFactKeys.NodePackageManager, chosen.Manager ?? root.DeclaredManager ?? Managers[0]);
         context.Set(PackageFactKeys.NodeLockFile, chosen.File ?? NoLockFile);
 
+        if (root.DeclaredManager != null && (chosen.Manager ?? root.DeclaredManager) == root.DeclaredManager) context.SetTrue(PackageFactKeys.NodePackageManagerNamed);
+        if (chosen.File == PnpmLock && VersionOf(context.StartOf(PnpmLock)) is { } version) context.Set(PackageFactKeys.NodeLockFileVersion, version);
+
         if (chosen.File == null && root.HasDependencies) context.AddFinding(Finding(PackageFindingKeys.NoLockFile, "node", Manifest));
     }
+
+    private static string VersionOf(string start) => start == null ? null : ManifestReader.Matches(PnpmLockVersion, start).Select(m => m.Match.Groups["version"].Value).FirstOrDefault();
 
     private static void RecordStart(PackageInspectionContext context, PackageJson root)
     {
@@ -138,9 +152,36 @@ public sealed class NodeBuildInspector : IPackageInspector
     // Only the host: the rest of the address, and the lines about it, may hold a password.
     private static void RecordRegistries(PackageInspectionContext context)
     {
-        foreach (var file in context.TextsOf(NpmSettings))
-            foreach (var (host, line) in PrivateHosts(file.Text).DistinctBy(h => h.Host).Take(MaxRegistries))
-                context.AddFinding(Finding(PackageFindingKeys.PrivateRegistry, PackageInspectionContext.Cap(host), NpmSettings, line, needsPerson: !PublicRegistries.Contains(host)));
+        foreach (var file in context.TextsOf(NpmSettings)) RecordRegistries(context, NpmSettings, PrivateHosts(file.Text));
+
+        // Only pnpm reads this file.
+        if (context.Facts.Get(PackageFactKeys.NodePackageManager) != "pnpm") return;
+
+        foreach (var file in context.TextsOf(PnpmWorkspace)) RecordRegistries(context, PnpmWorkspace, HostsOfWorkspace(file.Text));
+    }
+
+    private static void RecordRegistries(PackageInspectionContext context, string file, IEnumerable<(string Host, int Line)> hosts)
+    {
+        foreach (var (host, line) in hosts.DistinctBy(h => h.Host).Take(MaxRegistries))
+            context.AddFinding(Finding(PackageFindingKeys.PrivateRegistry, PackageInspectionContext.Cap(host), file, line, needsPerson: !PublicRegistries.Contains(host)));
+    }
+
+    // A file that is not valid says what could be read before the mistake; pnpm refuses it in its own words.
+    private static List<(string Host, int Line)> HostsOfWorkspace(string text)
+    {
+        var hosts = new List<(string, int)>();
+
+        try
+        {
+            foreach (var value in YamlScalars.Walk(text, PnpmWorkspace).Where(v => !v.IsAlias && RegistrySettings.Contains(v.Path[0])))
+                if (HostOf(value.Value) is { } host && !PublicRegistries.Contains(host)) hosts.Add((host, value.Line));
+        }
+        catch (Exception ex) when (ex is YamlException or YamlLimitException)
+        {
+            return hosts;
+        }
+
+        return hosts;
     }
 
     private static IEnumerable<(string Host, int Line)> PrivateHosts(string text)

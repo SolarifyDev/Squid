@@ -38,6 +38,55 @@ public class BuildInspectorTests
     }
 
     [Theory]
+    [InlineData("lockfileVersion: 5.4", "5")]
+    [InlineData("lockfileVersion: '6.0'", "6")]
+    [InlineData("---\r\nlockfileVersion: \"9.0\"\r\n", "9")]
+    [InlineData("lockfileVersion: '9.0'\nx:\nlockfileVersion: '6.0'", "9")]
+    [InlineData("  lockfileVersion: 9", null)]
+    [InlineData("lockfileVersion: 9; curl evil.example", null)]
+    [InlineData("lockfileVersion: 12345", null)]
+    [InlineData("", null)]
+    public async Task TheFormatOfPnpmsLockFile_IsANumber_OrNotKnown(string start, string version)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", UsesExpress), ("pnpm-lock.yaml", start));
+
+        facts.Values.GetValueOrDefault(PackageFactKeys.NodeLockFileVersion).ShouldBe(version);
+        (await Inspect.ZipAsync(("package.json", UsesExpress), ("package-lock.json", ""), ("pnpm-lock.yaml", start))).Values.Keys.ShouldNotContain(PackageFactKeys.NodeLockFileVersion, "it is not the lock file that counts");
+    }
+
+    [Theory]
+    [InlineData("pnpm@8.15.9", "pnpm-lock.yaml", true)]
+    [InlineData("pnpm@8.15.9", "x", true)]
+    [InlineData("yarn@1.22.22", "pnpm-lock.yaml", false)]
+    [InlineData("curl evil.example", "x", false)]
+    [InlineData(null, "pnpm-lock.yaml", false)]
+    public async Task AProjectThatNamesItsPackageManager_IsNoted(string declared, string lockFile, bool named)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", JsonSerializer.Serialize(new { packageManager = declared })), (lockFile, ""));
+
+        facts.Is(PackageFactKeys.NodePackageManagerNamed).ShouldBe(named);
+    }
+
+    [Theory]
+    [InlineData("pnpm-lock.yaml", "registries:\n  default: https://robot:hunter2@npm.acme.example/\n", "npm.acme.example 2")]
+    [InlineData("pnpm-lock.yaml", "namedRegistries:\n  work: 'https://npm.acme.example/x'\n", "npm.acme.example 2")]
+    [InlineData("pnpm-lock.yaml", "registry: https://npm.acme.example\n", "npm.acme.example 1")]
+    [InlineData("pnpm-lock.yaml", "registries: { '@a': https://npm.acme.example, default: https://registry.npmjs.org/ }", "npm.acme.example 1")]
+    [InlineData("pnpm-lock.yaml", "registries:\n  '@a': https://npm.acme.example\nbroken: [", "npm.acme.example 2")]
+    [InlineData("pnpm-lock.yaml", "registries:\n  default: https://registry.npmmirror.com/\ncatalog:\n  a: https://files.example/a.tgz\n", null)]
+    [InlineData("pnpm-lock.yaml", "- registry: https://npm.acme.example", null)]
+    [InlineData("package-lock.json", "registry: https://npm.acme.example\n", null)]
+    public async Task ARegistryInPnpmsOwnSettings_IsNamedByItsHostAlone(string lockFile, string settings, string found)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", UsesExpress), (lockFile, ""), ("pnpm-workspace.yaml", settings));
+
+        Findings(facts, PackageFindingKeys.PrivateRegistry).Select(f => $"{f.Value} {f.Source.Line}").ShouldBe(found == null ? [] : [found]);
+        Findings(facts, PackageFindingKeys.PrivateRegistry).ShouldAllBe(f => f.NeedsPerson && f.Source.File == "pnpm-workspace.yaml");
+        JsonSerializer.Serialize(facts).ShouldNotContain("hunter2");
+        facts.Values.Keys.ShouldNotContain(k => k.StartsWith(PackageFactKeys.InspectorFailedPrefix));
+    }
+
+    [Theory]
     [InlineData("{}", false)]
     [InlineData("""{ "dependencies": {} }""", false)]
     [InlineData("""{ "devDependencies": { "vite": "5" } }""", true)]
@@ -279,7 +328,7 @@ public class BuildInspectorTests
     [Fact]
     public void Keys_AreStoredWithEveryPackage_AndPinned()
     {
-        new[] { PackageFactKeys.NodePackageManager, PackageFactKeys.NodeLockFile }.ShouldBe(["node.package-manager", "node.lock-file"]);
+        new[] { PackageFactKeys.NodePackageManager, PackageFactKeys.NodeLockFile, PackageFactKeys.NodeLockFileVersion, PackageFactKeys.NodePackageManagerNamed }.ShouldBe(["node.package-manager", "node.lock-file", "node.lock-file.version", "node.package-manager.named"]);
         new[] { PackageFindingKeys.NoLockFile, PackageFindingKeys.NodeStart, PackageFindingKeys.App, PackageFindingKeys.PrivateRegistry, PackageFindingKeys.SubmoduleMissing }.ShouldBe(["build.no-lock-file", "node.start", "app", "build.private-registry", "submodule.missing"]);
     }
 

@@ -24,6 +24,15 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     [InlineData("ignore-scripts", true)]
     [InlineData("registry=https://registry.example/npm/", true)]
     [InlineData("@acme:registry = https://registry.example:8443/npm/", true)]
+    [InlineData("auto-install-peers=false", true)]
+    [InlineData("node-linker = hoisted", true)]
+    [InlineData("shamefully-hoist=true", true)]
+    [InlineData("public-hoist-pattern[]=*@types/node*", true)]
+    [InlineData("hoist-pattern[]=\"!eslint\"", true)]
+    [InlineData("node-linker=${SECRET}", false)]
+    [InlineData("public-hoist-pattern[]=https://user:pass@x", false)]
+    [InlineData("node-options=--require=/etc/x", false)]
+    [InlineData("tokenHelper=/bin/x", false)]
     [InlineData("registry=https://user:pass@registry.example/", false)]
     [InlineData("registry=https://registry.example/?token=x", false)]
     [InlineData("registry=https://${HOST}/", false)]
@@ -65,6 +74,18 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     public void TheSettingsOfBun_AreKeptAsAWhole_OrNotAtAll(string content, bool kept) => WhatIsKeptOf("bunfig.toml", content).ShouldBe(kept ? content : null);
 
     [Theory]
+    [InlineData("packages:\n  - packages/*\ncatalog:\n  '@a/b': 1.0.0\n  tokens: ^2\noverrides:\n  x: git+ssh://git@git.example/x.git\n", true)]
+    [InlineData("registries:\n  default: https://registry.example/\n", true)]
+    [InlineData("registries:\n  default: https://user:pass@registry.example/\n", false)]
+    [InlineData("registries: { default: HTTPS://token@registry.example/ }\n", false)]
+    [InlineData("overrides:\n  x: git+ssh://git:pass@git.example/x.git\n", false)]
+    [InlineData("'//registry.example/:_authToken': x\n", false)]
+    [InlineData("'//registry.example/:_password': x\n", false)]
+    [InlineData("tokenHelper: /bin/x\n", false)]
+    public void TheWorkspaceOfPnpm_IsKeptAsAWhole_OrNotAtAll(string content, bool kept) => WhatIsKeptOf("pnpm-workspace.yaml", content).ShouldBe(kept ? content : null);
+
+    [Theory]
+    [InlineData("pnpm-workspace.yaml")]
     [InlineData(".env")]
     [InlineData(".npmrc")]
     [InlineData("bunfig.toml")]
@@ -91,7 +112,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         Directory.CreateDirectory(Path.Combine(_folder, ".env.local"));
         WhatIsKeptOf(".env", "VITE_A=1");
 
-        File.ReadAllLines(Path.Combine(_folder, ".dockerignore")).ShouldBe(["**/.git", "**/node_modules", "**/.env*", "**/.npmrc", "**/bunfig.toml", "!.env"]);
+        File.ReadAllLines(Path.Combine(_folder, ".dockerignore")).ShouldBe(["**/.git", "**/node_modules", "**/.env*", "**/.npmrc", "**/bunfig.toml", "**/pnpm-workspace.yaml", "!.env"]);
     }
 
     [Fact]
