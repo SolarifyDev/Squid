@@ -1,4 +1,3 @@
-using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
@@ -11,8 +10,7 @@ public sealed class PythonBuild : IBuildKind
 
     public string Language => "Python";
 
-    // Many a project in another language has a list of Python packages for its tools, so without a framework of Python's another kind goes first.
-    public bool Owns(PackageFacts facts) => facts.Findings?.Exists(f => f.Key == PackageFindingKeys.Language && f.Value == "python") == true && (!facts.Is(PackageFactKeys.NodePackageJson) || StackRules.LanguageOf(facts.Findings.Find(f => f.Key == PackageFindingKeys.Framework)) == "python");
+    public bool Owns(PackageFacts facts) => facts.Findings?.Exists(f => f.Key == PackageFindingKeys.Language && f.Value == "python") == true;
 
     public BuildDraft Read(PackageFacts facts, string runtimeBefore = null)
     {

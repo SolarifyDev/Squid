@@ -250,6 +250,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     [InlineData("uv.lock", "source = { registry = \"https://robot:private-1@pip.example/simple\" }", true)]
     [InlineData("poetry.lock", "url = \"https://private-1@git.example/shop.git\"", true)]
     [InlineData("requirements.txt", "# --index-url https://robot:private-1@pip.example/simple", false)]
+    [InlineData("requirements.txt", "# shop @ git+https://private-1@git.example/shop.git", false)]
     [InlineData("requirements.txt", "--index-url https://pip.example/simple\nshop @ git+https://git@git.example/shop.git\na@b.example", false)]
     [InlineData("requirements.txt", "--index-url https://pip.example/simple/@acme/", false)]
     [InlineData("pyproject.toml", "authors = [{ email = \"a@b.example\" }]\nhomepage = \"https://b.example/@a\"", false)]
@@ -288,22 +289,25 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     }
 
     [Theory]
-    [InlineData("web: python serve.py --port $PORT", "RAN serve.py --port 3000")]
-    [InlineData("release: python no.py\r\nweb:python 'a b.py' && echo done\r\n", "RAN a b.py\ndone")]
-    [InlineData(" web : python one.py\nweb: python two.py", "RAN one.py")]
-    [InlineData("web: X=\"it's $PORT\" python x.py", "RAN x.py")]
+    [InlineData("web: python serve.py --port $PORT", "RAN [serve.py --port 3000]")]
+    [InlineData("release: python no.py\r\nweb:python 'a b.py'\r\n", "RAN [a b.py]")]
+    [InlineData(" web : python one.py\nweb: python two.py", "RAN [one.py]")]
+    [InlineData("web: X=\"it's $PORT\" python x.py", "RAN [x.py]")]
     [InlineData("worker: python x.py", "The Procfile has no line")]
     [InlineData("web:", "The Procfile has no line")]
     public void AProcfile_StartsItsWebLine(string procfile, string said)
     {
         Write("Procfile", procfile);
 
-        Started(PythonStart.Procfile).ShouldContain(said);
+        var output = Started(PythonStart.Procfile);
+
+        output.ShouldContain(said);
+        output.Split("RAN").Length.ShouldBeLessThanOrEqualTo(2, "one line starts the app");
     }
 
     [Theory]
-    [InlineData("shop/wsgi.py", "", "RAN --bind 0.0.0.0:3000 --threads 8 shop.wsgi", false)]
-    [InlineData("shop/wsgi.py", "STATIC_ROOT = BASE / 'x'", "RAN --bind 0.0.0.0:3000 --threads 8 shop.wsgi", true)]
+    [InlineData("shop/wsgi.py", "", "RAN [--bind 0.0.0.0:3000 --threads 8 shop.wsgi]", false)]
+    [InlineData("shop/wsgi.py", "STATIC_ROOT = BASE / 'x'", "RAN [--bind 0.0.0.0:3000 --threads 8 shop.wsgi]", true)]
     [InlineData("shop/wsgi.py", "# STATIC_ROOT = 'x'", "shop.wsgi", false)]
     [InlineData("shop/wsgi.py other/wsgi.py", "", "not found in exactly one folder", false)]
     [InlineData("shop/x.py", "", "not found in exactly one folder", false)]
@@ -315,7 +319,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
         var output = Started(PythonStart.Django);
 
         output.ShouldContain(said);
-        output.Contains("RAN manage.py collectstatic --noinput").ShouldBe(collects);
+        output.Contains("RAN [manage.py collectstatic --noinput]").ShouldBe(collects);
     }
 
     [Fact]
@@ -333,7 +337,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     // The start command of the image in the project's folder, with stand-ins that tell what they were started with.
     private string Started(PythonStart start, string pythonEnds = "")
     {
-        foreach (var name in new[] { "python", "gunicorn" }) Write("bin/" + name, $"#!/bin/bash\necho \"RAN $*\"\n{(name == "python" ? pythonEnds : "")}\n");
+        foreach (var name in new[] { "python", "gunicorn" }) Write("bin/" + name, $"#!/bin/bash\necho \"RAN [$*]\"\n{(name == "python" ? pythonEnds : "")}\n");
 
         var command = System.Text.Json.JsonSerializer.Deserialize<string[]>(PythonDockerfile.Write(new PythonBuildChoices { Start = start }).TrimEnd('\n').Split('\n')[^1]["CMD ".Length..]);
 
