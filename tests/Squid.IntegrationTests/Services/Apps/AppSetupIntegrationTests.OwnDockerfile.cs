@@ -15,9 +15,10 @@ public partial class AppSetupIntegrationTests
 {
     private const string OwnDockerfile = "FROM nginx\nEXPOSE 80\n";
 
-    private static byte[] ShopSite(string lockFile, string dockerfile = null)
+    // With an .npmrc it names a private registry, which Squid cannot build with.
+    private static byte[] ShopSite(string file, string dockerfile = null)
     {
-        List<(string, string)> files = [("package.json", """{"name":"shop","scripts":{"build":"vite build"},"devDependencies":{"vite":"^7.0.0"}}"""), (lockFile, """{"name":"shop","lockfileVersion":3,"packages":{}}"""), ("index.html", lockFile)];
+        List<(string, string)> files = [("package.json", """{"name":"shop","scripts":{"build":"vite build"},"devDependencies":{"vite":"^7.0.0"}}"""), (file, file == ".npmrc" ? "registry=https://npm.acme.example/" : """{"name":"shop","lockfileVersion":3,"packages":{}}"""), ("index.html", file)];
 
         if (dockerfile != null) files.Add(("Dockerfile", dockerfile));
 
@@ -26,19 +27,19 @@ public partial class AppSetupIntegrationTests
 
     private Task<string> RecipeOfAsync(int projectId) => ReadAsync(async r => PublishedProjectMarker.TryParse((await r.QueryNoTracking<Project>(p => p.Id == projectId).SingleAsync()).Json)?.Recipe);
 
-    // The refusal says "Add a Dockerfile to the project, then it works".
+    // The refusal says "Add a Dockerfile to the project".
     [Fact]
     public async Task AnAppSquidCanNoLongerBuild_IsPublishedWithTheDockerfileThePersonAdds()
     {
         var world = await SetUpAsync();
         await PushAsync(world.SpaceId, SitePackage, "1.0.0", ShopSite("package-lock.json"));
-        await PushAsync(world.SpaceId, SitePackage, "1.0.1", ShopSite("yarn.lock"));
-        await PushAsync(world.SpaceId, SitePackage, "1.0.2", ShopSite("yarn.lock", OwnDockerfile));
+        await PushAsync(world.SpaceId, SitePackage, "1.0.1", ShopSite(".npmrc"));
+        await PushAsync(world.SpaceId, SitePackage, "1.0.2", ShopSite(".npmrc", OwnDockerfile));
 
         var app = await PublishSiteAsync(world);
         (await RecipeOfAsync(app.ProjectId)).ShouldBe("build");
 
-        (await Should.ThrowAsync<RecipeInputInvalidException>(() => PublishSiteAsync(world, version: "1.0.1", projectId: app.ProjectId))).Message.ShouldContain("Add a Dockerfile to the project, then it works");
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => PublishSiteAsync(world, version: "1.0.1", projectId: app.ProjectId))).Message.ShouldContain("Add a Dockerfile to the project");
         (await RecipeOfAsync(app.ProjectId)).ShouldBe("build", "a refused version changes nothing");
 
         (await PublishSiteAsync(world, version: "1.0.2", projectId: app.ProjectId)).ProjectId.ShouldBe(app.ProjectId);
@@ -50,7 +51,7 @@ public partial class AppSetupIntegrationTests
     {
         var world = await SetUpAsync();
         await PushAsync(world.SpaceId, SitePackage, "1.0.0", ShopSite("package-lock.json"));
-        await PushAsync(world.SpaceId, SitePackage, "1.0.1", ShopSite("yarn.lock", OwnDockerfile));
+        await PushAsync(world.SpaceId, SitePackage, "1.0.1", ShopSite(".npmrc", OwnDockerfile));
         var app = await PublishSiteAsync(world);
 
         var run = await StartAsync(world, null, c => (c.PackageId, c.Version, c.ProjectId) = (SitePackage, "1.0.1", app.ProjectId));
