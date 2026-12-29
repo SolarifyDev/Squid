@@ -1,5 +1,6 @@
 using System.IO;
 using Autofac;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Serilog;
@@ -71,6 +72,9 @@ public class E2EFixtureBase<TTestClass> : IAsyncLifetime
                 new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()))
             .As<Microsoft.Extensions.Caching.Memory.IMemoryCache>()
             .SingleInstance();
+
+        // Startup.cs registers it too. Without a request it holds none, as in a background job.
+        containerBuilder.RegisterType<HttpContextAccessor>().As<IHttpContextAccessor>().SingleInstance();
 
         RegisterOverrides(containerBuilder, configuration);
 
