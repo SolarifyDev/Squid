@@ -37,6 +37,9 @@ public static class PublishHelpActions
     /// <summary>Read what the app or its build wrote.</summary>
     public const string OpenLog = "open_log";
 
+    /// <summary>Ask the AI model an administrator set up what the output says. Only in the answer about one app or one run, never in a list, and only where a model can be asked.</summary>
+    public const string AskAi = "ask_ai";
+
     /// <summary>See the project's own pages, where more can be set or decided.</summary>
     public const string OpenDeploy = "open_deploy";
 

@@ -196,6 +196,7 @@ public static class SquidErrorResponses
         PackageAdviceNotAvailableException => HttpStatusCode.Conflict,
         PackageAdviceProviderChangedException => HttpStatusCode.Conflict,
         PackageAdviceLimitReachedException => HttpStatusCode.Conflict,
+        FailureAdviceTextChangedException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
@@ -283,6 +284,7 @@ public static class SquidErrorResponses
         PackageScriptsNotRunException => PackageScriptsNotRunException.ErrorKind,
         StepsChangedByHandException => StepsChangedByHandException.ErrorKind,
         ReleaseWithoutSettingsException => ReleaseWithoutSettingsException.ErrorKind,
+        FailureAdviceTextChangedException => FailureAdviceTextChangedException.ErrorKind,
         _ => null
     };
 

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Models.Publishing;
 
 /// <summary>What an AI suggests for publishing a package, with the place in the package that shows it. A person decides: nothing is done with it on its own.</summary>
@@ -23,6 +25,10 @@ public sealed record PackageProposal
 
     public string File { get; init; }
 
+    /// <summary>Where the line is when it is in no file: <see cref="PackageProposalSources.Output"/>. Left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Source { get; init; }
+
     /// <summary>From 1; null when the file itself is what is suggested.</summary>
     public int? Line { get; init; }
 
@@ -36,4 +42,10 @@ public static class PackageProposalKinds
     public const string Port = "port";
     public const string HealthPath = "healthPath";
     public const string Variable = "variable";
+}
+
+public static class PackageProposalSources
+{
+    /// <summary>What the app or its build wrote.</summary>
+    public const string Output = "output";
 }

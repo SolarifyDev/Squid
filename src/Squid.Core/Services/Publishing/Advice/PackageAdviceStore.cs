@@ -13,7 +13,7 @@ namespace Squid.Core.Services.Publishing.Advice;
 /// <summary>The writes of the questions about packages. Every write of a holder names its claim, and changes nothing once the question is over or somebody else's.</summary>
 internal interface IPackageAdviceStore : IScopedDependency
 {
-    /// <summary>The question that is open for this file, or was answered for it by the same model; otherwise a new one. Throws <c>PackageAdviceLimitReachedException</c>.</summary>
+    /// <summary>The question that is open for this file or this failed publish, or was answered for it by the same model (of a publish: about the same text); otherwise a new one. Throws <c>PackageAdviceLimitReachedException</c>.</summary>
     Task<(int Id, bool IsNew)> AskAsync(PackageAdvice advice, PackageAdviceSetting limits, CancellationToken ct);
 
     Task<int?> ClaimAsync(int id, string owner, PackageAdviceSetting setting, CancellationToken ct);
@@ -32,6 +32,9 @@ internal interface IPackageAdviceStore : IScopedDependency
 
     Task CancelAsync(int builtinPackageId, CancellationToken ct);
 
+    /// <summary>The question about this failed publish.</summary>
+    Task CancelOfTaskAsync(int serverTaskId, CancellationToken ct);
+
     Task EndInterruptedAsync(int maxFailures, CancellationToken ct);
 
     Task<List<int>> FindDueAsync(int limit, CancellationToken ct);
@@ -45,8 +48,8 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
     private const string LockSql = "SELECT pg_advisory_xact_lock(hashtext('package_advice'), 0)";
 
     private const string FindReusableSql = """
-        SELECT id FROM package_advice WHERE builtin_package_id = $1 AND package_sha256 = $2
-          AND (status IN ('Waiting', 'Running') OR (status = 'Done' AND provider = $3 AND model = $4 AND prompt_version = $5))
+        SELECT id FROM package_advice WHERE builtin_package_id = $1 AND package_sha256 = $2 AND server_task_id IS NOT DISTINCT FROM $6::int
+          AND (status IN ('Waiting', 'Running') OR (status = 'Done' AND provider = $3 AND model = $4 AND prompt_version = $5 AND text_sha256 IS NOT DISTINCT FROM $7::text))
         ORDER BY finished_date IS NULL DESC, id DESC LIMIT 1
         """;
 
@@ -57,8 +60,8 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
         """;
 
     private const string InsertSql = """
-        INSERT INTO package_advice (space_id, builtin_package_id, package_sha256, user_id, api_key_id, sign_in_version, project_id, provider, model, prompt_version, status)
-        VALUES ($1, $2, $3, $4, $5::int, $6::int, $7::int, $8, $9, $10, 'Waiting') RETURNING id
+        INSERT INTO package_advice (space_id, builtin_package_id, package_sha256, user_id, api_key_id, sign_in_version, project_id, provider, model, prompt_version, server_task_id, text_sha256, status)
+        VALUES ($1, $2, $3, $4, $5::int, $6::int, $7::int, $8, $9, $10, $11::int, $12::text, 'Waiting') RETURNING id
         """;
 
     private const string ClaimSql = """
@@ -76,13 +79,15 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
 
     private const string AddSpentSql = $"UPDATE package_advice SET input_tokens = input_tokens + $3, output_tokens = output_tokens + $4 WHERE id = $1 AND claim >= $2";
 
-    private const string CompleteSql = $"UPDATE package_advice SET status = 'Done', proposals = $3::jsonb, files_read = $4::jsonb, finished_date = now(), lease_owner = NULL, lease_until = NULL WHERE {Held}";
+    private const string CompleteSql = $"UPDATE package_advice SET status = 'Done', proposals = $3::jsonb, files_read = $4::jsonb, explanation = $5::jsonb, finished_date = now(), lease_owner = NULL, lease_until = NULL WHERE {Held}";
 
     private const string EndedSql = "status = 'Failed', finished_date = now(), lease_owner = NULL, lease_until = NULL";
 
     private const string FailSql = $"UPDATE package_advice SET {EndedSql}, result_code = $3 WHERE {Held}";
 
-    private const string CancelSql = $"UPDATE package_advice SET {EndedSql}, result_code = $2 WHERE builtin_package_id = $1 AND status IN ('Waiting', 'Running') RETURNING id";
+    private const string CancelSql = $"UPDATE package_advice SET {EndedSql}, result_code = $2 WHERE builtin_package_id = $1 AND server_task_id IS NULL AND status IN ('Waiting', 'Running') RETURNING id";
+
+    private const string CancelOfTaskSql = $"UPDATE package_advice SET {EndedSql}, result_code = $2 WHERE server_task_id = $1 AND status IN ('Waiting', 'Running') RETURNING id";
 
     private const string EndInterruptedSql = $"UPDATE package_advice SET {EndedSql}, result_code = $2 WHERE (status = 'Waiting' AND failures >= $1) OR (status = 'Running' AND lease_until < now() AND failures + 1 >= $1) RETURNING id";
 
@@ -97,13 +102,13 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
 
         await AssistantDb.ExecuteAsync(connection, transaction, LockSql).ConfigureAwait(false);
 
-        var there = await AssistantDb.QueryAsync(connection, transaction, FindReusableSql, [advice.BuiltinPackageId, advice.PackageSha256, advice.Provider, advice.Model, advice.PromptVersion], r => r.GetInt32(0), ct).ConfigureAwait(false);
+        var there = await AssistantDb.QueryAsync(connection, transaction, FindReusableSql, [advice.BuiltinPackageId, advice.PackageSha256, advice.Provider, advice.Model, advice.PromptVersion, advice.ServerTaskId, advice.TextSha256], r => r.GetInt32(0), ct).ConfigureAwait(false);
 
         if (there.Count > 0) return (there[0], false);
 
         await EnsureWithinLimitsAsync(connection, transaction, advice, limits, ct).ConfigureAwait(false);
 
-        object[] values = [advice.SpaceId, advice.BuiltinPackageId, advice.PackageSha256, advice.UserId, advice.ApiKeyId, advice.SignInVersion, advice.ProjectId, advice.Provider, advice.Model, advice.PromptVersion];
+        object[] values = [advice.SpaceId, advice.BuiltinPackageId, advice.PackageSha256, advice.UserId, advice.ApiKeyId, advice.SignInVersion, advice.ProjectId, advice.Provider, advice.Model, advice.PromptVersion, advice.ServerTaskId, advice.TextSha256];
         var ids = await AssistantDb.QueryAsync(connection, transaction, InsertSql, values, r => r.GetInt32(0), ct).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -144,7 +149,7 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
     {
         var proposals = answer.Proposals.Select((p, i) => p with { Id = $"{id}-{i + 1}" });
 
-        return EndAsync(id, CompleteSql, [id, claim, JsonSerializer.Serialize(proposals), JsonSerializer.Serialize(answer.Files)], ct);
+        return EndAsync(id, CompleteSql, [id, claim, JsonSerializer.Serialize(proposals), JsonSerializer.Serialize(answer.Files), answer.Explanation == null ? null : JsonSerializer.Serialize(answer.Explanation)], ct);
     }
 
     public Task FailAsync(int id, int claim, string code, CancellationToken ct) => EndAsync(id, FailSql, [id, claim, code], ct);
@@ -155,6 +160,8 @@ internal sealed class PackageAdviceStore(AssistantDb db, ILiveSignal live) : IPa
     }
 
     public Task CancelAsync(int builtinPackageId, CancellationToken ct) => EndManyAsync(CancelSql, [builtinPackageId, PackageAdviceResultCodes.Cancelled], ct);
+
+    public Task CancelOfTaskAsync(int serverTaskId, CancellationToken ct) => EndManyAsync(CancelOfTaskSql, [serverTaskId, PackageAdviceResultCodes.Cancelled], ct);
 
     public Task EndInterruptedAsync(int maxFailures, CancellationToken ct) => EndManyAsync(EndInterruptedSql, [maxFailures, PackageAdviceResultCodes.Stopped], ct);
 

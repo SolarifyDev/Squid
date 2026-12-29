@@ -23,4 +23,8 @@ internal interface IAdviceCalls
 /// <summary>A file a model was sent: its path, and how many bytes of it. Never its text.</summary>
 internal sealed record AdviceFileSent(string Path, int Bytes);
 
-internal sealed record AdviceAnswer(IReadOnlyList<PackageProposal> Proposals, IReadOnlyList<AdviceFileSent> Files);
+internal sealed record AdviceAnswer(IReadOnlyList<PackageProposal> Proposals, IReadOnlyList<AdviceFileSent> Files)
+{
+    /// <summary>Of a failed publish only; null when the model gave none that holds.</summary>
+    public FailureExplanation Explanation { get; init; }
+}

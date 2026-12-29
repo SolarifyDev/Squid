@@ -10,6 +10,7 @@ public class PackageAdviceConfiguration : IEntityTypeConfiguration<PackageAdvice
         builder.HasKey(a => a.Id);
         builder.Property(a => a.Status).HasConversion<string>();
         builder.Property(a => a.Proposals).HasColumnType("jsonb");
+        builder.Property(a => a.Explanation).HasColumnType("jsonb");
         builder.Property(a => a.FilesRead).HasColumnType("jsonb");
     }
 }

@@ -33,7 +33,7 @@ namespace Squid.E2ETests.Routing;
 /// asserted to be sent is what went over the wire. The queued job runs in a scope of that same host, without a request around it.
 /// </summary>
 [Trait("Category", "E2E")]
-public class PackageAdviceE2ETests(PackageAdviceE2ETests.Host fixture) : IClassFixture<PackageAdviceE2ETests.Host>
+public partial class PackageAdviceE2ETests(PackageAdviceE2ETests.Host fixture) : IClassFixture<PackageAdviceE2ETests.Host>
 {
     private readonly DeliveryApi _api = new(fixture.Client);
 

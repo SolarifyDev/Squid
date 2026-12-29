@@ -210,6 +210,7 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Publishing.Advice.Exceptions.PackageAdviceNotAvailableException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Publishing.Advice.Exceptions.PackageAdviceProviderChangedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Publishing.Advice.Exceptions.PackageAdviceLimitReachedException), HttpStatusCode.Conflict },
+        { typeof(Squid.Core.Services.Publishing.Advice.Exceptions.FailureAdviceTextChangedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Packages.Reading.Exceptions.PackageContentChangedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretSlotClosedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Secrets.Exceptions.SecretRevealClosedException), HttpStatusCode.Conflict },

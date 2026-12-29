@@ -44,7 +44,7 @@ namespace Squid.IntegrationTests.Services.Publishing;
 /// Questions to a model about a stored package, on a real database with a real package file and real permissions: who may ask, what goes out, and that a question is asked once whatever happens to the servers. Only the model
 /// itself is played.
 /// </summary>
-public class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIntegrationTests>, IDisposable
+public partial class PackageAdviceIntegrationTests : IntegrationTestBase<PackageAdviceIntegrationTests>, IDisposable
 {
     private const string PackageId = "Acme.Shop";
     private const string Version = "1.0.0";

@@ -16,3 +16,12 @@ public sealed class PackageAdviceLimitReachedException(string message) : Invalid
     /// <summary>Says nothing of who else asks.</summary>
     public static PackageAdviceLimitReachedException OpenEverywhere(int limit) => new($"Squid is already looking at {limit} packages. Try again soon.");
 }
+
+/// <summary>The text is not the one the person read: the page reads it again, shows it, and asks again. Nothing was sent.</summary>
+public sealed class FailureAdviceTextChangedException() : InvalidOperationException("What would be sent has changed since you read it, so nothing was sent. Read it again before you ask.")
+{
+    public const string ErrorKind = "advice_text_changed";
+}
+
+/// <summary>What the app wrote cannot be shown: a value in it could not be looked for, the search took too long, or nothing was written. Says no more, since all of it would be about the text.</summary>
+public sealed class FailureOutputUnreadableException() : InvalidOperationException("The output of this publish cannot be shown safely, so it is not sent to an AI.");

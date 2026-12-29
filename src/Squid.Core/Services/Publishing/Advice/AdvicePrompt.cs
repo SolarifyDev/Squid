@@ -91,13 +91,15 @@ internal static class AdvicePrompt
     // Facts are read from the same files, and an error message in them can repeat a line of one.
     public static string Facts(PackageFacts facts, TimeSpan limit, int maxBytes, CancellationToken ct)
     {
-        var lines = facts.Values.Select(f => $"{f.Key}: {f.Value}")
-            .Concat((facts.Findings ?? []).Select(f => $"{f.Key}: {f.Value} ({f.Source?.File})"))
-            .Concat((facts.Variables ?? []).Select(v => $"variable {v.Name}"));
-        var known = SecretRedactor.Redact("facts.txt", string.Join('\n', lines.Select(OneLine)), limit, ct).Text;
+        var known = SecretRedactor.Redact("facts.txt", string.Join('\n', FactLines(facts)), limit, ct).Text;
 
         return "Known already, do not suggest it again:\n" + Numbered(known.Split('\n', StringSplitOptions.RemoveEmptyEntries), maxBytes).Text;
     }
+
+    public static IEnumerable<string> FactLines(PackageFacts facts) => facts.Values.Select(f => $"{f.Key}: {f.Value}")
+        .Concat((facts.Findings ?? []).Select(f => $"{f.Key}: {f.Value} ({f.Source?.File})"))
+        .Concat((facts.Variables ?? []).Select(v => $"variable {v.Name}"))
+        .Select(OneLine);
 
     private static string OneLine(string text) => new(text.Select(c => LooksLikeLineEnd(c) ? ' ' : c).ToArray());
 
