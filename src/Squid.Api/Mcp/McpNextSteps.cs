@@ -13,6 +13,7 @@ using Squid.Core.Services.OctopusImport.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Plans;
+using Squid.Core.Services.Publishing.Advice.Exceptions;
 using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Enums;
@@ -281,6 +282,7 @@ public static class McpNextSteps
     {
         // The AI-agent gate and plans
         [HumanOnlyOperationException.ErrorKind] = TellTheUser,
+        [FailureAdviceTextChangedException.ErrorKind] = TellTheUser,
         [NotAvailableToAiAgentsException.ErrorKind] = TellTheUser,
         [InteractiveSessionRequiredException.ErrorKind] = TellTheUser,
         [AiAgentAccessDisabledException.ErrorKind] = "AI agents are disabled in this space; tell the user, and do not retry.",
