@@ -94,8 +94,7 @@ public class FailureConversationTests
         { "a quote of another line", new { kind = "port", value = "8080", line = 2, quote = "0.0.0.0:8080", reason = "x" } },
         { "a value the quote does not hold", new { kind = "port", value = "4000", line = 1, quote = "0.0.0.0:8080", reason = "x" } },
         { "the port it had", new { kind = "port", value = "3000", line = 1, quote = "3000", reason = "x" } },
-        { "a variable it had", new { kind = "variable", name = "LOG_LEVEL", line = 1, quote = "LOG_LEVEL", reason = "x" } },
-        { "a Dockerfile, which is no answer to this", new { kind = "dockerfile", value = "Dockerfile", line = 1, quote = "Listening", reason = "x" } }
+        { "a variable no line names", new { kind = "variable", name = "OTHER", line = 1, quote = "OTHER", reason = "x" } }
     };
 
     [Theory]
@@ -106,8 +105,8 @@ public class FailureConversationTests
     [Fact]
     public async Task WhatThePublishUsedAlready_IsNotSuggested_AlsoWithProof()
     {
-        var text = new FailureText(_text.Parts with { Output = ["port 3000 page /"] });
-        _model = new ScriptedModel((turn, _) => turn == 1 ? ScriptedModel.ToolCalls(null, [Propose(new { kind = "port", value = "3000", line = 1, quote = "port 3000", reason = "x" }, "1"), Propose(new { kind = "healthPath", value = "/", line = 1, quote = "page /", reason = "x" }, "2")]) : ScriptedModel.Text("done"));
+        var text = new FailureText(_text.Parts with { Output = ["port 3000 page / LOG_LEVEL"] });
+        _model = new ScriptedModel((turn, _) => turn == 1 ? ScriptedModel.ToolCalls(null, [Propose(new { kind = "port", value = "3000", line = 1, quote = "port 3000", reason = "x" }, "1"), Propose(new { kind = "healthPath", value = "/", line = 1, quote = "page /", reason = "x" }, "2"), Propose(new { kind = "variable", name = "LOG_LEVEL", line = 1, quote = "LOG_LEVEL", reason = "x" }, "3")]) : ScriptedModel.Text("done"));
 
         (await new FailureConversation(text, new PackageAdviceSetting(), new Calls(this)).AskAsync(CancellationToken.None)).Proposals.ShouldBeEmpty();
     }
@@ -136,6 +135,15 @@ public class FailureConversationTests
 
         _model = new ScriptedModel((_, _) => ScriptedModel.Text(""));
         (await Should.ThrowAsync<AdviceFailedException>(() => new FailureConversation(_text, new PackageAdviceSetting(), new Calls(this)).AskAsync(CancellationToken.None))).Code.ShouldBe(PackageAdviceResultCodes.AnswerUnusable);
+    }
+
+    // What may be said of a package is not all an answer to this.
+    [Fact]
+    public async Task AKindForPackages_IsNoneHere()
+    {
+        await AskAsync(Propose(new { kind = "dockerfile", value = "Dockerfile", line = 1, quote = "Listening", reason = "x" }));
+
+        _model.Requests[1].Messages.Single(m => m.Role == ModelRole.ToolResult).Text.ShouldBe("This kind of proposal does not exist.");
     }
 
     [Fact]

@@ -3,12 +3,14 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Publishing;
 using Squid.Core.Services.Apps;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
+using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.Publishing.Advice.Exceptions;
 using Squid.Core.Services.Publishing.Outcomes;
 using Squid.IntegrationTests.Helpers;
@@ -16,6 +18,7 @@ using Squid.Message.Commands.Apps;
 using Squid.Message.Commands.BuiltInPackages;
 using Squid.Message.Commands.Publishing;
 using Squid.Message.Enums;
+using Squid.Message.Enums.Apps;
 using Squid.Message.Enums.Assistant;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Enums.Publishing;
@@ -287,7 +290,10 @@ public partial class PackageAdviceIntegrationTests
     public async Task ATaskOfAnotherApp_OrAnotherSpace_IsNotFound()
     {
         var failure = await SetUpFailureAsync();
-        var other = await PublishAsync(new PublishAppCommand { SpaceId = _spaceId, Name = "Other", MachineId = await Run<IRepository, int>(r => r.QueryNoTracking<Machine>(m => m.SpaceId == _spaceId).Select(m => m.Id).SingleAsync()), PackageId = AppPackage, Version = Version });
+
+        await PushAsync([("Dockerfile", "FROM busybox\nEXPOSE 3000\n")], "Acme.Other");
+
+        var other = await PublishAsync(new PublishAppCommand { SpaceId = _spaceId, Name = "Other", MachineId = await Run<IRepository, int>(r => r.QueryNoTracking<Machine>(m => m.SpaceId == _spaceId).Select(m => m.Id).SingleAsync()), PackageId = "Acme.Other", Version = Version });
         var (space, person) = await AddSpaceAsync();
 
         (await Record.ExceptionAsync(() => ShowAsync(failure, projectId: other.ProjectId))).ShouldNotBeNull();
@@ -460,6 +466,27 @@ public partial class PackageAdviceIntegrationTests
         await SetModelAsync(enabled: false);
 
         (await HelpAsync(failure)).ShouldNotContain(PublishHelpActions.AskAi);
+    }
+
+    // The run's own page, and the stream it is kept current by. The list of runs reads nothing about it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARunThatFailed_SaysThatAnAiCanBeAsked_OnlyWhereOneCan(bool hasModel)
+    {
+        var failure = await SetUpFailureAsync(holds: [.. WhatAskingTakes, Permission.ProjectView, Permission.DeploymentView]);
+        var run = await AddAsync(new AppSetupRun { SpaceId = _spaceId, UserId = failure.PersonId, ProjectId = failure.ProjectId, SeenProjectId = failure.ProjectId, SeenDeploymentId = failure.DeploymentId, Name = "Shop", PackageId = AppPackage, Version = Version, Status = AppSetupStatus.Failed, Step = AppSetupStep.Verify, ResultCode = PublishFailureCodes.ExitedAtStart, CreatedDate = DateTimeOffset.UtcNow, FinishedDate = DateTimeOffset.UtcNow });
+
+        await AddAsync(new AppSetupAttempt { RunId = run.Id, Number = 1, DeploymentId = failure.DeploymentId, TaskId = failure.TaskId, StartedDate = DateTimeOffset.UtcNow });
+        await SetModelAsync(enabled: hasModel);
+
+        var page = await AsAsync(failure.PersonId, async mediator => (await mediator.RequestAsync<GetAppSetupRequest, GetAppSetupResponse>(new GetAppSetupRequest { SpaceId = _spaceId, SetupId = run.Id })).Data);
+        var stream = await Run<IEnumerable<ILiveSource>, LiveReading>(sources => sources.Single(s => s.Kind == LiveTopic.AppSetupKind).ReadAsync($"{run.Id}", null, 10, CancellationToken.None));
+        var listed = await AsAsync(failure.PersonId, async mediator => (await mediator.RequestAsync<ListAppSetupsRequest, ListAppSetupsResponse>(new ListAppSetupsRequest { SpaceId = _spaceId })).Data.Items.Single());
+
+        page.Help.Actions.Contains(PublishHelpActions.AskAi).ShouldBe(hasModel);
+        ((AppSetupDto)stream.State).Help.Actions.ShouldBe(page.Help.Actions);
+        listed.Help.Actions.ShouldNotContain(PublishHelpActions.AskAi);
     }
 
     private Task<List<string>> HelpAsync(Failure failure) => AsAsync(failure.PersonId, async mediator => (await mediator.RequestAsync<GetAppRequest, GetAppResponse>(new GetAppRequest { SpaceId = _spaceId, ProjectId = failure.ProjectId })).Data.Problem.Help.Actions);

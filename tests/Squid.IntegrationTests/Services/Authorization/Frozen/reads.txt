@@ -41,6 +41,35 @@ BuiltInPackageVersionListRequest | in Other | b : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 BuiltInPackageVersionListRequest | in no space | a : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space | b : ValidationException
+CheckFailureAdviceAccessRequest | naming nothing : aaaaaaaaabbbabbababaaaab
+CheckFailureAdviceAccessRequest | naming nothing | a : answered
+CheckFailureAdviceAccessRequest | naming nothing | b : PermissionDeniedException
+CheckFailureAdviceAccessRequest | Shop in Test : aaaaaabaabbbabbababaabab
+CheckFailureAdviceAccessRequest | Shop in Test | a : answered
+CheckFailureAdviceAccessRequest | Shop in Test | b : PermissionDeniedException
+CheckFailureAdviceAccessRequest | Shop in Production : aaaabbbaabbbabbababaabab
+CheckFailureAdviceAccessRequest | Shop in Production | a : answered
+CheckFailureAdviceAccessRequest | Shop in Production | b : PermissionDeniedException
+CheckFailureAdviceAccessRequest | Billing in Production : aabbbbaaabbbbbbababbabab
+CheckFailureAdviceAccessRequest | Billing in Production | a : answered
+CheckFailureAdviceAccessRequest | Billing in Production | b : PermissionDeniedException
+CheckFailureAdviceAccessRequest | Shop in Test with a ServerTask of Billing : aabbbbbaabbbbbbababbabab
+CheckFailureAdviceAccessRequest | Shop in Test with a ServerTask of Billing | a : answered
+CheckFailureAdviceAccessRequest | Shop in Test with a ServerTask of Billing | b : PermissionDeniedException
+CheckFailureAdviceAccessRequest | the other space : abbbbbbbacccbccacbccbbac
+CheckFailureAdviceAccessRequest | the other space | a : answered
+CheckFailureAdviceAccessRequest | the other space | b : ResourceInUngrantedSpaceException
+CheckFailureAdviceAccessRequest | the other space | c : PermissionDeniedException
+CheckFailureAdviceAccessRequest | a deleted project : aabbabbbabbbbbbabbbbaaab
+CheckFailureAdviceAccessRequest | a deleted project | a : answered
+CheckFailureAdviceAccessRequest | a deleted project | b : PermissionDeniedException
+CheckFailureAdviceAccessRequest | a deleted project of the other space : abbbbbbbacccbccacbccbbac
+CheckFailureAdviceAccessRequest | a deleted project of the other space | a : answered
+CheckFailureAdviceAccessRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+CheckFailureAdviceAccessRequest | a deleted project of the other space | c : PermissionDeniedException
+CheckFailureAdviceAccessRequest | ids that do not exist : aaaaaaaaabbbabbababaaaab
+CheckFailureAdviceAccessRequest | ids that do not exist | a : answered
+CheckFailureAdviceAccessRequest | ids that do not exist | b : PermissionDeniedException
 CheckPackageAdviceAccessRequest | naming nothing : aaaaaaaaabbbabbababaaaab
 CheckPackageAdviceAccessRequest | naming nothing | a : answered
 CheckPackageAdviceAccessRequest | naming nothing | b : PermissionDeniedException
@@ -693,6 +722,35 @@ GetExternalFeedsRequest | in Other | b : PermissionDeniedException
 GetExternalFeedsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetExternalFeedsRequest | in no space | a : PermissionDeniedException
 GetExternalFeedsRequest | in no space | b : Data(Count=2 ExternalFeeds[1501,1502])
+GetFailureAdviceRequest | naming nothing : aaaaaaaaabbbabbababaaaab
+GetFailureAdviceRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | naming nothing | b : PermissionDeniedException
+GetFailureAdviceRequest | Shop in Test : aaaaaabaabbbabbababaabab
+GetFailureAdviceRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | Shop in Test | b : PermissionDeniedException
+GetFailureAdviceRequest | Shop in Production : aaaabbbaabbbabbababaabab
+GetFailureAdviceRequest | Shop in Production | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | Shop in Production | b : PermissionDeniedException
+GetFailureAdviceRequest | Billing in Production : aabbbbaaabbbbbbababbabab
+GetFailureAdviceRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | Billing in Production | b : PermissionDeniedException
+GetFailureAdviceRequest | Shop in Test with a ServerTask of Billing : aabbbbbaabbbbbbababbabab
+GetFailureAdviceRequest | Shop in Test with a ServerTask of Billing | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | Shop in Test with a ServerTask of Billing | b : PermissionDeniedException
+GetFailureAdviceRequest | the other space : abbbbbbbacccbccacbccbbac
+GetFailureAdviceRequest | the other space | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | the other space | b : ResourceInUngrantedSpaceException
+GetFailureAdviceRequest | the other space | c : PermissionDeniedException
+GetFailureAdviceRequest | a deleted project : aabbabbbabbbbbbabbbbaaab
+GetFailureAdviceRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | a deleted project | b : PermissionDeniedException
+GetFailureAdviceRequest | a deleted project of the other space : abbbbbbbacccbccacbccbbac
+GetFailureAdviceRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetFailureAdviceRequest | a deleted project of the other space | c : PermissionDeniedException
+GetFailureAdviceRequest | ids that do not exist : aaaaaaaaabbbabbababaaaab
+GetFailureAdviceRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetFailureAdviceRequest | ids that do not exist | b : PermissionDeniedException
 GetLatestKubernetesAgentVersionRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetLatestKubernetesAgentVersionRequest | in Main | a : answered
 GetLatestKubernetesAgentVersionRequest | in Main | b : PermissionDeniedException
