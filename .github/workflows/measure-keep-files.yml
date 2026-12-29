@@ -1,0 +1,25 @@
+name: Measure keep files
+on:
+  push:
+    branches: [measure-keep-files]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [facts-now, facts-20, speed]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          case "${{ matrix.what }}" in
+            facts-now) bash .measure/facts.sh 2>&1 ;;
+            speed) bash .measure/speed.sh 2>&1 ;;
+            facts-20)
+              docker run -d --privileged --name old -e DOCKER_TLS_CERTDIR= -p 127.0.0.1:12375:2375 docker:20.10-dind >/dev/null
+              for i in $(seq 60); do DOCKER_HOST=tcp://127.0.0.1:12375 docker info >/dev/null 2>&1 && break; sleep 1; done
+              DOCKER_BUILDKIT=0 DOCKER_API_VERSION=1.41 DOCKER_HOST=tcp://127.0.0.1:12375 bash .measure/facts.sh 2>&1 ;;
+          esac
