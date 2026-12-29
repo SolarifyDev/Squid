@@ -1,9 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Entities.Apps;
+using Autofac;
+using Mediator.Net;
+using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Apps;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
@@ -18,6 +22,9 @@ namespace Squid.IntegrationTests.Services.Publishing;
 /// <summary>The folder an app keeps, on the real schema: remembered for each environment, in the release that is deployed, and never lost by a publish that says nothing about it.</summary>
 public partial class PublishPackageIntegrationTests
 {
+    // Only a person gives up a folder or takes another.
+    private static void APersonIsThere(Autofac.ContainerBuilder builder) => builder.RegisterInstance(Mock.Of<IPersonBehindCall>(p => p.IsThere)).As<IPersonBehindCall>();
+
     private Task<PublishPackageResponseData> PublishKeepingAsync(Space space, string version, string folder, int? environmentId = null)
     {
         var command = PublishCommand(space);
@@ -26,7 +33,7 @@ public partial class PublishPackageIntegrationTests
         if (environmentId != null) command.EnvironmentId = environmentId.Value;
         if (folder != null) command.Inputs = new(command.Inputs) { [PlanInputNames.KeepFolder] = folder };
 
-        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None));
+        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None), APersonIsThere);
     }
 
     private async Task<Dictionary<int, string>> KeptFoldersAsync(int projectId)
@@ -88,7 +95,7 @@ public partial class PublishPackageIntegrationTests
         await DeployAsync(space, keeping.ReleaseId);
 
         var refused = await Should.ThrowAsync<DeploymentValidationException>(() => DeployAsync(space, before.ReleaseId));
-        refused.Message.ShouldContain("version 1.0.0 was first published when the app kept no folder, so it would start without the files kept in '/data'");
+        refused.Message.ShouldContain("version 1.0.0 does not take along the files kept in '/data', so it would start without them");
         (await PreviewAsync(space, before.ReleaseId)).CanDeploy.ShouldBeFalse();
         (await PreviewAsync(space, keeping.ReleaseId)).CanDeploy.ShouldBeTrue();
 
@@ -109,7 +116,7 @@ public partial class PublishPackageIntegrationTests
         await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.1" });
         (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBe("/data", "a new version that says nothing about it keeps it");
 
-        await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.2", KeepFolder = "" });
+        await Run<IMediator>(mediator => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.2", KeepFolder = "" }), APersonIsThere);
         (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBeNull();
     }
 

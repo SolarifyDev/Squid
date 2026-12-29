@@ -23,10 +23,12 @@ public partial class PublishServiceTests
         return command;
     }
 
+    // As a person: what somebody else may not do has a test of its own.
     private void GivenAnAppThatKeeps(params (int Environment, string Folder)[] stored)
     {
         StoredPackage(DockerfileOnly());
         GivenTheApp();
+        _person.Setup(p => p.IsThere).Returns(true);
         Keeps(stored);
     }
 
@@ -99,6 +101,7 @@ public partial class PublishServiceTests
         StoredPackage(StaticAndDockerfile());
         GivenTheApp();
         Keeps((5, "/data"));
+        _person.Setup(p => p.IsThere).Returns(true);
 
         await Service().PublishAsync(Keeping("", "static-site"), CancellationToken.None);
 
@@ -127,6 +130,7 @@ public partial class PublishServiceTests
     {
         GivenARelease(passesVariables: false);
         StoredPackage(DockerfileOnly());
+        _person.Setup(p => p.IsThere).Returns(true);
         if (stored != null) Keeps((5, stored));
         if (released) GivenTheReleaseRuns($"read #{{{KeepVariable}}}");
 
@@ -151,6 +155,55 @@ public partial class PublishServiceTests
         await Service().PublishAsync(Keeping(null), CancellationToken.None);
 
         SnapshotRefreshed(refreshed ? Times.Once() : Times.Never());
+    }
+
+    // before, asked, whether a person is there → refused
+    [Theory]
+    [InlineData("/data", "/other", false, true)]
+    [InlineData("/data", "", false, true)]
+    [InlineData("/data", " ", false, true)]
+    [InlineData("/data", "/other", true, false)]
+    [InlineData("/data", "", true, false)]
+    [InlineData("/data", "/data/", false, false)]
+    [InlineData("/data", null, false, false)]
+    [InlineData("", "/data", false, false)]
+    [InlineData(null, "/data", false, false)]
+    public async Task GivingUpOrChangingTheFolder_IsAPersonsDecision(string before, string asked, bool isPerson, bool refused)
+    {
+        GivenAnAppThatKeeps(before == null ? [] : [(5, before)]);
+        _person.Setup(p => p.IsThere).Returns(isPerson);
+
+        var thrown = await Record.ExceptionAsync(() => Service().PublishAsync(Keeping(asked), CancellationToken.None));
+
+        if (refused) thrown.ShouldBeOfType<RecipeInputInvalidException>().ShouldSatisfyAllConditions(r => r.Input.ShouldBe("keepFolder"), r => r.Reason.ShouldContain("Only a person"), _ => _applications.ShouldBeEmpty());
+        else thrown.ShouldBeNull();
+
+        PreviewsAsANewProject();
+        await Should.NotThrowAsync(() => Service().PreviewAsync(Keeping(asked), CancellationToken.None));
+    }
+
+    // what is asked for, what is kept already, whether the changed script knows of the folder → refused
+    [Theory]
+    [InlineData("/data", null, false, true)]
+    [InlineData(null, "/data", false, true)]
+    [InlineData(null, "/data", true, false)]
+    [InlineData("", "/data", false, false)]
+    public async Task StepsChangedByHand_ThatLeaveTheFilesBehind_AreRefusedBeforeAnythingIsStored(string asked, string kept, bool knows, bool refused)
+    {
+        GivenAnAppOf1917(p => p.StepSnapshots[1].ActionSnapshots[0].Properties[BuildScript] += knows ? $"\nread #{{{KeepVariable}}}" : "\necho mine");
+        _person.Setup(p => p.IsThere).Returns(true);
+        if (kept != null) Keeps((5, kept));
+        _data.Setup(d => d.FindEnvironmentVariableValueAsync(71, KeepVariable, 5, It.IsAny<CancellationToken>())).ReturnsAsync(kept);
+        var command = Answer("keep");
+        if (asked != null) command.Inputs["keepFolder"] = asked;
+
+        var thrown = await Record.ExceptionAsync(() => Service().PublishAsync(command, CancellationToken.None));
+
+        if (!refused) { thrown.ShouldBeNull(); return; }
+
+        thrown.ShouldBeOfType<RecipeInputInvalidException>().ShouldSatisfyAllConditions(r => r.Input.ShouldBe("keepFolder"), r => r.Reason.ShouldContain("steps were changed by hand and do not take along the files in '/data'"));
+        _applications.ShouldBeEmpty();
+        _releaseCommands.ShouldBeEmpty();
     }
 
     private void GivenTheReleaseRuns(string script)
