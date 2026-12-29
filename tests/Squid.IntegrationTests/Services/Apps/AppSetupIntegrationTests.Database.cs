@@ -1,5 +1,8 @@
+using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Enums.Apps;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.IntegrationTests.Services.Apps;
@@ -31,5 +34,33 @@ public partial class AppSetupIntegrationTests
 
         refused.Input.ShouldBe(PlanInputNames.Database);
         (await CountAsync<AppSetupRun>()).ShouldBe(runs);
+    }
+
+    // The run counts what it keeps as said by a person, also in an environment where the app has no database yet.
+    [Fact]
+    public async Task WhatAKeyRepeats_IsNotKeptAsAPersonsDecision()
+    {
+        var (world, projectId, _) = await SetUpWithPublishedAppAsync();
+        await FinishAsync(await RunAgainAsync(world, projectId, "1.0.1", change: c => c.Database = "postgresql"));
+        await GoOnAsync();
+
+        await StartAsync(world, await WithKeyAsync(world.Owner), c => (c.PackageId, c.ProjectId, c.Version, c.Database) = (AppPackage, projectId, "1.0.1", "postgresql"));
+
+        (await ReadAsync(r => r.QueryNoTracking<AppSetupRun>(_ => true).OrderBy(run => run.Id).Select(run => run.Database).ToListAsync())).ShouldBe(["postgresql", null]);
+    }
+
+    // Its program is of then, its data is that of now.
+    [Fact]
+    public async Task GoingBackToAVersionFromBeforeTheDatabase_PublishesItsFilesAgain_WithTheDatabase()
+    {
+        var (world, projectId, _) = await SetUpWithPublishedAppAsync();
+        await FinishAsync(await RunAgainAsync(world, projectId, "1.0.1", change: c => c.Database = "postgresql"));
+        await GoOnAsync();
+
+        var back = await RunAgainAsync(world, projectId);
+
+        (back.Run.Status, back.Run.Version, back.Run.CopiedFrom).ShouldBe((AppSetupStatus.Waiting, "1.0.0.1", "1.0.0"), $"{back.Run.ResultCode} {back.Run.ResultDetail}");
+        (await StepsReleasedAsync(projectId, "1.0.0.1")).ShouldContain(p => p.Contains(KeptFilesOfRelease.DatabaseVariable));
+        (await StepsReleasedAsync(projectId, "1.0.0")).ShouldNotContain(p => p.Contains(KeptFilesOfRelease.DatabaseVariable));
     }
 }

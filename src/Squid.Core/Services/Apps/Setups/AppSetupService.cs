@@ -67,7 +67,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         return command.KeepFolder;
     }
 
-    // Of a new app too: making one is for a person to decide.
+    // Of a new app too: making one is for a person to decide. In which environment the run publishes is only known then, so what nobody decided is not kept: the app stays there as it is.
     private async Task<string> CheckedDatabaseAsync(StartAppSetupCommand command, CancellationToken ct)
     {
         if (command.Database == null) return null;
@@ -79,7 +79,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
 
         foreach (var before in stored.Values) databaseGuard.EnsureMayChange(before, command.Database);
 
-        return command.Database;
+        return databaseGuard.IsPersonThere ? command.Database : null;
     }
 
     // There is no file to ask about before the repository is read, and none of the files a build takes public values from is taken from one. Publishing asks again, whatever the version holds.
