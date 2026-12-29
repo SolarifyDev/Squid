@@ -51,6 +51,8 @@ public class GetAppStepsResponse : SquidResponse<AppStepsDto>
 }
 
 [RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.DeploymentView)]
+[RequiresPermission(Permission.MachineView)]
 [MessageSummary("List the files Squid keeps for a published app, by server.")]
 public class GetAppKeptFilesRequest : IRequest, ISpaceScoped
 {
