@@ -12,6 +12,12 @@ public class AppSetupSetting : IConfigurationSetting
     /// <summary>How long after it was started a run may still begin to publish. Later it ends instead: nobody expects it any more.</summary>
     public TimeSpan PublishWithin { get; set; } = TimeSpan.FromDays(1);
 
+    /// <summary>How often a run may publish: the first time, and again after Squid repaired something.</summary>
+    public int MaxPublishes { get; set; } = 5;
+
+    /// <summary>How long after it was started a run may still publish again.</summary>
+    public TimeSpan ApprovedFor { get; set; } = TimeSpan.FromHours(1);
+
     /// <summary>How often in a row a run may be left by a server that stopped or failed on it before it ends.</summary>
     public int MaxFailures { get; set; } = 3;
 
@@ -20,6 +26,15 @@ public class AppSetupSetting : IConfigurationSetting
 
     /// <summary>How many runs that are not over a space may have.</summary>
     public int MaxOpenPerSpace { get; set; } = 100;
+
+    /// <summary>How many of them one person may have that still read a repository, which takes the server's network, disk and time.</summary>
+    public int MaxFetchingPerPerson { get; set; } = 2;
+
+    /// <summary>The same for a space.</summary>
+    public int MaxFetchingPerSpace { get; set; } = 10;
+
+    /// <summary>The same for all spaces together: they share the workers of the servers with the deployments.</summary>
+    public int MaxFetching { get; set; } = 10;
 
     /// <summary>How long a run is kept after it ended, in a space that did not choose.</summary>
     public TimeSpan KeepFinished { get; set; } = TimeSpan.FromDays(30);

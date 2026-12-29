@@ -13,7 +13,7 @@ using Squid.Message.Models.Publishing;
 namespace Squid.UnitTests.Services.Publishing;
 
 /// <summary>What a publish request does to an app's variables: decided against what is stored, without writing, and only for somebody who may change them.</summary>
-public class AppVariableServiceTests
+public partial class AppVariableServiceTests
 {
     private const int SpaceId = 3;
     private const int EnvironmentId = 5;

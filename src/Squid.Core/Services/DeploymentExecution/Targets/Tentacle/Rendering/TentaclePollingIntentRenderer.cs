@@ -80,6 +80,9 @@ public sealed class TentaclePollingIntentRenderer : IIntentRenderer
         Set(variables, "Squid.Action.Package.Hash", acquired.Hash);
         Set(variables, "Squid.Action.Package.OriginalPath", $"./{Path.GetFileName(acquired.LocalPath)}");
 
+        // Only when they are left out: an ordinary step sends the variables it always sent.
+        if (!intent.RunPackageScripts) Set(variables, SpecialVariables.Action.PackageRunScripts, bool.FalseString);
+
         return new ScriptExecutionRequest
         {
             ScriptBody = string.Empty,

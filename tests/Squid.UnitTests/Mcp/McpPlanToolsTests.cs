@@ -213,6 +213,22 @@ public class McpPlanToolsTests
         Text(result).ShouldContain("touches protected environment Production (#9)");
     }
 
+    // The client's answer would not count, so the person would be asked for nothing, again and again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatOnlyAnApprovalInSquidConfirms_IsNeverAskedThroughTheClient(bool canElicit)
+    {
+        var confirmation = Confirmation();
+        confirmation.OnlyInSquid = true;
+        _host.Mediator.Throw = new PlanConfirmationRequiredException(confirmation);
+
+        var result = await _host.CallAsync(McpTools.ApplyPlan, new McpToolRequest(McpTestHost.Arguments(ApplyArguments()), CanElicit: canElicit));
+
+        Structured(result)["nextStep"]!.GetValue<string>().ShouldBe(McpNextSteps.ApproveInSquid);
+        Text(result).ShouldContain("Deploy a release to an environment.");
+    }
+
     [Fact]
     public async Task ConfirmationRequired_WithElicitation_AsksThroughMrtr_WithASealedState()
     {

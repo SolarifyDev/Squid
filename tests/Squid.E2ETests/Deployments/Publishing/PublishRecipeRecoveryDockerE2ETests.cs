@@ -125,8 +125,81 @@ public class PublishRecipeRecoveryDockerE2ETests : PublishRecipeDockerTest
         var ended = running.Terminate();
 
         ended.ExitCode.ShouldBe(143);
+        ended.Output.ShouldContain("restoring the previous version", Case.Sensitive, ended.Describe("the log says it, although the script was starting a container and keeps what that prints from the log"));
         (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
         app.ContainersOf().ShouldBe([app.ContainerName], "the new container and -previous are both gone: the old one is back under the live name");
+    }
+
+    [Fact]
+    public async Task StoppedWhenNobodyReadsItsOutputAnyMore_ThePreviousOneIsRestoredAllTheSame()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), app.NewShim(s => (s.PauseAfter, s.PauseNth, s.LosesItsReader) = ("run", 2, true)), "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+        app.ContainersOf().ShouldContain(app.ContainerName + "-previous");
+        app.IsRunning(app.ContainerName + "-previous").ShouldBeFalse("the old version is down, so only going back brings it up again");
+        await Task.Delay(2000);
+        running.Terminate().ExitCode.ShouldBe(143);
+
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    // A container that comes after going back has begun could take the name the old one is getting back.
+    [Fact]
+    public async Task StoppedWhileDockerStillStartsTheNewVersion_GoingBackWaitsForDocker()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        var shim = app.NewShim(s => (s.PauseAfter, s.PauseNth, s.PauseSeconds) = ("run", 2, 5));
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), shim, "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+
+        var ended = running.TerminateByName();
+
+        ended.ExitCode.ShouldBe(143, ended.Describe("SIGTERM ends the script with 143 after its trap ran"));
+
+        var commands = shim.Arguments.Split('\n').ToList();
+        var started = commands.FindLastIndex(c => c.StartsWith("run "));
+
+        started.ShouldBeGreaterThan(0);
+        commands[started + 1].ShouldBe(DockerShim.PauseEnded, "no docker command of going back runs beside the one that still starts the new version");
+        commands.Skip(started + 2).ShouldContain($"rename {app.ContainerName}-previous {app.ContainerName}");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    // No signal at all: what ends the script is its own next line.
+    [Fact]
+    public async Task WhenItsReaderIsGone_AndItWritesItsNextLine_ThePreviousOneIsRestoredAllTheSame()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        // The new version dies on the real port while nobody reads any more; showing its log is the first thing the script writes after that.
+        var shim = app.NewShim(s => (s.StopAfterRun, s.PauseAfter, s.PauseNth, s.PauseSeconds, s.LosesItsReader) = (2, "run", 2, 3, true));
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), shim, "2.0.0");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0);
+        shim.Arguments.ShouldContain(DockerShim.PauseEnded);
+        shim.Arguments.ShouldNotContain($"logs --tail 40 {app.ContainerName}\n", Case.Sensitive, "it ended at the line before the log, so it was the write that ended it");
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
+        app.ContainersOf().ShouldBe([app.ContainerName]);
     }
 
     [Fact]
@@ -193,5 +266,29 @@ public class PublishRecipeRecoveryDockerE2ETests : PublishRecipeDockerTest
         ended.Output.ShouldContain("Any previous version is being restored", Case.Sensitive, ended.Describe("the real-port health check must have noticed"));
         (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one", "the previous version is serving again");
         app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    // Whatever went on alone would change the containers under the next deployment.
+    [Fact]
+    public async Task KilledOutrightWhileGoingBack_NothingGoesOnWithoutTheScript()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        (await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-one"))).ExitCode.ShouldBe(0);
+
+        // The first rename puts the old container aside, the second gives it its name back.
+        var running = await app.StartAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-two"), app.NewShim(s => (s.StopAfterRun, s.PauseAfter, s.PauseNth) = (2, "rename", 2)), "2.0.0");
+
+        await running.WaitUntilPausedAsync();
+        running.Kill();
+
+        app.IsRunning(app.ContainerName).ShouldBeFalse("it was killed before it started the old container again");
+
+        var next = await app.DeployAsync(new DockerfileRecipe(), PublishedApp.DockerfileApp("version-three", command: "[\"sh\",\"-c\",\"exit 1\"]"), version: "3.0.0");
+
+        next.ExitCode.ShouldNotBe(0);
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("version-one");
     }
 }

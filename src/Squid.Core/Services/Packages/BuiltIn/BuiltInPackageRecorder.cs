@@ -2,6 +2,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Constants;
@@ -9,7 +10,7 @@ using Squid.Message.Constants;
 namespace Squid.Core.Services.Packages.BuiltIn;
 
 /// <summary>Everything the index row of a push is made of.</summary>
-internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, string Source, BuiltInPackage Replacing, PackageFacts Facts, bool DeleteAfterDeploy, PackageOrigin Origin);
+internal sealed record PackageRecording(ExternalFeed Feed, string PackageId, string Version, StagedUpload Staged, BuiltInPackageFormat Format, string ContentFingerprint, StoredBlob Blob, string Source, BuiltInPackage Replacing, PackageFacts Facts, bool DeleteAfterDeploy, PackageOrigin Origin, FoundPublicValues PublicValues);
 
 /// <summary>Decides whether a push may write its version, and writes the index row.</summary>
 internal interface IBuiltInPackageRecorder : IScopedDependency
@@ -22,12 +23,21 @@ internal interface IBuiltInPackageRecorder : IScopedDependency
     Task<BuiltInPackage> EnsureWritableAsync(int feedId, string packageId, string version, bool replace, string contentFingerprint, CancellationToken ct);
 
     Task<BuiltInPackage> RecordAsync(PackageRecording recording, CancellationToken ct);
+
+    /// <summary>
+    /// Keeps what a new upload of the files a version already holds tells about them, when the version was stored by a Squid that knew less. Whoever is asked to upload a version
+    /// again gets the same version back, so without this nothing would ever change.
+    /// </summary>
+    Task LearnAsync(BuiltInPackage existing, PackageFacts facts, FoundPublicValues publicValues, CancellationToken ct);
 }
 
-internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider packages, IBuiltInPackageUsage usage, ICurrentUser currentUser, TimeProvider time = null) : IBuiltInPackageRecorder
+internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider packages, IBuiltInPackageUsage usage, ICurrentUser currentUser, IPublicValueHasher hasher, TimeProvider time = null) : IBuiltInPackageRecorder
 {
     /// <summary>The recorded source of a version that was uploaded through its app. Not one of the sources a push may name.</summary>
     public const string AppSource = "app";
+
+    /// <summary>The recorded source of a version that a run made of another one, with the same file. Nobody sent anything new, so nothing that waits for new versions may start for it.</summary>
+    public const string CopySource = "copy";
 
     /// <summary>
     /// True when a push writes back the file of a version that was removed after its deployments: the same files (the content fingerprint), so every release that
@@ -76,6 +86,35 @@ internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider package
         return row;
     }
 
+    public async Task LearnAsync(BuiltInPackage existing, PackageFacts facts, FoundPublicValues publicValues, CancellationToken ct)
+    {
+        var record = PublicValuesOf(publicValues, existing.SpaceId, existing.PackageId, existing.Sha256);
+
+        if (record == null || PublicValueRecord.Read(existing)?.IsCurrent(hasher) == true) return;
+
+        existing.Facts = PackageFactsJson.Serialize(facts);
+        existing.PublicValues = record;
+
+        await packages.LearnAsync(existing, ct).ConfigureAwait(false);
+    }
+
+    // Null when it cannot be told: the upload goes on, and publishing asks for it again.
+    private string PublicValuesOf(FoundPublicValues found, int spaceId, string packageId, string sha256)
+    {
+        if (found == null) return null;
+
+        try
+        {
+            return PublicValueRecord.Of(found, spaceId, packageId, sha256, hasher).Serialize();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("The public values of package {PackageId} could not be kept ({Error}); the upload goes on without them", packageId, ex.GetType().Name);
+
+            return null;
+        }
+    }
+
     private BuiltInPackage BuildRow(PackageRecording r)
     {
         return new BuiltInPackage
@@ -94,6 +133,7 @@ internal sealed class BuiltInPackageRecorder(IBuiltInPackageDataProvider package
             PublishedBy = currentUser?.Id ?? CurrentUsers.InternalUser.Id,
             Source = r.Source,
             Facts = PackageFactsJson.Serialize(r.Facts),
+            PublicValues = PublicValuesOf(r.PublicValues, r.Feed.SpaceId, r.PackageId, r.Staged.Sha256),
             Origin = PackageOrigins.Serialize(r.Origin),
             DeleteAfterDeploy = r.DeleteAfterDeploy
         };

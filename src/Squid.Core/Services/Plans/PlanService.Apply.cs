@@ -186,7 +186,7 @@ public partial class PlanService
 
         var approval = await approvals.FindAsync(_ctx.Token.Id, _ctx.Token.UserId, ct).ConfigureAwait(false);
 
-        _ctx.ConfirmedBy = PlanConfirmationDecision.Decide(origin.Current, IsConfirmed(command), approval, _ctx.Resuming);
+        _ctx.ConfirmedBy = PlanConfirmationDecision.Decide(origin.Current, IsConfirmed(command) && MayConfirmByItself, approval, _ctx.Resuming);
 
         if (_ctx.ConfirmedBy != PlanConfirmedBy.Nobody) return;
 
@@ -195,6 +195,9 @@ public partial class PlanService
 
         await RefuseUnconfirmedAsync(ct).ConfigureAwait(false);
     }
+
+    // What the caller says a person confirmed counts, except for a decision only a person can take: then the person has to be the caller.
+    private bool MayConfirmByItself => origin.IsInteractiveSession || _ctx.Previewed.TrueForAll(p => PersonsDecisionsOf(p).Count == 0);
 
     private async Task RefuseUnconfirmedAsync(CancellationToken ct)
     {
@@ -243,7 +246,7 @@ public partial class PlanService
     {
         var operations = await SummariesAsync(ct).ConfigureAwait(false);
 
-        return new PlanConfirmationDto { PlanId = _ctx.Token.Id, Risk = _ctx.Risk, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(_ctx.Token.ExpiresAt), Operations = operations };
+        return new PlanConfirmationDto { PlanId = _ctx.Token.Id, Risk = _ctx.Risk, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(_ctx.Token.ExpiresAt), OnlyInSquid = !MayConfirmByItself, Operations = operations };
     }
 
     // Summarised once per apply: recomputing the risk and building the confirmation read the same summaries.
@@ -279,6 +282,8 @@ public partial class PlanService
 
     private async Task RunOperationsAsync(CancellationToken ct)
     {
+        using var approved = _ctx.ConfirmedBy is PlanConfirmedBy.ApprovalToConsume or PlanConfirmedBy.ApprovalAlreadyTaken ? person.RunApprovedPlan() : null;
+
         for (var index = 0; index < _ctx.Operations.Count; index++)
         {
             var failedBefore = _ctx.OperationResults.Any(r => r.Status == PlanOperationStatus.Failed);

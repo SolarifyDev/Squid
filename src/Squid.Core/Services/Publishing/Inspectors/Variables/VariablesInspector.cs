@@ -6,7 +6,7 @@ using Squid.Message.Models.Publishing;
 namespace Squid.Core.Services.Publishing.Inspectors.Variables;
 
 /// <summary>
-/// The variables the project's own files name (an example environment file, <c>app.json</c>, a Compose file), sorted by who can give each a value. A real environment file is only looked for, never read: what is
+/// The variables the project's own files name (an example environment file, <c>app.json</c>, a Compose file), sorted by who can give each a value. A real environment file is only looked for here: what is
 /// recorded of it is that it is there.
 /// </summary>
 public sealed class VariablesInspector : IPackageInspector
@@ -20,7 +20,9 @@ public sealed class VariablesInspector : IPackageInspector
 
     private const string AppJson = "app.json";
 
-    public IReadOnlyCollection<string> FilesToRead { get; } = [.. ExampleFiles, AppJson, .. FileMarkerInspector.ComposeFileNames];
+    internal static readonly string[] FilesWithVariables = [.. ExampleFiles, AppJson, .. FileMarkerInspector.ComposeFileNames];
+
+    public IReadOnlyCollection<string> FilesToRead { get; } = [.. FilesWithVariables, .. VariableRules.Dockerfiles];
 
     public IReadOnlyCollection<string> FilesToProbe => RealFiles;
 
@@ -40,12 +42,13 @@ public sealed class VariablesInspector : IPackageInspector
         }
 
         Record(context, variables.Values);
+        GivenBySquid.KeepOnly(context.Facts.Variables, VariableRules.Dockerfiles.SelectMany(context.TextsOf).Any() ? GivenBySquid.ToItsOwnDockerfile : GivenBySquid.WhenItBuilds);
 
         return Task.CompletedTask;
     }
 
     // In order of preference: a file made to explain the variables says more about one than the file that sets it.
-    private static IEnumerable<(string File, IEnumerable<ExampleVariable> Entries)> Sources(PackageInspectionContext context)
+    internal static IEnumerable<(string File, IEnumerable<ExampleVariable> Entries)> Sources(PackageInspectionContext context)
     {
         foreach (var file in ExampleFiles.SelectMany(context.TextsOf)) yield return (file.Path, EnvExampleParser.Parse(file.Text));
 

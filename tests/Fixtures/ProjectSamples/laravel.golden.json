@@ -6,7 +6,8 @@
     "node.package-json": "true",
     "node.build-script": "true",
     "node.package-manager": "npm",
-    "node.lock-file": "none"
+    "node.lock-file": "none",
+    "package.scripts": "none"
   },
   "Findings": [
     {
@@ -128,5 +129,14 @@
       "NeedsPerson": true
     }
   ],
-  "Plans": []
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 5,
+      "Reasons": [
+        "The package is a project without a Dockerfile, and Squid cannot build this one"
+      ],
+      "Problem": "The input 'package' is missing or invalid: the project runs with laravel (composer.json), which Squid cannot build yet. Add a Dockerfile to the project, then it works"
+    }
+  ]
 }

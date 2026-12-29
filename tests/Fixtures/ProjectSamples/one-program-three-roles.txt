@@ -1,0 +1,23 @@
+-- Shop.Host/Shop.Host.csproj --
+<Project Sdk="Microsoft.NET.Sdk.Web">
+</Project>
+-- Shop.Host/appsettings.json --
+{ "ShopRole": "Api", "ConnectionStrings": { "Main": "Server=db;User=shop;Password=not-a-real-one" } }
+-- ShopBaseDockerfile --
+FROM mcr.microsoft.com/dotnet/aspnet:9.0
+RUN apt-get update
+-- WebApiDockerfile --
+FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+RUN dotnet publish Shop.Host -o /out
+FROM registry.example.com/shop/shop-base:3 AS final
+COPY --from=build /out .
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "Shop.Host.dll"]
+-- SmartHelperWorkerDockerfile --
+FROM registry.example.com/shop/shop-base:3
+ENTRYPOINT ["dotnet", "Shop.Host.dll"]
+-- Dockerfile.internal --
+FROM registry.example.com/shop/shop-base:3
+ENTRYPOINT ["dotnet", "Shop.Host.dll"]
+-- Dockerfile.dev --
+FROM mcr.microsoft.com/dotnet/sdk:9.0

@@ -1,0 +1,21 @@
+-- squid.yaml --
+parts:
+  api:
+    port: 8080
+    public: true
+    health: { path: /health }
+    variables: { ROLE: Api }
+  worker:
+    dockerfile: deploy/Dockerfile.worker
+    folder: .
+    command: node worker.js
+    variables:
+      ROLE: Worker
+      QUEUE_PASSWORD: not-a-real-one
+-- Dockerfile --
+FROM node:24
+-- deploy/Dockerfile.worker --
+FROM node:24
+-- Procfile --
+web: node server.js
+worker: node other.js
