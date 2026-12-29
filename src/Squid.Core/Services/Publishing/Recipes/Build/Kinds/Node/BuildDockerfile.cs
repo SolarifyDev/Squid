@@ -2,7 +2,7 @@ using System.Text;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Models.Publishing;
 
-namespace Squid.Core.Services.Publishing.Recipes.Build;
+namespace Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 
 /// <summary>
 /// Writes the Dockerfile for a Node project that has none. The same choices always give the same text. The project is installed and built as an ordinary user in a first image; the
@@ -10,9 +10,6 @@ namespace Squid.Core.Services.Publishing.Recipes.Build;
 /// </summary>
 public static class BuildDockerfile
 {
-    /// <summary>The port every app and site built by Squid listens on inside its container.</summary>
-    public const int Port = 3000;
-
     // Exact versions, so a deployment never builds with something this was not tested with. The full Node image also runs the app: the slim one lacks libraries that packages such as Prisma load.
     private const string Node22Image = "node:22.24.0";
     private const string Node24Image = "node:24.24.0";
@@ -38,7 +35,7 @@ public static class BuildDockerfile
     private static readonly string[] Caddyfile =
     [
         "{", " admin off", " auto_https off", " persist_config off", "}",
-        $":{Port} {{", " root * /srv", " encode gzip", " @own404 file /404.html",
+        $":{BuildPlan.Port} {{", " root * /srv", " encode gzip", " @own404 file /404.html",
         " handle @own404 {", "  try_files {path} {path}/index.html =404", "  file_server", " }",
         " handle {", "  try_files {path} {path}/index.html /index.html", "  file_server", " }",
         " handle_errors 404 {", "  rewrite * /404.html", "  file_server", " }", "}"
@@ -97,7 +94,7 @@ public static class BuildDockerfile
         Line(text, "COPY --from=build /tmp/Caddyfile /etc/caddy/Caddyfile");
         Line(text, "COPY --from=build /tmp/site /srv");
         Line(text, "USER 1000:1000");
-        Line(text, $"EXPOSE {Port}");
+        Line(text, $"EXPOSE {BuildPlan.Port}");
         Line(text, "CMD [\"caddy\",\"run\",\"--config\",\"/etc/caddy/Caddyfile\"]");
     }
 
@@ -110,10 +107,10 @@ public static class BuildDockerfile
         Line(text, "");
         Line(text, $"FROM {NodeImage(choices.Node)}");
         Line(text, "WORKDIR /app");
-        Line(text, $"ENV NODE_ENV=production PORT={Port} HOSTNAME=0.0.0.0 NPM_CONFIG_UPDATE_NOTIFIER=false");
+        Line(text, $"ENV NODE_ENV=production PORT={BuildPlan.Port} HOSTNAME=0.0.0.0 NPM_CONFIG_UPDATE_NOTIFIER=false");
         Line(text, "COPY --from=build --chown=node:node /app ./");
         Line(text, "USER node");
-        Line(text, $"EXPOSE {Port}");
+        Line(text, $"EXPOSE {BuildPlan.Port}");
         Line(text, $"CMD {Command(choices.Start)}");
     }
 

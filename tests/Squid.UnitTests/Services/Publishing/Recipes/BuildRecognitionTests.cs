@@ -1,5 +1,6 @@
 using System.Linq;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
@@ -106,8 +107,6 @@ public class BuildRecognitionTests
     // === When it says no ===
 
     [Theory]
-    [InlineData("pyproject.toml=", "a project in python yet")]
-    [InlineData("notes.txt=", "no package.json")]
     [InlineData("package.json={", "not valid JSON")]
     [InlineData("package.json=" + Starts + "\npnpm-lock.yaml=", "with pnpm")]
     [InlineData("package.json=" + Starts + "\nyarn.lock=", "with yarn")]

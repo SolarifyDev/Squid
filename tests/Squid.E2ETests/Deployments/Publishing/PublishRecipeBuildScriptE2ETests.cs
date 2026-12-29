@@ -1,5 +1,6 @@
 using Squid.Core.Services.Publishing.Inspectors.Variables;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Message.Models.Publishing;
 using Shouldly;
 using Xunit;
@@ -220,7 +221,7 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     // The real script up to where it begins to act, with a stand-in for each value of a deployment, and then the call under test.
     private static ScriptRun Functions(BuildChoices choices, string call)
     {
-        var plan = BuildPlan.Render(new RecipeRenderContext { PackageId = "app", Facts = new PackageFacts(), TargetRoles = ["web"] }, choices);
+        var plan = BuildPlan.Render(new RecipeRenderContext { PackageId = "app", Facts = new PackageFacts(), TargetRoles = ["web"] }, NodeBuild.DraftOf(choices));
         var script = plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"];
         var begins = script.LastIndexOf("\nrequire_docker\n", StringComparison.Ordinal);
 

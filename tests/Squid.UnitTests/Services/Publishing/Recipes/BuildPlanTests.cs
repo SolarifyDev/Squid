@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.UnitTests.Services.Publishing.Recipes;
@@ -69,7 +70,7 @@ public class BuildPlanTests
     [InlineData("site-bun", "7d0e8df34130d91a8e1073d3444c3382ab22e4a6acff14b94b84b3df2750cb43")]
     public void TheBuildPartOfTheScript_IsThePinnedOne(string name, string pinned)
     {
-        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), Recorded[name]));
+        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), NodeBuild.DraftOf(Recorded[name])));
         var afterIt = script.IndexOf("# ---- The port the app is to listen on") is > 0 and var port ? port - 1 : script.IndexOf("# ---- Safe replacement");
         var part = script[script.IndexOf("prepare_image() {")..afterIt];
 
@@ -79,7 +80,7 @@ public class BuildPlanTests
     [Fact]
     public void ThePlan_HoldsTheDockerfileOnlyEncoded_AndNothingLeftToFillIn()
     {
-        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of(RecipeFacts.Root("shop"))), Recorded["site-npm"]));
+        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of(RecipeFacts.Root("shop"))), NodeBuild.DraftOf(Recorded["site-npm"])));
 
         script.ShouldContain($"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildDockerfile.Write(Recorded["site-npm"])))}'");
         script.ShouldNotContain("FROM node");
@@ -96,7 +97,7 @@ public class BuildPlanTests
     {
         var choices = new BuildChoices { Node = NodeRelease.Node22, NodeIsNotTheOneAsked = isNotTheOneAsked };
 
-        RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), choices)).ShouldContain(line);
+        RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), NodeBuild.DraftOf(choices))).ShouldContain(line);
     }
 
     [Theory]
@@ -108,7 +109,7 @@ public class BuildPlanTests
 
         context.PassesVariables = passes;
 
-        var action = BuildPlan.Render(context, new BuildChoices()).Steps[1].Actions[0];
+        var action = BuildPlan.Render(context, NodeBuild.DraftOf(new BuildChoices())).Steps[1].Actions[0];
 
         action.Properties.ContainsKey(Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix).ShouldBe(passes);
         action.Properties["Squid.Action.Script.ScriptBody"].Contains("docker_run_app --env \"PORT=$CONTAINER_PORT\"").ShouldBe(passes);
@@ -127,7 +128,7 @@ public class BuildPlanTests
         if (ofSquidYaml != null) facts.Values[PackageFactKeys.SquidRunPort] = ofSquidYaml;
         if (ofItsOwnDockerfile != null) facts.Values[PackageFactKeys.DockerfileExposePort] = ofItsOwnDockerfile;
 
-        var plan = BuildPlan.Render(RecipeFacts.Context(facts), new BuildChoices { Kind = kind });
+        var plan = BuildPlan.Render(RecipeFacts.Context(facts), NodeBuild.DraftOf(new BuildChoices { Kind = kind }));
         var script = RecipeFacts.ScriptOf(plan);
 
         script.ShouldContain($"\nCONTAINER_PORT={port}\n");

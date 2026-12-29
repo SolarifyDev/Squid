@@ -1,5 +1,6 @@
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Message.Models.Publishing;
 using Shouldly;
 using Xunit;
@@ -418,6 +419,6 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
 
         public RecipeMatch Match(PackageFacts facts) => new();
 
-        public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct) => Task.FromResult(BuildPlan.Render(context, choices));
+        public Task<DeploymentPlan> RenderAsync(RecipeRenderContext context, CancellationToken ct) => Task.FromResult(BuildPlan.Render(context, NodeBuild.DraftOf(choices)));
     }
 }

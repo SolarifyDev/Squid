@@ -55,9 +55,11 @@ public class RecipeCatalogGuardTests
         [PlanInputType.HttpPath] = "/healthz"
     };
 
-    internal static IReadOnlyList<IDeployRecipe> Recipes() => typeof(IDeployRecipe).Assembly.GetTypes()
-        .Where(t => t is { IsAbstract: false, IsInterface: false } && typeof(IDeployRecipe).IsAssignableFrom(t))
-        .Select(t => (IDeployRecipe)Activator.CreateInstance(t))
+    internal static IReadOnlyList<IDeployRecipe> Recipes() => [.. Every<IDeployRecipe>(but: typeof(BuildRecipe)), new BuildRecipe(Every<IBuildKind>())];
+
+    private static List<T> Every<T>(Type but = null) => typeof(T).Assembly.GetTypes()
+        .Where(t => t is { IsAbstract: false, IsInterface: false } && typeof(T).IsAssignableFrom(t) && t != but)
+        .Select(t => (T)Activator.CreateInstance(t))
         .ToList();
 
     public static TheoryData<string, int> RecipeFixtures()

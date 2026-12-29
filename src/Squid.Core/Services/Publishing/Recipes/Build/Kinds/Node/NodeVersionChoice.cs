@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
 using Squid.Message.Models.Publishing;
 
-namespace Squid.Core.Services.Publishing.Recipes.Build;
+namespace Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 
 /// <summary>Which of the Node versions Squid builds with fits what a project asks for: a version, a range as npm writes them, or a name such as <c>lts/jod</c>.</summary>
 public static class NodeVersionChoice

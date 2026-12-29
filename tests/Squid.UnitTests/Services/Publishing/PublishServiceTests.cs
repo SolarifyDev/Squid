@@ -9,6 +9,7 @@ using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.UnitTests.Services.Publishing.PublicValueChecks;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Commands.Deployments.Deployment;
@@ -66,7 +67,7 @@ public partial class PublishServiceTests
 
     private PublishService Service()
     {
-        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe(), new BuildRecipe(), .. _moreRecipes]);
+        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe(), new BuildRecipe([new NodeBuild()]), .. _moreRecipes]);
 
         return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, _publicValues.Guard, new OwnStepsGuard(_snapshots.Object, _releaseData.Object, _person.Object), Readers());
     }

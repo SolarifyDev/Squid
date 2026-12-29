@@ -2,7 +2,7 @@ using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
-namespace Squid.Core.Services.Publishing.Recipes.Build;
+namespace Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 
 /// <summary>How Squid would build a project: what goes into the Dockerfile, and the same for a person to read. With a <c>Problem</c> it cannot, and the rest is null.</summary>
 public sealed record RecognisedBuild(BuildChoices Choices, IReadOnlyList<BuildChoice> Shown, string Problem);
@@ -63,8 +63,6 @@ public static class BuildRecognition
 
     private static string ProblemOf(PackageFacts facts, PackageFinding start, bool isSite)
     {
-        if (!facts.Is(PackageFactKeys.NodePackageJson)) return Find(facts, PackageFindingKeys.Language, f => f.Value != Node) is { } language ? $"Squid cannot build a project in {language.Value} yet. Add a Dockerfile to the project, then it works" : "the project has no package.json at its top. Squid can build Node projects only so far; add a Dockerfile to the project, then it works";
-
         if (facts.Get(PackageFactKeys.NodeError) != null) return "package.json is not valid JSON";
 
         if (facts.Get(PackageFactKeys.NodeLockFile) == null) return "this version was uploaded before Squid could build projects. Upload it again";

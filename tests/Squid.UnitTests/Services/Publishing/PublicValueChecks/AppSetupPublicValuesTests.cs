@@ -5,6 +5,7 @@ using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Message.Commands.Apps;
 using Squid.Message.Models.Publishing;
@@ -80,6 +81,6 @@ public class AppSetupPublicValuesTests
         var packages = Mock.Of<IBuiltInPackageDataProvider>(p => p.GetAsync(9, "shop", "1.0.0", It.IsAny<CancellationToken>()) == Task.FromResult(_package));
         var projects = Mock.Of<IPublishedProjectDataProvider>(p => p.FindByPackageAsync(3, "shop", It.IsAny<CancellationToken>()) == Task.FromResult(_project));
 
-        return new AppSetupPublicValues(feeds, packages, projects, new DeployRecipeRegistry([new BuildRecipe(), new DockerfileRecipe()]), _support.Guard).ConfirmAsync(new StartAppSetupCommand { SpaceId = 3, ProjectId = _projectId, PackageId = " shop ", Version = "1.0.0", PackageSha256 = "AB12", ConfirmedPublicNames = [.. names] }, CancellationToken.None);
+        return new AppSetupPublicValues(feeds, packages, projects, new DeployRecipeRegistry([new BuildRecipe([new NodeBuild()]), new DockerfileRecipe()]), _support.Guard).ConfirmAsync(new StartAppSetupCommand { SpaceId = 3, ProjectId = _projectId, PackageId = " shop ", Version = "1.0.0", PackageSha256 = "AB12", ConfirmedPublicNames = [.. names] }, CancellationToken.None);
     }
 }

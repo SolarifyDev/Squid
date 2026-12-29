@@ -2,6 +2,7 @@ using System.Linq;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.UnitTests.Services.Publishing.Recipes;
@@ -18,17 +19,51 @@ public class BuildRecipeTests
     [InlineData("notes.txt", 0)]
     public async Task AProjectInSource_FitsAlsoWhenItCannotBeBuilt(string files, int score)
     {
-        new BuildRecipe().Match(await FactsOf(files)).Score.ShouldBe(score);
+        new BuildRecipe([new NodeBuild()]).Match(await FactsOf(files)).Score.ShouldBe(score);
     }
 
     [Theory]
     [InlineData("package.json yarn.lock", "Squid cannot build with yarn yet")]
     [InlineData("go.mod", "Squid cannot build a project in go yet")]
+    [InlineData("pyproject.toml", "Squid cannot build a project in python yet")]
+    [InlineData("notes.txt", "no package.json at its top")]
     public async Task OneThatCannotBeBuilt_SaysWhy(string files, string reason)
     {
         var facts = await FactsOf(files);
 
-        (await Should.ThrowAsync<RecipeInputInvalidException>(() => new BuildRecipe().RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain(reason);
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => new BuildRecipe([new NodeBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain(reason);
+    }
+
+    // The recipe knows no language: whichever kind the project belongs to says what is built, what is shown and why not.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("the reason of this kind")]
+    public async Task TheKindTheProjectBelongsTo_SaysEverythingAboutTheBuild(string problem)
+    {
+        var draft = problem != null ? new BuildDraft { Problem = problem } : new BuildDraft { Kind = "cobol", Dockerfile = "FROM cobol:1.2.3\n", TakesPort = true, Shown = [new BuildChoice { Name = "cobol", Value = "85" }] };
+        var recipe = new BuildRecipe([new OneKind(false, new BuildDraft { Problem = "not asked" }), new OneKind(true, draft), new NodeBuild()]);
+        var facts = await FactsOf("package.json");
+
+        recipe.CanMake(facts).ShouldBe(problem == null);
+
+        if (problem != null)
+        {
+            (await Should.ThrowAsync<RecipeInputInvalidException>(() => recipe.RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain(problem);
+            return;
+        }
+
+        var plan = await recipe.RenderAsync(RecipeFacts.Context(facts), CancellationToken.None);
+
+        plan.Build.ShouldSatisfyAllConditions(b => b.Kind.ShouldBe("cobol"), b => b.Dockerfile.ShouldBe(draft.Dockerfile), b => b.Choices.ShouldBe(draft.Shown));
+        RecipeFacts.ScriptOf(plan).ShouldContain($"'{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(draft.Dockerfile))}'");
+        plan.Inputs.ShouldContain(i => i.Name == PlanInputNames.ContainerPort);
+    }
+
+    private sealed class OneKind(bool owns, BuildDraft draft) : IBuildKind
+    {
+        public bool Owns(PackageFacts facts) => owns;
+
+        public BuildDraft Read(PackageFacts facts) => draft;
     }
 
     // Every score another recipe gives is a constant named ...Score.
@@ -49,8 +84,8 @@ public class BuildRecipeTests
 
         facts.Findings = null;
 
-        new DeployRecipeRegistry([new BuildRecipe()]).Select(facts).Candidates.Single().Score.ShouldBe(BuildRecipe.CannotBuildScore);
-        (await Should.ThrowAsync<RecipeInputInvalidException>(() => new BuildRecipe().RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain("Upload it again");
+        new DeployRecipeRegistry([new BuildRecipe([new NodeBuild()])]).Select(facts).Candidates.Single().Score.ShouldBe(BuildRecipe.CannotBuildScore);
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => new BuildRecipe([new NodeBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None))).Message.ShouldContain("Upload it again");
     }
 
     [Theory]
@@ -58,7 +93,7 @@ public class BuildRecipeTests
     [InlineData(false, BuildDescriptionKinds.Node, "node package-manager start")]
     public async Task ThePlan_ShowsHowTheProjectIsBuilt(bool site, string kind, string choices)
     {
-        var plan = await new BuildRecipe().RenderAsync(RecipeFacts.Context(RecipeFacts.Node(site)), CancellationToken.None);
+        var plan = await new BuildRecipe([new NodeBuild()]).RenderAsync(RecipeFacts.Context(RecipeFacts.Node(site)), CancellationToken.None);
 
         plan.Build.Kind.ShouldBe(kind);
         string.Join(' ', plan.Build.Choices.Select(c => c.Name)).ShouldBe(choices);
@@ -74,7 +109,7 @@ public class BuildRecipeTests
 
         if (hasOne) facts.Values[PackageFactKeys.MarkerDockerfile] = "true";
 
-        var build = (await new BuildRecipe().RenderAsync(RecipeFacts.Context(facts), CancellationToken.None)).Build;
+        var build = (await new BuildRecipe([new NodeBuild()]).RenderAsync(RecipeFacts.Context(facts), CancellationToken.None)).Build;
 
         build.LeavesOwnDockerfile.ShouldBe(hasOne);
         System.Text.Json.JsonSerializer.Serialize(build).Contains(nameof(BuildDescription.LeavesOwnDockerfile)).ShouldBe(hasOne);
