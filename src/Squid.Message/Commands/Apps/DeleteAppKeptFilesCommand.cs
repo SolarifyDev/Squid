@@ -27,6 +27,9 @@ public class DeleteAppKeptFilesCommand : ICommand, ISpaceScoped
 
     /// <summary>The name of the app, typed by the person.</summary>
     public string AppName { get; set; }
+
+    /// <summary>Only takes the files off the list, for a server that is no longer in Squid: nobody can ask it any more. Whatever is on it stays. Refused (409) while Squid has the server.</summary>
+    public bool ServerIsGone { get; set; }
 }
 
 public class DeleteAppKeptFilesResponse : SquidResponse

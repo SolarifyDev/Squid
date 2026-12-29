@@ -38,7 +38,7 @@ public sealed partial class PublishService
         await LoadProjectAsync(ct).ConfigureAwait(false);
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
-        await ChooseKeptFolderAsync(ct).ConfigureAwait(false);
+        await ChooseKeptFolderAsync(isPreview: true, ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
         EnsureRecipeKeepsFiles();
@@ -54,6 +54,7 @@ public sealed partial class PublishService
         await FindEnvironmentAsync(ct).ConfigureAwait(false);
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await FindTargetsAsync(ct).ConfigureAwait(false);
+        await FindFilesElsewhereAsync(ct).ConfigureAwait(false);
         await EnsureReleaseHasWhatIsAskedAsync(ct).ConfigureAwait(false);
         await PreviewExistingReleaseDeploymentAsync(ct).ConfigureAwait(false);
         await EnsureNewReleaseAllowedAsync(ct).ConfigureAwait(false);

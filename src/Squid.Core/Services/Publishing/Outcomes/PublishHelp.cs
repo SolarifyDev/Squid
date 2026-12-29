@@ -38,6 +38,7 @@ public static class PublishHelp
         [PublishFailureCodes.KeepFolderUnusable] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["keepFolder"] },
         [PublishFailureCodes.KeptFilesUnclear] = new(Server, OpenLog, Retry),
         [PublishFailureCodes.KeptFilesGone] = new(Server, OpenLog, Retry),
+        [PublishFailureCodes.KeptFilesElsewhere] = new(Server, OpenLog, Retry),
         [PublishFailureCodes.KeptFilesTooLarge] = new(Publisher, ChangeField, OpenLog, Retry) { Fields = ["keepFolder"] },
         [PublishFailureCodes.Unknown] = new(Publisher, OpenLog, Retry),
 

@@ -137,6 +137,10 @@ public sealed class PublishPackagePreviewer(IPublishService publishing) : Operat
             yield return "If the new version fails right after it came online, the version before starts again with its own files, and what was written in between is lost. Going back to an earlier version later does not bring earlier files back. This is no backup";
         }
 
+        if (files?.OnlyOnServers is { } servers) yield return $"Those files are on {Join(servers)} and on none of the targets, so the deployment will stop there and change nothing. Publish to that server, or have a person say on the app's page that the files are not needed";
+
+        if (files?.Written is { } written) yield return $"The app seems to write files while it runs ({V(written.File)}{(written.Folders.Count == 0 ? string.Empty : $": {Join(written.Folders)}")}). They are lost with every new version, unless inputs.keepFolder names their folder in the container";
+
         if (files?.FolderBefore != null && files.FolderBefore != files.Folder) yield return $"The files kept in {V(files.FolderBefore)} until now stay on the server, but the app no longer has them";
     }
 

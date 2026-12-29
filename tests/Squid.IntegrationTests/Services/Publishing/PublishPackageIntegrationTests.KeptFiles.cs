@@ -1,13 +1,18 @@
+using Squid.Core.Persistence.Db;
 using Autofac;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Apps;
+using Autofac;
+using Mediator.Net;
+using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.Apps;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
@@ -24,6 +29,9 @@ namespace Squid.IntegrationTests.Services.Publishing;
 /// <summary>The folder an app keeps, on the real schema: remembered for each environment, in the release that is deployed, and never lost by a publish that says nothing about it.</summary>
 public partial class PublishPackageIntegrationTests
 {
+    // Only a person gives up a folder or takes another.
+    private static void APersonIsThere(Autofac.ContainerBuilder builder) => builder.RegisterInstance(Mock.Of<IPersonBehindCall>(p => p.IsThere)).As<IPersonBehindCall>();
+
     private Task<PublishPackageResponseData> PublishKeepingAsync(Space space, string version, string folder, int? environmentId = null)
     {
         var command = PublishCommand(space);
@@ -32,7 +40,7 @@ public partial class PublishPackageIntegrationTests
         if (environmentId != null) command.EnvironmentId = environmentId.Value;
         if (folder != null) command.Inputs = new(command.Inputs) { [PlanInputNames.KeepFolder] = folder };
 
-        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None));
+        return Run<IPublishService, PublishPackageResponseData>(p => p.PublishAsync(command, CancellationToken.None), APersonIsThere);
     }
 
     private async Task<Dictionary<int, string>> KeptFoldersAsync(int projectId)
@@ -94,7 +102,7 @@ public partial class PublishPackageIntegrationTests
         await DeployAsync(space, keeping.ReleaseId);
 
         var refused = await Should.ThrowAsync<DeploymentValidationException>(() => DeployAsync(space, before.ReleaseId));
-        refused.Message.ShouldContain("version 1.0.0 was first published when the app kept no folder, so it would start without the files kept in '/data'");
+        refused.Message.ShouldContain("version 1.0.0 does not take along the files kept in '/data', so it would start without them");
         (await PreviewAsync(space, before.ReleaseId)).CanDeploy.ShouldBeFalse();
         (await PreviewAsync(space, keeping.ReleaseId)).CanDeploy.ShouldBeTrue();
 
@@ -115,7 +123,7 @@ public partial class PublishPackageIntegrationTests
         await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.1" });
         (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBe("/data", "a new version that says nothing about it keeps it");
 
-        await PublishAppAsync(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.2", KeepFolder = "" });
+        await Run<IMediator>(mediator => mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = space.SpaceId, ProjectId = app.ProjectId, PackageId = PackageId, Version = "1.0.2", KeepFolder = "" }), APersonIsThere);
         (await GetAppAsync(space, app.ProjectId)).KeepFolder.ShouldBeNull();
     }
 
@@ -124,7 +132,7 @@ public partial class PublishPackageIntegrationTests
     {
         var world = await SetUpAppAsync();
         var server = (await QueryAsync(r => r.QueryNoTracking<Machine>(m => m.SpaceId == world.SpaceId).FirstAsync())).Id;
-        await Run<IServerVolumeStore>(s => s.RecordFilesAsync([new ServerVolume { SpaceId = world.SpaceId, MachineId = server, Volume = "squid-shop-files-1", Kind = ServerVolumeKinds.Files, Folder = "/data", ProjectId = world.ProjectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }], CancellationToken.None));
+        await Run<IServerVolumeStore>(s => s.RecordFilesAsync([new ServerVolume { SpaceId = world.SpaceId, MachineId = server, MachineName = "web", Volume = "squid-shop-files-1", Kind = ServerVolumeKinds.Files, Folder = "/data", ProjectId = world.ProjectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }], CancellationToken.None));
 
         var files = (await KeptFilesAsync(world, world.ProjectId)).ShouldHaveSingleItem();
         (files.MachineId, files.Folder, files.Volume).ShouldBe((server, "/data", "squid-shop-files-1"));
@@ -132,6 +140,9 @@ public partial class PublishPackageIntegrationTests
         await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => ForgetAsync(world, files.Id + 1));
         await ForgetAsync(world, files.Id);
         (await KeptFilesAsync(world, world.ProjectId)).ShouldBeEmpty();
+
+        var said = (await QueryAsync(r => r.QueryNoTracking<Event>(e => e.ProjectId == world.ProjectId).ToListAsync())).Where(e => e.ReferencesJson?.Contains("said to be lost") == true).ShouldHaveSingleItem();
+        said.UserId.ShouldBe(world.Editor);
     }
 
     /// <summary>Stands in for the server; what the script does there has tests of its own.</summary>
@@ -159,7 +170,7 @@ public partial class PublishPackageIntegrationTests
         if (deleted) thrown.ShouldBeNull();
         else thrown.ShouldBeOfType<KeptFilesNotDeletableException>();
         (await KeptFilesAsync(world, world.ProjectId)).Count.ShouldBe(deleted ? 0 : 1);
-        (await QueryAsync(r => r.QueryNoTracking<Event>(e => e.ProjectId == world.ProjectId).Select(e => e.ReferencesJson).ToListAsync())).Count(e => e.Contains("squid-shop-files-1")).ShouldBe(deleted ? 1 : 0);
+        (await QueryAsync(r => r.QueryNoTracking<Event>(e => e.ProjectId == world.ProjectId).Select(e => e.ReferencesJson).ToListAsync())).Count(e => e.Contains("squid-shop-files-1")).ShouldBe(2, "that it was asked, and how it ended");
     }
 
     // The volumes stay when an app is deleted. Somebody whose role is for one project cannot be told whether the others were theirs.
@@ -168,7 +179,7 @@ public partial class PublishPackageIntegrationTests
     {
         var world = await SetUpAppAsync();
         await KeepFilesOfAsync(world, world.ProjectId, "squid-shop-files-1");
-        await KeepFilesOfAsync(world, 987654, "squid-gone-files-1");
+        var gone = await KeepFilesOfAsync(world, 987654, "squid-gone-files-1");
         var all = await AddAccountAsync();
         var owner = await QueryAsync(r => r.QueryNoTracking<UserRole>(role => role.Name == BuiltInRoles.SpaceOwner.Name).Select(role => role.Id).SingleAsync());
         await Run<IScopedUserRoleDataProvider>(roles => roles.AddAsync(new ScopedUserRole { UserId = all, UserRoleId = owner, SpaceId = world.SpaceId }));
@@ -178,12 +189,19 @@ public partial class PublishPackageIntegrationTests
         var seen = await SeenBy(all, world.SpaceId);
         (seen.TotalCount, seen.Items.Single().Volume, seen.Items.Single().AppName).ShouldBe((1, "squid-gone-files-1", "Shop"));
         (await SeenBy(world.Editor, world.SpaceId)).TotalCount.ShouldBe(0);
+
+        // Its server goes too: nobody can delete the files any more, and the entry must not stay for ever.
+        await Run<IRepository>(r => r.ExecuteDeleteAsync<Machine>(m => m.SpaceId == world.SpaceId, CancellationToken.None));
+        (await SeenBy(all, world.SpaceId)).TotalCount.ShouldBe(1);
+        await SendAsAsync<DeleteAppKeptFilesCommand, DeleteAppKeptFilesResponse>(all, new DeleteAppKeptFilesCommand { SpaceId = world.SpaceId, ProjectId = 987654, KeptFilesId = gone, AppName = "Shop", ServerIsGone = true });
+        (await SeenBy(all, world.SpaceId)).TotalCount.ShouldBe(0);
+        (await QueryAsync(r => r.QueryNoTracking<Event>(e => e.ProjectId == 987654).ToListAsync())).Single().UserId.ShouldBe(all);
     }
 
     private async Task<int> KeepFilesOfAsync(AppWorld world, int projectId, string volume)
     {
         var server = (await QueryAsync(r => r.QueryNoTracking<Machine>(m => m.SpaceId == world.SpaceId).FirstAsync())).Id;
-        await Run<IServerVolumeStore>(s => s.RecordFilesAsync([new ServerVolume { SpaceId = world.SpaceId, MachineId = server, Volume = volume, Kind = ServerVolumeKinds.Files, Folder = "/data", ProjectId = projectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }], CancellationToken.None));
+        await Run<IServerVolumeStore>(s => s.RecordFilesAsync([new ServerVolume { SpaceId = world.SpaceId, MachineId = server, MachineName = "web", Volume = volume, Kind = ServerVolumeKinds.Files, Folder = "/data", ProjectId = projectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }], CancellationToken.None));
 
         return (await QueryAsync(r => r.QueryNoTracking<ServerVolume>(v => v.Volume == volume && v.MachineId == server).SingleAsync())).Id;
     }

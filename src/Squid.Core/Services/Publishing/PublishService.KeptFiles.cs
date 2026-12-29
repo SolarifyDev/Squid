@@ -10,14 +10,18 @@ namespace Squid.Core.Services.Publishing;
 /// <summary>The folder an app keeps. It is remembered: a publish that says nothing about it must not lose the files, so only an empty value stops keeping them.</summary>
 public sealed partial class PublishService
 {
-    private async Task ChooseKeptFolderAsync(CancellationToken ct)
+    private async Task ChooseKeptFolderAsync(bool isPreview, CancellationToken ct)
     {
         var stored = _ctx.Project == null ? null : await publishedProjects.FindEnvironmentVariableValuesAsync(_ctx.Project.VariableSetId, KeptFilesOfRelease.Variable, ct).ConfigureAwait(false);
         var here = stored?.GetValueOrDefault(_ctx.Command.EnvironmentId);
 
         foreach (var (name, value) in _ctx.Command.Inputs ?? new()) _ctx.Inputs.TryAdd(name, value);
 
-        if (!_ctx.Inputs.TryGetValue(PlanInputNames.KeepFolder, out var folder) && !string.IsNullOrEmpty(here)) _ctx.Inputs[PlanInputNames.KeepFolder] = folder = here;
+        var isAsked = _ctx.Inputs.TryGetValue(PlanInputNames.KeepFolder, out var folder);
+
+        // Whoever approves a plan is a person, so a preview only says what would happen.
+        if (!isPreview && isAsked) keptFolder.EnsureMayChange(here, folder ?? string.Empty);
+        if (!isAsked && !string.IsNullOrEmpty(here)) _ctx.Inputs[PlanInputNames.KeepFolder] = folder = here;
 
         _ctx.KeepsFolderHere = !string.IsNullOrWhiteSpace(folder);
         _ctx.FolderBefore = here;
@@ -46,9 +50,35 @@ public sealed partial class PublishService
         var folder = _ctx.InputValues.GetValueOrDefault(PlanInputNames.KeepFolder);
 
         if (string.IsNullOrEmpty(folder)) folder = null;
-        if (folder == null && before == null) return null;
 
-        return new PublishPreviewKeptFilesDto { Folder = folder, FolderBefore = before, LimitMegabytes = KeptFiles.LimitMegabytes };
+        var written = WrittenFilesNobodyDecidedAbout();
+
+        if (folder == null && before == null && written == null) return null;
+
+        return new PublishPreviewKeptFilesDto { Folder = folder, FolderBefore = before, LimitMegabytes = KeptFiles.LimitMegabytes, OnlyOnServers = _ctx.FilesElsewhere, Written = written };
+    }
+
+    // Also for an app that is online already: it was published before Squid asked, or before the app wrote any.
+    private PublishPreviewWrittenFilesDto WrittenFilesNobodyDecidedAbout()
+    {
+        if (_ctx.FolderBefore != null || _ctx.Inputs.ContainsKey(PlanInputNames.KeepFolder) || _ctx.Recipe.Declaration.Inputs.All(i => i.Name != PlanInputNames.KeepFolder)) return null;
+
+        var found = (_ctx.Facts.Findings ?? []).Where(f => f.Key == PackageFindingKeys.WritesFiles).ToList();
+
+        return found.Count == 0 ? null : new PublishPreviewWrittenFilesDto { File = found[0].Source?.File, Folders = found.Select(f => f.Value).Where(v => v != null).Distinct().ToList() };
+    }
+
+    // Only said: the script on the target decides, because it also sees files Squid was never told of.
+    private async Task FindFilesElsewhereAsync(CancellationToken ct)
+    {
+        if (!_ctx.KeepsFolderHere || _ctx.Previewed.ProjectId is not { } projectId) return;
+
+        var folder = _ctx.InputValues[PlanInputNames.KeepFolder];
+        var known = (await readers.Volumes.FindFilesAsync(projectId, ct).ConfigureAwait(false)).Where(v => v.EnvironmentId == _ctx.Command.EnvironmentId && v.Folder == folder).ToList();
+
+        if (known.Count == 0 || known.Any(v => _ctx.Targets.Any(t => t.Id == v.MachineId))) return;
+
+        _ctx.FilesElsewhere = known.Select(v => v.MachineName).Distinct().ToList();
     }
 
     // Its script would start the app with empty files beside the kept ones.

@@ -12,6 +12,9 @@ public class AppKeptFilesDto
 
     public int MachineId { get; set; }
 
+    /// <summary>What the server was called when its last deployment ran: it may be deleted in Squid, and the files are still on it.</summary>
+    public string MachineName { get; set; }
+
     public int EnvironmentId { get; set; }
 
     /// <summary>As it was when the files were kept: the environment can be gone.</summary>

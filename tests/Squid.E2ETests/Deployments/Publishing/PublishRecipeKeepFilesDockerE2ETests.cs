@@ -22,7 +22,7 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
     // Writes a line each time it starts, so what a check of the new version wrote would show.
     private const string CountsItsStarts = "[\"sh\",\"-c\",\"echo started >> /data/starts; exec httpd -f -p 8080 -h /www\"]";
 
-    private static PublishedApp NewApp() => new() { KeepFolder = Folder };
+    private static PublishedApp NewApp(string keeps = Folder) => new() { KeepFolder = keeps };
 
     private static (string Path, string Content)[] App(string content, string lines = "RUN mkdir -p /data", string command = "[\"httpd\",\"-f\",\"-p\",\"8080\",\"-h\",\"/www\"]") => [("app/Dockerfile", $"FROM {BuiltImage}\nCOPY www /www\n{lines}\nEXPOSE 8080\nCMD {command}\n"), ("app/www/index.html", content)];
 
@@ -189,6 +189,150 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
         app.ContainersOf().ShouldBe([app.ContainerName]);
     }
 
+    // The script is killed when the new version runs, so the one before is still there. People use the new one until it hangs, and somebody publishes again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AVersionWhoseDeploymentWasInterrupted_AndThatWasUsed_LosesNoFile(bool nextOneWorks)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        In(app, "echo mine > /data/f");
+
+        var running = await app.StartAsync(new DockerfileRecipe(), App("2.0.0"), app.NewShim(s => (s.PauseAfter, s.PauseNth) = ("run", 2)), "2.0.0");
+        await running.WaitUntilPausedAsync();
+        running.Kill();
+        In(app, "echo later > /data/later");
+        Docker("kill", "--signal", "STOP", app.ContainerName);
+
+        if (nextOneWorks)
+        {
+            await DeployedAsync(app, "3.0.0");
+
+            In(app, "cat /data/f /data/later").ShouldBe("mine\nlater");
+            app.Volumes().ShouldBe([Volume(app, 2), Volume(app, 3)], "the one before is that of the version that was used");
+        }
+        else
+        {
+            var run = await app.DeployAsync(new DockerfileRecipe(), App("3.0.0", command: "[\"false\"]"), "3.0.0");
+            run.ExitCode.ShouldNotBe(0, run.Describe("it does not start"));
+
+            Docker("kill", "--signal", "CONT", app.ContainerName);
+            In(app, "cat /data/f /data/later").ShouldBe("mine\nlater");
+        }
+
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    // A copy of the version that is online, from a run that was killed or an older Squid: whether a version was ever used with it, nobody can say.
+    [Fact]
+    public async Task AVolumeNobodyCanVouchFor_Stays_AndIsNamed()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        var live = app.Inspect("{{.Id}}").Trim();
+        var (copy, orphan) = (Volume(app, 2), Volume(app, 3));
+        foreach (var (volume, from) in new[] { (copy, live), (orphan, "0123456789ab") }) Docker("volume", "create", "--label", $"squid.app={app.ContainerName}", "--label", $"squid.project={app.ProjectId}", "--label", $"squid.environment={app.EnvironmentId}", "--label", $"squid.files={Folder}", "--label", $"squid.files.from={from}", "--label", $"squid.files.before={Volume(app, 1)}", volume);
+
+        var run = await app.DeployAsync(new DockerfileRecipe(), App("2.0.0"), "2.0.0");
+        run.ExitCode.ShouldBe(0, run.Describe("they are in nobody's way"));
+        run.Output.ShouldContain($"There are more files of '{Folder}', in {orphan}, {copy}.");
+        app.Volumes().ShouldBe([Volume(app, 1), copy, orphan, Volume(app, 4)]);
+
+        await DeployedAsync(app, "3.0.0");
+        app.Volumes().ShouldBe([copy, orphan, Volume(app, 4), Volume(app, 5)], "what is older than the one before goes, and only that");
+    }
+
+    [Theory]
+    [InlineData("squid.app")]
+    [InlineData("squid.project")]
+    [InlineData("squid.environment")]
+    [InlineData("squid.files")]
+    public async Task AVolumeWithOneLabelOfAnother_IsNeverRemoved(string label)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+        var labels = new Dictionary<string, string> { ["squid.app"] = app.ContainerName, ["squid.project"] = $"{app.ProjectId}", ["squid.environment"] = $"{app.EnvironmentId}", ["squid.files"] = Folder };
+        var check = $"{app.ContainerName}-files-check";
+        labels[label] = label == "squid.files" ? "/other" : "0";
+
+        try
+        {
+            Docker(["volume", "create", .. labels.SelectMany(l => new[] { "--label", $"{l.Key}={l.Value}" }), check]).ExitCode.ShouldBe(0);
+
+            await app.DeployAsync(new DockerfileRecipe(), App("1.0.0"), "1.0.0");
+
+            Docker("volume", "inspect", check).ExitCode.ShouldBe(label == "squid.files" ? 1 : 0, "the folder of the check is empty whatever its path was");
+        }
+        finally
+        {
+            Docker("volume", "rm", check);
+        }
+    }
+
+    [Fact]
+    public async Task AFolderTheAppMakesDuringTheBuild_IsTakenAlong()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp(null);
+        await DeployedAsync(app, "1.0.0", App("1.0.0", lines: ""));
+
+        app.KeepFolder = Folder;
+        var running = await app.StartAsync(new DockerfileRecipe(), App("2.0.0", $"RUN mkdir -p /data && sleep 8 && echo {Guid.NewGuid():N}"), app.NewShim(_ => { }), "2.0.0");
+        await UntilItBuildsAsync(running);
+        In(app, "mkdir /data && echo first > /data/f");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldBe(0, ended.Describe("it comes online"));
+        In(app, "cat /data/f").ShouldBe("first");
+    }
+
+    [Theory]
+    [InlineData(false)]     // no folder when it was looked at, too large now
+    [InlineData(true)]      // small then, far too large now
+    public async Task FilesThatBecomeTooManyDuringTheBuild_LeaveTheVersionBeforeOnline(bool wasThere)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp(wasThere ? Folder : null);
+        await DeployedAsync(app, "1.0.0", App("1.0.0", lines: ""));
+
+        app.KeepFolder = Folder;
+        app.Constants["KEEP_LIMIT_MB"] = "1";
+        var running = await app.StartAsync(new DockerfileRecipe(), App("2.0.0", $"RUN mkdir -p /data && sleep 8 && echo {Guid.NewGuid():N}"), app.NewShim(_ => { }), "2.0.0");
+        await UntilItBuildsAsync(running);
+        In(app, "mkdir -p /data && head -c 5000000 /dev/zero > /data/f");
+        var ended = await running.WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("it goes back"));
+        (await PublishedApp.GetFromRestoredAsync(app.HostPort, "/")).ShouldBe("1.0.0");
+        In(app, "wc -c < /data/f").ShouldBe("5000000");
+        app.Volumes().Length.ShouldBe(wasThere ? 1 : 0);
+        app.ContainersOf().ShouldBe([app.ContainerName]);
+    }
+
+    private static async Task UntilItBuildsAsync(RunningScript running)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(90);
+
+        while (!running.Output.Contains("Building image", StringComparison.Ordinal))
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"The script did not start to build. Output:\n{running.Output}");
+
+            await Task.Delay(200);
+        }
+
+        await Task.Delay(1000);
+    }
+
     [Fact]
     public async Task AnAppThatStartsToKeepAFolder_KeepsWhatIsAlreadyInIt()
     {
@@ -311,6 +455,7 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
     public async Task FilesThatAreTooMany_AreFoundBeforeTheAppIsStopped(string constant, string value, string code, string detail)
     {
         if (!DockerHost.IsUsable()) return;
+        if (code == PublishFailureCodes.ServerTooSmall && !OperatingSystem.IsLinux()) return;     // Docker's folder is in a machine of its own there, so its disk cannot be measured
 
         using var app = NewApp();
 
@@ -365,6 +510,54 @@ public class PublishRecipeKeepFilesDockerE2ETests : PublishRecipeDockerTest
 
         app.KnownFiles = null;
         await DeployedAsync(app, "2.0.0");
+    }
+
+    // The newest was removed together with the container, and the one of the version before is still there.
+    [Fact]
+    public async Task AnOlderVolume_IsNotTakenInPlaceOfTheNewest()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp();
+
+        await DeployedAsync(app, "1.0.0");
+        await DeployedAsync(app, "2.0.0");
+        app.KnownFiles = $"{Folder} {Volume(app, 2)}\n{Folder} {Volume(app, 1)}";
+        Docker("rm", "-f", app.ContainerName);
+        Docker("volume", "rm", Volume(app, 2)).ExitCode.ShouldBe(0);
+
+        var run = await RefusedAsync(app, PublishFailureCodes.KeptFilesGone, null);
+
+        run.Output.ShouldContain($"There are older ones, in {Volume(app, 1)}");
+        app.Volumes().ShouldBe([Volume(app, 1)]);
+        app.ContainersOf().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]      // runs here already, without a folder
+    [InlineData(true, true, false)]      // its files are here, whatever Squid knows
+    public async Task FilesOnAnotherServer_AreNotReplacedByAnEmptyFolder(bool isRunning, bool keepsHere, bool isRefused)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = NewApp(keepsHere ? Folder : null);
+
+        if (isRunning) await DeployedAsync(app, "1.0.0");
+        var before = app.Volumes();
+        (app.KeepFolder, app.FilesElsewhere, app.ServerName) = (Folder, $"/other nowhere\n{Folder} Office server", "New server");
+
+        if (!isRefused)
+        {
+            await DeployedAsync(app, "2.0.0");
+            return;
+        }
+
+        var run = await RefusedAsync(app, PublishFailureCodes.KeptFilesElsewhere, null);
+
+        run.Output.ShouldContain("are on the server 'Office server' and not on 'New server'");
+        app.Volumes().ShouldBe(before);
+        if (isRunning) (await app.GetAsync("/")).ShouldBe("1.0.0");
     }
 
     [Fact]

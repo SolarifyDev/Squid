@@ -102,6 +102,18 @@ public class PublishPackagePreviewerTests
     }
 
     [Fact]
+    public void TheDetails_SayWhereTheFilesAre_AndThatNobodyKeepsThoseTheAppWrites()
+    {
+        var publish = Sample();
+        publish.KeptFiles = new PublishPreviewKeptFilesDto { OnlyOnServers = ["office"], Written = new PublishPreviewWrittenFilesDto { File = "Dockerfile", Folders = ["/data"] } };
+
+        var details = PublishPackagePreviewer.DetailsOf(publish).ToList();
+
+        details.ShouldContain(l => l.Contains("files are on office and on none of the targets, so the deployment will stop there"));
+        details.ShouldContain(l => l.Contains("write files while it runs (Dockerfile: /data)") && l.Contains("inputs.keepFolder"));
+    }
+
+    [Fact]
     public void TheDetails_NameEachOfTheAppsVariables_AndWhatHappensToIt()
     {
         var publish = Sample();

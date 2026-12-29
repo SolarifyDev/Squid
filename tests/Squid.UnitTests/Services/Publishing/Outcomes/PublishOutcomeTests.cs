@@ -121,7 +121,7 @@ public class PublishOutcomeTests
     public void TheStoredKeyAndTheCodes_ArePinned()
     {
         PublishOutcomeJson.JsonKey.ShouldBe("squidPublishOutcomes", "tasks already stored with it are read by it");
-        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["agent_too_old", "build_failed", "build_too_long", "docker_unreachable", "error_status", "exited_at_start", "keep_folder_unusable", "kept_files_gone", "kept_files_too_large", "kept_files_unclear", "localhost_only", "no_answer", "no_docker", "out_of_memory", "port_mismatch", "port_taken", "restart_loop", "server_too_small", "unknown"]);
+        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["agent_too_old", "build_failed", "build_too_long", "docker_unreachable", "error_status", "exited_at_start", "keep_folder_unusable", "kept_files_elsewhere", "kept_files_gone", "kept_files_too_large", "kept_files_unclear", "localhost_only", "no_answer", "no_docker", "out_of_memory", "port_mismatch", "port_taken", "restart_loop", "server_too_small", "unknown"]);
         (KeepFolderProblems.NotWritable, KeepFolderProblems.HoldsProgram, KeepFolderProblems.VolumeInside).ShouldBe(("not_writable", "holds_program", "volume_inside"));
         (PublishShortages.Memory, PublishShortages.Disk).ShouldBe(("memory", "disk"));
     }

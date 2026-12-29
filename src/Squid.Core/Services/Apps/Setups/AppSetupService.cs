@@ -3,6 +3,7 @@ using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Settings.Apps;
@@ -27,7 +28,7 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IKeptFolderGuard keptFolder, IPublishedProjectDataProvider publishedProjects, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
@@ -50,6 +51,19 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         var app = command.ProjectId is { } projectId ? await apps.FindAppAsync(command.SpaceId.GetValueOrDefault(), projectId, ct).ConfigureAwait(false) : null;
 
         return app != null && await ownSteps.EnsureReplaceableAsync(app, command.StepsSha256, ct).ConfigureAwait(false) ? command.Steps : null;
+    }
+
+    // As with the steps: what the run asks for later counts as said by a person.
+    private async Task<string> CheckedKeepFolderAsync(StartAppSetupCommand command, CancellationToken ct)
+    {
+        if (command.KeepFolder == null || command.ProjectId is not { } projectId) return command.KeepFolder;
+
+        var app = await apps.FindAppAsync(command.SpaceId.GetValueOrDefault(), projectId, ct).ConfigureAwait(false);
+        var kept = app == null ? [] : await publishedProjects.FindEnvironmentVariableValuesAsync(app.VariableSetId, KeptFilesOfRelease.Variable, ct).ConfigureAwait(false);
+
+        foreach (var before in kept.Values) keptFolder.EnsureMayChange(before, command.KeepFolder);
+
+        return command.KeepFolder;
     }
 
     // There is no file to ask about before the repository is read, and none of the files a build takes public values from is taken from one. Publishing asks again, whatever the version holds.
@@ -87,7 +101,7 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         Source = AppSetupSources.Of(command.SourceAddress, AppSetupSources.IsNamedBySquid(command)),
         ContainerPort = command.ContainerPort,
         HealthPath = command.HealthPath,
-        KeepFolder = command.KeepFolder,
+        KeepFolder = await CheckedKeepFolderAsync(command, ct).ConfigureAwait(false),
         PackageSha256 = command.PackageSha256,
         WithoutPackageScripts = command.WithoutPackageScripts,
         Steps = await CheckedStepsAnswerAsync(command, ct).ConfigureAwait(false),
