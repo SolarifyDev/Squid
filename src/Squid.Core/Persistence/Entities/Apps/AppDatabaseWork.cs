@@ -1,6 +1,6 @@
 namespace Squid.Core.Persistence.Entities.Apps;
 
-/// <summary>One backup or restore of a database Squid made for an app.</summary>
+/// <summary>One backup, restore or deletion of a database Squid made for an app.</summary>
 public class AppDatabaseWork : IEntity<int>
 {
     public int Id { get; set; }
@@ -11,7 +11,7 @@ public class AppDatabaseWork : IEntity<int>
     /// <summary>One of <see cref="AppDatabaseWorkKinds"/>.</summary>
     public string Kind { get; set; }
 
-    /// <summary>The backup it writes. A restore first writes what is there; null when that could not be read.</summary>
+    /// <summary>The backup it writes. A restore first writes what is there; null when that could not be read, and for a deletion.</summary>
     public string File { get; set; }
 
     /// <summary>The backup a restore puts back.</summary>
@@ -46,4 +46,7 @@ public static class AppDatabaseWorkKinds
     public const string Backup = "backup";
 
     public const string Restore = "restore";
+
+    /// <summary>One that went well takes the database and all that is known of it along.</summary>
+    public const string Delete = "delete";
 }

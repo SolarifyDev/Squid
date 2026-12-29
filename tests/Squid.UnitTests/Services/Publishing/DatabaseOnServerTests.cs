@@ -62,6 +62,16 @@ public class DatabaseOnServerTests
     }
 
     [Fact]
+    public async Task WhoUsesTheDatabase_IsToldByName()
+    {
+        Says(true, Line(("state", "failed"), ("code", "database_in_use"), ("usedBy", "squid-shop-web\nsquid-shop-worker\n")));
+
+        var answer = await new DatabaseOnServer(_scripts.Object, new ServiceMessageParser(), _setting).DeleteAsync(_machine, _volume, CancellationToken.None);
+
+        AppDatabaseWords.Of(AppDatabaseWorkKinds.Delete, answer.Code, answer.Detail).ShouldContain("(squid-shop-web, squid-shop-worker)");
+    }
+
+    [Fact]
     public async Task AServerThatDoesNotAnswer_IsAnAnswer_AndSquidStoppingIsNot()
     {
         _scripts.Setup(s => s.RunAsync(_machine, It.IsAny<string>(), ScriptSyntax.Bash, It.IsAny<CancellationToken>())).Returns<Machine, string, ScriptSyntax, CancellationToken>(async (_, _, _, ct) => { await Task.Delay(Timeout.Infinite, ct); return null; });
@@ -79,13 +89,13 @@ public class DatabaseOnServerTests
     [Fact]
     public void EveryCodeOfTheScripts_IsKnown_AndHasWords()
     {
-        var scripts = DatabaseOnServer.BackupScript(_volume, "20261229-031500-9.dump", _setting) + DatabaseOnServer.RestoreScript(_volume, "20261228-031500-9.dump", "20261229-031500-9.dump", _setting);
+        var scripts = DatabaseOnServer.BackupScript(_volume, "20261229-031500-9.dump", _setting) + DatabaseOnServer.RestoreScript(_volume, "20261228-031500-9.dump", "20261229-031500-9.dump", _setting) + DatabaseOnServer.DeleteScript(_volume);
         var used = System.Text.RegularExpressions.Regex.Matches(scripts, @"\b(?:refuse|give_back) ([a-z_]+)").Select(m => m.Groups[1].Value).Distinct().ToList();
 
         used.Count.ShouldBeGreaterThan(6);
         used.ShouldBeSubsetOf(AppDatabaseProblems.All);
 
-        foreach (var kind in new[] { AppDatabaseWorkKinds.Backup, AppDatabaseWorkKinds.Restore })
+        foreach (var kind in new[] { AppDatabaseWorkKinds.Backup, AppDatabaseWorkKinds.Restore, AppDatabaseWorkKinds.Delete })
             AppDatabaseProblems.All.Where(c => c != AppDatabaseProblems.Interrupted).Select(c => AppDatabaseWords.Of(kind, c, null)).ShouldAllBe(words => !words.StartsWith("Squid was stopped"));
     }
 }

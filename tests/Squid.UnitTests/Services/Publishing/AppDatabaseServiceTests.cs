@@ -6,6 +6,7 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
@@ -32,6 +33,7 @@ public class AppDatabaseServiceTests
     private readonly Mock<IEventService> _events = new();
     private readonly AppDatabaseSetting _setting = new();
     private readonly List<string> _order = [];
+    private readonly List<string> _said = [];
     private readonly Machine _machine = new() { Id = 4, Name = "web-01", SpaceId = 1, Endpoint = """{"CommunicationStyle":"TentaclePolling"}""", EnvironmentIds = "[3]", Roles = """["web"]""" };
     private readonly ServerVolume _volume = new() { Id = 9, SpaceId = 1, MachineId = 4, MachineName = "web-01", ProjectId = 7, EnvironmentId = 3, Volume = "squid-shop-p7-e3-database-data", Version = 17 };
     private AppDatabaseWork _added;
@@ -39,7 +41,7 @@ public class AppDatabaseServiceTests
 
     public AppDatabaseServiceTests()
     {
-        _apps.Setup(a => a.FindAppAsync(1, 7, It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, Name = "Shop" });
+        _apps.Setup(a => a.FindAppAsync(1, 7, It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = 1, Name = "Shop" });
         _apps.Setup(a => a.FindMachineAsync(1, 4, It.IsAny<CancellationToken>())).ReturnsAsync(_machine);
         _volumes.Setup(v => v.FindDatabasesAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync([_volume]);
         _volumes.Setup(v => v.FindAsync(9, It.IsAny<CancellationToken>())).ReturnsAsync(_volume);
@@ -48,7 +50,7 @@ public class AppDatabaseServiceTests
         _store.Setup(s => s.FindNamesAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<int, string> { [12] = "Ann" });
         _store.Setup(s => s.TakeAsync(It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _jobs.Setup(j => j.Enqueue(It.IsAny<Expression<Func<IMediator, Task>>>(), It.IsAny<string>())).Callback(() => _order.Add("queued")).Returns("1");
-        _events.Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>())).Callback(() => _order.Add("history"));
+        _events.Setup(e => e.RecordAsync(It.IsAny<RecordEventRequest>(), It.IsAny<CancellationToken>())).Callback<RecordEventRequest, CancellationToken>((e, _) => { _order.Add("history"); _said.Add(((DocumentEventReferences)e.References).Changes.Single().NewValue); });
         Has(new AppDatabaseWork { Id = 30, VolumeId = 9, Kind = AppDatabaseWorkKinds.Backup, File = "20261228-180000-9.dump", IsOnServer = true });
     }
 
@@ -59,7 +61,7 @@ public class AppDatabaseServiceTests
         var time = new Mock<TimeProvider>();
         time.Setup(t => t.GetUtcNow()).Returns(() => _now);
 
-        return new AppDatabaseService(_apps.Object, _volumes.Object, _store.Object, _server.Object, _jobs.Object, _events.Object, Mock.Of<IUnitOfWork>(), Mock.Of<ICurrentUser>(u => u.Id == 12), _setting, time.Object);
+        return new AppDatabaseService(_apps.Object, _volumes.Object, _store.Object, _server.Object, Mock.Of<IResourceScopeFilter>(), _jobs.Object, _events.Object, Mock.Of<IUnitOfWork>(), Mock.Of<ICurrentUser>(u => u.Id == 12), _setting, time.Object);
     }
 
     private Task<AppDatabaseWorkDto> BackUpAsync(int database = 9) => Service().BackUpAsync(new BackUpAppDatabaseCommand { SpaceId = 1, ProjectId = 7, DatabaseId = database }, CancellationToken.None);
@@ -209,6 +211,129 @@ public class AppDatabaseServiceTests
 
         shown.LastGoodBackup.ShouldBe(Now.AddHours(-26), "a restore is none");
         shown.Work.Select(w => (w.Id, w.State, w.Code, w.CanBeRestored, w.FromId)).ShouldBe([(5, "failed", AppDatabaseProblems.Interrupted, false, null), (4, "done", null, true, 1), (3, "failed", AppDatabaseProblems.NoRoom, false, null), (1, "done", null, true, null)]);
+    }
+
+    // ── Delete ──
+
+    private Task<AppDatabaseWorkDto> DeleteAsync(string typed = "Shop", bool serverIsGone = false, int database = 9, int space = 1) => Service().DeleteAsync(new DeleteAppDatabaseCommand { SpaceId = space, ProjectId = 7, DatabaseId = database, AppName = typed, ServerIsGone = serverIsGone }, CancellationToken.None);
+
+    private void TheAppIsDeleted() => _apps.Setup(a => a.FindAppAsync(1, 7, It.IsAny<CancellationToken>())).ReturnsAsync((Project)null);
+
+    private void ShouldBeKnownStill()
+    {
+        _volumes.Verify(v => v.RemoveAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _store.Verify(s => s.ForgetAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADeletion_IsInTheHistory_BeforeTheServerIsAsked_AlsoForADeletedApp(bool appIsDeleted)
+    {
+        _volume.AppName = "Old shop";
+        if (appIsDeleted) TheAppIsDeleted();
+
+        var begun = await DeleteAsync(appIsDeleted ? " Old shop " : "Shop");
+
+        (begun.Kind, begun.State, begun.AskedBy, begun.CanBeRestored).ShouldBe(("delete", "working", "Ann", false));
+        _added.File.ShouldBeNull();
+        _order.ShouldBe(["added", "history", "queued"]);
+        _server.VerifyNoOtherCalls();
+        ShouldBeKnownStill();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("shop")]
+    [InlineData("squid-shop-p7-e3-database-data")]
+    public async Task WithoutTheNameOfTheApp_NothingIsDeleted(string typed)
+    {
+        (await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync(typed))).Message.ShouldContain("Shop");
+        await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync(typed, serverIsGone: true));
+        NothingIsBegun();
+        ShouldBeKnownStill();
+    }
+
+    [Fact]
+    public async Task OnlyThisDatabase_IsDeleted_AndNotWhileSomethingIsDoneWithIt()
+    {
+        await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => DeleteAsync(database: 10));
+        await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => DeleteAsync(space: 2));
+
+        _machine.IsDisabled = true;
+        (await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync())).Message.ShouldContain("web-01");
+
+        _machine.IsDisabled = false;
+        _store.Setup(s => s.AddAsync(It.IsAny<AppDatabaseWork>(), It.IsAny<CancellationToken>())).ReturnsAsync((int?)null);
+        (await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync())).Message.ShouldContain("right now");
+        NothingIsBegun();
+    }
+
+    [Fact]
+    public async Task ItIsTakenOffTheList_OnlyWhenItsServerIsGone()
+    {
+        async Task<bool> SaysItIsGoneAsync() => (await Service().GetAsync(1, 7, CancellationToken.None)).ShouldHaveSingleItem().ServerIsGone;
+
+        await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync(serverIsGone: true));
+        (await SaysItIsGoneAsync()).ShouldBeFalse();
+        ShouldBeKnownStill();
+
+        _apps.Setup(a => a.FindMachineAsync(1, 4, It.IsAny<CancellationToken>())).ReturnsAsync((Machine)null);
+        (await SaysItIsGoneAsync()).ShouldBeTrue();
+        (await DeleteAsync(serverIsGone: true)).ShouldBeNull();
+
+        _volumes.Verify(v => v.RemoveAsync(9, It.IsAny<CancellationToken>()), Times.Once);
+        _store.Verify(s => s.ForgetAsync(9, It.IsAny<CancellationToken>()), Times.Once);
+        _said.ShouldBe(["taken off the list, not deleted"]);
+        _order.ShouldNotContain("queued");
+    }
+
+    // what the server says → whether it is known still, and the history
+    [Theory]
+    [InlineData(null, false, "deleted with its backups")]
+    [InlineData(AppDatabaseProblems.DatabaseInUse, true, "not deleted")]
+    [InlineData(AppDatabaseProblems.DatabaseNotThere, true, "not deleted")]
+    [InlineData(AppDatabaseProblems.ServerDidNotAnswer, true, "not known whether deleted")]
+    [InlineData(AppDatabaseProblems.TookTooLong, true, "not known whether deleted")]
+    public async Task OnlyWhatTheServerDeleted_IsForgotten(string code, bool isKnownStill, string said)
+    {
+        TheAppIsDeleted();
+        Has(new AppDatabaseWork { Id = 40, VolumeId = 9, Kind = AppDatabaseWorkKinds.Delete, CreatedDate = Now });
+        _server.Setup(s => s.DeleteAsync(_machine, _volume, It.IsAny<CancellationToken>())).ReturnsAsync(new DatabaseWorkResult(code));
+
+        await Service().WorkAsync(40, CancellationToken.None);
+
+        _said.ShouldBe([said]);
+        if (isKnownStill) ShouldBeKnownStill();
+        else _volumes.Verify(v => v.RemoveAsync(9, It.IsAny<CancellationToken>()), Times.Once);
+        _server.Verify(s => s.DeleteAsync(_machine, _volume, It.IsAny<CancellationToken>()), Times.Once);
+        _server.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ABackup_NeverTakesTheDatabaseOffTheList()
+    {
+        Has(new AppDatabaseWork { Id = 40, VolumeId = 9, Kind = AppDatabaseWorkKinds.Backup, CreatedDate = Now });
+        _server.Setup(s => s.BackUpAsync(_machine, _volume, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DatabaseWorkResult(null));
+
+        await Service().WorkAsync(40, CancellationToken.None);
+
+        ShouldBeKnownStill();
+        _said.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ALostOne_IsSaidByAPerson_AndNothingIsAskedOfTheServer()
+    {
+        _volumes.Setup(v => v.ForgetDatabaseAsync(7, 9, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        await Service().ForgetAsync(new ForgetAppDatabaseCommand { SpaceId = 1, ProjectId = 7, DatabaseId = 9 }, CancellationToken.None);
+
+        _said.ShouldBe(["said to be lost"]);
+        _order.ShouldBe(["history"]);
+        ShouldBeKnownStill();
+        await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => Service().ForgetAsync(new ForgetAppDatabaseCommand { SpaceId = 1, ProjectId = 7, DatabaseId = 10 }, CancellationToken.None));
     }
 
     [Fact]

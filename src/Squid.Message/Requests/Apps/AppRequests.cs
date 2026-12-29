@@ -115,6 +115,21 @@ public class GetKeptFilesOfDeletedAppsResponse : SquidResponse<PagedResult<AppKe
 {
 }
 
+/// <summary>An app that was deleted leaves its database on the server. Only who sees every project of the space sees them, as for the files.</summary>
+[RequiresPermission(Permission.ProjectView)]
+[RequiresPermission(Permission.DeploymentView)]
+[RequiresPermission(Permission.MachineView)]
+[SpaceLevelResource("list; empty for a caller whose scope hides any project")]
+[MessageSummary("List the databases Squid still has on servers for apps that were deleted.")]
+public class GetDatabasesOfDeletedAppsRequest : PagedRequest, IRequest, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+}
+
+public class GetDatabasesOfDeletedAppsResponse : SquidResponse<PagedResult<AppDatabaseDto>>
+{
+}
+
 [RequiresPermission(Permission.ProjectView)]
 [RequiresPermission(Permission.VariableView)]
 [MessageSummary("List the variables a published app runs with, without the values of secrets.")]

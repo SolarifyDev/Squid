@@ -446,6 +446,15 @@ GetConnectionStatusRequest | in no space | a : PermissionDeniedException
 GetConnectionStatusRequest | in no space | b : answered
 GetCurrentUserRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 GetCurrentUserRequest | in Main | a : answered
+GetDatabasesOfDeletedAppsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetDatabasesOfDeletedAppsRequest | in Main | a : Data(Items[] TotalCount=0)
+GetDatabasesOfDeletedAppsRequest | in Main | b : PermissionDeniedException
+GetDatabasesOfDeletedAppsRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetDatabasesOfDeletedAppsRequest | in Other | a : Data(Items[] TotalCount=0)
+GetDatabasesOfDeletedAppsRequest | in Other | b : PermissionDeniedException
+GetDatabasesOfDeletedAppsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetDatabasesOfDeletedAppsRequest | in no space | a : PermissionDeniedException
+GetDatabasesOfDeletedAppsRequest | in no space | b : Data(Items[] TotalCount=0)
 GetDeploymentAccountRequest | naming nothing : aaaaaaaaabbbbbbabaaaaaab
 GetDeploymentAccountRequest | naming nothing | a : DeploymentAccountNotFoundException
 GetDeploymentAccountRequest | naming nothing | b : PermissionDeniedException

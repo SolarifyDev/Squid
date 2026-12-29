@@ -312,6 +312,13 @@ CreateVariableSetCommand | a deleted project                                    
 CreateVariableSetCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 CreateVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteApiKeyCommand | in Main                                                    : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+DeleteAppDatabaseCommand | naming nothing                                        : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DeleteAppDatabaseCommand | Shop in Test                                          : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+DeleteAppDatabaseCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+DeleteAppDatabaseCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteAppDatabaseCommand | a deleted project                                     : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
+DeleteAppDatabaseCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteAppDatabaseCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteAppKeptFilesCommand | naming nothing                                       : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteAppKeptFilesCommand | Shop in Test                                         : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 DeleteAppKeptFilesCommand | Billing in Production                                : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
@@ -508,6 +515,13 @@ ForceCancelServerTaskCommand | the other space                                  
 ForceCancelServerTaskCommand | a deleted project                                 : Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- -------- -------- -----Y-- --YYY-
 ForceCancelServerTaskCommand | a deleted project of the other space              : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- ----YYY- ----Y-
 ForceCancelServerTaskCommand | ids that do not exist                             : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
+ForgetAppDatabaseCommand | naming nothing                                        : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+ForgetAppDatabaseCommand | Shop in Test                                          : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+ForgetAppDatabaseCommand | Billing in Production                                 : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+ForgetAppDatabaseCommand | the other space                                       : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+ForgetAppDatabaseCommand | a deleted project                                     : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+ForgetAppDatabaseCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+ForgetAppDatabaseCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ForgetAppKeptFilesCommand | naming nothing                                       : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ForgetAppKeptFilesCommand | Shop in Test                                         : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 ForgetAppKeptFilesCommand | Billing in Production                                : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
@@ -633,6 +647,9 @@ GetConnectionStatusRequest | in Main                                            
 GetConnectionStatusRequest | in Other                                            : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
 GetConnectionStatusRequest | in no space                                         : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetCurrentUserRequest | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetDatabasesOfDeletedAppsRequest | in Main                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetDatabasesOfDeletedAppsRequest | in Other                                      : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
+GetDatabasesOfDeletedAppsRequest | in no space                                   : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
 GetDeploymentAccountRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y YYYYY-
 GetDeploymentAccountRequest | Shop in Test                                       : -------Y YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y YYYYY-
 GetDeploymentAccountRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- -------- -------- -----Y-x xYxxY-

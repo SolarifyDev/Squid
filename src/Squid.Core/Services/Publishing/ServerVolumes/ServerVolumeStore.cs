@@ -22,6 +22,9 @@ public interface IServerVolumeStore : IScopedDependency
     /// <summary>The databases of the app in every environment, the newest first.</summary>
     Task<List<ServerVolume>> FindDatabasesAsync(int projectId, CancellationToken ct);
 
+    /// <summary>Of the apps of the space whose project is gone, the newest first. Only those that were made.</summary>
+    Task<List<ServerVolume>> FindDatabasesOfDeletedAppsAsync(int spaceId, CancellationToken ct);
+
     Task<ServerVolume> FindAsync(int id, CancellationToken ct);
 
     /// <summary>Written down before the run that may make it. Nothing changes when it is known there already.</summary>
@@ -29,6 +32,9 @@ public interface IServerVolumeStore : IScopedDependency
 
     /// <summary>The server reported it, so from now on it has to be there.</summary>
     Task RecordDatabaseAsync(int machineId, string volume, int version, CancellationToken ct);
+
+    /// <summary>It does not have to be there any more. What is known of it stays, for its backups may be there still, and so may it be after all. False when the app has no such database.</summary>
+    Task<bool> ForgetDatabaseAsync(int projectId, int id, CancellationToken ct);
 
     /// <summary>Only this one, which is gone from its server.</summary>
     Task RemoveAsync(int id, CancellationToken ct);
@@ -41,11 +47,15 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
         return await repository.QueryNoTracking<ServerVolume>(v => v.ProjectId == projectId && v.Kind == ServerVolumeKinds.Files).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<List<ServerVolume>> FindFilesOfDeletedAppsAsync(int spaceId, CancellationToken ct)
+    public Task<List<ServerVolume>> FindFilesOfDeletedAppsAsync(int spaceId, CancellationToken ct) => FindOfDeletedAppsAsync(spaceId, ServerVolumeKinds.Files, ct);
+
+    public Task<List<ServerVolume>> FindDatabasesOfDeletedAppsAsync(int spaceId, CancellationToken ct) => FindOfDeletedAppsAsync(spaceId, ServerVolumeKinds.Database, ct);
+
+    private async Task<List<ServerVolume>> FindOfDeletedAppsAsync(int spaceId, string kind, CancellationToken ct)
     {
         var projects = repository.QueryNoTracking<Project>();
 
-        return await repository.QueryNoTracking<ServerVolume>(v => v.SpaceId == spaceId && v.Kind == ServerVolumeKinds.Files && !projects.Any(p => p.Id == v.ProjectId)).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
+        return await repository.QueryNoTracking<ServerVolume>(v => v.SpaceId == spaceId && v.Kind == kind && v.IsMade && !projects.Any(p => p.Id == v.ProjectId)).OrderByDescending(v => v.Id).ToListAsync(ct).ConfigureAwait(false);
     }
 
     // First the new ones, then the old ones go: whatever happens in between, there is never none.
@@ -82,6 +92,11 @@ public sealed class ServerVolumeStore(IRepository repository, IUnitOfWork unitOf
     public async Task RecordDatabaseAsync(int machineId, string volume, int version, CancellationToken ct)
     {
         await repository.ExecuteUpdateAsync<ServerVolume>(v => v.MachineId == machineId && v.Volume == volume && v.Kind == ServerVolumeKinds.Database, set => set.SetProperty(v => v.IsMade, true).SetProperty(v => v.Version, version), ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> ForgetDatabaseAsync(int projectId, int id, CancellationToken ct)
+    {
+        return await repository.ExecuteUpdateAsync<ServerVolume>(v => v.Id == id && v.ProjectId == projectId && v.Kind == ServerVolumeKinds.Database && v.IsMade, set => set.SetProperty(v => v.IsMade, false), ct).ConfigureAwait(false) > 0;
     }
 
     public async Task RemoveAsync(int id, CancellationToken ct) => await repository.ExecuteDeleteAsync<ServerVolume>(v => v.Id == id, ct).ConfigureAwait(false);

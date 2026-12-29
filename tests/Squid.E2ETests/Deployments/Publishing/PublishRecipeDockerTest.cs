@@ -60,7 +60,7 @@ public abstract class PublishRecipeDockerTest
             HostPort = FreePort();
         }
 
-        public string PackageId { get; private set; }
+        public string PackageId { get; set; }
 
         public int HostPort { get; set; }
 

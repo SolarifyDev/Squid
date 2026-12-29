@@ -1,5 +1,7 @@
 using System.Linq;
 using Shouldly;
+using Squid.Core.Persistence.Entities.Apps;
+using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Message.Models.Publishing;
 
@@ -71,4 +73,29 @@ public abstract class PublishDatabaseDockerTest : PublishRecipeDockerTest
     protected static string[] VolumesOf(PublishedApp app) => Docker("volume", "ls", "-q", "--filter", $"name={app.ContainerName}").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal).ToArray();
 
     protected static string StartOf(string container) => Docker("inspect", "--format", "{{.State.StartedAt}} {{.Id}}", container).Output.Trim();
+
+    // ── Looking after it ──
+
+    protected static ServerVolume VolumeOf(PublishedApp app) => new() { Volume = $"{app.DatabaseContainer}-data", ProjectId = app.ProjectId, EnvironmentId = app.EnvironmentId };
+
+    /// <summary>Docker does it, and then something happens. What is done is a line of bash that knows the container as <c>$DB</c>.</summary>
+    protected static string After(PublishedApp app, string command, string then) => $"DB={app.DatabaseContainer}\ndocker() {{ local code=0; command docker \"$@\" || code=$?; if [[ \"$*\" == *'{command}'* ]]; then {then}; fi; return $code; }}\n";
+
+    protected static async Task<(ScriptRun Run, ParsedServiceMessage Answer)> RunScriptAsync(PublishedApp app, string script, string before = "")
+    {
+        var path = Path.Combine(app.Root, $"look-after-{Guid.NewGuid():N}.sh");
+        await File.WriteAllTextAsync(path, before + script);
+
+        var run = Run("/bin/bash", [path], null, TimeSpan.FromMinutes(5), app.Root);
+
+        return (run, new ServiceMessageParser().ParseMessages(run.Output.Split('\n')).LastOrDefault(m => m.Verb == "databaseAnswer"));
+    }
+
+    protected static void ShouldBeDone((ScriptRun Run, ParsedServiceMessage Answer) result) => result.Answer.ShouldNotBeNull(result.Run.Describe("no answer")).GetAttribute("state").ShouldBe("done", result.Run.Describe("it must go well"));
+
+    protected static void ShouldBeRefused((ScriptRun Run, ParsedServiceMessage Answer) result, string code)
+    {
+        result.Run.ExitCode.ShouldBe(0, result.Run.Describe("a known reason is an answer"));
+        result.Answer.ShouldNotBeNull(result.Run.Describe("no answer")).GetAttribute("code").ShouldBe(code, result.Run.Describe("the reason"));
+    }
 }

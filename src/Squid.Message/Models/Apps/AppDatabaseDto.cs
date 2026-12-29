@@ -5,6 +5,11 @@ public class AppDatabaseDto
 {
     public int Id { get; set; }
 
+    public int ProjectId { get; set; }
+
+    /// <summary>The name of the app; for a deleted one, the name it had. To delete the database, a person types it.</summary>
+    public string AppName { get; set; }
+
     /// <summary>Such as <c>postgresql</c>.</summary>
     public string Kind { get; set; }
 
@@ -19,6 +24,9 @@ public class AppDatabaseDto
 
     public string MachineName { get; set; }
 
+    /// <summary>Squid no longer has that server, so the database can only be taken off the list.</summary>
+    public bool ServerIsGone { get; set; }
+
     /// <summary>The Docker volume on the server that holds its files.</summary>
     public string Volume { get; set; }
 
@@ -32,13 +40,13 @@ public class AppDatabaseDto
     public List<AppDatabaseWorkDto> Work { get; set; } = [];
 }
 
-/// <summary>One backup or restore.</summary>
+/// <summary>One backup, restore or deletion.</summary>
 public class AppDatabaseWorkDto
 {
     /// <summary>A backup is restored by this number.</summary>
     public int Id { get; set; }
 
-    /// <summary><c>backup</c> or <c>restore</c>.</summary>
+    /// <summary><c>backup</c>, <c>restore</c> or <c>delete</c>.</summary>
     public string Kind { get; set; }
 
     /// <summary><c>working</c>, <c>done</c> or <c>failed</c>.</summary>

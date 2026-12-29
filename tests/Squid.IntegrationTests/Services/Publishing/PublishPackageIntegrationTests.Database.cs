@@ -1,8 +1,11 @@
 using Autofac;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Publishing;
@@ -16,6 +19,7 @@ using Squid.Message.Commands.Publishing;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
 using Squid.Message.Requests.Apps;
+using Squid.Message.Response;
 
 namespace Squid.IntegrationTests.Services.Publishing;
 
@@ -140,6 +144,10 @@ public partial class PublishPackageIntegrationTests
     /// <summary>Stands in for the server; what the scripts do there has tests of its own.</summary>
     private sealed class ServerWithBackups : IDatabaseOnServer
     {
+        public string Refuses { get; set; }
+
+        public Task<DatabaseWorkResult> DeleteAsync(Machine machine, ServerVolume volume, CancellationToken ct) => Task.FromResult(new DatabaseWorkResult(Refuses));
+
         public List<string> Asked { get; } = [];
 
         public Task<DatabaseWorkResult> BackUpAsync(Machine machine, ServerVolume volume, string file, CancellationToken ct)
@@ -162,7 +170,7 @@ public partial class PublishPackageIntegrationTests
     {
         var world = await SetUpAppAsync();
         var machine = (await QueryAsync(r => r.QueryNoTracking<Machine>(m => m.SpaceId == world.SpaceId).FirstAsync())).Id;
-        await Run<IServerVolumeStore>(s => s.ExpectDatabaseAsync(new ServerVolume { SpaceId = world.SpaceId, MachineId = machine, MachineName = "web", Volume = "squid-shop-database-data", Kind = ServerVolumeKinds.Database, ProjectId = world.ProjectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }, CancellationToken.None));
+        await HasDatabaseAsync(world, machine, world.ProjectId, "squid-shop-database-data");
         var server = new ServerWithBackups();
 
         async Task<AppDatabaseDto> ShownAsync() => (await RequestAsAsync<GetAppDatabasesRequest, GetAppDatabasesResponse>(world.Editor, new GetAppDatabasesRequest { SpaceId = world.SpaceId, ProjectId = world.ProjectId })).Data.ShouldHaveSingleItem();
@@ -188,5 +196,43 @@ public partial class PublishPackageIntegrationTests
 
         var said = (await QueryAsync(r => r.QueryNoTracking<Squid.Core.Persistence.Entities.Events.Event>(e => e.ProjectId == world.ProjectId).ToListAsync())).Where(e => e.ReferencesJson?.Contains("being restored") == true).ShouldHaveSingleItem();
         said.UserId.ShouldBe(world.Editor);
+    }
+
+    private Task HasDatabaseAsync(AppWorld world, int machineId, int projectId, string volume) => Run<IServerVolumeStore>(s => s.ExpectDatabaseAsync(new ServerVolume { SpaceId = world.SpaceId, MachineId = machineId, MachineName = "web", Volume = volume, Kind = ServerVolumeKinds.Database, ProjectId = projectId, EnvironmentId = 1, AppName = "Shop", EnvironmentName = "Test" }, CancellationToken.None));
+
+    // The database stays when its app is deleted. Somebody whose role is for one project cannot be told whether the others were theirs.
+    [Fact]
+    public async Task TheDatabaseOfADeletedApp_IsListedForWhoSeesEveryProject_AndDeletedByThem()
+    {
+        const int gone = 987653;
+        var world = await SetUpAppAsync();
+        var machine = (await QueryAsync(r => r.QueryNoTracking<Machine>(m => m.SpaceId == world.SpaceId).FirstAsync())).Id;
+        await HasDatabaseAsync(world, machine, world.ProjectId, "squid-shop-database-data");
+        await HasDatabaseAsync(world, machine, gone, "squid-gone-database-data");
+        var all = await AddAccountAsync();
+        var owner = await QueryAsync(r => r.QueryNoTracking<UserRole>(role => role.Name == BuiltInRoles.SpaceOwner.Name).Select(role => role.Id).SingleAsync());
+        await Run<IScopedUserRoleDataProvider>(roles => roles.AddAsync(new ScopedUserRole { UserId = all, UserRoleId = owner, SpaceId = world.SpaceId }));
+        var server = new ServerWithBackups { Refuses = AppDatabaseProblems.DatabaseInUse };
+
+        async Task<PagedResult<AppDatabaseDto>> SeenBy(int userId) => (await RequestAsAsync<GetDatabasesOfDeletedAppsRequest, GetDatabasesOfDeletedAppsResponse>(userId, new GetDatabasesOfDeletedAppsRequest { SpaceId = world.SpaceId })).Data;
+
+        async Task DeleteAsync()
+        {
+            var id = (await SeenBy(all)).Items.Single().Id;
+            var work = (await SendAsAsync<DeleteAppDatabaseCommand, DeleteAppDatabaseResponse>(all, new DeleteAppDatabaseCommand { SpaceId = world.SpaceId, ProjectId = gone, DatabaseId = id, AppName = "Shop" })).Data;
+            await Run<Mediator.Net.IMediator>(m => m.SendAsync<WorkOnAppDatabaseCommand, WorkOnAppDatabaseResponse>(new WorkOnAppDatabaseCommand { WorkId = work.Id }), b => b.RegisterInstance<IDatabaseOnServer>(server));
+        }
+
+        (await SeenBy(all)).Items.Select(d => (d.ProjectId, d.AppName, d.Volume)).ShouldBe([(gone, "Shop", "squid-gone-database-data")]);
+        (await SeenBy(world.Editor)).TotalCount.ShouldBe(0);
+
+        await DeleteAsync();
+        (await SeenBy(all)).Items.Single().Work.Single().ShouldSatisfyAllConditions(w => (w.Kind, w.State, w.Code).ShouldBe(("delete", "failed", AppDatabaseProblems.DatabaseInUse)));
+
+        server.Refuses = null;
+        await DeleteAsync();
+        (await SeenBy(all)).TotalCount.ShouldBe(0);
+        (await QueryAsync(r => r.QueryNoTracking<Squid.Core.Persistence.Entities.Events.Event>(e => e.ProjectId == gone).ToListAsync())).Count.ShouldBe(4, "each time that it was asked, and how it ended");
+        (await RequestAsAsync<GetAppDatabasesRequest, GetAppDatabasesResponse>(world.Editor, new GetAppDatabasesRequest { SpaceId = world.SpaceId, ProjectId = world.ProjectId })).Data.Count.ShouldBe(1, "that of the other app");
     }
 }

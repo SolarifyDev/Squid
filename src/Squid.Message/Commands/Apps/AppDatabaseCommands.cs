@@ -52,8 +52,65 @@ public class RestoreAppDatabaseResponse : SquidResponse<AppDatabaseWorkDto>
 {
 }
 
-/// <summary>System-triggered: does a backup or restore on the server. Not exposed via a controller; it names the work and nothing else, and does nothing for one that was taken before.</summary>
-[MessageSummary("Do a backup or restore of an app's database on its server.")]
+/// <summary>
+/// Deletes a database Squid made for an app and its backups from the server, for good. Refused (409) unless the app's name is typed as the list shows it, and it ends with <c>database_in_use</c> while a container
+/// uses it. It works for an app that was deleted too: its database stays on the server until a person deletes it here. Answers at once; one that went well is no longer among the app's databases.
+/// </summary>
+[RequiresPermission(Permission.ProjectDelete)]
+[HumanOnly]
+[MessageSummary("Delete the database Squid made for an app, with its backups, for good.")]
+[NotPlannable("only a person deletes the data of an app")]
+[ChangeRisk(ChangeRisk.High)]
+public class DeleteAppDatabaseCommand : ICommand, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.Project)]
+    [FromRouteValue("projectId")]
+    public int ProjectId { get; set; }
+
+    [ResourceScopeExempt("looked for only among the databases of the app")]
+    [FromRouteValue("databaseId")]
+    public int DatabaseId { get; set; }
+
+    /// <summary>The name of the app, typed by the person.</summary>
+    public string AppName { get; set; }
+
+    /// <summary>Only takes it off the list, for a server that is no longer in Squid: nobody can ask it any more. Whatever is on it stays. Refused (409) while Squid has the server.</summary>
+    public bool ServerIsGone { get; set; }
+}
+
+/// <summary>Without data when the database was only taken off the list.</summary>
+public class DeleteAppDatabaseResponse : SquidResponse<AppDatabaseWorkDto>
+{
+}
+
+/// <summary>
+/// Says that the data of an app's database is lost or not needed, so that the app may start with an empty one. Until then its publishes there fail with <c>database_files_gone</c> or <c>database_elsewhere</c>.
+/// Nothing on the server is touched: a database that is there after all is found and used by the next publish, and so are the backups that are left. A person decides it, because the app is without its data afterwards.
+/// </summary>
+[RequiresPermission(Permission.ProcessEdit)]
+[HumanOnly]
+[MessageSummary("Accept that the database of an app is lost, so that it can start with an empty one.")]
+[NotPlannable("only a person decides that data is lost")]
+[ChangeRisk(ChangeRisk.High)]
+public class ForgetAppDatabaseCommand : ICommand, ISpaceScoped
+{
+    public int? SpaceId { get; set; }
+
+    [ResourceScope(ResourceKind.Project)]
+    public int ProjectId { get; set; }
+
+    [ResourceScopeExempt("looked for only among the databases of the app")]
+    public int DatabaseId { get; set; }
+}
+
+public class ForgetAppDatabaseResponse : SquidResponse
+{
+}
+
+/// <summary>System-triggered: does a backup, restore or deletion on the server. Not exposed via a controller; it names the work and nothing else, and does nothing for one that was taken before.</summary>
+[MessageSummary("Do a backup, restore or deletion of an app's database on its server.")]
 [ChangeRisk(ChangeRisk.High)]
 public class WorkOnAppDatabaseCommand : ICommand
 {
