@@ -75,17 +75,6 @@ public class AppProjectionTests
     }
 
     [Theory]
-    [InlineData("worker", true)]
-    [InlineData(null, false)]
-    public void ThePartThatFailed_IsNamed_AndLeftOutOfTheAnswerOtherwise(string part, bool named)
-    {
-        var app = Describe(Publish(1, "1.0.0", TaskState.Failed, new PublishOutcome { FailureCode = PublishFailureCodes.RestartLoop, Part = part }), online: null);
-
-        app.Problem.Part.ShouldBe(part);
-        System.Text.Json.JsonSerializer.Serialize(app.Problem).Contains("\"Part\"").ShouldBe(named);
-    }
-
-    [Theory]
     [InlineData(TaskState.Pending, AppStatus.Publishing, null)]
     [InlineData(TaskState.Executing, AppStatus.Publishing, null)]
     [InlineData(TaskState.Cancelling, AppStatus.Publishing, null)]
@@ -117,6 +106,17 @@ public class AppProjectionTests
 
         app.Status.ShouldBe(AppStatus.NeedsAttention);
         app.Problem.Code.ShouldBe(AppProblemCodes.ServerUnreachable);
+    }
+
+    [Theory]
+    [InlineData("worker", true)]
+    [InlineData(null, false)]
+    public void ThePartThatFailed_IsNamed_AndLeftOutOfTheAnswerOtherwise(string part, bool named)
+    {
+        var app = Describe(Publish(1, "1.0.0", TaskState.Failed, new PublishOutcome { FailureCode = PublishFailureCodes.RestartLoop, Part = part }), online: null);
+
+        app.Problem.Part.ShouldBe(part);
+        System.Text.Json.JsonSerializer.Serialize(app.Problem).Contains("\"Part\"").ShouldBe(named);
     }
 
     [Theory]
