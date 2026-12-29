@@ -31,6 +31,7 @@ public class HumanOnlyMessagesGuardTests
         "DeleteAssistantRunnerCommand",
         "DeleteProjectRoleCommand",
         "DeleteTeamRoleAssignmentCommand",
+        "ForgetAppKeptFilesCommand",
         "GetAssistantConversationRequest",
         "GetAssistantRunRequest",
         "ListAssistantConversationsRequest",
