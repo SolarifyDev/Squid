@@ -97,7 +97,8 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         return projects.Select(project =>
         {
             var latest = publishes.Where(p => p.ProjectId == project.Id).MaxBy(p => p.DeploymentId);
-            var online = publishes.Where(p => p.ProjectId == project.Id && p.EnvironmentId == latest?.EnvironmentId && p.State == TaskState.Success).MaxBy(p => p.DeploymentId);
+            var online = publishes.Where(p => p.ProjectId == project.Id && p.EnvironmentId == latest?.EnvironmentId && p.State == TaskState.Success)
+                .MaxBy(p => (p.CompletedTime ?? p.At, p.DeploymentId));
 
             return new AppProjection.AppFacts(project, latest, online, machines, inputs[project.VariableSetId].ToList());
         }).ToList();

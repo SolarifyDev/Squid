@@ -17,7 +17,7 @@ namespace Squid.Core.Services.Apps;
 /// <summary>What the Apps pages say about an app, worked out from its publishes, servers and settings. No reads, no state.</summary>
 public static class AppProjection
 {
-    /// <summary>Everything known about one app: its newest publish, the newest that succeeded in the same environment, the machines of the space the caller sees, and its settings there.</summary>
+    /// <summary>Everything known about one app: its newest requested publish, the last to complete successfully in the same environment, the machines the caller sees, and its settings there.</summary>
     public sealed record AppFacts(ProjectEntity Project, AppPublish Latest, AppPublish Online, IReadOnlyDictionary<int, Machine> Machines, IReadOnlyList<AppInputValue> Inputs);
 
     public static T Describe<T>(AppFacts facts) where T : AppDto, new()
