@@ -14,6 +14,9 @@ public partial interface IDeploymentSnapshotService
     Task<DeploymentProcessSnapshotDto> SnapshotProcessFromIdAsync(int processId, CancellationToken cancellationToken = default);
 
     Task<DeploymentProcessSnapshotDataDto> CaptureRunbookDraftAsync(Runbook runbook, CancellationToken cancellationToken = default);
+
+    /// <summary>A project's process as it is now, in the shape a release would keep it in. Nothing is stored.</summary>
+    Task<DeploymentProcessSnapshotDataDto> CaptureProjectProcessAsync(int processId, CancellationToken cancellationToken = default);
     
     Task<DeploymentProcessSnapshotDto> LoadProcessSnapshotAsync(int processSnapshotId, CancellationToken cancellationToken = default);
 }
@@ -76,6 +79,13 @@ public partial class DeploymentSnapshotService
         {
             throw new ProcessContextMismatchException($"The process does not belong to Runbook {runbook.Id}.");
         }
+
+        return await GenerateProcessSnapshotData(process, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<DeploymentProcessSnapshotDataDto> CaptureProjectProcessAsync(int processId, CancellationToken cancellationToken = default)
+    {
+        var process = await _deploymentProcessDataProvider.GetDeploymentProcessByIdAsync(processId, cancellationToken).ConfigureAwait(false) ?? throw new DeploymentEntityNotFoundException("DeploymentProcess", processId);
 
         return await GenerateProcessSnapshotData(process, cancellationToken).ConfigureAwait(false);
     }

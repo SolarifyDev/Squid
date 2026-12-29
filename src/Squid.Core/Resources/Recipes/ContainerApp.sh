@@ -144,17 +144,25 @@ listening_sockets() {
 }
 
 # Whether a container was ever stopped for using too much memory: ID STATE. The state can forget it as soon as Docker starts the container again; Docker's events do not.
+# Docker loses an oom event now and then, but not the container's end. An end with 137 and no kill event before it was not asked for through Docker, and is nearly always memory:
+# otherwise somebody killed the process on the server itself, or the app ended with that very code.
 # They only make the reason better: when they do not come within 5 seconds, or cannot be read, what the state says stands.
 # A docker that hangs must not keep the script's own output open either, or whoever runs the script would go on waiting for it.
 ran_out_of_memory() {
-  local event=""
+  local event code killed=0
 
   if [ "$2" = "true" ]; then return 0; fi
   if [ -z "$1" ]; then return 1; fi
 
-  read -r -t 5 event < <(exec 2>/dev/null; exec docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --format '{{.Action}}') || true
+  while read -r -t 5 event code; do
+    case "$event $code" in
+      oom*) return 0 ;;
+      kill*) killed=1 ;;
+      "die 137") if [ "$killed" = "0" ]; then return 0; fi ;;
+    esac
+  done < <(exec 2>/dev/null; exec docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --filter event=kill --filter event=die --format '{{.Action}} {{ index .Actor.Attributes "exitCode" }}')
 
-  [ -n "$event" ]
+  return 1
 }
 
 # Sets FAILURE_CODE, FAILURE_DETAIL and FAILURE_ONLY to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
@@ -224,11 +232,12 @@ fail_unhealthy() {
   fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1"
 }
 
-# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained.
+# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained. In a subshell: a script that is stopped here goes back with its output where this one's is,
+# and what it says of that belongs in the log.
 start_new() {
   local status=0 errors
   errors="$(mktemp)"
-  start_container "$1" "$2" 2>"$errors" >/dev/null || status=$?
+  (start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
   START_ERROR="$(cat "$errors")"
   rm -f "$errors"
 
@@ -360,7 +369,13 @@ on_exit() {
 
   trap - EXIT
   stop_work
+  # Going back is finished whether or not anybody still reads the output: after a lost connection, writing to it would end the script. It is not itself in a pipe, or it would go on
+  # beside the next deployment when this script is killed.
+  exec > >({ cat || cat >/dev/null; } 2>/dev/null) 2>&1
   rollback_swap
+  # What it said is out before the script ends; a bash that cannot wait for that just goes on.
+  exec >/dev/null 2>&1
+  wait "${!:-}" || true
   exit "$code"
 }
 
@@ -494,10 +509,3 @@ swap_in() {
   fail_unhealthy "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
 }
 
-require_docker
-require_http_client
-recover_interrupted_swap
-choose_host_port
-prepare_image
-verify_candidate
-swap_in

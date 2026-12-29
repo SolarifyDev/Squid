@@ -318,6 +318,7 @@ public partial class AppSetupIntegrationTests
 
         var state = await StateAsync(run.Id);
         (state.Run.Status, state.Run.ResultCode).ShouldBe((AppSetupStatus.Failed, code), state.Run.ResultDetail);
+        if (code == AppSetupResultCodes.Superseded) AppSetupProjection.Describe(state).Help.ShouldBeNull("the publish that overtook it is newer, and only the newest has help");
         (await MadeAsync()).ShouldBe(before);
     }
 
@@ -625,7 +626,7 @@ public partial class AppSetupIntegrationTests
             {
                 try
                 {
-                    return await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = "1.0.0" }, null, new AppSetupLimits(perPerson, perSpace), CancellationToken.None);
+                    return await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId, UserId = people[i % people.Length].UserId, PackageId = $"package-{i}", Version = "1.0.0" }, new AppSetupExtras(null, []), new AppSetupLimits(perPerson, perSpace, 100, 100, 100), CancellationToken.None);
                 }
                 catch (AppSetupLimitReachedException ex)
                 {
@@ -635,7 +636,7 @@ public partial class AppSetupIntegrationTests
             }));
 
             results.Count(id => id != null).ShouldBe(3);
-            (await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId + 1, UserId = world.Owner.UserId, PackageId = "elsewhere", Version = "1.0.0" }, null, new AppSetupLimits(perPerson, perSpace), CancellationToken.None)).ShouldNotBeNull("another space counts for itself");
+            (await store.AddAsync(new AppSetupRun { SpaceId = world.SpaceId + 1, UserId = world.Owner.UserId, PackageId = "elsewhere", Version = "1.0.0" }, new AppSetupExtras(null, []), new AppSetupLimits(perPerson, perSpace, 100, 100, 100), CancellationToken.None)).ShouldNotBeNull("another space counts for itself");
         });
     }
 

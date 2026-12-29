@@ -6,6 +6,7 @@ USER node
 WORKDIR /app
 COPY --chown=node:node . .
 RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; npm ci --no-audit --no-fund
+ARG SQUID_VERSION
 RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; npm run build
 RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; npm prune --omit=dev && rm -f .env .env.local .env.production .env.production.local .npmrc bunfig.toml
 

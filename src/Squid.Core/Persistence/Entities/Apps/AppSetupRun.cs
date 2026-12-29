@@ -21,12 +21,26 @@ public class AppSetupRun : IEntity<int>
     public string PackageId { get; set; }
     public string Version { get; set; }
     public string PackageSha256 { get; set; }
+    public string Source { get; set; }
     public int? ContainerPort { get; set; }
     public string HealthPath { get; set; }
+    public bool WithoutPackageScripts { get; set; }
+    public string Steps { get; set; }
+    public string StepsSha256 { get; set; }
+
+    // Known also once the variables themselves are gone. Null: from before this was recorded.
+    public bool? HadVariables { get; set; }
+
+    // The version it was started with, once Version is a copy of it. A run makes one copy at most.
+    public string CopiedFrom { get; set; }
 
     // The newest project and deployment when the person started it: what is newer was made by this run or by somebody else meanwhile.
     public int SeenProjectId { get; set; }
     public int SeenDeploymentId { get; set; }
+
+    // What was approved with it: publishes of this same file to the same place. Null: one.
+    public int? MaxPublishes { get; set; }
+    public DateTimeOffset? ApprovedUntil { get; set; }
 
     public AppSetupStatus Status { get; set; }
     public AppSetupStep Step { get; set; }
@@ -37,8 +51,13 @@ public class AppSetupRun : IEntity<int>
     public string LeaseOwner { get; set; }
     public DateTimeOffset? LeaseUntil { get; set; }
 
+    // Of the last publish while the run goes on after a repair; of the run once it is over.
     public string ResultCode { get; set; }
     public string ResultDetail { get; set; }
+
+    // Why publishing refused it, and the field of the request that was about. Null when it ended otherwise.
+    public string ResultReason { get; set; }
+    public string ResultField { get; set; }
 
     public DateTimeOffset CreatedDate { get; set; }
     public DateTimeOffset? FinishedDate { get; set; }

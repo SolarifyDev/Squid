@@ -3979,6 +3979,12 @@
         "help": "Set True to restore the previous version when the install fails."
       },
       {
+        "key": "Squid.Action.Package.RunPackageScripts",
+        "type": "Bool",
+        "default": "False",
+        "help": "Set False to leave the package's own PreDeploy and PostDeploy scripts unrun; without it they run."
+      },
+      {
         "key": "Squid.Action.Package.RetentionCount",
         "type": "Int",
         "default": "0",

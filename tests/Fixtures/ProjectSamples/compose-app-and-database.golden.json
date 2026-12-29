@@ -5,7 +5,8 @@
     "files.count": "2",
     "marker.dockerfile": "true",
     "marker.compose": "true",
-    "dockerfile.expose.port": "3000"
+    "dockerfile.expose.port": "3000",
+    "package.scripts": "none"
   },
   "Findings": [
     {

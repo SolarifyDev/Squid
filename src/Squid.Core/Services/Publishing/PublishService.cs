@@ -2,6 +2,7 @@ using System.Globalization;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Transport;
+using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
@@ -9,6 +10,8 @@ using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.OwnSteps;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
@@ -39,7 +42,7 @@ public interface IPublishService : IScopedDependency
     Task<PublishPreviewDto> PreviewAsync(PublishPackageCommand command, CancellationToken ct);
 }
 
-public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, PublishPreviewReaders readers) : IPublishService
+public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPackageDataProvider packages, IBuiltInPackageVersionLock versions, IDeployRecipeRegistry registry, IDeploymentPlanApplier applier, IReleaseDataProvider releaseData, IReleaseService releases, IDeploymentService deployments, IPublishedProjectDataProvider publishedProjects, IPublisherOwnership ownership, IAppVariableService appVariables, IPublicValueGuard publicValues, IOwnStepsGuard ownSteps, PublishPreviewReaders readers) : IPublishService
 {
     private PublishContext _ctx;
 
@@ -63,16 +66,36 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadFeedAsync(ct).ConfigureAwait(false);
         await HoldVersionAsync(ct).ConfigureAwait(false);
         await LoadPackageAsync(ct).ConfigureAwait(false);
+        await LoadProjectAsync(ct).ConfigureAwait(false);
+        await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
+        await ChoosePartsAsync(ct).ConfigureAwait(false);
         SelectRecipe();
+        EnsureRecipeRunsParts();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
+        await LookForReleaseAsync(ct).ConfigureAwait(false);
+        await DecideAboutStepsAsync(isPreview: false, ct).ConfigureAwait(false);
+        await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
+        await ConfirmPublicValuesAsync(ct).ConfigureAwait(false);
         await ApplyPlanAsync(ct).ConfigureAwait(false);
+        await LeaveScriptsOutOfKeptStepsAsync(ct).ConfigureAwait(false);
         await GiveNewAppToItsPublisherAsync(ct).ConfigureAwait(false);
         await StoreVariablesAsync(ct).ConfigureAwait(false);
         await EnsureReleaseAsync(ct).ConfigureAwait(false);
         await EnsureDeployableAsync(ct).ConfigureAwait(false);
+        await EnsureNothingNewerAsync(ct).ConfigureAwait(false);
+    }
+
+    // Last, so that as little time as possible is left for somebody else's deployment to come between. Refused, everything above is undone.
+    private async Task EnsureNothingNewerAsync(CancellationToken ct)
+    {
+        if (_ctx.Placement?.SeenDeploymentId is not { } seen) return;
+
+        var newer = await publishedProjects.FindVersionDeployedAfterAsync(_ctx.Applied.ProjectId, seen, ct).ConfigureAwait(false);
+
+        if (newer != null) throw new AppPublishedMeanwhileException(newer);
     }
 
     private async Task LoadFeedAsync(CancellationToken ct)
@@ -95,10 +118,16 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (package.BlobDeletedDate != null)
             throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
 
-        if (_ctx.Placement?.PackageSha256 is { } chosen && !string.Equals(chosen, package.Sha256, StringComparison.OrdinalIgnoreCase))
+        if ((_ctx.Placement?.PackageSha256 ?? _ctx.Command.PackageSha256) is { } chosen && !string.Equals(chosen, package.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new PublishPackageReplacedException(package.PackageId, package.Version);
 
         _ctx.Facts = PackageFactsJson.Deserialize(package.Facts) ?? throw new PublishFactsMissingException(package.PackageId, package.Version);
+    }
+
+    // The app this package is already; null for a new one.
+    private async Task LoadProjectAsync(CancellationToken ct)
+    {
+        _ctx.Project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
     }
 
     private void SelectRecipe()
@@ -115,9 +144,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (selection.UnknownRecipe != null)
             throw new PublishRecipeUnknownException(selection.UnknownRecipe, selection.ValidKinds);
 
-        var best = selection.Candidates.FirstOrDefault() ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
-
-        _ctx.Recipe = registry.Find(best.Kind);
+        _ctx.Recipe = RecipeOfApp.Choose(registry, _ctx.Facts, _ctx.Project, _ctx.Parts != null) ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
     }
 
     // A recipe whose steps run on none of the target kinds the publish deploys to could only fail when it runs: refused before anything is written, naming a
@@ -140,10 +167,10 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task PlanVariablesAsync(CancellationToken ct)
     {
-        var project = await publishedProjects.FindByPackageAsync(_ctx.Package.SpaceId, _ctx.Package.PackageId, ct).ConfigureAwait(false);
+        var project = _ctx.Project;
         var projectGroupId = _ctx.Command.ProjectGroupId ?? await publishedProjects.FirstProjectGroupIdAsync(_ctx.Package.SpaceId, ct).ConfigureAwait(false);
         var willOwnIt = project == null && _ctx.Command.Variables is { Count: > 0 } && GivesNewAppToItsPublisher && await ownership.WillOwnAsync(_ctx.Package.SpaceId, projectGroupId, _ctx.Command.EnvironmentId, ct).ConfigureAwait(false);
-        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt);
+        var target = new PublishTarget(_ctx.Command.EnvironmentId, projectGroupId, willOwnIt) { Parts = PartNames(_ctx.Parts), PartsElsewhere = _ctx.ExistingRelease == null ? [] : PartNames(_ctx.PartsBefore), NewParts = PartNames(_ctx.Parts).Except(PartNames(_ctx.PartsBefore)).ToList() };
 
         _ctx.Variables = await appVariables.PlanAsync(project, _ctx.Package.SpaceId, target, _ctx.Command.Variables, ct).ConfigureAwait(false);
 
@@ -158,7 +185,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.Command.Inputs ?? new(), PassesVariables = _ctx.Variables.HasAny, Parts = _ctx.Parts };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
     }
@@ -166,6 +193,16 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     private void ValidateInputs()
     {
         _ctx.InputValues = _ctx.Placement == null ? PlanInputs.Validate(_ctx.Plan, _ctx.Command.Inputs) : PlanInputs.ValidateWithAutomaticPort(_ctx.Plan, _ctx.Command.Inputs);
+    }
+
+    // The version is held since before it was loaded, so what is looked at here is the file that is published.
+    private async Task ConfirmPublicValuesAsync(CancellationToken ct)
+    {
+        if (_ctx.Plan.Build == null) return;
+
+        var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
+
+        await publicValues.StoreAsync(publicValues.Confirm(review, _ctx.Command.ConfirmedPublicNames), ct).ConfigureAwait(false);
     }
 
     private async Task ApplyPlanAsync(CancellationToken ct)
@@ -191,13 +228,17 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             FeedId = _ctx.FeedId,
             EnvironmentId = _ctx.Command.EnvironmentId,
             PackageId = _ctx.Package.PackageId,
-            PackageVersion = _ctx.Package.Version,
+            PackageVersion = _ctx.ReleaseIsWithout == null ? _ctx.Package.Version : null,
             RecipeKind = _ctx.Recipe.Kind,
             ProjectId = _ctx.Placement?.ProjectId,
             ProjectName = _ctx.Command.ProjectName,
             ProjectGroupId = _ctx.Command.ProjectGroupId,
             LifecycleId = _ctx.Command.LifecycleId,
             Plan = _ctx.Plan,
+            RebuildSteps = _ctx.PackageScripts != null || _ctx.StepsDecision?.Replaces == true,
+            KeepSteps = KeepsSteps,
+            ChangedSteps = _ctx.StepsDecision?.Open,
+            Parts = _ctx.Parts,
             InputValues = _ctx.InputValues
         };
     }
@@ -207,7 +248,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         var applied = _ctx.Applied;
         var existing = await releaseData.GetReleaseByVersionAsync(applied.ProjectId, applied.ChannelId, _ctx.Package.Version, ct).ConfigureAwait(false);
 
-        if (existing != null) await EnsureReleasePassesVariablesAsync(existing, ct).ConfigureAwait(false);
+        if (existing != null && _ctx.ExistingRelease == null) await LookForReleaseMadeMeanwhileAsync(existing, ct).ConfigureAwait(false);
+
+        await EnsureReleaseHasWhatIsAskedAsync(ct).ConfigureAwait(false);
 
         if (existing != null && RefreshesRelease(applied.InputsChanged || _ctx.VariablesChanged))
             await releases.UpdateReleaseVariableAsync(new UpdateReleaseVariableCommand { SpaceId = _ctx.Package.SpaceId, ReleaseId = existing.Id }, ct).ConfigureAwait(false);
@@ -217,18 +260,6 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     // Also with nothing changed here: a value corrected on the Variables page is meant for the next publish, whichever version it is.
     private bool RefreshesRelease(bool changed) => changed || _ctx.Variables.HasAnyInEnvironment;
-
-    // It deploys the process it was made with, so one made before the app had variables would start the app without them.
-    private async Task EnsureReleasePassesVariablesAsync(Persistence.Entities.Deployments.Release release, CancellationToken ct)
-    {
-        if (!_ctx.Variables.HasAnyInEnvironment) return;
-
-        var process = await readers.Snapshots.LoadProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, ct).ConfigureAwait(false);
-        var passes = process.Data.StepSnapshots.SelectMany(s => s.ActionSnapshots).Any(a => a.Properties.GetValueOrDefault(SpecialVariables.Action.ScriptVariablesFilePrefix) == AppVariableNames.Prefix);
-
-        if (!passes)
-            throw new RecipeInputInvalidException(AppVariableService.Field, $"version {release.Version} was first published when the app had no variables, so it would start without them. Upload the app again as a new version");
-    }
 
     // The checks a deployment makes when it is created (the lifecycle lets this release go to the environment, the roles have targets), made before the commit so a refusal keeps nothing.
     private async Task EnsureDeployableAsync(CancellationToken ct)
@@ -254,7 +285,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         };
 
         // Publishing works out only the steps it owns (all selected above); a step a person added is left as it always was, never refused.
-        var created = await releases.CreateReleaseAsync(command, new ReleaseDraftOptions { OnlyActions = _ctx.Applied.PackageActionNames }, ct).ConfigureAwait(false);
+        var created = await releases.CreateReleaseAsync(command, new ReleaseDraftOptions { OnlyActions = _ctx.Applied.PackageActionNames, AskedPackageSha256 = _ctx.Package.Sha256 }, ct).ConfigureAwait(false);
 
         return created.Release.Id;
     }
@@ -314,11 +345,17 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public int FeedId { get; set; }
         public BuiltInPackage Package { get; set; }
         public PackageFacts Facts { get; set; }
+        public Project Project { get; set; }
 
         // Recipe
         public IDeployRecipe Recipe { get; set; }
         public DeploymentPlan Plan { get; set; }
+        public IReadOnlyList<AppPart> PartsBefore { get; set; }
+        public List<AppPart> Parts { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
+        public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
+        public OwnStepsReview OwnSteps { get; set; }
+        public OwnStepsDecision StepsDecision { get; set; }
         public AppVariablePlan Variables { get; set; }
         public bool VariablesChanged { get; set; }
         public AppliedPlan Applied { get; set; }
@@ -329,6 +366,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public int DeploymentId { get; set; }
         public int TaskId { get; set; }
         public Persistence.Entities.Deployments.Release ExistingRelease { get; set; }
+        public List<AppPart> ReleaseParts { get; set; }
+        public List<string> PartsLeftAloneOn { get; set; } = [];
+        public ReleaseWithoutSettingsException ReleaseIsWithout { get; set; }
         public DeploymentPreviewResult ReleasePreview { get; set; }
         public string EnvironmentName { get; set; }
         public List<Persistence.Entities.Deployments.Machine> Targets { get; set; }

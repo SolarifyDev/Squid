@@ -21,6 +21,7 @@ public class AgentSpaceRuleGuardTests
     private static readonly string[] ServerLevel =
     [
         "AdvanceAppSetupCommand",
+        "AnswerPackageAdviceCommand",
         "ApprovePlanCommand",
         "CancelAssistantRunCommand",
         "ChangePasswordCommand",
@@ -101,6 +102,7 @@ public class AgentSpaceRuleGuardTests
         "StartSelfMfaEnrollmentCommand",
         "SweepAppSetupsCommand",
         "SweepOrphanedDataStreamsCommand",
+        "SweepPackageAdviceCommand",
         "TestAssistantModelConnectionCommand",
         "TestPackageStoreCommand",
         "TestPackageStoreSettingsCommand",

@@ -6,6 +6,8 @@ using Squid.Core.Services.Deployments.Process.Step;
 using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Core.Services.Publishing.OwnSteps;
+using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Commands.Deployments.Process.Step;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Constants;
@@ -35,11 +37,6 @@ public interface IDeploymentPlanApplier : IScopedDependency
 
 public sealed class DeploymentPlanApplier(IProjectService projects, IProjectDataProvider projectData, IPublishedProjectDataProvider publishedProjects, IDeploymentStepService steps, IDeploymentStepDataProvider stepData, IDeploymentStepPropertyDataProvider stepProperties, IReleaseDataProvider releaseData, IChannelDataProvider channels, IResourceScopeGuard scopeGuard) : IDeploymentPlanApplier
 {
-    private const string StepType = "Action";
-    private const string StepCondition = "Success";
-    private const string StepStartTrigger = "StartAfterPrevious";
-    private const string StepPackageRequirement = "LetSquidDecide";
-
     private ApplierContext _ctx;
 
     public async Task<AppliedPlan> ApplyAsync(PlanApplication application, CancellationToken ct)
@@ -53,6 +50,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         await LoadOwnedStepsAsync(ct).ConfigureAwait(false);
         KeepTheRolesOtherEnvironmentsUse();
         await SyncProcessAsync(ct).ConfigureAwait(false);
+        await FindPackageActionsAsync(ct).ConfigureAwait(false);
         await ApplyInputsAsync(ct).ConfigureAwait(false);
 
         return BuildResult();
@@ -87,7 +85,9 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
 
     private async Task<PlanApplicationPreview> PreviewExistingProjectAsync(CancellationToken ct)
     {
-        var rebuilds = NeedsRebuild(DeploymentPlanFingerprint.Of(_ctx.Plan)) && !await ReleaseOfThisVersionExistsAsync(ct).ConfigureAwait(false);
+        var rebuilds = !_ctx.Application.KeepSteps && NeedsRebuild(DeploymentPlanFingerprint.Of(_ctx.Plan)) && !await ReleaseOfThisVersionExistsAsync(ct).ConfigureAwait(false);
+
+        if (rebuilds) EnsureStepsMayBeReplaced();
 
         return new PlanApplicationPreview
         {
@@ -203,7 +203,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         if (requested.Any(r => !existing.Contains(r, StringComparer.OrdinalIgnoreCase)))
             throw new PublishTargetRolesConflictException(existing, requested);
 
-        _ctx.Plan = WithRoles(_ctx.Application.Plan, existing);
+        _ctx.Plan = _ctx.Application.Plan.WithRoles(existing);
     }
 
     private List<string> ExistingRoles()
@@ -214,30 +214,44 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         return values.SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static DeploymentPlan WithRoles(DeploymentPlan plan, List<string> roles)
-    {
-        return new DeploymentPlan { Inputs = plan.Inputs, Steps = plan.Steps.Select(s => new PlanStep { Name = s.Name, TargetRoles = roles, Actions = s.Actions }).ToList() };
-    }
-
     private async Task SyncProcessAsync(CancellationToken ct)
     {
         var hash = DeploymentPlanFingerprint.Of(_ctx.Plan);
 
-        if (!NeedsRebuild(hash)) return;
+        if (!NeedsRebuild(hash) && !_ctx.Application.KeepSteps) return;
         if (await ReleaseOfThisVersionExistsAsync(ct).ConfigureAwait(false)) return;
 
+        if (_ctx.Application.KeepSteps)
+        {
+            await RecordThatStepsStayAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        EnsureStepsMayBeReplaced();
         await DeleteOwnedStepsAsync(ct).ConfigureAwait(false);
         await CreateStepsAsync(ct).ConfigureAwait(false);
-        await RecordMarkerAsync(hash, ct).ConfigureAwait(false);
+        await RecordMarkerAsync(Marker(hash), ct).ConfigureAwait(false);
 
         _ctx.ProcessUpdated = !_ctx.ProjectCreated;
+    }
+
+    private async Task RecordThatStepsStayAsync(CancellationToken ct)
+    {
+        var marker = PublishedProjectMarker.TryParse(_ctx.Project.Json);
+
+        if (!marker.KeepsSteps) await RecordMarkerAsync(marker with { KeepsSteps = true }, ct).ConfigureAwait(false);
+    }
+
+    private void EnsureStepsMayBeReplaced()
+    {
+        if (_ctx.Application.ChangedSteps is { } changed) throw new StepsChangedByHandException(changed);
     }
 
     private bool NeedsRebuild(string hash)
     {
         var marker = PublishedProjectMarker.TryParse(_ctx.Project.Json);
 
-        return marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal);
+        return _ctx.Application.RebuildSteps || marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal) || !PartsOfApp.AreSame(marker.Parts, _ctx.Application.Parts);
     }
 
     // Publishing a version that has a release is promoting that release: it deploys with the process snapshot it was made with, so rebuilding the process now only
@@ -275,9 +289,9 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
             await steps.InsertDeploymentStepAsync(command, _ctx.FirstOwnedOrder.Value + index, ct).ConfigureAwait(false);
     }
 
-    private async Task RecordMarkerAsync(string hash, CancellationToken ct)
+    private async Task RecordMarkerAsync(PublishedProjectMarker marker, CancellationToken ct)
     {
-        _ctx.Project.Json = Marker(hash).ToJson(_ctx.Project.Json);
+        _ctx.Project.Json = marker.ToJson(_ctx.Project.Json);
 
         await projectData.UpdateProjectAsync(_ctx.Project, cancellationToken: ct).ConfigureAwait(false);
     }
@@ -296,14 +310,24 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         _ctx.ChannelId = channel?.Id ?? throw new DeploymentEntityNotFoundException("Default channel of project", _ctx.Project.Id);
     }
 
-    private AppliedPlan BuildResult()
+    // A release finds the version of a step's package by the name the action has, and a person may have given steps that were not rebuilt another one.
+    private async Task FindPackageActionsAsync(CancellationToken ct)
     {
-        var packageActions = _ctx.Plan.Steps.SelectMany(s => s.Actions).Where(a => a.Package != null).Select(a => a.Name).ToList();
+        _ctx.PackageActionNames = _ctx.Plan.Steps.SelectMany(s => s.Actions).Where(a => a.Package != null).Select(a => a.Name).ToList();
 
-        return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, VariableSetId = _ctx.Project.VariableSetId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = packageActions };
+        if (_ctx.ProjectCreated || _ctx.ProcessUpdated || _ctx.PackageActionNames.Count == 0) return;
+
+        var stored = await publishedProjects.OwnedPackageActionNamesAsync(_ctx.Project.DeploymentProcessId, _ctx.Application.PackageId, ct).ConfigureAwait(false);
+
+        if (stored is { Count: > 0 }) _ctx.PackageActionNames = stored;
     }
 
-    private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash);
+    private AppliedPlan BuildResult()
+    {
+        return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, VariableSetId = _ctx.Project.VariableSetId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = _ctx.PackageActionNames };
+    }
+
+    private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash) { StepsHash = hash.Length == 0 ? null : DeploymentPlanFingerprint.WithoutRoles(_ctx.Plan), Parts = _ctx.Application.Parts };
 
     private CreateOrUpdateDeploymentStepModel ToStepModel(PlanStep step)
     {
@@ -313,10 +337,10 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         return new CreateOrUpdateDeploymentStepModel
         {
             Name = step.Name,
-            StepType = StepType,
-            Condition = StepCondition,
-            StartTrigger = StepStartTrigger,
-            PackageRequirement = StepPackageRequirement,
+            StepType = MadeStep.Type,
+            Condition = MadeStep.Condition,
+            StartTrigger = MadeStep.StartTrigger,
+            PackageRequirement = MadeStep.PackageRequirement,
             IsRequired = true,
             Properties = [roles, owned],
             Actions = step.Actions.Select(ToActionModel).ToList()
@@ -350,6 +374,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         public List<DeploymentStepProperty> StepProperties { get; set; } = new();
         public int KeptStepCount { get; set; }
         public int? FirstOwnedOrder { get; set; }
+        public List<string> PackageActionNames { get; set; } = new();
 
         // Project
         public ProjectEntity Project { get; set; }

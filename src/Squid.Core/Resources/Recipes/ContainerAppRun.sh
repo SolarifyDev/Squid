@@ -1,0 +1,7 @@
+require_docker
+require_http_client
+recover_interrupted_swap
+choose_host_port
+prepare_image
+verify_candidate
+swap_in

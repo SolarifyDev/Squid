@@ -51,6 +51,9 @@ public static class McpNextSteps
     /// <summary>For the in-product assistant, whose plan waits for a person's approval: its own <c>confirmedPlanId</c> counts for nothing, so all it can do is wait.</summary>
     public const string AwaitPersonsApproval = "Nothing changed. The person was asked to approve this plan in Squid and has not yet: tell them it waits for their approval, and do not apply it again or try to confirm it yourself.";
 
+    /// <summary>For a plan with a decision only a person can take: what the agent or its client says a person confirmed does not count.</summary>
+    public const string ApproveInSquid = "Nothing changed. Show this summary to the user and tell them that only they can decide it, in Squid itself: the plan waits there for their approval. Once they say they approved it, call squid_apply_plan again with the same arguments. A confirmedPlanId does not count here.";
+
     /// <summary>
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
     /// confirmation it got then (when Squid asked the person, the model cannot send that answer again). Its result stands.
@@ -239,7 +242,7 @@ public static class McpNextSteps
     public const string UseASecretSlot = "Never put a secret in a tool argument: where a password, key or token goes, put {\"$secret\":\"new\",\"label\":\"<what it is>\"} and Squid asks the user for it on its own page (or {\"$secret\":\"generate\"} to have Squid make one up). Call again without the value.";
 
     // The resend path: the agent shows the summary to the person, and applies only on their yes.
-    private static string ConfirmFirst(PlanConfirmationRequiredException exception) => $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
+    private static string ConfirmFirst(PlanConfirmationRequiredException exception) => exception?.Confirmation.OnlyInSquid == true ? ApproveInSquid : $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
 
     private static string ForErrorKind(SquidResponse envelope, Exception exception) => ForKind(envelope.ErrorKind, exception);
 
@@ -345,6 +348,10 @@ public static class McpNextSteps
         [PlanIssueCodes.NoRecipeFits] = "Pass recipeKind from the kinds squid_recommend_recipes lists, upload again if the version was never inspected, or build the steps yourself (squid_list_step_types).",
         [PlanIssueCodes.InputInvalid] = "Fix the named input as the recipe's inputs describe it (squid_recommend_recipes), or ask the user, then preview again.",
         [PlanIssueCodes.RecipeTargetMismatch] = "The recipe does not run on the targets this publish deploys to (the message names one that does, if any): preview again with that recipeKind, or ask the user which targets to use; do not change targets unasked.",
+        [PlanIssueCodes.PublicValuesNotConfirmed] = "The build would make the named values readable for everybody. Never decide that yourself: show the user the names and files and suggest removing what is private. Only if they say a value may be public, preview again with confirmedPublicNames and the version's packageSha256, and apply without confirming: the user approves the plan in Squid.",
+        [PlanIssueCodes.PackageScriptsNotRun] = "An app never runs the package's PreDeploy or PostDeploy scripts (the message names them). Tell the user. If the app works without them, or their work moved into the app's own start, preview again with withoutPackageScripts true; if it needs them on the target, deploy the package with a project of its own and a \"Deploy a Package\" step instead.",
+        [PlanIssueCodes.StepsChangedByHand] = "Somebody changed the steps of this app in Squid, and this version would replace them (the message names the steps, not what was changed). Tell the user and let them decide. To keep the steps, preview again with steps keep. To have Squid make them again, which loses the changes, preview again with steps replace and the stepsSha256 the message gives, and apply without confirming: the user approves the plan in Squid.",
+        [PlanIssueCodes.ReleaseWithoutSettings] = "This version was published before without what is asked for now (the message says what), and its release stays as it is. Uploading the same files again gives the same version, unless you name a version of your own: do that with squid_prepare_package_upload and publish that one, or tell the user that Publish on the app's page does it by itself.",
         [PlanIssueCodes.TargetRolesConflict] = "The app's process already targets other roles: use one of those, or ask the user; do not change the process unasked.",
 
         // Releases

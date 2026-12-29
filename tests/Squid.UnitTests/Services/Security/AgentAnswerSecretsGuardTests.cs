@@ -43,6 +43,7 @@ public class AgentAnswerSecretsGuardTests
         ["GenerateKubernetesAgentInstallScriptData.AgentInstallScript"] = Masked,
         ["RevealedSecretDto.Value"] = Masked,
         ["VariableDto.Value"] = Masked,
+        ["AppVariableDto.Value"] = Masked,
         ["DeploymentActionPropertyDto.PropertyValue"] = Masked,
         ["AssistantRunnerPairingDto.Code"] = Masked
     };

@@ -2,7 +2,8 @@
   "Values": {
     "archive.wrapped": "false",
     "archive.root": "",
-    "files.count": "4"
+    "files.count": "4",
+    "package.scripts": "none"
   },
   "Findings": [
     {
@@ -55,5 +56,14 @@
       "NeedsPerson": true
     }
   ],
-  "Plans": []
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 5,
+      "Reasons": [
+        "The package is a project without a Dockerfile, and Squid cannot build this one"
+      ],
+      "Problem": "The input 'package' is missing or invalid: Squid cannot build a project in dotnet yet. Add a Dockerfile to the project, then it works"
+    }
+  ]
 }

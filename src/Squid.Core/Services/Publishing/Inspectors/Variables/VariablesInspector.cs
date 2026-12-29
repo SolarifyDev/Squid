@@ -6,7 +6,7 @@ using Squid.Message.Models.Publishing;
 namespace Squid.Core.Services.Publishing.Inspectors.Variables;
 
 /// <summary>
-/// The variables the project's own files name (an example environment file, <c>app.json</c>, a Compose file), sorted by who can give each a value. A real environment file is only looked for, never read: what is
+/// The variables the project's own files name (an example environment file, <c>app.json</c>, a Compose file), sorted by who can give each a value. A real environment file is only looked for here: what is
 /// recorded of it is that it is there.
 /// </summary>
 public sealed class VariablesInspector : IPackageInspector

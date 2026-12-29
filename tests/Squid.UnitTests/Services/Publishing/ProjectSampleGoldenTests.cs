@@ -63,7 +63,7 @@ public class ProjectSampleGoldenTests
             plans.Add(await PlanAsync(recipes.Single(r => r.Kind == candidate.Kind), candidate, facts));
         }
 
-        return JsonSerializer.Serialize(new { facts.Values, facts.Findings, facts.Variables, Plans = plans }, Json);
+        return JsonSerializer.Serialize(new { facts.Values, facts.Findings, facts.Variables, facts.Parts, Plans = plans }, Json);
     }
 
     private static async Task<object> PlanAsync(IDeployRecipe recipe, RecipeCandidate candidate, PackageFacts facts)

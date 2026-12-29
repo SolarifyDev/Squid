@@ -28,5 +28,8 @@ public sealed record DeployPackageIntent : ExecutionIntent
 
     public required PackageInstallationPathSegments PathSegments { get; init; }
 
+    /// <summary>False when the package's own PreDeploy and PostDeploy scripts are not to be run on the target.</summary>
+    public bool RunPackageScripts { get; init; } = true;
+
     public ScriptSyntax ScriptSyntax { get; init; } = ScriptSyntax.Bash;
 }

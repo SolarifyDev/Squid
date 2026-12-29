@@ -78,6 +78,7 @@ public class MessageScopeGuardTests
         "GetOctopusImportPreviewRequest",
         "GetOctopusImportProjectsRequest",
         "GetOctopusImportStatusRequest",
+        "GetPackageAdviceRequest",
         "GetPackageStoreRequest",
         "GetProjectGroupsRequest",
         "GetProjectSummariesRequest",

@@ -8,7 +8,8 @@
     "node.package-json": "true",
     "node.build-script": "true",
     "node.package-manager": "npm",
-    "node.lock-file": "package-lock.json"
+    "node.lock-file": "package-lock.json",
+    "package.scripts": "none"
   },
   "Findings": [
     {
@@ -97,6 +98,29 @@
     }
   ],
   "Plans": [
+    {
+      "Kind": "build",
+      "Score": 60,
+      "Reasons": [
+        "The package is a Node project without a Dockerfile, which Squid can build"
+      ],
+      "Steps": [
+        "Deploy package",
+        "Build and run"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        }
+      ]
+    },
     {
       "Kind": "static-site",
       "Score": 10,

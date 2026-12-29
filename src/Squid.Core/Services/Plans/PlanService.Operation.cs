@@ -257,6 +257,8 @@ public partial class PlanService
     // from it. A previewer that fails blocks its own operation only; the other operations of the plan preview as usual.
     private async Task PreviewRichAsync(OperationContext op, CancellationToken ct)
     {
+        op.Preview.Details.AddRange(PersonsDecisionsOf(op.Bound).Select(PersonText.Detail));
+
         if (!op.Halted || PreviewerOf(op.Bound.Message.GetType()) is not { } previewer) return;
 
         try
