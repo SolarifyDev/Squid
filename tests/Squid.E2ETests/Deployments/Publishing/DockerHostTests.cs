@@ -1,6 +1,7 @@
 using Shouldly;
 using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Message.Models.Publishing;
 using Xunit;
 
@@ -22,23 +23,28 @@ public class DockerHostTests
     public void TheWorkflowPullsEveryImageTheTestsUse()
     {
         var builds = from node in Enum.GetValues<NodeRelease>() from manager in Enum.GetValues<BuildPackageManager>() from kind in Enum.GetValues<BuildKind>() select BuildDockerfile.Images(new BuildChoices { Node = node, PackageManager = manager, Kind = kind });
-        var pulled = LinesOfTheWorkflow().Single(l => l.Trim().StartsWith("IMAGES: ", StringComparison.Ordinal)).Trim()["IMAGES: ".Length..].Split(' ');
+        var ofNode = builds.SelectMany(i => i).Append("busybox:latest").Distinct().ToList();
+        var pulled = ValuesOfTheWorkflow("images: ").Select(images => images.Split(' ')).ToList();
 
-        pulled.ShouldBe(builds.SelectMany(i => i).Append("busybox:latest").Distinct(), ignoreOrder: true);
+        pulled.Count.ShouldBe(3);
+        pulled[0].ShouldBe(ofNode, ignoreOrder: true);
+        pulled[1].ShouldBe(["busybox:latest", PythonDockerfile.ImageOf(PythonVersionChoice.Default)], ignoreOrder: true);
+        pulled[2].ShouldBe(ofNode, ignoreOrder: true);
     }
 
-    // One condition and its opposite: whatever is added later runs in one of the two jobs, and in no more than one.
+    // The last job names the opposite of every other: whatever is added later runs in one of them, and in no more than one.
     [Fact]
-    public void TheWorkflowRunsEveryTestInOneOfItsTwoJobs()
+    public void TheWorkflowRunsEveryTestInOneOfItsJobs()
     {
-        const string named = ".PublishRecipeParts";
-        var lines = LinesOfTheWorkflow().Select(l => l.Trim()).ToList();
+        string[] named = [".PublishRecipeParts", ".PublishRecipePython"];
         var classes = GetType().Assembly.GetTypes().Where(t => t.GetCustomAttributesData().Any(a => a.AttributeType == typeof(TraitAttribute) && "PublishRecipeDockerE2E".Equals(a.ConstructorArguments[1].Value))).ToList();
 
-        lines.Where(l => l.StartsWith("is: ", StringComparison.Ordinal)).ShouldBe(["is: '~'", "is: '!~'"]);
-        lines.Single(l => l.Contains("--filter")).ShouldContain($"--filter \"Category=PublishRecipeDockerE2E&FullyQualifiedName${{{{ matrix.is }}}}{named}\" ");
-        classes.Select(c => c.FullName!.Contains(named)).Distinct().Count().ShouldBe(2, "both jobs have tests; a job whose filter finds none is green and says nothing");
+        ValuesOfTheWorkflow("where: ").ShouldBe([.. named.Select(n => $"FullyQualifiedName~{n}"), string.Join('&', named.Select(n => $"FullyQualifiedName!~{n}"))]);
+        LinesOfTheWorkflow().Single(l => l.Contains("--filter")).ShouldContain("--filter \"Category=PublishRecipeDockerE2E&${{ matrix.where }}\" ");
+        classes.Select(c => Array.FindIndex(named, n => c.FullName!.Contains(n))).Distinct().Count().ShouldBe(3, "every job has tests; a job whose filter finds none is green and says nothing");
     }
+
+    private static List<string> ValuesOfTheWorkflow(string key) => LinesOfTheWorkflow().Select(l => l.Trim()).Where(l => l.StartsWith(key, StringComparison.Ordinal)).Select(l => l[key.Length..]).ToList();
 
     private static IEnumerable<string> LinesOfTheWorkflow()
     {
