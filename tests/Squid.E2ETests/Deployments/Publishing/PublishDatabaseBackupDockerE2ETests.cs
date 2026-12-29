@@ -37,7 +37,7 @@ public class PublishDatabaseBackupDockerE2ETests : PublishDatabaseDockerTest
 
     private static Task<(ScriptRun Run, ParsedServiceMessage Answer)> RestoreAsync(PublishedApp app, int from, int number, string before = "") => RunScriptAsync(app, DatabaseOnServer.RestoreScript(VolumeOf(app), File(from), File(number), Setting()), before);
 
-    private static void ShouldBeDone((ScriptRun Run, ParsedServiceMessage Answer) result) => result.Answer?.GetAttribute("state").ShouldBe("done", result.Run.Describe("it must go well"));
+    private static void ShouldBeDone((ScriptRun Run, ParsedServiceMessage Answer) result) => result.Answer.ShouldNotBeNull(result.Run.Describe("no answer")).GetAttribute("state").ShouldBe("done", result.Run.Describe("it must go well"));
 
     private static void ShouldBeRefused((ScriptRun Run, ParsedServiceMessage Answer) result, string code)
     {
