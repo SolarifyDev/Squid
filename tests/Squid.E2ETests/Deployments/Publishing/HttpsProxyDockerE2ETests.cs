@@ -21,7 +21,7 @@ namespace Squid.E2ETests.Deployments.Publishing;
 /// The ports and names are fixed, so there is one test class and its tests run one after another. A machine that already has a <c>squid-proxy</c> of somebody else is left alone: the scripts refuse.
 /// </summary>
 [Trait("Category", "PublishRecipeDockerE2E")]
-public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposable
+public sealed partial class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposable
 {
     public const string PebbleImage = "ghcr.io/letsencrypt/pebble:2.10.3";
 
@@ -42,9 +42,12 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
     private readonly Machine _machine = new() { Id = 1_000_000 + Random.Shared.Next(1_000_000), Name = "this machine" };
     private readonly HttpsProxySetting _setting;
     private readonly LocalServer _server = new();
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
 
-    public HttpsProxyDockerE2ETests()
+    public HttpsProxyDockerE2ETests(Xunit.Abstractions.ITestOutputHelper output)
     {
+        _output = output;
+
         const string directory = "https://pebble:14000/dir";
 
         _setting = new HttpsProxySetting { Image = $"squid-e2e-https:{_id}", Authority = directory, TestAuthority = directory, CertificatePatience = TimeSpan.FromSeconds(40) };
@@ -195,18 +198,9 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
     }
 
     // The certificate is Pebble's, which nobody trusts; that one was issued for this very name is what the handshake shows.
-    private static async Task<string> AnswerOfAsync(string host)
+    private static async Task<string> AnswerOfAsync(string host, int port = 443, string issuer = "Pebble")
     {
-        using var handler = new SocketsHttpHandler();
-        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) => certificate is System.Security.Cryptography.X509Certificates.X509Certificate2 c && c.MatchesHostname(host) && c.Issuer.Contains("Pebble");
-        handler.ConnectCallback = async (_, ct) =>
-        {
-            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
-            await socket.ConnectAsync(IPAddress.Loopback, 443, ct);
-            return new NetworkStream(socket, ownsSocket: true);
-        };
-
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+        using var client = Visitor(host, port, issuer, TimeSpan.FromSeconds(5));
         var deadline = DateTime.UtcNow + Short;
 
         while (true)
@@ -222,6 +216,20 @@ public sealed class HttpsProxyDockerE2ETests : PublishRecipeDockerTest, IDisposa
                 await Task.Delay(500);
             }
         }
+    }
+
+    private static HttpClient Visitor(string host, int port, string issuer, TimeSpan patience)
+    {
+        var handler = new SocketsHttpHandler { UseProxy = false };
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) => certificate is System.Security.Cryptography.X509Certificates.X509Certificate2 c && c.MatchesHostname(host) && c.Issuer.Contains(issuer);
+        handler.ConnectCallback = async (_, ct) =>
+        {
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            await socket.ConnectAsync(IPAddress.Loopback, port, ct);
+            return new NetworkStream(socket, ownsSocket: true);
+        };
+
+        return new HttpClient(handler) { Timeout = patience };
     }
 
     private static bool IsFree(int port)

@@ -21,8 +21,12 @@ public class AppDto
 
     public AppStatus Status { get; set; }
 
-    /// <summary>Where it answers, as <c>http://host:port</c>; null when it is not known. It can be one only the server's own network reaches.</summary>
+    /// <summary>Where it answers, as <c>http://host:port</c>, or its https address once that is ready; null when it is not known. It can be one only the server's own network reaches.</summary>
     public string Address { get; set; }
+
+    /// <summary>Left out when its server gives it no https address.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppHttpsDto Https { get; set; }
 
     /// <summary>The version that is online; null when none is.</summary>
     public string Version { get; set; }

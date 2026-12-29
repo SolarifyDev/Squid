@@ -6,6 +6,7 @@ using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Settings.Publishing;
+using Squid.Message.Models.Apps;
 using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Machines;
 
@@ -17,7 +18,22 @@ public interface IHttpsProxyOnServer : IScopedDependency
     Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct);
 
     Task<HttpsProxyAnswer> TurnOffAsync(Machine machine, CancellationToken ct);
+
+    /// <summary>Lets these names lead to these apps, and no others.</summary>
+    Task<HttpsAppsAnswer> ApplyAppsAsync(Machine machine, HttpsApps apps, CancellationToken ct);
 }
+
+/// <summary>The apps with a name under the domain, and the name whose certificate is waited for: null for none.</summary>
+public sealed record HttpsApps(string Domain, IReadOnlyList<HttpsApp> Apps, string WaitFor);
+
+/// <summary>What an app is called on the network of the web server, its container, and its name.</summary>
+public sealed record HttpsApp(string Alias, string Container, string Host);
+
+/// <summary>One of <see cref="AppHttpsStates"/>, and why it failed: <see cref="AppHttpsProblems"/> or <see cref="ServerHttpsProblems"/>.</summary>
+public sealed record HttpsAppState(string State, string Code = null);
+
+/// <summary>How it went as a whole, and what the server said of each name.</summary>
+public sealed record HttpsAppsAnswer(HttpsProxyAnswer Server, IReadOnlyDictionary<string, HttpsAppState> Apps);
 
 /// <summary>How it ended: <see cref="ServerHttpsStates.On"/>, <see cref="ServerHttpsStates.Off"/>, or <see cref="ServerHttpsStates.Failed"/> with one of <see cref="ServerHttpsProblems"/>.</summary>
 public sealed record HttpsProxyAnswer(string State, string Code = null, string Detail = null);
@@ -26,11 +42,14 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
 {
     private const string Shared = "HttpsProxy";
     private const string Verb = "httpsAnswer";
+    private const string AppVerb = "httpsApp";
     private const int MaxDetailLength = 300;
 
-    public Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct) => RunAsync(machine, owner => OnScript(owner, baseDomain, setting), ServerHttpsStates.On, ct);
+    public async Task<HttpsProxyAnswer> TurnOnAsync(Machine machine, string baseDomain, CancellationToken ct) => (await RunAsync(machine, owner => OnScript(owner, baseDomain, setting), ServerHttpsStates.On, setting.Patience, ct).ConfigureAwait(false)).Server;
 
-    public Task<HttpsProxyAnswer> TurnOffAsync(Machine machine, CancellationToken ct) => RunAsync(machine, OffScript, ServerHttpsStates.Off, ct);
+    public async Task<HttpsProxyAnswer> TurnOffAsync(Machine machine, CancellationToken ct) => (await RunAsync(machine, OffScript, ServerHttpsStates.Off, setting.Patience, ct).ConfigureAwait(false)).Server;
+
+    public Task<HttpsAppsAnswer> ApplyAppsAsync(Machine machine, HttpsApps apps, CancellationToken ct) => RunAsync(machine, owner => AppsScript(owner, apps, setting), ServerHttpsStates.On, setting.AppPatience, ct);
 
     internal static string OnScript(string owner, string baseDomain, HttpsProxySetting setting) => RecipeScript.RenderAlone("HttpsProxyOn", new Dictionary<string, string>
     {
@@ -45,23 +64,35 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
 
     internal static string OffScript(string owner) => RecipeScript.RenderAlone("HttpsProxyOff", new Dictionary<string, string> { ["OwnerB64"] = Base64(owner) }, Shared);
 
-    private async Task<HttpsProxyAnswer> RunAsync(Machine machine, Func<string, string> script, string wanted, CancellationToken ct)
+    internal static string AppsScript(string owner, HttpsApps apps, HttpsProxySetting setting) => RecipeScript.RenderAlone("HttpsApps", new Dictionary<string, string>
+    {
+        ["OwnerB64"] = Base64(owner),
+        ["DomainB64"] = Base64(apps.Domain),
+        ["AppsB64"] = Optional(string.Join('\n', apps.Apps.Select(a => $"{a.Alias} {a.Container} {a.Host}"))),
+        ["WaitForB64"] = Optional(apps.WaitFor),
+        ["CertificateSeconds"] = Number((int)setting.CertificatePatience.TotalSeconds),
+        ["WaitSeconds"] = Number((int)setting.VisitorPatience.TotalSeconds)
+    }, Shared);
+
+    private async Task<HttpsAppsAnswer> RunAsync(Machine machine, Func<string, string> script, string wanted, TimeSpan limit, CancellationToken ct)
     {
         // Two installations can have a server under the same number.
         var owner = $"{await installation.GetIdAsync(ct).ConfigureAwait(false)}/{machine.Id}";
 
         using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        patience.CancelAfter(setting.Patience);
+        patience.CancelAfter(limit);
 
         try
         {
-            return Read(await scripts.RunAsync(machine, script(owner), ScriptSyntax.Bash, patience.Token).ConfigureAwait(false), wanted);
+            var result = await scripts.RunAsync(machine, script(owner), ScriptSyntax.Bash, patience.Token).ConfigureAwait(false);
+
+            return new HttpsAppsAnswer(Read(result, wanted), ReadApps(result));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             Log.Warning(ex, "Https of server {MachineId}: the script did not end", machine.Id);
 
-            return NoAnswer(patience.IsCancellationRequested ? "It may be busy with a deployment." : ex.Message);
+            return new HttpsAppsAnswer(NoAnswer(patience.IsCancellationRequested ? "It may be busy with a deployment." : ex.Message), new Dictionary<string, HttpsAppState>());
         }
     }
 
@@ -77,11 +108,31 @@ public sealed class HttpsProxyOnServer(ITargetScriptRunner scripts, IServiceMess
         return code != null && ServerHttpsProblems.All.Contains(code) ? Failed(code, answer.GetAttribute("detail")) : NoAnswer(result.BuildErrorSummary());
     }
 
+    // Of a name the last word counts. A state or a reason nobody knows is not believed.
+    private Dictionary<string, HttpsAppState> ReadApps(ScriptExecutionResult result)
+    {
+        var said = new Dictionary<string, HttpsAppState>(StringComparer.Ordinal);
+
+        foreach (var message in parser.ParseMessages(result.LogLines ?? []).Where(m => m.Verb == AppVerb))
+            if (message.GetAttribute("name") is { Length: > 0 } name && StateOf(message.GetAttribute("state"), message.GetAttribute("code")) is { } state) said[name] = state;
+
+        return said;
+    }
+
+    private static HttpsAppState StateOf(string state, string code) => state switch
+    {
+        AppHttpsStates.Ready or AppHttpsStates.Waiting => new HttpsAppState(state),
+        AppHttpsStates.Failed => new HttpsAppState(state, code == AppHttpsProblems.AppNotThere || ServerHttpsProblems.All.Contains(code ?? string.Empty) ? code : ServerHttpsProblems.Unknown),
+        _ => null
+    };
+
     private static HttpsProxyAnswer NoAnswer(string reason) => Failed(ServerHttpsProblems.ServerDidNotAnswer, reason);
 
     private static HttpsProxyAnswer Failed(string code, string detail) => new(ServerHttpsStates.Failed, code, string.IsNullOrWhiteSpace(detail) ? null : detail.Length > MaxDetailLength ? detail[..MaxDetailLength] : detail);
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static string Optional(string value) => string.IsNullOrEmpty(value) ? "''" : Base64(value);
 
     private static string Base64(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
 }

@@ -94,13 +94,14 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         var publishes = await data.GetLatestPublishesAsync(projects.Select(p => p.Id).ToList(), ct).ConfigureAwait(false);
         var machines = (await data.GetMachinesAsync(spaceId, ct).ConfigureAwait(false)).ToDictionary(m => m.Id);
         var inputs = (await data.GetInputsAsync(projects.Select(p => p.VariableSetId).ToList(), ct).ConfigureAwait(false)).ToLookup(i => i.VariableSetId);
+        var addresses = await data.GetAddressesAsync(projects.Select(p => p.Id).ToList(), ct).ConfigureAwait(false);
 
         return projects.Select(project =>
         {
             var latest = publishes.Where(p => p.ProjectId == project.Id).MaxBy(p => p.DeploymentId);
             var online = publishes.Where(p => p.ProjectId == project.Id && p.EnvironmentId == latest?.EnvironmentId && p.State == TaskState.Success).MaxBy(p => p.DeploymentId);
 
-            return new AppProjection.AppFacts(project, latest, online, machines, inputs[project.VariableSetId].ToList());
+            return new AppProjection.AppFacts(project, latest, online, machines, inputs[project.VariableSetId].ToList(), addresses.FirstOrDefault(a => a.ProjectId == project.Id && a.EnvironmentId == latest?.EnvironmentId));
         }).ToList();
     }
 

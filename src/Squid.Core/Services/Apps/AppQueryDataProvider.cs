@@ -1,12 +1,14 @@
 using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
+using Squid.Message.Models.Machines;
 using Squid.Message.Models.Publishing;
 using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
@@ -40,6 +42,9 @@ public interface IAppQueryDataProvider : IScopedDependency
     Task<List<Machine>> GetMachinesAsync(int spaceId, CancellationToken ct);
 
     Task<List<AppInputValue>> GetInputsAsync(IReadOnlyCollection<int> variableSetIds, CancellationToken ct);
+
+    /// <summary>The https names of the apps, as long as https of their server is on.</summary>
+    Task<List<AppAddress>> GetAddressesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct);
 }
 
 public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeFilter scopes) : IAppQueryDataProvider
@@ -99,6 +104,15 @@ public sealed class AppQueryDataProvider(IRepository repository, IResourceScopeF
                      select new AppInputValue(v.VariableSetId, s.ScopeValue, v.Name, v.Value);
 
         return await values.ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<AppAddress>> GetAddressesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct)
+    {
+        var addresses = from a in repository.QueryNoTracking<AppAddress>(a => projectIds.Contains(a.ProjectId))
+                        join s in repository.QueryNoTracking<ServerHttps>(s => s.State == ServerHttpsStates.On) on a.MachineId equals s.MachineId
+                        select a;
+
+        return await addresses.ToListAsync(ct).ConfigureAwait(false);
     }
 
     private async Task<IQueryable<Deployment>> DeploymentsAsync(Expression<Func<Deployment, bool>> filter, CancellationToken ct) => await scopes.RestrictAsync(repository.QueryNoTracking(filter), ct).ConfigureAwait(false);

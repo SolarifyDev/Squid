@@ -17,6 +17,9 @@ public class ServerHttpsDto
 
     public DateTimeOffset? ChangedDate { get; set; }
 
+    /// <summary>The names of its apps, which stop to lead anywhere when it is turned off.</summary>
+    public List<string> Names { get; set; } = new();
+
     /// <summary>Why it cannot be turned on now; null when it can.</summary>
     public string Refusal { get; set; }
 }

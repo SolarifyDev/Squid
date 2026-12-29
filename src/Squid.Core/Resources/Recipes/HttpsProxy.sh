@@ -59,6 +59,16 @@ require_ours() {
   if [ -n "$foreign" ]; then refuse not_ours "${foreign#, }" "On this server there is already: ${foreign#, }. This Squid did not make it for this server. Nothing was changed."; fi
 }
 
+# certificate_problem SAID: which of the known reasons there is no certificate for, in the words of the standard every such service answers with. Nothing when it is none of them.
+certificate_problem() {
+  case "$1" in
+    *acme:error:rateLimited*) printf limit_reached ;;
+    *acme:error:caa*) printf not_allowed_by_domain ;;
+    *acme:error:dns*) printf name_not_found ;;
+    *acme:error:connection*|*acme:error:unauthorized*|*acme:error:tls*) printf not_reachable ;;
+  esac
+}
+
 remove_proxy() {
   if ! is_there container "$PROXY"; then return 0; fi
 
