@@ -200,6 +200,7 @@ public sealed partial class AppDatabaseService(IAppPlacementDataProvider apps, I
     private async Task<AppDatabaseDto> DescribeAsync(ServerVolume volume, Project app, CancellationToken ct)
     {
         var work = await store.FindOfAsync(volume.Id, ShownWork, ct).ConfigureAwait(false);
+        var machine = await apps.FindMachineAsync(volume.SpaceId, volume.MachineId, ct).ConfigureAwait(false);
         var people = await store.FindNamesAsync([.. work.Where(w => w.AskedBy != null).Select(w => w.AskedBy.Value).Distinct()], ct).ConfigureAwait(false);
 
         return new AppDatabaseDto
@@ -213,6 +214,7 @@ public sealed partial class AppDatabaseService(IAppPlacementDataProvider apps, I
             EnvironmentName = volume.EnvironmentName,
             MachineId = volume.MachineId,
             MachineName = volume.MachineName,
+            ServerIsGone = machine == null,
             Volume = volume.Volume,
             BackupHour = setting.BackupHour,
             LastGoodBackup = work.FirstOrDefault(w => w.Kind == AppDatabaseWorkKinds.Backup && CanBeRestored(w))?.CreatedDate,

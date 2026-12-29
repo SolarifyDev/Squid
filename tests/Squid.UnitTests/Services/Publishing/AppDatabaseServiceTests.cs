@@ -261,21 +261,26 @@ public class AppDatabaseServiceTests
         await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => DeleteAsync(database: 10));
         await Should.ThrowAsync<DeploymentEntityNotFoundException>(() => DeleteAsync(space: 2));
 
-        _store.Setup(s => s.AddAsync(It.IsAny<AppDatabaseWork>(), It.IsAny<CancellationToken>())).ReturnsAsync((int?)null);
-        await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync());
-
         _machine.IsDisabled = true;
-        await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync());
+        (await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync())).Message.ShouldContain("web-01");
+
+        _machine.IsDisabled = false;
+        _store.Setup(s => s.AddAsync(It.IsAny<AppDatabaseWork>(), It.IsAny<CancellationToken>())).ReturnsAsync((int?)null);
+        (await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync())).Message.ShouldContain("right now");
         NothingIsBegun();
     }
 
     [Fact]
     public async Task ItIsTakenOffTheList_OnlyWhenItsServerIsGone()
     {
+        async Task<bool> SaysItIsGoneAsync() => (await Service().GetAsync(1, 7, CancellationToken.None)).ShouldHaveSingleItem().ServerIsGone;
+
         await Should.ThrowAsync<AppDatabaseRefusedException>(() => DeleteAsync(serverIsGone: true));
+        (await SaysItIsGoneAsync()).ShouldBeFalse();
         ShouldBeKnownStill();
 
         _apps.Setup(a => a.FindMachineAsync(1, 4, It.IsAny<CancellationToken>())).ReturnsAsync((Machine)null);
+        (await SaysItIsGoneAsync()).ShouldBeTrue();
         (await DeleteAsync(serverIsGone: true)).ShouldBeNull();
 
         _volumes.Verify(v => v.RemoveAsync(9, It.IsAny<CancellationToken>()), Times.Once);

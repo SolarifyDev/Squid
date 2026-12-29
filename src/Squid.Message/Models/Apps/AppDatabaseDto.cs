@@ -24,6 +24,9 @@ public class AppDatabaseDto
 
     public string MachineName { get; set; }
 
+    /// <summary>Squid no longer has that server, so the database can only be taken off the list.</summary>
+    public bool ServerIsGone { get; set; }
+
     /// <summary>The Docker volume on the server that holds its files.</summary>
     public string Volume { get; set; }
 
