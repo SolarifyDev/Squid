@@ -65,7 +65,7 @@ refuse_logins_of_packages() {
   if [ -z "$REFUSES_LOGINS_OF_PACKAGES" ]; then return 0; fi
 
   while IFS= read -r -d '' file; do
-    if grep -Ei -e "^[[:space:]]*(-i|-f|--index-url|--extra-index-url|--find-links)[[:space:]=]+$quote$address" -e "(git\+|hg\+|svn\+|bzr\+|@[[:space:]]*|^[[:space:]]*(-e[[:space:]]+)?$quote)$address" -e "(url|links|registry|git)$quote[[:space:]]*=.*$address" "$file" | grep -Eqiv '^[[:space:]]*#|https?://git@'; then
+    if grep -Ei -e "^[[:space:]]*(-i|-f|--index-url|--extra-index-url|--find-links)[[:space:]=]+$quote$address" -e "(git\+|hg\+|svn\+|bzr\+|@[[:space:]]*|^[[:space:]]*(-e[[:space:]]+)?$quote)$address" -e "(url|links|registry|git)$quote[[:space:]]*=.*$address" "$file" | has_line -v '^[[:space:]]*#|https?://git@'; then
       file="${file#"$BUILD_DIR/"}"
       case "$file" in *[!A-Za-z0-9._/-]*) file="A list of packages" ;; esac
       fail "$file holds a login for packages, and Squid cannot give the build a password yet. Add a Dockerfile to the project."

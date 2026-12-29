@@ -20,6 +20,12 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     public PublishRecipeBuildScriptE2ETests() => Directory.CreateDirectory(_folder);
 
     [Theory]
+    [InlineData("pnpm-workspace.yaml", "tokenHelper: /bin/x\n")]
+    [InlineData(".yarnrc.yml", "npmAuthToken: x\n")]
+    // A long file after its login
+    public void ALoginAtTheTopOfALongFile_IsFound(string file, string login) => WhatIsKeptOf(file, login + string.Concat(Enumerable.Repeat("# a comment\n", 100_000))).ShouldBeNull();
+
+    [Theory]
     [InlineData("legacy-peer-deps=true", true)]
     [InlineData("  engine-strict = true ", true)]
     [InlineData("ignore-scripts", true)]
@@ -254,11 +260,12 @@ public sealed class PublishRecipeBuildScriptE2ETests : PublishRecipeDockerTest, 
     [InlineData("requirements.txt", "--index-url https://pip.example/simple\nshop @ git+https://git@git.example/shop.git\na@b.example", false)]
     [InlineData("requirements.txt", "--index-url https://pip.example/simple/@acme/", false)]
     [InlineData("pyproject.toml", "authors = [{ email = \"a@b.example\" }]\nhomepage = \"https://b.example/@a\"", false)]
+    [InlineData("requirements.txt", "LONG--index-url https://robot:private-1@pip.example/simple\n", true)]
     [InlineData("README.md", "pip install --index-url https://robot:private-1@pip.example/simple", false)]
     [InlineData(".venv/requirements.txt", "--index-url https://robot:private-1@pip.example/simple", false)]
     public void ALoginForPackages_StopsTheBuild_AndIsNotSaid(string file, string content, bool stops)
     {
-        Write(file, content);
+        Write(file, content.StartsWith("LONG", StringComparison.Ordinal) ? string.Concat(Enumerable.Repeat(content[4..], 20_000)) : content);
 
         var ended = Functions(PythonBuild.DraftOf(new PythonBuildChoices(), "requirements.txt"), $"BUILD_DIR='{_folder}'; refuse_logins_of_packages; echo GOES ON");
 
