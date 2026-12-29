@@ -76,6 +76,7 @@ public class AccountService : IAccountService
     private readonly ICacheManager _cacheManager;
     private readonly IMfaLoginChallengeService _mfaLoginChallengeService;
     private readonly IMfaChallengeStore _challengeStore;
+    private readonly IMfaRateLimiter _mfaRateLimiter;
     /// <summary>What a service account stores as its password hash: no password verifies against it, and login refuses service accounts before trying.</summary>
     private const string UnusablePasswordHash = "";
 
@@ -88,7 +89,8 @@ public class AccountService : IAccountService
         ITeamDataProvider teamDataProvider,
         ICacheManager cacheManager,
         IMfaLoginChallengeService mfaLoginChallengeService,
-        IMfaChallengeStore challengeStore)
+        IMfaChallengeStore challengeStore,
+        IMfaRateLimiter mfaRateLimiter = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
@@ -97,6 +99,7 @@ public class AccountService : IAccountService
         _cacheManager = cacheManager;
         _mfaLoginChallengeService = mfaLoginChallengeService ?? throw new ArgumentNullException(nameof(mfaLoginChallengeService));
         _challengeStore = challengeStore ?? throw new ArgumentNullException(nameof(challengeStore));
+        _mfaRateLimiter = mfaRateLimiter;
     }
 
     public async Task<CreateUserResponseData> CreateUserAsync(CreateUserCommand command, CancellationToken cancellationToken = default)
@@ -243,7 +246,7 @@ public class AccountService : IAccountService
         user.MustChangePassword = !isSelf;
         user.LastModifiedDate = DateTime.UtcNow;
 
-        return await SaveChangeAsync(user, isSelf ? SignInChange.Replace : SignInChange.Revoke, ct, verifiedMfa).ConfigureAwait(false);
+        return await SaveChangeAsync(user, isSelf ? SignInChange.Replace : SignInChange.Revoke, ct, verifiedMfa, resetMfaRateLimit: !isSelf).ConfigureAwait(false);
     }
 
     private async Task<ChangePasswordResponseData> NewSignInAsync(UserAccount user, VerifiedMfaSession verifiedMfa, CancellationToken ct)
@@ -281,7 +284,7 @@ public class AccountService : IAccountService
 
     private enum SignInChange { Keep, Revoke, Replace }
 
-    private async Task<ChangePasswordResponseData?> SaveChangeAsync(UserAccount user, SignInChange signIns, CancellationToken ct, VerifiedMfaSession verifiedMfa = null)
+    private async Task<ChangePasswordResponseData?> SaveChangeAsync(UserAccount user, SignInChange signIns, CancellationToken ct, VerifiedMfaSession verifiedMfa = null, bool resetMfaRateLimit = false)
     {
         var endSignIns = signIns != SignInChange.Keep;
         if (endSignIns) user.SignInVersion++;
@@ -301,6 +304,9 @@ public class AccountService : IAccountService
 
             if (endSignIns)
                 await _challengeStore.RevokeUserChallengesAsync(user.Id, ct).ConfigureAwait(false);
+
+            if (resetMfaRateLimit && _mfaRateLimiter != null)
+                await _mfaRateLimiter.ResetAccountAsync(MfaServiceSupport.AccountSubject(user.Id), ct).ConfigureAwait(false);
 
             // A failed MFA lookup or token issuance must leave the original password and sign-ins intact.
             var replacement = signIns == SignInChange.Replace

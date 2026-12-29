@@ -9,15 +9,18 @@ using Npgsql;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Events;
+using Squid.Core.Services.Account;
 using Squid.Core.Services.Authentication;
 using Squid.Core.Services.Authentication.Settings;
 using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Caching;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Teams;
 using Squid.Core.Settings.Authentication;
+using Squid.IntegrationTests.Services.Account;
 using Squid.Message.Commands.Account;
 using Squid.Message.Commands.Authentication;
 using Squid.Message.Constants;
@@ -113,6 +116,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         {
             b.RegisterInstance(setting);
             b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
+            b.RegisterInstance(new RecordingCacheManager()).As<ICacheManager>();
         }
 
         await Run<IMfaEnrollmentService, IMfaLoginChallengeService>(async (enrollment, loginChallenge) =>
@@ -868,6 +872,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         {
             b.RegisterInstance(setting);
             b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
+            b.RegisterInstance(new RecordingCacheManager()).As<ICacheManager>();
         }
 
         var victimId = await AddUserAsync("ingress-victim");
@@ -927,6 +932,7 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         {
             b.RegisterInstance(setting);
             b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
+            b.RegisterInstance(new RecordingCacheManager()).As<ICacheManager>();
         }
 
         var userId = await AddUserAsync("backoff-target");
@@ -1006,6 +1012,219 @@ public sealed class MfaSecurityHardeningIntegrationTests : IntegrationTestBase<M
         var postResetBlock = await Should.ThrowAsync<MfaRateLimitedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
             s.EvaluatePostPasswordLoginAsync(user), Register));
         postResetBlock.RetryAfterSeconds.ShouldBeInRange(55, 60);
+    }
+
+    [Fact]
+    public async Task RateLimiter_CapsBackoffAtOneHour_AndAdminMfaOrPasswordResetClearsLockout()
+    {
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            RateLimitWindowSeconds = 300,
+            RateLimitBlockSeconds = 1200, // 20m -> 40m -> capped at 60m (3600s), never 86400s
+            RateLimitMaxAccountAttempts = 3,
+            RateLimitMaxIpAttempts = 60
+        };
+        var ipResolver = new FixedIpResolver($"203.0.113.{Random.Shared.Next(10, 240)}");
+        void Register(ContainerBuilder b)
+        {
+            b.RegisterInstance(setting);
+            b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
+            b.RegisterInstance(new RecordingCacheManager()).As<ICacheManager>();
+        }
+
+        var adminId = await AddUserAsync("unlock-admin");
+        await GrantPermissionAsync(adminId, Permission.UserEdit, Permission.AdministerSystem);
+        var adminSecret = await EnrollSelfAsync(adminId);
+
+        var victimId = await AddUserAsync("unlock-victim");
+        var victimSecret = await EnrollSelfAsync(victimId);
+        var victim = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == victimId).SingleAsync());
+
+        // Escalate 3 lockout cycles: 1200s -> 2400s -> capped at 3600s (1 hour).
+        var expectedDurations = new[] { 1200, 2400, 3600 };
+        foreach (var expected in expectedDurations)
+        {
+            var login = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(victim), Register);
+            for (var i = 0; i < 3; i++)
+            {
+                await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+                    s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+                    {
+                        ChallengeToken = login.ChallengeToken,
+                        Code = ComputeWrongTotp(victimSecret)
+                    }), Register));
+            }
+
+            var blocked = await Should.ThrowAsync<MfaRateLimitedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+                s.EvaluatePostPasswordLoginAsync(victim), Register));
+            blocked.RetryAfterSeconds.ShouldBeInRange(expected - 5, expected);
+
+            if (expected < 3600)
+                Clock.Advance(TimeSpan.FromSeconds(expected + 5));
+        }
+
+        // 1. While locked for 3600s, admin resets victim's 2FA -> lockout is immediately cleared!
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        await Run<IMfaAccountManagementService>(s => s.ResetUserMfaAsync(adminId, new ResetUserMfaCommand
+        {
+            UserId = victimId,
+            OperatorVerificationCode = ComputeTotp(adminSecret)
+        }), Register);
+
+        var postMfaReset = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(victim), Register);
+        postMfaReset.Stage.ShouldBe(LoginStages.Authenticated);
+
+        // 2. Re-enroll victim, lock them out again, then admin resets victim's password -> lockout is immediately cleared!
+        victimSecret = await EnrollSelfAsync(victimId);
+        victim = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == victimId).SingleAsync());
+        var loginBeforePwdReset = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(victim), Register);
+        for (var i = 0; i < 3; i++)
+        {
+            await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+                s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+                {
+                    ChallengeToken = loginBeforePwdReset.ChallengeToken,
+                    Code = ComputeWrongTotp(victimSecret)
+                }), Register));
+        }
+
+        await Should.ThrowAsync<MfaRateLimitedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.EvaluatePostPasswordLoginAsync(victim), Register));
+
+        await Run<IAccountService, ChangePasswordResponseData>(s =>
+            s.ChangePasswordAsync(victimId, currentPassword: null, newPassword: "AdminResetPassword123!", isSelf: false), Register);
+
+        victim = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == victimId).SingleAsync());
+        var postPwdReset = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(victim), Register);
+        postPwdReset.Stage.ShouldBe(LoginStages.PasswordChangeRequired);
+    }
+
+    [Fact]
+    public async Task RateLimiter_SlowGuessingAcrossMultipleShortWindows_StillTriggersLockoutAndAudit()
+    {
+        var setting = new TwoFactorAuthenticationSetting
+        {
+            RateLimitWindowSeconds = 300,
+            RateLimitBlockSeconds = 60,
+            RateLimitMaxAccountAttempts = 3,
+            RateLimitMaxIpAttempts = 60
+        };
+        var ipResolver = new FixedIpResolver($"203.0.113.{Random.Shared.Next(10, 240)}");
+        void Register(ContainerBuilder b)
+        {
+            b.RegisterInstance(setting);
+            b.RegisterInstance(ipResolver).As<IMfaClientIpResolver>();
+            b.RegisterInstance(new RecordingCacheManager()).As<ICacheManager>();
+        }
+
+        var userId = await AddUserAsync("slow-guess-target");
+        var secret = await EnrollSelfAsync(userId);
+        var user = await Run<IRepository, UserAccount>(r => r.QueryNoTracking<UserAccount>(u => u.Id == userId).SingleAsync());
+
+        // Attempt 1 & 2 (just below max=3), then wait 6 minutes (> 5-min RateLimitWindowSeconds) and run cleanup job.
+        var login1 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        for (var i = 0; i < 2; i++)
+        {
+            await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+                s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+                {
+                    ChallengeToken = login1.ChallengeToken,
+                    Code = ComputeWrongTotp(secret)
+                }), Register));
+        }
+
+        Clock.Advance(TimeSpan.FromMinutes(6));
+        await Run<IMfaRateLimiter>(l => l.PurgeExpiredAsync(), Register);
+
+        // Attempt 3 in the next window MUST still hit cumulative threshold -> locked + audit event emitted.
+        var login2 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            {
+                ChallengeToken = login2.ChallengeToken,
+                Code = ComputeWrongTotp(secret)
+            }), Register));
+
+        var blocked = await Should.ThrowAsync<MfaRateLimitedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.EvaluatePostPasswordLoginAsync(user), Register));
+        blocked.RetryAfterSeconds.ShouldBeInRange(55, 60);
+
+        var auditCount = await Run<IRepository, int>(r => r.CountAsync<Event>(
+            e => e.DocumentId == userId && e.Category == EventCategory.UserTwoFactorRateLimited));
+        auditCount.ShouldBe(1);
+
+        // After 24h+ of inactivity, PurgeExpiredAsync clears the decayed account row and the next failure starts fresh.
+        Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.RateLimitBackoffDecaySeconds + 120));
+        await Run<IMfaRateLimiter>(l => l.PurgeExpiredAsync(), Register);
+
+        var login3 = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        await Should.ThrowAsync<MfaVerificationFailedException>(() => Run<IMfaLoginChallengeService, LoginResponseData>(s =>
+            s.VerifyLoginChallengeAsync(new VerifyMfaChallengeCommand
+            {
+                ChallengeToken = login3.ChallengeToken,
+                Code = ComputeWrongTotp(secret)
+            }), Register));
+
+        // Only 1 failure since decay -> must still be allowed.
+        var stillAllowed = await Run<IMfaLoginChallengeService, LoginResponseData>(s => s.EvaluatePostPasswordLoginAsync(user), Register);
+        stillAllowed.Stage.ShouldBe(LoginStages.MfaRequired);
+    }
+
+    [Fact]
+    public async Task PolicyUpdate_WithExpectedPolicyVersion_PreventsSilentOverwriteAcrossConcurrentAdmins()
+    {
+        await ResetGlobalSettingsAsync();
+        await Run<IRepository>(r => r.ExecuteDeleteAsync<UserTwoFactorPolicy>(_ => true));
+
+        var adminA = await AddUserAsync("policy-admin-a");
+        var adminB = await AddUserAsync("policy-admin-b");
+        var alice = await AddUserAsync("policy-alice");
+        var bob = await AddUserAsync("policy-bob");
+        var secretA = await EnrollSelfAsync(adminA);
+        var secretB = await EnrollSelfAsync(adminB);
+
+        var loadedA = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.GetAsync(adminA));
+        var loadedB = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.GetAsync(adminB));
+        loadedA.TwoFactorPolicyVersion.ShouldBe(0);
+        loadedB.TwoFactorPolicyVersion.ShouldBe(0);
+
+        // Admin A saves first with ExpectedPolicyVersion = 0 -> succeeds (version becomes 1).
+        Clock.Advance(TimeSpan.FromSeconds(35));
+        var savedA = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.UpdateAsync(adminA, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [alice],
+            ExpectedPolicyVersion = loadedA.TwoFactorPolicyVersion,
+            OperatorVerificationCode = ComputeTotp(secretA)
+        }));
+        savedA.TwoFactorPolicyVersion.ShouldBe(1);
+        savedA.IncludedUserIds.ShouldBe([alice]);
+
+        // Admin B saves stale snapshot with ExpectedPolicyVersion = 0 -> 409 conflict without clobbering Alice or burning B's TOTP!
+        var codeB = ComputeTotp(secretB);
+        await Should.ThrowAsync<AuthenticationSettingsConcurrentChangeException>(() =>
+            Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.UpdateAsync(adminB, new UpdateAuthenticationSettingsCommand
+            {
+                RequireTwoFactor = false,
+                IncludedUserIds = [bob],
+                ExpectedPolicyVersion = loadedB.TwoFactorPolicyVersion,
+                OperatorVerificationCode = codeB
+            })));
+
+        // Admin B reloads (sees Alice at version 1) and retries with the SAME TOTP code -> succeeds!
+        var reloadedB = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.GetAsync(adminB));
+        reloadedB.TwoFactorPolicyVersion.ShouldBe(1);
+        reloadedB.IncludedUserIds.ShouldBe([alice]);
+
+        var savedB = await Run<IAuthenticationSettingsService, AuthenticationSettingsDto>(s => s.UpdateAsync(adminB, new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            IncludedUserIds = [alice, bob],
+            ExpectedPolicyVersion = reloadedB.TwoFactorPolicyVersion,
+            OperatorVerificationCode = codeB
+        }));
+        savedB.TwoFactorPolicyVersion.ShouldBe(2);
+        savedB.IncludedUserIds.ShouldBe([alice, bob]);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

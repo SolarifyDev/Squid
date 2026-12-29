@@ -30,6 +30,11 @@ public class UpdateAuthenticationSettingsCommandValidator : FluentMessageValidat
             .WithName(nameof(UpdateAuthenticationSettingsCommand.IncludedUserIds))
             .WithMessage("A user cannot be in both IncludedUserIds and ExcludedUserIds")
             .When(c => c.IncludedUserIds != null && c.ExcludedUserIds != null);
+
+        RuleFor(c => c.ExpectedPolicyVersion)
+            .GreaterThanOrEqualTo(0)
+            .WithMessage("Expected policy version must be non-negative")
+            .When(c => c.ExpectedPolicyVersion.HasValue);
     }
 
     private static bool HasOverlap(List<int> includedUserIds, List<int> excludedUserIds)

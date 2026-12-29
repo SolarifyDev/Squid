@@ -28,6 +28,12 @@ public class UpdateAuthenticationSettingsCommand : ICommand
     /// </summary>
     public List<int> ExcludedUserIds { get; set; }
 
+    /// <summary>
+    /// Optional policy version captured when the caller loaded settings. When supplied, the update fails with
+    /// HTTP 409 (<c>AuthenticationSettingsConcurrentChange</c>) if another administrator has already changed the policy.
+    /// </summary>
+    public long? ExpectedPolicyVersion { get; set; }
+
     [SecretField] public string OperatorVerificationCode { get; set; }
 }
 

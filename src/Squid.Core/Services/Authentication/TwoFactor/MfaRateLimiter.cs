@@ -297,11 +297,11 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         if (_repository.Database == null || !_repository.Database.IsRelational())
         {
             return await _repository.ExecuteDeleteAsync<MfaRateLimit>(
-                r => r.WindowStartedAt <= cutoff
-                    && (r.BlockedUntil == null || r.BlockedUntil <= now)
-                    && (r.Scope != MfaRateLimitScopes.Account
-                        || r.ConsecutiveBlocks == 0
-                        || (r.WindowStartedAt <= backoffDecayCutoff && (r.BlockedUntil == null || r.BlockedUntil <= backoffDecayCutoff))),
+                r => (r.BlockedUntil == null || r.BlockedUntil <= now)
+                    && ((r.Scope != MfaRateLimitScopes.Account && r.WindowStartedAt <= cutoff)
+                        || (r.Scope == MfaRateLimitScopes.Account
+                            && r.WindowStartedAt <= backoffDecayCutoff
+                            && (r.BlockedUntil == null || r.BlockedUntil <= backoffDecayCutoff))),
                 ct).ConfigureAwait(false);
         }
 
@@ -312,12 +312,14 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                 DELETE FROM mfa_rate_limit
                 WHERE ctid IN (
                     SELECT ctid FROM mfa_rate_limit
-                    WHERE window_started_at <= {cutoff}
-                      AND (blocked_until IS NULL OR blocked_until <= {now})
+                    WHERE (blocked_until IS NULL OR blocked_until <= {now})
                       AND (
-                          scope <> {MfaRateLimitScopes.Account}
-                          OR consecutive_blocks = 0
-                          OR (window_started_at <= {backoffDecayCutoff} AND (blocked_until IS NULL OR blocked_until <= {backoffDecayCutoff}))
+                          (scope <> {MfaRateLimitScopes.Account} AND window_started_at <= {cutoff})
+                          OR (
+                              scope = {MfaRateLimitScopes.Account}
+                              AND window_started_at <= {backoffDecayCutoff}
+                              AND (blocked_until IS NULL OR blocked_until <= {backoffDecayCutoff})
+                          )
                       )
                     LIMIT {MfaServiceSupport.PurgeBatchSize}
                 )
@@ -429,8 +431,9 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
 
     // A blocked bucket affects zero rows. A rejected request must never consume another
     // reservation, otherwise a successful verification cannot release its slot.
-    // For account buckets, consecutive lockouts double the block duration up to maxBackoffSeconds
-    // until a successful verification or 24h of inactivity clears the escalation history.
+    // For account buckets, failures accumulate across short windows (preventing slow-rate guessing)
+    // and consecutive lockouts double the block duration up to maxBackoffSeconds until a successful
+    // verification, an administrator reset, or 24h of inactivity clears the history.
     private Task<int> IncrementBucketAsync(
         string scope,
         string subject,
@@ -445,6 +448,61 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
         EnsureRelationalDatabase();
         var subjectHash = ComputeSubjectHash(scope, subject);
         var initialBlockUntil = now.AddSeconds(baseBlockSeconds);
+        var isAccountScope = string.Equals(scope, MfaRateLimitScopes.Account, StringComparison.Ordinal);
+
+        if (isAccountScope)
+        {
+            return _repository.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO mfa_rate_limit AS bucket (scope, subject_hash, window_started_at, attempts, blocked_until, consecutive_blocks)
+                VALUES (
+                    {scope},
+                    {subjectHash},
+                    {now},
+                    1,
+                    CASE WHEN 1 >= {maxAttempts} THEN {initialBlockUntil} ELSE NULL END,
+                    CASE WHEN 1 >= {maxAttempts} THEN 1 ELSE 0 END
+                )
+                ON CONFLICT (scope, subject_hash) DO UPDATE SET
+                    window_started_at = {now},
+                    attempts = CASE
+                        WHEN bucket.blocked_until IS NOT NULL
+                          OR (bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}))
+                            THEN 1
+                        ELSE bucket.attempts + 1
+                    END,
+                    consecutive_blocks = CASE
+                        WHEN (CASE
+                                WHEN bucket.blocked_until IS NOT NULL
+                                  OR (bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}))
+                                    THEN 1
+                                ELSE bucket.attempts + 1
+                              END) >= {maxAttempts}
+                            THEN (CASE WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}) THEN 0 ELSE bucket.consecutive_blocks END) + 1
+                        WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff})
+                            THEN 0
+                        ELSE bucket.consecutive_blocks
+                    END,
+                    blocked_until = CASE
+                        WHEN (CASE
+                                WHEN bucket.blocked_until IS NOT NULL
+                                  OR (bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}))
+                                    THEN 1
+                                ELSE bucket.attempts + 1
+                              END) >= {maxAttempts}
+                            THEN {now} + (
+                                LEAST(
+                                    {maxBackoffSeconds}::bigint,
+                                    {baseBlockSeconds}::bigint * (POWER(2, LEAST(
+                                        CASE WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}) THEN 0 ELSE bucket.consecutive_blocks END,
+                                        10
+                                    )))::bigint
+                                ) * interval '1 second'
+                            )
+                        ELSE NULL
+                    END
+                WHERE bucket.blocked_until IS NULL OR bucket.blocked_until <= {now}
+                """, ct);
+        }
 
         return _repository.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mfa_rate_limit AS bucket (scope, subject_hash, window_started_at, attempts, blocked_until, consecutive_blocks)
@@ -467,22 +525,12 @@ public sealed class MfaRateLimiter : IMfaRateLimiter
                 END,
                 consecutive_blocks = CASE
                     WHEN (CASE WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN 1 ELSE bucket.attempts + 1 END) >= {maxAttempts}
-                        THEN (CASE WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}) THEN 0 ELSE bucket.consecutive_blocks END) + 1
-                    WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff})
-                        THEN 0
-                    ELSE bucket.consecutive_blocks
+                        THEN 1
+                    ELSE 0
                 END,
                 blocked_until = CASE
                     WHEN (CASE WHEN bucket.window_started_at <= {windowCutoff} OR bucket.blocked_until IS NOT NULL THEN 1 ELSE bucket.attempts + 1 END) >= {maxAttempts}
-                        THEN {now} + (
-                            LEAST(
-                                {maxBackoffSeconds}::bigint,
-                                {baseBlockSeconds}::bigint * (POWER(2, LEAST(
-                                    CASE WHEN bucket.window_started_at <= {backoffDecayCutoff} AND (bucket.blocked_until IS NULL OR bucket.blocked_until <= {backoffDecayCutoff}) THEN 0 ELSE bucket.consecutive_blocks END,
-                                    10
-                                )))::bigint
-                            ) * interval '1 second'
-                        )
+                        THEN {now} + ({baseBlockSeconds}::bigint * interval '1 second')
                     ELSE NULL
                 END
             WHERE bucket.blocked_until IS NULL OR bucket.blocked_until <= {now}

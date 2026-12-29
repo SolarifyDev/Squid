@@ -226,21 +226,28 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
             await Should.ThrowAsync<MfaRateLimitedException>(() => limiter.EnsureAllowedAsync(account, ip));
         }, RegisterRateLimitDeps);
 
-        // Create an expired non-blocked row and an active blocked row, then verify PurgeExpiredAsync only deletes expired rows.
+        // Create an expired non-blocked account row and an active blocked row, then verify PurgeExpiredAsync respects
+        // the 5-min window for IP rows and the 24h inactivity decay window for account rows (anti slow-rate guessing).
         var staleAccount = $"user:stale-{Guid.NewGuid():N}";
         await Run<IMfaRateLimiter>(limiter => limiter.RecordFailureAsync(staleAccount, null), RegisterRateLimitDeps);
 
-        Clock.Advance(TimeSpan.FromSeconds(130)); // Past 120s window and 60s block.
+        Clock.Advance(TimeSpan.FromSeconds(130)); // Past 120s IP window and 60s block, within 24h account decay.
+        await Run<IMfaRateLimiter>(async limiter =>
+        {
+            var purgedShortWindow = await limiter.PurgeExpiredAsync();
+            purgedShortWindow.ShouldBeGreaterThanOrEqualTo(1); // expired ip bucket purged, staleAccount retained
+        }, RegisterRateLimitDeps);
 
-        // Record a fresh active block on a third account so we verify active blocks survive purge.
+        // Advance past 24h inactivity decay and create a fresh active block on a third account.
+        Clock.Advance(TimeSpan.FromSeconds(TwoFactorAuthenticationSetting.RateLimitBackoffDecaySeconds + 60));
         var activeBlockedAccount = $"user:active-block-{Guid.NewGuid():N}";
         await Run<IMfaRateLimiter>(async limiter =>
         {
             for (var i = 0; i < 3; i++)
                 await limiter.RecordFailureAsync(activeBlockedAccount, null);
 
-            var purged = await limiter.PurgeExpiredAsync();
-            purged.ShouldBeGreaterThanOrEqualTo(2); // staleAccount + expired ip bucket
+            var purgedAfterDecay = await limiter.PurgeExpiredAsync();
+            purgedAfterDecay.ShouldBeGreaterThanOrEqualTo(1); // staleAccount purged after 24h inactivity
 
             await Should.ThrowAsync<MfaRateLimitedException>(() => limiter.EnsureAllowedAsync(activeBlockedAccount, null));
         }, RegisterRateLimitDeps);
@@ -304,7 +311,7 @@ public sealed class MfaInfrastructureIntegrationTests : IntegrationTestBase<MfaI
             {
                 Scope = MfaRateLimitScopes.Account,
                 SubjectHash = expiredBucketHash,
-                WindowStartedAt = now.AddMinutes(-30),
+                WindowStartedAt = now.AddSeconds(-(TwoFactorAuthenticationSetting.RateLimitBackoffDecaySeconds + 60)),
                 Attempts = 2,
                 BlockedUntil = null
             });

@@ -76,4 +76,23 @@ public sealed class AuthenticationSettingsCommandTests
         });
         excludeResult.IsValid.ShouldBeFalse();
     }
+
+    [Fact]
+    public void ExpectedPolicyVersion_DeserializesAndRejectsNegativeValues()
+    {
+        var json = """{"requireTwoFactor":false,"expectedPolicyVersion":4,"operatorVerificationCode":"123456"}""";
+        var command = JsonSerializer.Deserialize<UpdateAuthenticationSettingsCommand>(json, JsonSerializerOptions.Web);
+
+        command.ExpectedPolicyVersion.ShouldBe(4);
+        _validator.Validate(command).IsValid.ShouldBeTrue();
+
+        var negative = _validator.Validate(new UpdateAuthenticationSettingsCommand
+        {
+            RequireTwoFactor = false,
+            ExpectedPolicyVersion = -1,
+            OperatorVerificationCode = "123456"
+        });
+        negative.IsValid.ShouldBeFalse();
+        negative.Errors.ShouldContain(e => e.PropertyName == nameof(UpdateAuthenticationSettingsCommand.ExpectedPolicyVersion));
+    }
 }

@@ -789,7 +789,7 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         });
         disablePolicy.Status.ShouldBe(HttpStatusCode.OK, disablePolicy.Raw);
         disablePolicy.Data["requireTwoFactor"]!.GetValue<bool>().ShouldBeFalse();
-        disablePolicy.Data["twoFactorPolicyVersion"]!.GetValue<long>().ShouldBe(1);
+        disablePolicy.Data["twoFactorPolicyVersion"]!.GetValue<long>().ShouldBe(2);
 
         // Unenrolled Bob now logs in directly with password only.
         var bobDirectLogin = await LoginHttpAsync(_bob.UserName, Password);
@@ -1105,6 +1105,53 @@ public class TwoFactorAuthenticationE2ETests : IClassFixture<TwoFactorApiHostE2E
         (await ReadUserTwoFactorEnabledFromCanonicalListAsync(adminMfaJwt, _alice.Id)).ShouldBeFalse();
         (await ReadUserTwoFactorEnabledFromLegacyListAsync(adminMfaJwt, _alice.Id)).ShouldBeFalse();
         (await ReadUserTwoFactorEnabledFromCanonicalListAsync(adminMfaJwt, _admin.Id)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AuthenticationSettings_StaleExpectedPolicyVersion_Returns409AndPreservesLatestPolicy()
+    {
+        var (adminSecret, adminMfaJwt) = await EnrollAdminAndEnableGlobalTwoFactorAsync();
+
+        var loaded = await SendJwtAsync(adminMfaJwt, HttpMethod.Get, "/api/v2/authentication-settings");
+        loaded.Status.ShouldBe(HttpStatusCode.OK, loaded.Raw);
+        var loadedVersion = loaded.Data["twoFactorPolicyVersion"]!.GetValue<long>();
+
+        // First update succeeds and advances twoFactorPolicyVersion.
+        AdvanceTimestep();
+        var first = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = false,
+            includedUserIds = new[] { _alice.Id },
+            expectedPolicyVersion = loadedVersion,
+            operatorVerificationCode = ComputeTotp(adminSecret)
+        });
+        first.Status.ShouldBe(HttpStatusCode.OK, first.Raw);
+        var nextVersion = first.Data["twoFactorPolicyVersion"]!.GetValue<long>();
+        nextVersion.ShouldBe(loadedVersion + 1);
+
+        // Second update carrying the stale version fails with 409 AuthenticationSettingsConcurrentChange.
+        AdvanceTimestep();
+        var staleCode = ComputeTotp(adminSecret);
+        var stale = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = false,
+            includedUserIds = new[] { _bob.Id },
+            expectedPolicyVersion = loadedVersion,
+            operatorVerificationCode = staleCode
+        });
+        stale.Status.ShouldBe(HttpStatusCode.Conflict, stale.Raw);
+        stale.ErrorKind.ShouldBe(AuthenticationSettingsConcurrentChangeException.ErrorKind);
+
+        // Retrying with the latest version succeeds with the same TOTP code (not consumed by the 409 pre-check).
+        var retried = await SendJwtAsync(adminMfaJwt, HttpMethod.Put, "/api/v2/authentication-settings", new
+        {
+            requireTwoFactor = false,
+            includedUserIds = new[] { _alice.Id, _bob.Id },
+            expectedPolicyVersion = nextVersion,
+            operatorVerificationCode = staleCode
+        });
+        retried.Status.ShouldBe(HttpStatusCode.OK, retried.Raw);
+        retried.Data["includedUserIds"]!.AsArray().Select(n => n!.GetValue<int>()).ShouldBe(new[] { _alice.Id, _bob.Id }.OrderBy(id => id));
     }
 
     private async Task<bool> ReadUserTwoFactorEnabledFromCanonicalListAsync(string jwt, int userId)

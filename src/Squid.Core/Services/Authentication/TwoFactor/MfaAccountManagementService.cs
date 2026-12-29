@@ -180,6 +180,7 @@ public sealed class MfaAccountManagementService(
 
             await recoveryCodeStore.RevokeAllAsync(target.Id, token).ConfigureAwait(false);
             await challengeStore.RevokeUserChallengesAsync(target.Id, token).ConfigureAwait(false);
+            await rateLimiter.ResetAccountAsync(MfaServiceSupport.AccountSubject(target.Id), token).ConfigureAwait(false);
 
             await MfaServiceSupport.BumpUserSignInVersionAsync(repository, unitOfWork, target, operatorUserId, now.UtcDateTime, token).ConfigureAwait(false);
 

@@ -106,6 +106,9 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        if (command.ExpectedPolicyVersion.HasValue && command.ExpectedPolicyVersion.Value < 0)
+            throw new ValidationException([new ValidationFailure(nameof(UpdateAuthenticationSettingsCommand.ExpectedPolicyVersion), "Expected policy version must be non-negative")]);
+
         var requestedIncluded = NormalizeUserIds(command.IncludedUserIds, nameof(UpdateAuthenticationSettingsCommand.IncludedUserIds));
         var requestedExcluded = NormalizeUserIds(command.ExcludedUserIds, nameof(UpdateAuthenticationSettingsCommand.ExcludedUserIds));
         var updatesUserPolicies = requestedIncluded != null || requestedExcluded != null;
@@ -115,6 +118,19 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
 
         if (command.RequireTwoFactor || requestedIncluded is { Count: > 0 })
             _secretProtector.EnsureMasterKeyReady();
+
+        // Fail fast on a stale policy version before consuming the operator's verification code.
+        if (command.ExpectedPolicyVersion.HasValue)
+        {
+            var currentVersion = await _repository
+                .QueryNoTracking<AuthenticationSettings>(s => s.Id == AuthenticationSettings.SingletonId)
+                .Select(s => (long?)s.TwoFactorPolicyVersion)
+                .FirstOrDefaultAsync(ct)
+                .ConfigureAwait(false) ?? 0L;
+
+            if (currentVersion != command.ExpectedPolicyVersion.Value)
+                throw new AuthenticationSettingsConcurrentChangeException();
+        }
 
         // Validate user policy inputs before consuming the operator's verification code so bad user IDs
         // or overlap with an omitted list fail fast without burning a TOTP timestep.
@@ -147,6 +163,9 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
                 var row = await LoadTrackedOrCreateAsync(token).ConfigureAwait(false);
                 var previousRequireTwoFactor = row.RequireTwoFactor;
                 var previousPolicyVersion = row.TwoFactorPolicyVersion;
+
+                if (command.ExpectedPolicyVersion.HasValue && previousPolicyVersion != command.ExpectedPolicyVersion.Value)
+                    throw new AuthenticationSettingsConcurrentChangeException();
 
                 List<UserTwoFactorPolicy> existingPolicies = null;
                 List<int> previousIncluded = null;
@@ -187,7 +206,7 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
                     row.TwoFactorEnforcedAt = command.RequireTwoFactor ? _time.GetUtcNow() : null;
                 }
 
-                if ((!previousRequireTwoFactor && command.RequireTwoFactor) || includedChanged || excludedChanged)
+                if (globalChanged || includedChanged || excludedChanged)
                     row.TwoFactorPolicyVersion++;
 
                 if (includedChanged || excludedChanged)
@@ -443,6 +462,11 @@ public sealed class AuthenticationSettingsService : IAuthenticationSettingsServi
             {
                 SqlState: PostgresErrorCodes.UniqueViolation,
                 TableName: "authentication_settings" or "user_two_factor_policy"
+            } ||
+            ex.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.ForeignKeyViolation,
+                TableName: "user_two_factor_policy"
             })
         {
             _repository.ClearChangeTracker();

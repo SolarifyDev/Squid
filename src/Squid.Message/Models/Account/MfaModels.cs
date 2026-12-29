@@ -61,8 +61,8 @@ public class AuthenticationSettingsDto : IBaseModel
     public bool RequireTwoFactor { get; set; }
 
     /// <summary>
-    /// Monotonic counter incremented when global enforcement is enabled or per-user overrides change;
-    /// used for audit correlation and optimistic concurrency (not an active JWT validation claim).
+    /// Monotonic counter incremented on every authentication policy change (global toggle or per-user overrides);
+    /// used for audit correlation and optimistic concurrency via <c>ExpectedPolicyVersion</c> (not an active JWT validation claim).
     /// </summary>
     public long TwoFactorPolicyVersion { get; set; }
 
