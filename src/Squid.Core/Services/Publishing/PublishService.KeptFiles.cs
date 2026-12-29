@@ -8,14 +8,18 @@ namespace Squid.Core.Services.Publishing;
 /// <summary>The folder an app keeps. It is remembered: a publish that says nothing about it must not lose the files, so only an empty value stops keeping them.</summary>
 public sealed partial class PublishService
 {
-    private async Task ChooseKeptFolderAsync(CancellationToken ct)
+    private async Task ChooseKeptFolderAsync(bool isPreview, CancellationToken ct)
     {
         var stored = _ctx.Project == null ? null : await publishedProjects.FindEnvironmentVariableValuesAsync(_ctx.Project.VariableSetId, KeptFilesOfRelease.Variable, ct).ConfigureAwait(false);
         var here = stored?.GetValueOrDefault(_ctx.Command.EnvironmentId);
 
         foreach (var (name, value) in _ctx.Command.Inputs ?? new()) _ctx.Inputs.TryAdd(name, value);
 
-        if (!_ctx.Inputs.TryGetValue(PlanInputNames.KeepFolder, out var folder) && !string.IsNullOrEmpty(here)) _ctx.Inputs[PlanInputNames.KeepFolder] = folder = here;
+        var isAsked = _ctx.Inputs.TryGetValue(PlanInputNames.KeepFolder, out var folder);
+
+        // Whoever approves a plan is a person, so a preview only says what would happen.
+        if (!isPreview && isAsked) keptFolder.EnsureMayChange(here, folder ?? string.Empty);
+        if (!isAsked && !string.IsNullOrEmpty(here)) _ctx.Inputs[PlanInputNames.KeepFolder] = folder = here;
 
         _ctx.KeepsFolderHere = !string.IsNullOrWhiteSpace(folder);
         _ctx.KeptFolderHere = here != null;

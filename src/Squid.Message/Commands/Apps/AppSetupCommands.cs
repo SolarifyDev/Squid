@@ -86,7 +86,7 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     /// <summary>With <c>replace</c>: the steps that may be lost, by the <c>stepsSha256</c> of the refusal. When they are others by now, it is asked again.</summary>
     public string StepsSha256 { get; set; }
 
-    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps)];
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps), .. KeepFolderAnswer.DecisionsOf(KeepFolder, isNewApp: ProjectId == null)];
 }
 
 public class StartAppSetupResponse : SquidResponse<AppSetupDto>

@@ -81,7 +81,7 @@ public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
     [ResourceScopeExempt("only compared with the ids of the scoped app's own deployments; nothing is read or changed by it")]
     public int? SeenDeploymentId { get; set; }
 
-    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps)];
+    IReadOnlyList<string> ITakesPersonsDecision.PersonsDecisions => [.. (ConfirmedPublicNames ?? []).ConvertAll(BuildPublicValue.DecisionOf), .. PublishStepsAnswers.DecisionsOf(Steps), .. KeepFolderAnswer.DecisionsOf(KeepFolder, isNewApp: ProjectId == null)];
 }
 
 public class PublishAppResponse : SquidResponse<PublishAppResponseData>
