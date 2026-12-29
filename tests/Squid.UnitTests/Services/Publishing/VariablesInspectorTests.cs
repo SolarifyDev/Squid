@@ -18,7 +18,10 @@ public class VariablesInspectorTests
     [Theory]
     [InlineData("PORT=3000", PackageVariableKind.Platform, false, false)]
     [InlineData("NODE_ENV=development", PackageVariableKind.Platform, false, false)]
-    [InlineData("NEXTAUTH_URL=http://localhost:3000", PackageVariableKind.Platform, false, false)]
+    [InlineData("HOSTNAME=localhost", PackageVariableKind.Platform, false, false)]
+    [InlineData("HOST=0.0.0.0", PackageVariableKind.Person, false, false)]
+    [InlineData("NEXT_PUBLIC_PORT=3000", PackageVariableKind.Person, false, false)]
+    [InlineData("NEXTAUTH_URL=http://localhost:3000", PackageVariableKind.Person, false, false)]
     [InlineData("SESSION_SECRET=", PackageVariableKind.RandomSecret, true, false)]
     [InlineData("JWT_SECRET=changeme", PackageVariableKind.RandomSecret, true, false)]
     [InlineData("SECRET_KEY=abc", PackageVariableKind.RandomSecret, true, false)]
@@ -80,6 +83,21 @@ public class VariablesInspectorTests
     [Fact]
     public async Task ServerSideVariable_IsNotBuildTime() => (await OnlyAsync("LOG_LEVEL=info")).BuildTime.ShouldBeFalse();
 
+    [Theory]
+    [InlineData("Dockerfile", "PORT=3000", PackageVariableKind.Platform)]
+    [InlineData("api/Dockerfile", "PORT=3000", PackageVariableKind.Platform)]
+    [InlineData("Dockerfile", "NODE_ENV=development", PackageVariableKind.Person)]
+    [InlineData("api/Dockerfile", "NODE_ENV=development", PackageVariableKind.Person)]
+    [InlineData("Dockerfile", "HOSTNAME=localhost", PackageVariableKind.Person)]
+    public async Task WithADockerfileOfItsOwn_SquidGivesOnlyThePort(string dockerfile, string line, PackageVariableKind kind)
+    {
+        var variable = (await Inspect.ZipAsync((dockerfile, "FROM x"), (".env.example", line), ("readme.md", ""))).Variables.Single();
+
+        variable.Kind.ShouldBe(kind);
+        variable.Value.ShouldBeNull("the example's value is of the developer's own machine");
+        variable.NeedsPerson.ShouldBeFalse("the app starts without it");
+    }
+
     // === what is kept of the example's value ===
 
     [Theory]
@@ -92,6 +110,7 @@ public class VariablesInspectorTests
     [InlineData("COLOR=#ff0000", null)]
     [InlineData("PORT=3000", null)]
     [InlineData("NODE_ENV=development", null)]
+    [InlineData("HOST=0.0.0.0", null)]
     [InlineData("APP_TITLE=", null)]
     [InlineData("APP_TITLE=your-title-here", null)]
     [InlineData("APP_TITLE=yourtown", "yourtown")]

@@ -20,7 +20,9 @@ public sealed class VariablesInspector : IPackageInspector
 
     private const string AppJson = "app.json";
 
-    public IReadOnlyCollection<string> FilesToRead { get; } = [.. ExampleFiles, AppJson, .. FileMarkerInspector.ComposeFileNames];
+    internal static readonly string[] FilesWithVariables = [.. ExampleFiles, AppJson, .. FileMarkerInspector.ComposeFileNames];
+
+    public IReadOnlyCollection<string> FilesToRead { get; } = [.. FilesWithVariables, .. VariableRules.Dockerfiles];
 
     public IReadOnlyCollection<string> FilesToProbe => RealFiles;
 
@@ -40,12 +42,13 @@ public sealed class VariablesInspector : IPackageInspector
         }
 
         Record(context, variables.Values);
+        GivenBySquid.KeepOnly(context.Facts.Variables, VariableRules.Dockerfiles.SelectMany(context.TextsOf).Any() ? GivenBySquid.ToItsOwnDockerfile : GivenBySquid.WhenItBuilds);
 
         return Task.CompletedTask;
     }
 
     // In order of preference: a file made to explain the variables says more about one than the file that sets it.
-    private static IEnumerable<(string File, IEnumerable<ExampleVariable> Entries)> Sources(PackageInspectionContext context)
+    internal static IEnumerable<(string File, IEnumerable<ExampleVariable> Entries)> Sources(PackageInspectionContext context)
     {
         foreach (var file in ExampleFiles.SelectMany(context.TextsOf)) yield return (file.Path, EnvExampleParser.Parse(file.Text));
 
