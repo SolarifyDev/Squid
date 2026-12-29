@@ -36,6 +36,9 @@ public sealed partial class PublishService
         if (_ctx.Variables.PrefixesInEnvironment.Any(prefix => !_ctx.OwnSteps.Mention(prefix)))
             throw new RecipeInputInvalidException(AppVariableService.Field, $"the app's steps were changed by hand and do not give the app all of its variables. {AddItToTheSteps}");
 
+        if (_ctx.KeepsFolderHere && !_ctx.OwnSteps.Mention(KeptFilesOfRelease.Variable))
+            throw new RecipeInputInvalidException(PlanInputNames.KeepFolder, $"the app's steps were changed by hand and do not take along the files in '{_ctx.Inputs[PlanInputNames.KeepFolder].Trim()}', so the app would start without them. Let Squid make the steps again, or give an empty value to stop keeping the folder");
+
         foreach (var (name, value) in _ctx.InputValues)
             if (await IsNewAsync(name, value, ct).ConfigureAwait(false) && !_ctx.OwnSteps.Mention(PlanInputVariables.Name(name)))
                 throw new RecipeInputInvalidException(name, $"the app's steps were changed by hand and do not use this value. {AddItToTheSteps}");

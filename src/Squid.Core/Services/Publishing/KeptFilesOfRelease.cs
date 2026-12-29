@@ -18,7 +18,7 @@ public sealed class KeptFilesOfRelease(IRepository repository, IPublishedProject
 {
     public static readonly string Variable = PlanInputVariables.Name(PlanInputNames.KeepFolder);
 
-    public static string Describe(string version, string folder) => $"version {version} was first published when the app kept no folder, so it would start without the files kept in '{folder}'. Publish its files again as a new version";
+    public static string Describe(string version, string folder) => $"version {version} does not take along the files kept in '{folder}', so it would start without them: the app did not keep them when it was published, or its steps were changed by hand. Publish its files again as a new version";
 
     public async Task<string> FindLeftBehindAsync(int releaseId, int environmentId, CancellationToken ct)
     {

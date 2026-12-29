@@ -57,12 +57,15 @@ public static class PublishFailureCodes
     /// <summary>Squid kept files for the app on the target, and they are not there any more. Nothing was changed; a person has to say that they are lost before the app starts without them.</summary>
     public const string KeptFilesGone = "kept_files_gone";
 
+    /// <summary>Squid kept files for the app on another server, and none on the target. Nothing was changed; the app stays on that server, or a person has to say that the files are not needed.</summary>
+    public const string KeptFilesElsewhere = "kept_files_elsewhere";
+
     /// <summary>The kept folder is larger than what is copied while an app is offline; the detail is the limit in megabytes. Nothing was changed.</summary>
     public const string KeptFilesTooLarge = "kept_files_too_large";
 
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, AgentTooOld, KeepFolderUnusable, KeptFilesUnclear, KeptFilesGone, KeptFilesTooLarge, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, AgentTooOld, KeepFolderUnusable, KeptFilesUnclear, KeptFilesGone, KeptFilesElsewhere, KeptFilesTooLarge, Unknown };
 }
 
 /// <summary>What <see cref="PublishFailureCodes.ServerTooSmall"/> is about: the only words a script can give as its detail.</summary>
