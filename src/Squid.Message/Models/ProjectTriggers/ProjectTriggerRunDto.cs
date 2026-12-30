@@ -12,6 +12,14 @@ public sealed class ProjectTriggerRunDto
 
     public string TriggerType { get; set; }
 
+    public string GitBranch { get; set; }
+
+    public string GitCommit { get; set; }
+
+    public string GitRepositoryKey { get; set; }
+
+    public string GitRepositoryUrl { get; set; }
+
     public string ActionType { get; set; }
 
     public DateTimeOffset ObservedAt { get; set; }

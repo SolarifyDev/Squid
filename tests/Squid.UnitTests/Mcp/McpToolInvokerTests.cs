@@ -445,7 +445,7 @@ public class McpToolInvokerTests
         McpTools.RecommendRecipes => new { packageId = "Acme.Web", version = "1.2.3", spaceId = 3 },
         McpTools.PlanPublish => new { packageId = "Acme.Web", version = "1.2.3", environmentId = 8, targetRoles = new[] { "web" }, inputs = new { hostPort = "8080" }, spaceId = 3 },
         McpTools.ListTriggers => new { projectId = 5 },
-        McpTools.PlanCreateTrigger => new { projectId = 5, name = "New image", triggerType = "ExternalFeed", actionType = "CreateRelease", configuration = new { schemaVersion = 1, channelId = 6, sources = new[] { new { actionName = "Deploy", packageReferenceName = "web" } } } },
+        McpTools.PlanCreateTrigger => new { projectId = 5, name = "Watch Git", triggerType = "GitRepository", actionType = "CreateRelease", configuration = new { schemaVersion = 1, channelId = 6, repositories = new[] { new { url = "https://example.com/team/app.git", branch = "main", includePaths = new[] { "src/**" }, excludePaths = new[] { "src/generated/**" } } } } },
         _ => null
     };
 

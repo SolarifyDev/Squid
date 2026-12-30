@@ -693,6 +693,29 @@ GetExternalFeedsRequest | in Other | b : PermissionDeniedException
 GetExternalFeedsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetExternalFeedsRequest | in no space | a : PermissionDeniedException
 GetExternalFeedsRequest | in no space | b : Data(Count=2 ExternalFeeds[1501,1502])
+GetGitTriggerSourcesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaabb
+GetGitTriggerSourcesRequest | naming nothing | a : ValidationException
+GetGitTriggerSourcesRequest | naming nothing | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabbb
+GetGitTriggerSourcesRequest | Shop in Test | a : Data(Items[] TotalCount=0)
+GetGitTriggerSourcesRequest | Shop in Test | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | Billing in Production : aabbabaaaabbbababaababbb
+GetGitTriggerSourcesRequest | Billing in Production | a : Data(Items[] TotalCount=0)
+GetGitTriggerSourcesRequest | Billing in Production | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | the other space : abbbbbbbabccbbcaabbcbbcc
+GetGitTriggerSourcesRequest | the other space | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | the other space | b : ResourceInUngrantedSpaceException
+GetGitTriggerSourcesRequest | the other space | c : PermissionDeniedException
+GetGitTriggerSourcesRequest | a deleted project : aabbabbbaabbbababaabaabb
+GetGitTriggerSourcesRequest | a deleted project | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | a deleted project | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbcc
+GetGitTriggerSourcesRequest | a deleted project of the other space | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetGitTriggerSourcesRequest | a deleted project of the other space | c : PermissionDeniedException
+GetGitTriggerSourcesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaabb
+GetGitTriggerSourcesRequest | ids that do not exist | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | ids that do not exist | b : PermissionDeniedException
 GetLatestKubernetesAgentVersionRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetLatestKubernetesAgentVersionRequest | in Main | a : answered
 GetLatestKubernetesAgentVersionRequest | in Main | b : PermissionDeniedException

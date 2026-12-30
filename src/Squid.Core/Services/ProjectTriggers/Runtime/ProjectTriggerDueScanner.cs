@@ -1,3 +1,5 @@
+using Squid.Message.Models.ProjectTriggers;
+
 namespace Squid.Core.Services.ProjectTriggers.Runtime;
 
 /// <summary>A trigger type may register polling sources with distinct stable keys. Return the next due time in the handler's evaluation.</summary>
@@ -5,6 +7,7 @@ public interface IProjectTriggerPollingSource : IScopedDependency
 {
     string TriggerType { get; }
     string SourceKey { get; }
+    TimeSpan AdditionalReadBudget => TimeSpan.Zero;
     Task<TriggerObservation> PollAsync(ProjectTriggerDefinition definition, string cursor, DateTimeOffset now, CancellationToken ct);
 }
 
@@ -65,21 +68,36 @@ public sealed class ProjectTriggerDueScanner : IProjectTriggerDueScanner
     {
         var ordered = due.OrderBy(item => item.Trigger.At).ThenBy(item => item.Trigger.Id)
             .ThenBy(item => item.Source.SourceKey, StringComparer.Ordinal).Take(limit);
+
+        // Keep the global batch limit. Each source has its own concurrency budget.
+        var counts = await Task.WhenAll(ordered.GroupBy(item => item.Source)
+            .Select(group => PollSourceAsync(observer, group.Key, group.Select(item => item.Trigger), ct))).ConfigureAwait(false);
+        return counts.Sum();
+    }
+
+    private static async Task<int> PollSourceAsync(ProjectTriggerObserver observer, IProjectTriggerPollingSource source,
+        IEnumerable<ProjectTriggerDueSource> triggers, CancellationToken ct)
+    {
         var checkedCount = 0;
 
-        foreach (var (source, trigger) in ordered)
+        var options = new ParallelOptions
         {
-            ct.ThrowIfCancellationRequested();
+            CancellationToken = ct,
+            MaxDegreeOfParallelism = source.TriggerType == ProjectTriggerTypes.GitRepository ? 4 : 1
+        };
 
+        await Parallel.ForEachAsync(triggers, options, async (trigger, _) =>
+        {
             try
             {
-                if (await observer.PollAsync(trigger.Id, source.TriggerType, source.SourceKey, ct).ConfigureAwait(false)) checkedCount++;
+                if (await observer.PollAsync(trigger.Id, source.TriggerType, source.SourceKey, ct).ConfigureAwait(false))
+                    Interlocked.Increment(ref checkedCount);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 Log.Warning("Project trigger {TriggerId} check could not be committed ({ErrorType})", trigger.Id, ex.GetType().Name);
             }
-        }
+        }).ConfigureAwait(false);
 
         return checkedCount;
     }

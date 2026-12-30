@@ -18,6 +18,7 @@ using Squid.Core.Services.Identity;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Runtime;
+using Squid.Core.Settings.Git;
 using Squid.E2ETests.Infrastructure;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Deployment;
@@ -29,6 +30,7 @@ using Squid.Message.Events.Deployments.Deployment;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.ProjectTriggers;
+using Squid.UnitTests.Services.Git;
 using Xunit;
 
 namespace Squid.E2ETests.ProjectTriggers;
@@ -36,6 +38,64 @@ namespace Squid.E2ETests.ProjectTriggers;
 [Trait("Category", "E2E")]
 public class ProjectTriggerE2ETests(ProjectTriggerE2EFixture fixture) : IClassFixture<ProjectTriggerE2EFixture>
 {
+    [Fact]
+    public async Task EnabledGitTrigger_CreatesOneChannelReleaseAndHidesItsSummaryWhenReleaseViewIsRevoked()
+    {
+        var input = await SeedAsync();
+        var server = new GitHttpsServer();
+        await server.InitializeAsync();
+        try
+        {
+            var repository = server.Create("web", ("src/app.cs", "first"));
+            await using var scope = fixture.LifetimeScope.BeginLifetimeScope(b =>
+            {
+                b.RegisterInstance<ICurrentUser>(new Actor(input.UserId));
+                b.RegisterInstance(new GitSourceSetting { TrustedHosts = ["localhost"] });
+            });
+            var db = scope.Resolve<SquidDbContext>();
+            var create = new CreateProjectTriggerCommand
+            {
+                SpaceId = 1, ProjectId = input.ProjectId, Name = "Watch web",
+                TriggerType = ProjectTriggerTypes.GitRepository, ActionType = ProjectTriggerActions.CreateRelease,
+                Configuration = JsonSerializer.SerializeToElement(new
+                {
+                    schemaVersion = 1, channelId = input.ChannelId,
+                    repositories = new[] { new { url = $"{server.Url}/web.git", branch = "main", includePaths = new[] { "src/**" } } }
+                })
+            };
+            var result = await scope.Resolve<IMediator>().SendAsync<CreateProjectTriggerCommand, CreateProjectTriggerResponse>(create);
+            var id = result.Data.Id;
+            var observer = scope.Resolve<ProjectTriggerObserver>();
+            Task<bool> Poll() => observer.PollAsync(id, ProjectTriggerTypes.GitRepository, "git-repositories", default);
+            Task MakeDue() => db.Set<ProjectTriggerState>().Where(s => s.TriggerId == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.NextDueAt, DateTimeOffset.UnixEpoch));
+
+            (await Poll()).ShouldBeTrue();
+            (await db.Set<ProjectTriggerRun>().AnyAsync(r => r.TriggerId == id)).ShouldBeFalse();
+            var commit = repository.Commit("update", ("src/app.cs", "changed"));
+            await MakeDue();
+            await Task.WhenAll(Poll(), Poll());
+            await Task.WhenAll(ExecuteAsync(), ExecuteAsync());
+            var run = await HistoryAsync(input, id);
+            run.Status.ShouldBe(ProjectTriggerRunStatuses.ReleaseCreated, run.Reason);
+            run.GitCommit.ShouldBe(commit);
+            run.ExecutionUserId.ShouldBe(input.UserId);
+            var release = await db.Set<Release>().SingleAsync(r => r.ProjectId == input.ProjectId);
+            release.ChannelId.ShouldBe(input.ChannelId);
+            release.Id.ShouldBe(run.ReleaseId.Value);
+            var detail = new GetProjectTriggerRequest { SpaceId = 1, ProjectId = input.ProjectId, TriggerId = id };
+            (await scope.Resolve<IProjectTriggerManagementService>().DetailAsync(detail, default)).LastReleaseVersion.ShouldBe(release.Version);
+
+            await db.Set<UserRolePermission>().Where(p => p.UserRoleId == input.RoleId && p.Permission == nameof(Permission.ReleaseView)).ExecuteDeleteAsync();
+            var restricted = await fixture.Run<IProjectTriggerManagementService, ProjectTriggerDto>(s => s.DetailAsync(detail, default),
+                b => b.RegisterInstance<ICurrentUser>(new Actor(input.UserId)));
+            restricted.Configuration.ShouldNotBeNull();
+            restricted.LastReleaseVersion.ShouldBeNull();
+            restricted.LastReleaseId.ShouldBeNull();
+        }
+        finally { await server.DisposeAsync(); }
+    }
+
     [Fact]
     public async Task RenamingAReenabledScheduleBeforeItsFirstScanPreservesItsFirstDueTime()
     {

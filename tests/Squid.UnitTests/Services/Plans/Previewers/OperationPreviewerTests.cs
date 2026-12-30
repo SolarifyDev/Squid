@@ -1,11 +1,16 @@
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Squid.Core.Persistence.Db;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Previewers;
 using Squid.Core.Services.Plans.Previewers.Deployments;
+using Squid.Core.Services.Plans.Previewers.Projects;
 using Squid.Core.Services.Plans.Previewers.Variables;
+using Squid.Core.Services.ProjectTriggers;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Attributes;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Variable;
@@ -16,6 +21,8 @@ using Squid.Message.Models.Authorization;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Plans;
+using Squid.Message.Models.ProjectTriggers;
+using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.UnitTests.Services.Plans.Previewers;
 
@@ -63,7 +70,53 @@ public class OperationPreviewerTests
         _ => "2 deployment target(s) are unavailable"
     };
 
+    [Fact]
+    public async Task GitTriggerPreviewShowsTheCompleteRepositoryEvenAtTheUrlLimit()
+    {
+        var url = "https://example.com/".PadRight(2044, 'a') + ".git";
+        var config = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, channelId = 2, repositories = new[] { new { url, branch = "release" } }
+        });
+        var definition = new ProjectTriggerDefinition(7, 3, ProjectTriggerTypes.GitRepository, ProjectTriggerActions.CreateRelease, config);
+        var command = new CreateProjectTriggerCommand { ProjectId = 7, Name = "Git" };
+        var triggers = new Mock<IProjectTriggerManagementService>();
+        triggers.Setup(t => t.ValidateCreateAsync(command, default)).ReturnsAsync((definition, new TriggerResourceScope(ChannelId: 2)));
+        var preview = new PlanOperationPreviewDto();
+
+        await new CreateProjectTriggerPreviewer(triggers.Object, Mock.Of<IRepository>()).PreviewAsync(command, preview, default);
+
+        preview.Details.Select(PersonText.Detail).ShouldContain(line => line.Contains(url));
+    }
+
     // ── Environments touched ────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AutoDeploy_WildcardReachesProtectedEnvironmentsOnlyInTheProjectSpace(bool wildcard)
+    {
+        var command = new CreateProjectTriggerCommand { ProjectId = 7, Name = "Auto deploy" };
+        var definition = new ProjectTriggerDefinition(7, 3, ProjectTriggerTypes.DeploymentTarget, ProjectTriggerActions.AutoDeploy, "{}");
+        var resources = new TriggerResourceScope(DestinationEnvironmentIds: wildcard ? [] : [1], AllDestinationEnvironments: wildcard);
+        var triggers = new Mock<IProjectTriggerManagementService>();
+        triggers.Setup(t => t.ValidateCreateAsync(command, CancellationToken.None)).ReturnsAsync((definition, resources));
+
+        DeploymentEnvironment[] environments =
+        [
+            new() { Id = 1, SpaceId = 3 },
+            new() { Id = 2, SpaceId = 3, IsProtected = true },
+            new() { Id = 3, SpaceId = 4, IsProtected = true }
+        ];
+        var repository = new Mock<IRepository>(MockBehavior.Strict);
+        repository.Setup(r => r.QueryNoTracking<DeploymentEnvironment>(It.IsAny<Expression<Func<DeploymentEnvironment, bool>>>()))
+            .Returns((Expression<Func<DeploymentEnvironment, bool>> predicate) => environments.AsQueryable().Where(predicate).BuildMock());
+
+        var previewer = new CreateProjectTriggerPreviewer(triggers.Object, repository.Object);
+        var touched = await previewer.PreviewAsync(command, new PlanOperationPreviewDto(), CancellationToken.None);
+
+        touched.ShouldBe(wildcard ? new[] { 1, 2 } : new[] { 1 }, ignoreOrder: true);
+    }
 
     [Fact]
     public void TheEnvironmentsOfVariables_AreTheirEnvironmentScopesById_ReadAsTheScopeMatcherReadsThem()

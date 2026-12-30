@@ -54,6 +54,7 @@ public class DeletedProjectAccessTests : FrozenWorldTestBase<DeletedProjectAcces
         Lines(changed.Where(answer => TellsMore(answer.Before, answer.After))).ShouldBeEmpty("deleting a project showed something to somebody who did not see it before");
         // Trigger discovery requires a live project, even when the caller retains a space-wide grant.
         var removedTriggers = changed.Where(a => a.Read is nameof(GetProjectTriggerTypesRequest) + " | Billing in Production"
+            or nameof(GetGitTriggerSourcesRequest) + " | Billing in Production"
             or nameof(GetProjectTriggersRequest) + " | Billing in Production").ToList();
         removedTriggers.ShouldNotBeEmpty();
         removedTriggers.ShouldAllBe(a => a.After == "ProjectTriggerNotFoundException" || a.After == "PermissionDeniedException");

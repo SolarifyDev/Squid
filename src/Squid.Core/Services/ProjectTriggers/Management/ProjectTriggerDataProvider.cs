@@ -23,6 +23,8 @@ public interface IProjectTriggerDataProvider : IScopedDependency
     Task<(ProjectTriggerDto Model, string ConfigurationJson)> DetailAsync(
         Project project, int triggerId, CancellationToken ct);
 
+    Task ApplyLastReleaseAsync(ProjectTriggerDto model, CancellationToken ct);
+
     Task<PagedResult<ProjectTriggerRunDto>> HistoryAsync(
         Project project, int triggerId, int skip, int take,
         Action<ProjectTriggerRunDto, string, string> enrichItem, CancellationToken ct);
@@ -237,34 +239,25 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
             ?? throw new ProjectTriggerNotFoundException();
 
         await ApplyChannelSummaryAsync(project, [row], ct).ConfigureAwait(false);
-        if (row.Model.ActionType == ProjectTriggerActions.CreateRelease)
-            await ApplyLastReleaseAsync(row.Model, triggerId, ct).ConfigureAwait(false);
 
         return (row.Model, row.ConfigurationJson);
     }
 
-    /// <summary>The most recent Release this trigger created, even when the latest history page holds only skipped or failed runs.</summary>
-    private async Task ApplyLastReleaseAsync(ProjectTriggerDto model, int triggerId, CancellationToken ct)
+    public async Task ApplyLastReleaseAsync(ProjectTriggerDto model, CancellationToken ct)
     {
-        var releaseId = await _repository.QueryNoTracking<ProjectTriggerRun>()
-            .Where(r => r.TriggerId == triggerId
-                && r.ActionType == ProjectTriggerActions.CreateRelease
-                && r.Status == ProjectTriggerRunStatuses.ReleaseCreated
-                && r.ReleaseId != null)
-            .OrderByDescending(r => r.ObservedAt).ThenByDescending(r => r.Id)
-            .Select(r => r.ReleaseId)
+        // A retry can create its release after a more recently observed run.
+        var release = await (from run in _repository.QueryNoTracking<ProjectTriggerRun>()
+                             join created in _repository.QueryNoTracking<Release>() on run.ReleaseId equals created.Id
+                             where run.TriggerId == model.Id && run.ActionType == ProjectTriggerActions.CreateRelease
+                                 && run.Status == ProjectTriggerRunStatuses.ReleaseCreated
+                                 && created.ProjectId == model.ProjectId && created.SpaceId == model.SpaceId
+                             orderby created.CreatedDate descending, created.Id descending
+                             select new { created.Id, created.Version, created.CreatedDate })
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
-
-        if (releaseId is not int id) return;
-
-        var release = await _repository.QueryNoTracking<Release>()
-            .Where(r => r.Id == id)
-            .Select(r => new { r.Version, r.CreatedDate })
-            .SingleOrDefaultAsync(ct).ConfigureAwait(false);
 
         if (release == null) return;
 
-        model.LastReleaseId = id;
+        model.LastReleaseId = release.Id;
         model.LastReleaseVersion = release.Version;
         model.LastReleaseCreatedAt = release.CreatedDate;
     }

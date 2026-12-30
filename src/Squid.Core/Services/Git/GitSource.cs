@@ -2,9 +2,12 @@ using System.Text;
 
 namespace Squid.Core.Services.Git;
 
-/// <summary>What to read. <paramref name="Reference"/> is a branch, a tag or a full commit; without one, the repository's default branch.</summary>
+/// <summary>What to read. <paramref name="Reference"/> is a short branch or tag name, or a full commit. If omitted, use the default branch.</summary>
 public sealed record GitSource(string Url, string Reference = null, GitCredential Credential = null)
 {
+    /// <summary>Treat the reference as a short branch name and fail if that branch no longer exists.</summary>
+    public bool RequireBranch { get; init; }
+
     /// <summary>For an address typed by somebody who may not look into the server's network: only public addresses are reached, and hosts an administrator trusts.</summary>
     public bool PublicOnly { get; init; }
 }
