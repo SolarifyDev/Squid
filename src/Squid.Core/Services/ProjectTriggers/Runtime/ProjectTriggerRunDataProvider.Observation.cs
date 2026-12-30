@@ -169,10 +169,13 @@ public sealed partial class ProjectTriggerRunDataProvider
         string triggerType, string sourceKey, DateTimeOffset now, int limit, CancellationToken ct)
     {
         var triggers = _repository.Query<ProjectTrigger>();
+        var projects = _repository.Query<Project>();
         var states = _repository.Query<ProjectTriggerState>();
 
         return await (from trigger in triggers
+                      join project in projects on trigger.ProjectId equals project.Id
                       where trigger.TriggerType == triggerType && !trigger.IsDisabled && !trigger.IsDeleted
+                          && !project.IsDisabled && project.SpaceId == trigger.SpaceId
                       from state in states
                           .Where(s => s.TriggerId == trigger.Id && s.SourceKey == sourceKey).DefaultIfEmpty()
                       where state == null || state.NextDueAt <= now

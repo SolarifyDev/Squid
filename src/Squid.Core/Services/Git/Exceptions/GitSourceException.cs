@@ -6,6 +6,7 @@ namespace Squid.Core.Services.Git.Exceptions;
 public sealed class GitSourceException(GitSourceErrorKind kind, string host = null) : InvalidOperationException(MessageOf(kind, host))
 {
     public GitSourceErrorKind Kind { get; } = kind;
+    public string Host { get; } = host;
 
     internal static string MessageOf(GitSourceErrorKind kind, string host = null) => kind switch
     {

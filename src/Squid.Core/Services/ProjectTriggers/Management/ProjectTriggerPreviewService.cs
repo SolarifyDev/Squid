@@ -257,7 +257,8 @@ public sealed class ProjectTriggerPreviewService(
         var envNames = await data.GetEnvironmentNamesAsync(envIdsToName, project.SpaceId, ct).ConfigureAwait(false);
 
         var (timeZoneId, scheduleSummary, nextDueAt, eventType, eventCategories, tags, shouldRedeploy) = DescribeConfiguration(definition, includeNextDue: !isDisabled);
-        var extraDetails = DescribeExtraDetails(definition, strict: requireExecutionPermissions);
+        var includePollingNote = !isDisabled && operation is "Create" or "Enable";
+        var extraDetails = DescribeExtraDetails(definition, strict: requireExecutionPermissions, includePollingNote: includePollingNote);
 
         var preview = new ProjectTriggerPreviewDto
         {
@@ -391,12 +392,91 @@ public sealed class ProjectTriggerPreviewService(
         if (before.ShouldRedeploy != after.ShouldRedeploy)
             AddChange(changes, "Redeploy if already deployed", FormatOptionalBool(before.ShouldRedeploy), FormatOptionalBool(after.ShouldRedeploy));
 
-        if (changes.Count == 0
-            && proposedConfiguration.HasValue
-            && !SameConfiguration(trigger.ConfigurationJson, proposedConfiguration.Value, proposedDefinition))
+        AddExtraConfigurationChanges(changes, storedDefinition, proposedDefinition);
+
+        var executionChanged = trigger.TriggerType != proposedDefinition.TriggerType
+            || trigger.ActionType != proposedDefinition.ActionType
+            || (proposedConfiguration.HasValue && !SameConfiguration(trigger.ConfigurationJson, proposedConfiguration.Value, proposedDefinition));
+
+        if (executionChanged && changes.Count == 0)
             changes.Add(new ProjectTriggerPreviewChangeDto("Configuration", "existing JSON", "updated JSON (resets trigger state and rebinds execution user)"));
 
         return changes;
+    }
+
+    private static void AddExtraConfigurationChanges(
+        List<ProjectTriggerPreviewChangeDto> changes,
+        ProjectTriggerDefinition storedDefinition,
+        ProjectTriggerDefinition proposedDefinition)
+    {
+        var beforeGit = FormatGitRepositoriesSummary(storedDefinition);
+        var afterGit = FormatGitRepositoriesSummary(proposedDefinition);
+
+        if (beforeGit != null || afterGit != null)
+            AddChange(changes, "Git repositories", beforeGit ?? "(none)", afterGit ?? "(none)");
+
+        var beforeFeed = FormatExternalFeedSourcesSummary(storedDefinition);
+        var afterFeed = FormatExternalFeedSourcesSummary(proposedDefinition);
+
+        if (beforeFeed != null || afterFeed != null)
+            AddChange(changes, "External feed sources", beforeFeed ?? "(none)", afterFeed ?? "(none)");
+    }
+
+    private static string FormatGitRepositoriesSummary(ProjectTriggerDefinition definition)
+    {
+        if (!string.Equals(definition.TriggerType, ProjectTriggerTypes.GitRepository, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        try
+        {
+            var repositories = GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson).Repositories;
+
+            return string.Join("; ", repositories.Select(repo =>
+            {
+                var url = PersonText.Clean(GitRepositoryTriggerConfiguration.NormalizeUrl(repo.Url), int.MaxValue);
+                var branch = PersonText.LongValue(repo.Branch);
+                var account = repo.AccountId is int id ? $"account #{id}" : "anonymous";
+                var filters = new List<string>();
+                if (repo.IncludePaths.Length > 0) filters.Add($"include=[{string.Join(", ", repo.IncludePaths.Select(PersonText.LongValue))}]");
+                if (repo.ExcludePaths.Length > 0) filters.Add($"exclude=[{string.Join(", ", repo.ExcludePaths.Select(PersonText.LongValue))}]");
+                var suffix = filters.Count > 0 ? $" ({string.Join("; ", filters)})" : string.Empty;
+
+                return $"{branch}@{url} ({account}){suffix}";
+            }));
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return "(invalid Git configuration)";
+        }
+    }
+
+    private static string FormatExternalFeedSourcesSummary(ProjectTriggerDefinition definition)
+    {
+        if (!string.Equals(definition.TriggerType, ProjectTriggerTypes.ExternalFeed, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(definition.ConfigurationJson);
+            var root = document.RootElement;
+            IEnumerable<JsonElement> sources = root.TryGetProperty("sources", out var entries) && entries.ValueKind == JsonValueKind.Array
+                ? entries.EnumerateArray()
+                : [root];
+
+            var formatted = sources.Select(source =>
+            {
+                var action = PersonText.Value(source.TryGetProperty("actionName", out var a) ? a.GetString() : string.Empty);
+                var reference = PersonText.Value(source.TryGetProperty("packageReferenceName", out var r) ? r.GetString() : string.Empty);
+
+                return reference.Length == 0 ? $"{action} (primary)" : $"{action}/{reference}";
+            }).OrderBy(s => s, StringComparer.OrdinalIgnoreCase);
+
+            return string.Join(", ", formatted);
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return "(invalid external feed configuration)";
+        }
     }
 
     private bool SameConfiguration(string stored, JsonElement proposed, ProjectTriggerDefinition definition)
@@ -531,15 +611,15 @@ public sealed class ProjectTriggerPreviewService(
         _ => null
     };
 
-    private static List<string> DescribeExtraDetails(ProjectTriggerDefinition definition, bool strict)
+    private static List<string> DescribeExtraDetails(ProjectTriggerDefinition definition, bool strict, bool includePollingNote)
     {
         try
         {
             if (string.Equals(definition.TriggerType, ProjectTriggerTypes.GitRepository, StringComparison.OrdinalIgnoreCase))
-                return DescribeGitRepositories(definition.ConfigurationJson);
+                return DescribeGitRepositories(definition.ConfigurationJson, includePollingNote);
 
             if (string.Equals(definition.TriggerType, ProjectTriggerTypes.ExternalFeed, StringComparison.OrdinalIgnoreCase))
-                return DescribeExternalFeed(definition.ConfigurationJson);
+                return DescribeExternalFeed(definition.ConfigurationJson, includePollingNote);
         }
         catch (ValidationException) when (strict)
         {
@@ -553,7 +633,7 @@ public sealed class ProjectTriggerPreviewService(
         return null;
     }
 
-    private static List<string> DescribeGitRepositories(string configurationJson)
+    private static List<string> DescribeGitRepositories(string configurationJson, bool includePollingNote)
     {
         var details = new List<string>();
 
@@ -573,12 +653,13 @@ public sealed class ProjectTriggerPreviewService(
             foreach (var path in repository.ExcludePaths) details.Add($"Exclude Git path \"{PersonText.LongValue(path)}\".");
         }
 
-        details.Add("The first poll establishes the Git baseline. Later commits that match the path filters can create a release in the selected channel.");
+        if (includePollingNote)
+            details.Add("The first poll establishes the Git baseline. Later commits that match the path filters can create a release in the selected channel.");
 
         return details;
     }
 
-    private static List<string> DescribeExternalFeed(string configurationJson)
+    private static List<string> DescribeExternalFeed(string configurationJson, bool includePollingNote)
     {
         var details = new List<string>();
         using var document = JsonDocument.Parse(configurationJson);
@@ -597,7 +678,8 @@ public sealed class ProjectTriggerPreviewService(
                 : $"Watch package reference \"{reference}\" on action \"{action}\".");
         }
 
-        details.Add("The first poll establishes a baseline. Later versions matching the channel rules can create a release automatically.");
+        if (includePollingNote)
+            details.Add("The first poll establishes a baseline. Later versions matching the channel rules can create a release automatically.");
 
         return details;
     }

@@ -90,7 +90,7 @@ public sealed class DeploymentTargetAutoDeploy(
         if (lastBaselineAttempt != null && lastBaselineAttempt.State != TaskState.Success)
             return new("The current release's most recent full deployment failed or was cancelled.");
 
-        var successful = await deploymentTasks.Where(item => item.Task.State == TaskState.Success)
+        var successfulQuery = deploymentTasks.Where(item => item.Task.State == TaskState.Success)
             .OrderByDescending(item => item.Task.CompletedTime ?? item.Deployment.CreatedDate).ThenByDescending(item => item.Deployment.Id)
             .Select(item => new
             {
@@ -99,21 +99,34 @@ public sealed class DeploymentTargetAutoDeploy(
                 item.Deployment.DeployedToMachineIds,
                 CompletedTime = item.Task.CompletedTime ?? item.Deployment.CreatedDate,
                 item.IsCatchup
-            })
-            .ToListAsync(ct).ConfigureAwait(false);
+            });
 
-        var lastOnMachine = successful.FirstOrDefault(item => ReadMachineCoverage(item.DeployedToMachineIds)?.Contains(machineId) == true);
         var request = DeploymentTargetFinder.ParseRequestPayload(baseline.RequestJson);
-        var baselineCoverage = request.ReleaseId == baseline.ReleaseId && request.EnvironmentId == environmentId
-            ? ReadMachineCoverage(successful.FirstOrDefault(item => item.Id == baseline.DeploymentId)?.DeployedToMachineIds)
-            : null;
+        var needBaselineCoverage = request.ReleaseId == baseline.ReleaseId && request.EnvironmentId == environmentId;
+        (int ReleaseId, DateTimeOffset CompletedTime, bool IsCatchup)? lastOnMachine = null;
+        List<int> baselineCoverage = null;
+        var foundBaselineRow = !needBaselineCoverage;
+
+        await foreach (var item in successfulQuery.AsAsyncEnumerable().WithCancellation(ct).ConfigureAwait(false))
+        {
+            if (lastOnMachine == null && ReadMachineCoverage(item.DeployedToMachineIds)?.Contains(machineId) == true)
+                lastOnMachine = (item.ReleaseId, item.CompletedTime, item.IsCatchup);
+
+            if (!foundBaselineRow && item.Id == baseline.DeploymentId)
+            {
+                baselineCoverage = ReadMachineCoverage(item.DeployedToMachineIds);
+                foundBaselineRow = true;
+            }
+
+            if (lastOnMachine != null && foundBaselineRow) break;
+        }
 
         if (lastOnMachine?.ReleaseId == baseline.ReleaseId
-            && (!configuration.ShouldRedeploy || (lastOnMachine.IsCatchup && lastOnMachine.CompletedTime >= run.ObservedAt)))
+            && (!configuration.ShouldRedeploy || (lastOnMachine.Value.IsCatchup && lastOnMachine.Value.CompletedTime >= run.ObservedAt)))
             return new("The machine has already received the current release.");
 
         if (!configuration.ShouldRedeploy && baselineCoverage == null && machine.CreatedDate <= baseline.CompletedTime
-            && (lastOnMachine == null || lastOnMachine.CompletedTime < baseline.CompletedTime))
+            && (lastOnMachine == null || lastOnMachine.Value.CompletedTime < baseline.CompletedTime))
             return new("Machine coverage for the current deployment is unknown. Run a full deployment to establish coverage.");
 
         if (baseline.ProcessSnapshotId <= 0 || baseline.VariableSetSnapshotId <= 0)

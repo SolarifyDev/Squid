@@ -144,6 +144,13 @@ public class SpaceService(
                 }
             }
 
+            if (isRelational)
+            {
+                await repository.Database.ExecuteSqlInterpolatedAsync(
+                    $"DELETE FROM project_trigger WHERE space_id = {space.Id}",
+                    token).ConfigureAwait(false);
+            }
+
             await CleanupSpaceManagersAsync(space, token).ConfigureAwait(false);
 
             await spaceDataProvider.DeleteWithAsync(

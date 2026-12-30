@@ -116,6 +116,8 @@ public partial class ProjectTriggerRuntimeIntegrationTests : IntegrationTestBase
     private void QueueWith(Func<int, string> result)
     {
         var executor = new Mock<IDeploymentTaskExecutor>(MockBehavior.Strict);
+        executor.Setup(x => x.ProcessAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback<int, CancellationToken>((id, _) => _queuedTasks.Add(id)).Returns(Task.CompletedTask);
         executor.Setup(x => x.ProcessAsync(It.IsAny<int>(), It.IsAny<CancellationToken>(), false))
             .Callback<int, CancellationToken, bool>((id, _, _) => _queuedTasks.Add(id)).Returns(Task.CompletedTask);
         _jobs.Setup(j => j.Enqueue(It.IsAny<Expression<Func<IDeploymentTaskExecutor, Task>>>(), HangfireConstants.DefaultQueue))

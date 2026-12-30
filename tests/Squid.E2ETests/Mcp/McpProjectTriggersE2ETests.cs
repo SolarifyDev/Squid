@@ -59,7 +59,7 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
         await using var client = await ConnectAsync(_agentKey);
 
         var catalog = Data(await CallAsync(client, McpTools.ListProjectTriggerTypes));
-        catalog["totalCount"]!.GetValue<int>().ShouldBe(4);
+        catalog["totalCount"]!.GetValue<int>().ShouldBe(6);
 
         var scheduled = Data(await CallAsync(client, McpTools.DescribeProjectTriggerType, new { triggerType = ProjectTriggerTypes.Scheduled, actionType = ProjectTriggerActions.DeployNewRelease }));
         scheduled["fields"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()).ShouldContain("schedule.expression");
@@ -67,6 +67,12 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
 
         var autoDeploy = Data(await CallAsync(client, McpTools.DescribeProjectTriggerType, new { triggerType = ProjectTriggerTypes.DeploymentTarget, actionType = ProjectTriggerActions.AutoDeploy }));
         autoDeploy["constraints"]!.AsArray().Select(c => c!.GetValue<string>()).ShouldContain(c => c.Contains("untenanted"));
+
+        var externalFeed = Data(await CallAsync(client, McpTools.DescribeProjectTriggerType, new { triggerType = ProjectTriggerTypes.ExternalFeed, actionType = ProjectTriggerActions.CreateRelease }));
+        externalFeed["fields"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()).ShouldContain("sources");
+
+        var gitRepo = Data(await CallAsync(client, McpTools.DescribeProjectTriggerType, new { triggerType = ProjectTriggerTypes.GitRepository, actionType = ProjectTriggerActions.CreateRelease }));
+        gitRepo["fields"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()).ShouldContain("repositories");
 
         var unknown = Error(await CallAsync(client, McpTools.DescribeProjectTriggerType, new { triggerType = "Scheduled", actionType = "Nope" }, expectError: true));
         unknown["code"]!.GetValue<int>().ShouldBe(404);

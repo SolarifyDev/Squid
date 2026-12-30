@@ -41,12 +41,10 @@ internal static class LinkHeaderParser
         if (response == null || requestUri == null || !response.Headers.TryGetValues("Link", out var values))
             return NextLinkStatus.Missing;
 
-        // Multiple Link headers may concatenate; join then split on `,` (commas
-        // inside angle brackets aren't permitted by RFC, so a plain split is safe).
         var combined = string.Join(",", values);
         var invalid = false;
 
-        foreach (var segment in combined.Split(','))
+        foreach (var segment in SplitSegments(combined))
         {
             if (!TryParseSegment(segment, out var url, out var rel) || string.IsNullOrWhiteSpace(rel))
             {
@@ -90,47 +88,75 @@ internal static class LinkHeaderParser
         return true;
     }
 
-    private static string ExtractRel(string parameters)
+    private static IEnumerable<string> SplitSegments(string combined)
     {
-        // Find `rel=` parameter; value may be quoted or bare.
-        const string relMarker = "rel=";
+        var start = 0;
+        var inAngles = false;
+        var inQuotes = false;
 
-        var idx = parameters.IndexOf(relMarker, StringComparison.OrdinalIgnoreCase);
-
-        if (idx < 0) return null;
-
-        var valueStart = idx + relMarker.Length;
-
-        if (valueStart >= parameters.Length) return null;
-
-        var rest = parameters[valueStart..].TrimStart();
-
-        if (rest.Length == 0) return null;
-
-        if (rest[0] == '"')
+        for (var i = 0; i < combined.Length; i++)
         {
-            var endQuote = rest.IndexOf('"', 1);
-            return endQuote > 0 ? rest.Substring(1, endQuote - 1) : null;
+            var c = combined[i];
+
+            if (c == '\\' && inQuotes && i + 1 < combined.Length) { i++; continue; }
+            if (c == '"' && !inAngles) inQuotes = !inQuotes;
+            else if (c == '<' && !inQuotes) inAngles = true;
+            else if (c == '>' && !inQuotes) inAngles = false;
+            else if (c == ',' && !inAngles && !inQuotes)
+            {
+                yield return combined[start..i];
+                start = i + 1;
+            }
         }
 
-        // Bare token — until `;` or `,` or whitespace
-        var end = rest.IndexOfAny([';', ',', ' ', '\t']);
+        yield return combined[start..];
+    }
 
-        return end > 0 ? rest[..end] : rest;
+    private static string ExtractRel(string parameters)
+    {
+        // Find `rel=` parameter at a parameter boundary; value may be quoted or bare.
+        const string relMarker = "rel=";
+        var searchFrom = 0;
+
+        while (searchFrom < parameters.Length)
+        {
+            var idx = parameters.IndexOf(relMarker, searchFrom, StringComparison.OrdinalIgnoreCase);
+
+            if (idx < 0) return null;
+
+            if (idx > 0 && parameters[idx - 1] is not (';' or ' ' or '\t'))
+            {
+                searchFrom = idx + relMarker.Length;
+                continue;
+            }
+
+            var valueStart = idx + relMarker.Length;
+            if (valueStart >= parameters.Length) return null;
+
+            var rest = parameters[valueStart..].TrimStart();
+            if (rest.Length == 0) return null;
+
+            if (rest[0] == '"')
+            {
+                var endQuote = rest.IndexOf('"', 1);
+                return endQuote > 0 ? rest.Substring(1, endQuote - 1) : null;
+            }
+
+            var end = rest.IndexOfAny([';', ',', ' ', '\t']);
+            return end > 0 ? rest[..end] : rest;
+        }
+
+        return null;
     }
 
     private static bool TryResolveAbsolute(string url, Uri requestUri, out Uri absolute)
     {
-        // The (baseUri, relativeUri) overload handles BOTH cases:
-        //   • Absolute URL string → result = the absolute URI (baseUri ignored)
-        //   • Relative URL string → result = baseUri.Scheme://baseUri.Authority/<relative>
-        // Verifying IsAbsoluteUri afterwards guards against the .NET quirk where
-        // some malformed inputs produce a relative result without scheme/host —
-        // observed e.g. with `/v2/...` strings on certain frameworks. Returning
-        // false in that case lets the caller treat the link as missing.
         if (!Uri.TryCreate(requestUri, url, out absolute)) return false;
 
-        if (!absolute.IsAbsoluteUri || string.IsNullOrEmpty(absolute.Host))
+        if (!absolute.IsAbsoluteUri
+            || string.IsNullOrEmpty(absolute.Host)
+            || (!absolute.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !absolute.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
         {
             absolute = null;
             return false;

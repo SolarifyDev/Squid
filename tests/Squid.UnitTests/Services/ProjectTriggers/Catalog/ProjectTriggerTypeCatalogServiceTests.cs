@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Text.Json;
 using FluentValidation;
+using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Catalog;
@@ -9,6 +10,7 @@ using Squid.Core.Services.ProjectTriggers.ExternalFeed;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
+using Squid.Core.Settings.Git;
 using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests;
 using Squid.Message.Requests.ProjectTriggers;
@@ -24,10 +26,12 @@ public class ProjectTriggerTypeCatalogServiceTests
     {
         var all = _service.List(new ListProjectTriggerTypesRequest { Take = PagedRequest.MaxTake });
 
-        all.TotalCount.ShouldBe(4);
+        all.TotalCount.ShouldBe(6);
         all.Items.Select(i => (i.TriggerType, i.ActionType)).ShouldBe(
         [
             (ProjectTriggerTypes.DeploymentTarget, ProjectTriggerActions.AutoDeploy),
+            (ProjectTriggerTypes.ExternalFeed, ProjectTriggerActions.CreateRelease),
+            (ProjectTriggerTypes.GitRepository, ProjectTriggerActions.CreateRelease),
             (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployLatestRelease),
             (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployLatestReleaseToEnvironment),
             (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployNewRelease)
@@ -53,6 +57,8 @@ public class ProjectTriggerTypeCatalogServiceTests
     [InlineData("Scheduled", "DeployLatestRelease", ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployLatestRelease)]
     [InlineData("Scheduled", "DeployLatestReleaseToEnvironment", ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployLatestReleaseToEnvironment)]
     [InlineData("deploymenttarget", "autodeploy", ProjectTriggerTypes.DeploymentTarget, ProjectTriggerActions.AutoDeploy)]
+    [InlineData("externalfeed", "createrelease", ProjectTriggerTypes.ExternalFeed, ProjectTriggerActions.CreateRelease)]
+    [InlineData("gitrepository", "createrelease", ProjectTriggerTypes.GitRepository, ProjectTriggerActions.CreateRelease)]
     public void Get_MatchesIgnoringCase(string triggerType, string actionType, string expectedTriggerType, string expectedActionType)
     {
         var spec = _service.Get(triggerType, actionType);
@@ -73,7 +79,7 @@ public class ProjectTriggerTypeCatalogServiceTests
     [InlineData(null, "AutoDeploy")]
     [InlineData("Scheduled", "")]
     [InlineData("Unknown", "AutoDeploy")]
-    [InlineData("GitRepository", "CreateRelease")]
+    [InlineData("GitRepository", "AutoDeploy")]
     public void Get_ReturnsNullForUnknownOrUnregisteredCapability(string triggerType, string actionType)
     {
         _service.Get(triggerType, actionType).ShouldBeNull();
@@ -95,19 +101,27 @@ public class ProjectTriggerTypeCatalogServiceTests
             typeof(GitRepositoryTriggerHandler),
             typeof(ScheduledDeploymentTriggerHandler)
         ],
-        "register any new IProjectTriggerHandler in this guard and decide whether to add a matching IProjectTriggerTypeDescriptor");
+        "register any new IProjectTriggerHandler in this guard and add a matching IProjectTriggerTypeDescriptor");
 
         var descriptorTypes = typeof(IProjectTriggerTypeDescriptor).Assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IProjectTriggerTypeDescriptor).IsAssignableFrom(t))
             .OrderBy(t => t.FullName, StringComparer.Ordinal)
             .ToList();
 
-        descriptorTypes.ShouldBe([typeof(DeploymentTargetTriggerTypeDescriptor), typeof(ScheduledDeploymentTriggerTypeDescriptor)]);
+        descriptorTypes.ShouldBe(
+        [
+            typeof(DeploymentTargetTriggerTypeDescriptor),
+            typeof(ExternalFeedTriggerTypeDescriptor),
+            typeof(GitRepositoryTriggerTypeDescriptor),
+            typeof(ScheduledDeploymentTriggerTypeDescriptor)
+        ]);
 
         var handlers = new IProjectTriggerHandler[]
         {
             CreateScheduledHandler(),
-            CreateDeploymentTargetHandler()
+            CreateDeploymentTargetHandler(),
+            CreateExternalFeedHandler(),
+            CreateGitRepositoryHandler()
         };
         var registry = new ProjectTriggerRegistry(handlers);
 
@@ -161,9 +175,22 @@ public class ProjectTriggerTypeCatalogServiceTests
 
     private static ProjectTriggerTypeCatalogService CreateService()
     {
-        var registry = new ProjectTriggerRegistry([CreateScheduledHandler(), CreateDeploymentTargetHandler()]);
+        var registry = new ProjectTriggerRegistry(
+        [
+            CreateScheduledHandler(),
+            CreateDeploymentTargetHandler(),
+            CreateExternalFeedHandler(),
+            CreateGitRepositoryHandler()
+        ]);
 
-        return new ProjectTriggerTypeCatalogService(registry, [new ScheduledDeploymentTriggerTypeDescriptor(), new DeploymentTargetTriggerTypeDescriptor()]);
+        return new ProjectTriggerTypeCatalogService(
+            registry,
+            [
+                new ScheduledDeploymentTriggerTypeDescriptor(),
+                new DeploymentTargetTriggerTypeDescriptor(),
+                new ExternalFeedTriggerTypeDescriptor(),
+                new GitRepositoryTriggerTypeDescriptor()
+            ]);
     }
 
     private static ScheduledDeploymentTriggerHandler CreateScheduledHandler()
@@ -177,4 +204,10 @@ public class ProjectTriggerTypeCatalogServiceTests
 
     private static DeploymentTargetTriggerHandler CreateDeploymentTargetHandler() =>
         new(Mock.Of<IProjectTriggerAccess>(), Mock.Of<Squid.Core.Services.Identity.ICurrentUser>(), Mock.Of<IDeploymentTargetAutoDeploy>());
+
+    private static ExternalFeedTriggerHandler CreateExternalFeedHandler() =>
+        new(Mock.Of<ITriggerReleasePackageResolver>(), Mock.Of<IExternalFeedDataProvider>(), Mock.Of<IExternalFeedPackageVersionService>());
+
+    private static GitRepositoryTriggerHandler CreateGitRepositoryHandler() =>
+        new(Mock.Of<IGitRepositoryClient>(), Mock.Of<ITriggerReleasePackageResolver>(), new GitSourceSetting());
 }

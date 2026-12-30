@@ -56,10 +56,10 @@ public class HelmPackageVersionStrategy(ISquidHttpClientFactory httpClientFactor
             return strict ? FeedVersionListing.Failed([], $"the feed address '{ExternalFeedProbeUri.Redact(feed.FeedUri)}' is not a valid URL") : FeedVersionListing.Of([]);
 
         var indexUri = ExternalFeedProbeUri.AppendPath(baseUri, "index.yaml");
-        var headers = BuildAuthHeaders(feed) ?? [];
-        // The cap counts the bytes that reach the parser, so ask for the uncompressed representation instead of guessing at gzip sizes.
-        headers["Accept-Encoding"] = "identity";
-        var client = httpClientFactory.CreateClient(timeout: Timeout, headers: headers);
+        var headers = BuildAuthHeaders(feed);
+        var client = httpClientFactory is IExternalFeedHttpClientFactory safe
+            ? safe.CreateExternalFeedClient(timeout: Timeout, headers: headers)
+            : httpClientFactory.CreateClient(timeout: Timeout, headers: headers);
 
         using var response = await client.GetAsync(indexUri.ToString(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 

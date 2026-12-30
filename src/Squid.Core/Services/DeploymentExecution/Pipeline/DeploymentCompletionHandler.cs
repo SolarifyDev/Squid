@@ -327,13 +327,8 @@ public sealed class DeploymentCompletionHandler(
 
                 if (toState == TaskState.Success && ctx.DeployedToMachineIds != null && ctx.Deployment != null)
                 {
-                    var deployment = await deploymentDataProvider.GetDeploymentByIdAsync(ctx.Deployment.Id, cancellationToken).ConfigureAwait(false);
-
-                    if (deployment != null)
-                    {
-                        deployment.DeployedToMachineIds = JsonSerializer.Serialize(ctx.DeployedToMachineIds);
-                        await deploymentDataProvider.UpdateDeploymentAsync(deployment, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    }
+                    await deploymentDataProvider.SetDeployedToMachineIdsAsync(
+                        ctx.Deployment.Id, JsonSerializer.Serialize(ctx.DeployedToMachineIds), cancellationToken).ConfigureAwait(false);
                 }
 
                 pending = await AddCompletionIfRequiredAsync(ctx, recordSuccess, cancellationToken).ConfigureAwait(false);

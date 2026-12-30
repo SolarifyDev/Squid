@@ -121,10 +121,12 @@ public sealed partial class ProjectTriggerWorker
                 var now = _time.GetUtcNow();
                 run.Reason = preExecution.Reason;
 
-                if (preExecution.Defer)
+                if (preExecution.Defer && now - run.ObservedAt < TimeSpan.FromHours(1))
                     run.NextAttemptAt = now.AddMinutes(1);
                 else
                 {
+                    if (preExecution.Defer)
+                        run.Reason = "Timed out waiting for the active environment deployment to finish.";
                     run.Status = ProjectTriggerRunStatuses.Skipped;
                     run.CompletedAt = now;
                 }
@@ -143,7 +145,15 @@ public sealed partial class ProjectTriggerWorker
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            await dataProvider.RollbackActionAsync(run, ct).ConfigureAwait(false);
+            try
+            {
+                await dataProvider.RollbackActionAsync(run, ct).ConfigureAwait(false);
+            }
+            catch (Exception rollbackEx)
+            {
+                Log.Warning(rollbackEx, "Project trigger run {RunId} action savepoint rollback failed after {ErrorType}; leaving run pending for retry", run.Id, ex.GetType().Name);
+                throw;
+            }
 
             var failure = Failure(ex);
 
@@ -158,7 +168,8 @@ public sealed partial class ProjectTriggerWorker
             result.DeploymentId is <= 0 || result.TaskId is <= 0)
             throw new InvalidOperationException("Incomplete trigger business result.");
 
-        run.Attempts++;
+        // Give dispatch its own retry budget so transient DB retries during execution do not starve Hangfire queueing.
+        run.Attempts = result.TaskId.HasValue ? 0 : run.Attempts + 1;
         run.ReleaseId = result.ReleaseId;
         run.DeploymentId = result.DeploymentId;
         run.TaskId = result.TaskId;

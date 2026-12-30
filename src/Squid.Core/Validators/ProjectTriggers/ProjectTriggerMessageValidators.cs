@@ -68,3 +68,15 @@ public sealed class GetProjectTriggerHistoryRequestValidator : FluentMessageVali
         RuleFor(r => r.TriggerId).GreaterThan(0).WithMessage("A trigger ID is required.");
     }
 }
+
+public sealed class GetGitTriggerSourcesRequestValidator : FluentMessageValidator<GetGitTriggerSourcesRequest>
+{
+    public GetGitTriggerSourcesRequestValidator()
+    {
+        RuleFor(r => r.ProjectId).GreaterThan(0).WithMessage("A project ID is required.");
+        RuleFor(r => r.Take)
+            .InclusiveBetween(1, 500)
+            .When(r => r.Take.HasValue)
+            .WithMessage("Take must be between 1 and 500.");
+    }
+}

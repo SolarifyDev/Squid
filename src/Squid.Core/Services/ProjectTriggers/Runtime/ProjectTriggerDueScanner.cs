@@ -66,12 +66,13 @@ public sealed class ProjectTriggerDueScanner : IProjectTriggerDueScanner
         int limit,
         CancellationToken ct)
     {
-        var ordered = due.OrderBy(item => item.Trigger.At).ThenBy(item => item.Trigger.Id)
-            .ThenBy(item => item.Source.SourceKey, StringComparer.Ordinal).Take(limit);
-
-        // Keep the global batch limit. Each source has its own concurrency budget.
-        var counts = await Task.WhenAll(ordered.GroupBy(item => item.Source)
-            .Select(group => PollSourceAsync(observer, group.Key, group.Select(item => item.Trigger), ct))).ConfigureAwait(false);
+        // Give each polling source its own batch budget so slow external/Git polls cannot starve Scheduled triggers.
+        var counts = await Task.WhenAll(due.GroupBy(item => item.Source)
+            .Select(group => PollSourceAsync(
+                observer,
+                group.Key,
+                group.OrderBy(item => item.Trigger.At).ThenBy(item => item.Trigger.Id).Take(limit).Select(item => item.Trigger),
+                ct))).ConfigureAwait(false);
         return counts.Sum();
     }
 
@@ -83,7 +84,7 @@ public sealed class ProjectTriggerDueScanner : IProjectTriggerDueScanner
         var options = new ParallelOptions
         {
             CancellationToken = ct,
-            MaxDegreeOfParallelism = source.TriggerType == ProjectTriggerTypes.GitRepository ? 4 : 1
+            MaxDegreeOfParallelism = source.TriggerType is ProjectTriggerTypes.GitRepository or ProjectTriggerTypes.ExternalFeed ? 4 : 1
         };
 
         await Parallel.ForEachAsync(triggers, options, async (trigger, _) =>

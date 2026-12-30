@@ -51,7 +51,13 @@ public static class DockerRegistryAuthHelper
         return values;
     }
 
-    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, out Uri tokenEndpoint)
+    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, out Uri tokenEndpoint) =>
+        TryBuildDockerTokenEndpoint(response, registryBaseUri: null, scopeOverride: null, out tokenEndpoint);
+
+    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, string scopeOverride, out Uri tokenEndpoint) =>
+        TryBuildDockerTokenEndpoint(response, registryBaseUri: null, scopeOverride, out tokenEndpoint);
+
+    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, Uri registryBaseUri, string scopeOverride, out Uri tokenEndpoint)
     {
         tokenEndpoint = null;
 
@@ -67,41 +73,7 @@ public static class DockerRegistryAuthHelper
         if (!Uri.TryCreate(realm, UriKind.Absolute, out var realmUri))
             return false;
 
-        if (!IsAllowedTokenEndpoint(realmUri)) return false;
-
-        var builder = new UriBuilder(realmUri);
-        var queryParts = builder.Query.TrimStart('?')
-            .Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .ToList();
-
-        if (parameters.TryGetValue("service", out var service) && !string.IsNullOrWhiteSpace(service))
-            queryParts.Add($"service={Uri.EscapeDataString(service)}");
-
-        if (parameters.TryGetValue("scope", out var scope) && !string.IsNullOrWhiteSpace(scope))
-            queryParts.Add($"scope={Uri.EscapeDataString(scope)}");
-
-        builder.Query = string.Join("&", queryParts);
-        tokenEndpoint = builder.Uri;
-        return true;
-    }
-
-    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, string scopeOverride, out Uri tokenEndpoint)
-    {
-        tokenEndpoint = null;
-
-        var bearerChallenge = response.Headers.WwwAuthenticate
-            .FirstOrDefault(x => x.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase));
-        if (bearerChallenge == null)
-            return false;
-
-        var parameters = ParseChallengeParameters(bearerChallenge.Parameter);
-        if (!parameters.TryGetValue("realm", out var realm) || string.IsNullOrWhiteSpace(realm))
-            return false;
-
-        if (!Uri.TryCreate(realm, UriKind.Absolute, out var realmUri))
-            return false;
-
-        if (!IsAllowedTokenEndpoint(realmUri)) return false;
+        if (!IsAllowedTokenEndpoint(realmUri, registryBaseUri)) return false;
 
         var builder = new UriBuilder(realmUri);
         var queryParts = builder.Query.TrimStart('?')
@@ -121,51 +93,50 @@ public static class DockerRegistryAuthHelper
         return true;
     }
 
+    internal static bool IsSameOrigin(Uri left, Uri right) =>
+        left != null && right != null
+        && string.Equals(left.Scheme, right.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(left.DnsSafeHost.TrimEnd('.'), right.DnsSafeHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)
+        && left.Port == right.Port;
+
     /// <summary>
     /// Credentials are only sent to an HTTPS token service that is not named as, or addressed as, a loopback, link-local or private endpoint.
     /// A registry pointed at a hostile <c>WWW-Authenticate</c> realm cannot use it to make the server authenticate against itself or its intranet.
     /// </summary>
-    internal static bool IsAllowedTokenEndpoint(Uri uri)
+    internal static bool IsAllowedTokenEndpoint(Uri uri) => IsAllowedTokenEndpoint(uri, registryBaseUri: null);
+
+    /// <summary>
+    /// When the token realm shares the exact origin of the administrator-configured registry feed, self-hosted private-network
+    /// registries (including intranet IP literals or HTTP) remain usable while loopback, link-local, and cloud metadata stay blocked.
+    /// Cross-origin token realms always require HTTPS and a public address.
+    /// </summary>
+    internal static bool IsAllowedTokenEndpoint(Uri uri, Uri registryBaseUri)
     {
-        if (uri == null || !uri.IsAbsoluteUri
-            || !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        if (uri == null || !uri.IsAbsoluteUri || !string.IsNullOrEmpty(uri.UserInfo))
             return false;
 
-        var host = uri.DnsSafeHost;
-
-        // Bracketless host of an IPv6 literal, "localhost" and "auth.localhost" all resolve inside the host or the caller's own machine.
+        var host = uri.DnsSafeHost?.TrimEnd('.');
         if (string.IsNullOrWhiteSpace(host)
             || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
             || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        return !IPAddress.TryParse(host, out var address) || !IsPrivateAddress(address);
-    }
+        var sameOrigin = registryBaseUri != null && IsSameOrigin(registryBaseUri, uri);
 
-    private static bool IsPrivateAddress(IPAddress address)
-    {
-        if (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal) return true;
-
-        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        if (sameOrigin)
         {
-            if (!address.IsIPv4MappedToIPv6)
-            {
-                // fc00::/7 is the IPv6 counterpart of RFC 1918 space.
-                return (address.GetAddressBytes()[0] & 0xFE) == 0xFC;
-            }
+            if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return false;
 
-            address = address.MapToIPv4();
+            return !IPAddress.TryParse(host, out var sameOriginAddress)
+                || (!RestrictedAddresses.IsLoopback(sameOriginAddress) && !RestrictedAddresses.IsRestricted(sameOriginAddress));
         }
 
-        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+        if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
 
-        var bytes = address.GetAddressBytes();
-
-        return bytes[0] is 0 or 10 or 127
-            || bytes[0] == 169 && bytes[1] == 254
-            || bytes[0] == 172 && bytes[1] is >= 16 and <= 31
-            || bytes[0] == 192 && bytes[1] == 168
-            || bytes[0] == 100 && bytes[1] is >= 64 and <= 127;
+        return !IPAddress.TryParse(host, out var address) || RestrictedAddresses.IsPublic(address);
     }
 
     public static string ExtractBearerToken(string tokenJson)

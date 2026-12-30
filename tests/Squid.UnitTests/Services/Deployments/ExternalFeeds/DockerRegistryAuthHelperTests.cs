@@ -15,20 +15,37 @@ public class DockerRegistryAuthHelperTests
     [InlineData("https://[2001:4860:4860::8888]/token", true)]
     [InlineData("http://auth.example.com/token", false)]
     [InlineData("https://localhost/token", false)]
+    [InlineData("https://localhost./token", false)]
     [InlineData("https://auth.localhost/token", false)]
     [InlineData("https://127.0.0.1/token", false)]
     [InlineData("https://10.1.2.3/token", false)]
     [InlineData("https://172.16.4.4/token", false)]
     [InlineData("https://192.168.0.9/token", false)]
     [InlineData("https://169.254.169.254/latest/meta-data", false)]
+    [InlineData("https://168.63.129.16/token", false)]
     [InlineData("https://100.64.0.1/token", false)]
     [InlineData("https://0.0.0.0/token", false)]
+    [InlineData("https://[::]/token", false)]
     [InlineData("https://[::1]/token", false)]
+    [InlineData("https://[::127.0.0.1]/token", false)]
+    [InlineData("https://[64:ff9b::169.254.169.254]/token", false)]
     [InlineData("https://[fd00::1]/token", false)]
     [InlineData("https://[fe80::1]/token", false)]
+    [InlineData("https://user:pass@auth.example.com/token", false)]
     public void TokenEndpoint_OnlyAcceptsHttpsPublicAddresses(string realm, bool allowed)
     {
         DockerRegistryAuthHelper.IsAllowedTokenEndpoint(new Uri(realm)).ShouldBe(allowed);
+    }
+
+    [Theory]
+    [InlineData("https://10.0.1.5:5000/v2/", "https://10.0.1.5:5000/service/token", true)]
+    [InlineData("http://harbor.internal:5000/v2/", "http://harbor.internal:5000/service/token", true)]
+    [InlineData("https://10.0.1.5:5000/v2/", "https://10.0.1.6:5000/service/token", false)]
+    [InlineData("https://169.254.169.254/v2/", "https://169.254.169.254/token", false)]
+    [InlineData("https://127.0.0.1:5000/v2/", "https://127.0.0.1:5000/token", false)]
+    public void SameOriginPrivateRegistryTokenEndpoint_IsAllowedWhileLoopbackAndMetadataStayBlocked(string registry, string realm, bool allowed)
+    {
+        DockerRegistryAuthHelper.IsAllowedTokenEndpoint(new Uri(realm), new Uri(registry)).ShouldBe(allowed);
     }
 
     [Fact]

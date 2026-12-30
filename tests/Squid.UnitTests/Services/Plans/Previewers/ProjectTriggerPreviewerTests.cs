@@ -472,12 +472,88 @@ public class ProjectTriggerPreviewerTests
         preview2.Details.ShouldContain(d => d.Contains("resets trigger state"));
     }
 
+    [Fact]
+    public async Task UpdatePreview_SurfacesGitRepositoryAndExternalFeedChanges_EvenWhenNameAlsoChanges()
+    {
+        var gitTrigger = new ProjectTrigger
+        {
+            Id = 20,
+            ProjectId = 41,
+            SpaceId = 1,
+            Revision = 2,
+            Name = "Old Git Name",
+            TriggerType = ProjectTriggerTypes.GitRepository,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            ConfigurationJson = JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                channelId = 5,
+                repositories = new[] { new { url = "https://example.com/team/app.git", branch = "main" } }
+            })
+        };
+        _data.Setup(d => d.GetNoTrackingAsync(_project, 20, It.IsAny<CancellationToken>())).ReturnsAsync(gitTrigger);
+
+        var gitUpdate = new UpdateProjectTriggerCommand
+        {
+            ProjectId = 41,
+            TriggerId = 20,
+            ExpectedRevision = 2,
+            Name = "New Git Name",
+            TriggerType = ProjectTriggerTypes.GitRepository,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            Configuration = JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                channelId = 5,
+                repositories = new[] { new { url = "https://example.com/other/repo.git", branch = "release" } }
+            })
+        };
+
+        var gitPreview = new PlanOperationPreviewDto();
+        await new UpdateProjectTriggerPreviewer(BuildService()).PreviewAsync(gitUpdate, gitPreview, CancellationToken.None);
+
+        gitPreview.Details.ShouldContain(d => d.Contains("Name") && d.Contains("New Git Name"));
+        gitPreview.Details.ShouldContain(d => d.Contains("Git repositories") && d.Contains("https://example.com/other/repo.git") && d.Contains("release"));
+
+        var feedTrigger = new ProjectTrigger
+        {
+            Id = 21,
+            ProjectId = 41,
+            SpaceId = 1,
+            Revision = 1,
+            Name = "Old Feed Name",
+            TriggerType = ProjectTriggerTypes.ExternalFeed,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            ConfigurationJson = JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                channelId = 5,
+                sources = new[] { new { actionName = "Deploy", packageReferenceName = "web" } }
+            })
+        };
+        _data.Setup(d => d.GetNoTrackingAsync(_project, 21, It.IsAny<CancellationToken>())).ReturnsAsync(feedTrigger);
+
+        var disablePreview = new PlanOperationPreviewDto();
+        await new DisableProjectTriggerPreviewer(BuildService()).PreviewAsync(
+            new DisableProjectTriggerCommand { ProjectId = 41, TriggerId = 21, ExpectedRevision = 1 }, disablePreview, CancellationToken.None);
+
+        disablePreview.Details.ShouldAllBe(d => !d.Contains("first poll establishes"));
+    }
+
     private ProjectTriggerPreviewService BuildService()
     {
         var registry = new ProjectTriggerRegistry(
         [
             new ScheduledDeploymentTriggerHandler(_actionData.Object, Mock.Of<ITriggerDeploymentHistory>(), Mock.Of<ITriggerReleasePackageResolver>()),
-            new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>(), Mock.Of<IDeploymentTargetAutoDeploy>())
+            new DeploymentTargetTriggerHandler(Mock.Of<IProjectTriggerAccess>(), Mock.Of<ICurrentUser>(), Mock.Of<IDeploymentTargetAutoDeploy>()),
+            new Squid.Core.Services.ProjectTriggers.ExternalFeed.ExternalFeedTriggerHandler(
+                Mock.Of<ITriggerReleasePackageResolver>(),
+                Mock.Of<Squid.Core.Services.Deployments.ExternalFeeds.IExternalFeedDataProvider>(),
+                Mock.Of<Squid.Core.Services.Deployments.ExternalFeeds.IExternalFeedPackageVersionService>()),
+            new Squid.Core.Services.ProjectTriggers.GitRepositories.GitRepositoryTriggerHandler(
+                Mock.Of<Squid.Core.Services.ProjectTriggers.GitRepositories.IGitRepositoryClient>(),
+                Mock.Of<ITriggerReleasePackageResolver>(),
+                new Squid.Core.Settings.Git.GitSourceSetting())
         ]);
 
         return new ProjectTriggerPreviewService(_data.Object, _access.Object, registry, _authorization.Object, _projectAccess.Object, _user.Object);

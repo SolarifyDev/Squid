@@ -76,6 +76,7 @@ public class AgentContextDto
             "squid_list_project_trigger_types",
             "squid_describe_project_trigger_type",
             "Git repository discovery with ProjectTrigger_GetGitTriggerSources and GitRepository triggers on squid_plan_create_trigger",
+            "ExternalFeed package reference discovery with DeploymentProcess_GetPackageReferences and catalog descriptors for all four trigger types",
             "rich plan previews, protected-environment detection, drift stamping and confirmation details for project triggers"
         ]
     };

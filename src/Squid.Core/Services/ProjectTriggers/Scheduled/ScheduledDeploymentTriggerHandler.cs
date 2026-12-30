@@ -183,13 +183,23 @@ public sealed class ScheduledDeploymentTriggerHandler(
         var coalesced = due > firstDue;
         var (plan, reason) = await SelectActionAsync(definition, config, ct).ConfigureAwait(false);
         var occurrences = new List<TriggerOccurrence>();
+        const int maxOccurrencesPerScan = 8;
         do
         {
             var scheduledAt = due.Value;
             var evidence = JsonSerializer.Serialize(new { scheduledAt, firstDue });
             occurrences.Add(new TriggerOccurrence(FormattableString.Invariant($"schedule:{scheduledAt:O}"), evidence, plan, reason));
             due = clock.Next(scheduledAt);
-        } while (due <= now);
+        } while (due <= now && occurrences.Count < maxOccurrencesPerScan);
+
+        if (due <= now)
+        {
+            var latest = LatestDue(clock, due.Value, now);
+            var evidence = JsonSerializer.Serialize(new { scheduledAt = latest, firstDue });
+            occurrences.Add(new TriggerOccurrence(FormattableString.Invariant($"schedule:{latest:O}"), evidence, plan, reason));
+            due = clock.Next(latest);
+            coalesced = true;
+        }
 
         return new TriggerEvaluation(now.ToString("O", CultureInfo.InvariantCulture), occurrences,
             coalesced ? "Missed schedules were combined at the latest due time." : reason ?? "Scheduled deployment is due.", due);

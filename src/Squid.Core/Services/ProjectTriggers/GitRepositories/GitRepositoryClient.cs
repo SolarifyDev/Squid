@@ -39,7 +39,7 @@ public sealed class GitRepositoryClient(IGitRemoteReader reader, IGitCredentialR
 
         var credential = await ResolveCredentialsAsync(request, ct).ConfigureAwait(false);
         var source = new GitSource(GitRepositoryTriggerConfiguration.NormalizeUrl(request.Url), request.Branch, credential)
-            { RequireBranch = true, PublicOnly = true };
+            { RequireBranch = true, PublicOnly = true, OmitBlobs = true };
         var revision = await reader.ResolveAsync(source, ct).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(previousCommit) || string.Equals(revision.Commit, previousCommit, StringComparison.OrdinalIgnoreCase))

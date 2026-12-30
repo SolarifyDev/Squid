@@ -10,6 +10,9 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     internal static readonly Uri DockerHubRegistryBaseUri = new("https://registry-1.docker.io/v2/");
+    internal static readonly Uri GitLabRegistryBaseUri = new("https://registry.gitlab.com/v2/");
+    private const int MaxTagPageBytes = 16 * 1024 * 1024;
+    private const int MaxTokenResponseBytes = 64 * 1024;
 
     /// <summary>
     /// Tags-per-page hint asked of the registry. The reference distribution
@@ -69,6 +72,7 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     {
         var firstPageUrl = new Uri($"{v2Base.ToString().TrimEnd('/')}/{repo}/tags/list?n={MaxTagsPerPage}");
         var cap = PackageVersionEnumerationCap.Resolve();
+        var pageBudget = Math.Max(MaxPages, (cap / 10) + 1);
 
         var accumulated = new List<string>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -78,11 +82,11 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
 
         while (currentUri != null && accumulated.Count < cap)
         {
-            if (visited.Count >= MaxPages || !visited.Add(currentUri.AbsoluteUri))
+            if (visited.Count >= pageBudget || !visited.Add(currentUri.AbsoluteUri))
                 return strict ? FeedVersionListing.Failed(accumulated, DockerEnumerationLimit) : FeedVersionListing.Of(accumulated);
 
             var headers = BuildAuthHeaders(feed, bearerToken);
-            var client = httpClientFactory.CreateClient(timeout: Timeout, headers: headers);
+            var client = CreateClient(headers);
 
             using var response = await client.GetAsync(currentUri.ToString(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
@@ -101,7 +105,12 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
             if (!response.IsSuccessStatusCode)
                 return strict ? FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response)) : FeedVersionListing.Of(accumulated);
 
-            var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var (bodyOk, json) = await TryReadBoundedStringAsync(response.Content, MaxTagPageBytes, ct).ConfigureAwait(false);
+
+            if (!bodyOk)
+                return strict
+                    ? FeedVersionListing.Failed(accumulated, "Docker registry response exceeded the maximum allowed size.")
+                    : FeedVersionListing.Of(accumulated);
 
             List<string> page;
             try
@@ -134,7 +143,7 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
             if (nextLink == LinkHeaderParser.NextLinkStatus.Missing)
                 return FeedVersionListing.Of(accumulated);
 
-            if (!IsSameOrigin(currentUri, nextUri))
+            if (!IsSameOrigin(currentUri, nextUri) || !string.IsNullOrEmpty(nextUri.UserInfo))
                 return strict
                     ? FeedVersionListing.Failed(accumulated, "Docker registry returned a cross-origin next-page link.")
                     : FeedVersionListing.Of(accumulated);
@@ -172,12 +181,15 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     {
         var scope = $"repository:{repo}:pull";
 
-        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, scope, out var tokenEndpoint)
-            || !string.IsNullOrEmpty(tokenEndpoint.UserInfo)
-            || !(IsSameOrigin(registry, tokenEndpoint) || IsDockerHubTokenEndpoint(registry, tokenEndpoint)))
+        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, registry, scope, out var tokenEndpoint)
+            || !string.IsNullOrEmpty(tokenEndpoint.UserInfo))
             return null;
 
-        var (success, token) = await RequestBearerTokenAsync(feed, tokenEndpoint, ct).ConfigureAwait(false);
+        var sameOrigin = IsSameOrigin(registry, tokenEndpoint);
+        if (!(sameOrigin || IsDockerHubTokenEndpoint(registry, tokenEndpoint) || IsGitLabTokenEndpoint(registry, tokenEndpoint)))
+            return null;
+
+        var (success, token) = await RequestBearerTokenAsync(feed, tokenEndpoint, publicOnly: !sameOrigin, ct).ConfigureAwait(false);
 
         return success ? token : null;
     }
@@ -186,9 +198,13 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         IsSameOrigin(registry, DockerHubRegistryBaseUri) && tokenEndpoint.IsDefaultPort
         && string.Equals(tokenEndpoint.IdnHost, "auth.docker.io", StringComparison.OrdinalIgnoreCase);
 
-    private async Task<(bool Success, string Token)> RequestBearerTokenAsync(ExternalFeed feed, Uri tokenEndpoint, CancellationToken ct)
+    private static bool IsGitLabTokenEndpoint(Uri registry, Uri tokenEndpoint) =>
+        IsSameOrigin(registry, GitLabRegistryBaseUri) && tokenEndpoint.IsDefaultPort
+        && string.Equals(tokenEndpoint.IdnHost, "gitlab.com", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<(bool Success, string Token)> RequestBearerTokenAsync(ExternalFeed feed, Uri tokenEndpoint, bool publicOnly, CancellationToken ct)
     {
-        var client = httpClientFactory.CreateClient(timeout: Timeout);
+        var client = CreateClient(headers: null, publicOnly: publicOnly);
         using var tokenRequest = new HttpRequestMessage(HttpMethod.Get, tokenEndpoint);
 
         if (DockerRegistryAuthHelper.HasCredentials(feed))
@@ -201,10 +217,40 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
 
         if (!tokenResponse.IsSuccessStatusCode) return (false, null);
 
-        var tokenJson = await tokenResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var (ok, tokenJson) = await TryReadBoundedStringAsync(tokenResponse.Content, MaxTokenResponseBytes, ct).ConfigureAwait(false);
+        if (!ok) return (false, null);
+
         var token = DockerRegistryAuthHelper.ExtractBearerToken(tokenJson);
 
         return string.IsNullOrWhiteSpace(token) ? (false, null) : (true, token);
+    }
+
+    private HttpClient CreateClient(Dictionary<string, string> headers = null, bool publicOnly = false) =>
+        httpClientFactory is IExternalFeedHttpClientFactory safe
+            ? safe.CreateExternalFeedClient(timeout: Timeout, headers: headers, publicOnly: publicOnly)
+            : httpClientFactory.CreateClient(timeout: Timeout, headers: headers);
+
+    private static async Task<(bool Ok, string Content)> TryReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength > maxBytes) return (false, null);
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        var total = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
+            if (read == 0) break;
+
+            total += read;
+            if (total > maxBytes) return (false, null);
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return (true, System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
     }
 
     private static Dictionary<string, string> BuildAuthHeaders(ExternalFeed feed, string bearerToken)

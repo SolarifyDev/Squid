@@ -5,11 +5,18 @@ CREATE TABLE IF NOT EXISTS project_trigger_deployment_target_event
     execution_revision integer NOT NULL,
     occurred_at timestamptz NOT NULL,
     evidence_json jsonb NOT NULL,
-    next_attempt_at timestamptz NOT NULL DEFAULT now()
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    attempts integer NOT NULL DEFAULT 0
 );
+
+ALTER TABLE project_trigger_deployment_target_event
+    ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS ix_project_trigger_deployment_target_event_due
     ON project_trigger_deployment_target_event (next_attempt_at, id);
+
+CREATE INDEX IF NOT EXISTS ix_project_trigger_deployment_target_event_trigger
+    ON project_trigger_deployment_target_event (trigger_id);
 
 CREATE INDEX IF NOT EXISTS ix_project_trigger_active_deployment_target
     ON project_trigger (space_id)

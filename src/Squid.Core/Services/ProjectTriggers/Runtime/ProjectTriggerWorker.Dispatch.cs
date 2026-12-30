@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Jobs;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -30,9 +31,29 @@ public sealed partial class ProjectTriggerWorker
     {
         var now = _time.GetUtcNow();
 
-        if (run.TaskId is not > 0 || !await dataProvider.TaskExistsAsync(run.TaskId.Value, ct).ConfigureAwait(false))
+        if (run.TaskId is not > 0)
         {
             ProjectTriggerRunPolicy.RecordFailure(run, now, "The committed deployment task is unavailable.", retryable: false);
+
+            return;
+        }
+
+        var taskState = await dataProvider.GetTaskStateAsync(run.TaskId.Value, ct).ConfigureAwait(false);
+
+        if (taskState == null)
+        {
+            ProjectTriggerRunPolicy.RecordFailure(run, now, "The committed deployment task is unavailable.", retryable: false);
+
+            return;
+        }
+
+        if (TaskState.IsTerminal(taskState))
+        {
+            run.Status = ProjectTriggerRunStatuses.Skipped;
+            run.CompletedAt = now;
+            run.Reason = string.Equals(taskState, TaskState.Cancelled, StringComparison.OrdinalIgnoreCase)
+                ? "The deployment task was already cancelled."
+                : "The deployment task is already completed.";
 
             return;
         }
@@ -40,9 +61,16 @@ public sealed partial class ProjectTriggerWorker
         var jobId = OfferTask(scope.Resolve<ISquidBackgroundJobClient>(), run.TaskId.Value, ct);
 
         if (string.IsNullOrWhiteSpace(jobId))
+        {
             ProjectTriggerRunPolicy.RecordFailure(run, now, "Queue submission was not confirmed.", retryable: true);
+
+            if (run.Status == ProjectTriggerRunStatuses.Failed)
+                await dataProvider.FailPendingTaskAsync(run.TaskId.Value, "Queue submission for this trigger deployment failed after repeated attempts.", ct).ConfigureAwait(false);
+        }
         else
+        {
             await AcknowledgeAsync(dataProvider, run, jobId, now, ct).ConfigureAwait(false);
+        }
     }
 
     private static string OfferTask(ISquidBackgroundJobClient jobs, int taskId, CancellationToken ct)
@@ -52,7 +80,7 @@ public sealed partial class ProjectTriggerWorker
         try
         {
             return jobs.Enqueue<IDeploymentTaskExecutor>(
-                executor => executor.ProcessAsync(taskId, CancellationToken.None, false));
+                executor => executor.ProcessAsync(taskId, CancellationToken.None));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

@@ -64,8 +64,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
             throw new InvalidOperationException("External feed versions must be resolved before the trigger's business transaction.");
 
         var supplied = ValidatePins(inputs, plan.SelectedPackages);
-        var strict = definition.TriggerType == ProjectTriggerTypes.ExternalFeed;
-        var selections = await ResolveSelectionsAsync(inputs, supplied, observedListings, strict, ct);
+        var selections = await ResolveSelectionsAsync(inputs, supplied, observedListings, ct);
 
         plan.SelectedPackages = selections;
         plan.PackageReferenceFingerprint = TriggerPackageReferences.Fingerprint(inputs.References);
@@ -73,7 +72,7 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
 
     private async Task<List<CreateReleaseSelectedPackageDto>> ResolveSelectionsAsync(
         TriggerReleaseInputs inputs, Dictionary<(string, string), CreateReleaseSelectedPackageDto> supplied,
-        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings, bool strict, CancellationToken ct)
+        IReadOnlyDictionary<(int FeedId, string PackageId), FeedVersionListing> observedListings, CancellationToken ct)
     {
         var selections = new List<CreateReleaseSelectedPackageDto>();
         var available = observedListings == null
@@ -84,11 +83,12 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
         {
             supplied.TryGetValue(Key(reference.ActionName, reference.PackageReferenceName), out var observed);
 
-            var candidates = await GetAvailableVersionsAsync(reference, available, strict, ct).ConfigureAwait(false);
+            var candidates = await GetAvailableVersionsAsync(reference, available, ct).ConfigureAwait(false);
 
-            var version = candidates.FirstOrDefault(candidate => (observed == null || candidate == observed.Version)
-                && (strict ? IsAutomaticCandidate(reference.ActionName, candidate, inputs.Rules)
-                    : IsAllowed(reference.ActionName, candidate, inputs.Rules)));
+            var version = candidates.FirstOrDefault(candidate =>
+                observed != null
+                    ? candidate == observed.Version && IsAllowed(reference.ActionName, candidate, inputs.Rules)
+                    : IsAutomaticCandidate(reference.ActionName, candidate, inputs.Rules));
 
             if (version == null)
                 throw new TriggerActionRejectedException("No version from the bound feed satisfies the observed package selection and Channel rules.");
@@ -113,16 +113,13 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
     private async Task<List<string>> GetAvailableVersionsAsync(
         TriggerPackageReference reference,
         Dictionary<(int FeedId, string PackageId), FeedVersionListing> available,
-        bool strict, CancellationToken ct)
+        CancellationToken ct)
     {
         var key = (reference.FeedId, reference.PackageId);
 
         if (!available.TryGetValue(key, out var listing))
         {
-            listing = strict
-                ? await _versions.ReadAllVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false)
-                : FeedVersionListing.Of((await _versions.ListVersionsAsync(reference.FeedId, reference.PackageId,
-                    PackageVersionEnumerationCap.Resolve(), true, null, ct).ConfigureAwait(false)).Versions);
+            listing = await _versions.ReadAllVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false);
             available.Add(key, listing);
         }
 
@@ -204,9 +201,13 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
 
         foreach (var action in actions)
         {
+            var actionProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in properties[action.Id])
+                actionProperties[property.PropertyName] = property.PropertyValue;
+
             var actionReferences = TriggerPackageReferences.ReadAction(
                 action.Name,
-                properties[action.Id].ToDictionary(p => p.PropertyName, p => p.PropertyValue),
+                actionProperties,
                 action.ActionType,
                 skipDynamic);
 

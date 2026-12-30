@@ -19,6 +19,7 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
 {
     private const string BranchRefPrefix = "refs/heads/";
     private const string PinnedConnectionKey = "http.curloptResolve";
+    private static volatile bool _canPinVerified;
 
     private sealed record Remote(string Url, GitProcessOptions Options, string Directory);
 
@@ -50,7 +51,7 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
         {
             var remote = await ConnectAsync(source, directory, ct).ConfigureAwait(false);
             var found = await FindAsync(remote, source, ct).ConfigureAwait(false);
-            var commit = await DownloadAsync(remote with { Url = found.Url }, found, depth, ct).ConfigureAwait(false);
+            var commit = await DownloadAsync(remote with { Url = found.Url }, found, depth, source.OmitBlobs, ct).ConfigureAwait(false);
 
             return new GitFetchedRepository(directory, new GitRevision(found.Url, found.Reference, commit), setting.CommandTimeout);
         }
@@ -84,10 +85,14 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
     // An older Git ignores the key without a word and would connect to whatever the name resolves to by then.
     private async Task EnsureCanPinAsync(string directory, CancellationToken ct)
     {
+        if (_canPinVerified) return;
+
         var known = await GitProcess.RunAsync(directory, ["help", "--config"], new GitProcessOptions(setting.CommandTimeout), ct).ConfigureAwait(false);
 
         if (!known.Output.Split('\n').Any(line => line.Trim().Equals(PinnedConnectionKey, StringComparison.OrdinalIgnoreCase)))
             throw new GitSourceException(GitSourceErrorKind.GitUnavailable);
+
+        _canPinVerified = true;
     }
 
     private static async Task<Found> FindAsync(Remote remote, GitSource source, CancellationToken ct)
@@ -169,10 +174,35 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
     }
 
     // The commit comes from what arrived, not from the listing: the branch may have moved in between.
-    private static async Task<string> DownloadAsync(Remote remote, Found found, int depth, CancellationToken ct)
+    private static async Task<string> DownloadAsync(Remote remote, Found found, int depth, bool omitBlobs, CancellationToken ct)
     {
         await RunRemoteAsync(remote, ["init", "--quiet", "--bare", "--template="], ct).ConfigureAwait(false);
-        await RunRemoteAsync(remote, ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--", remote.Url, found.Name], ct).ConfigureAwait(false);
+
+        if (omitBlobs)
+        {
+            var filtered = await GitProcess.RunAsync(
+                remote.Directory,
+                ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--filter=blob:none", "--", remote.Url, found.Name],
+                remote.Options, ct).ConfigureAwait(false);
+
+            if (filtered.ExitCode != 0)
+            {
+                var filterUnsupported = filtered.Error.Contains("filter", StringComparison.OrdinalIgnoreCase);
+
+                if (!filterUnsupported)
+                {
+                    var kind = GitFailure.KindOf(filtered.Error, remote.Options.AuthorizationHeader != null);
+                    Log.Warning("Git fetch failed for {Host} with exit code {ExitCode}: {Kind}", new Uri(remote.Url).IdnHost, filtered.ExitCode, kind);
+                    throw new GitSourceException(kind);
+                }
+
+                await RunRemoteAsync(remote, ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--", remote.Url, found.Name], ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            await RunRemoteAsync(remote, ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--", remote.Url, found.Name], ct).ConfigureAwait(false);
+        }
 
         return (await RunRemoteAsync(remote, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], ct).ConfigureAwait(false)).Trim();
     }

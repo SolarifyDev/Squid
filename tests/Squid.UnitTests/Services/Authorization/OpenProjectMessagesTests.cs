@@ -15,7 +15,7 @@ public class OpenProjectMessagesTests
 {
     private static readonly string[] ForEveryMember =
     [
-        "GetGitTriggerSourcesRequest", "GetMyProjectPermissionsRequest", "GetProjectGroupRequest", "GetProjectGroupsRequest", "GetProjectProgressionRequest", "GetProjectRequest", "GetProjectSummariesRequest",
+        "GetMyProjectPermissionsRequest", "GetProjectGroupRequest", "GetProjectGroupsRequest", "GetProjectProgressionRequest", "GetProjectRequest", "GetProjectSummariesRequest",
         "GetProjectTriggerHistoryRequest", "GetProjectTriggerRequest", "GetProjectTriggerTypesRequest", "GetProjectTriggersRequest", "GetProjectsRequest",
         "GetReleaseDetailRequest", "GetReleaseProgressionRequest", "GetReleasesRequest", "ListProjectGroupsRequest", "ListProjectsRequest", "ListReleasesRequest"
     ];

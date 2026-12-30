@@ -41,18 +41,30 @@ public sealed partial class ProjectTriggerWorker : IProjectTriggerWorker
 
         var candidates = await FindDueAsync(status, limit, ct).ConfigureAwait(false);
         var processed = 0;
+        Exception firstError = null;
 
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
 
-            await using var scope = ProjectTriggerExecutionUser.BeginScope(_lifetimeScope, candidate.ExecutionUserId);
-            var changed = status == ProjectTriggerRunStatuses.Pending
-                ? await ExecuteOneAsync(scope, candidate, ct).ConfigureAwait(false)
-                : await DispatchOneAsync(scope, candidate.Id, ct).ConfigureAwait(false);
+            try
+            {
+                await using var scope = ProjectTriggerExecutionUser.BeginScope(_lifetimeScope, candidate.ExecutionUserId);
+                var changed = status == ProjectTriggerRunStatuses.Pending
+                    ? await ExecuteOneAsync(scope, candidate, ct).ConfigureAwait(false)
+                    : await DispatchOneAsync(scope, candidate.Id, ct).ConfigureAwait(false);
 
-            if (changed) processed++;
+                if (changed) processed++;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                firstError ??= ex;
+                Log.Warning(ex, "Project trigger run {RunId} ({Status}) failed unexpectedly during batch processing", candidate.Id, status);
+            }
         }
+
+        if (processed == 0 && firstError != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(firstError);
 
         return processed;
     }

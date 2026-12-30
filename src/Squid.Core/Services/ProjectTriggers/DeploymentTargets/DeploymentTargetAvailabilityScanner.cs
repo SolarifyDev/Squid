@@ -1,6 +1,9 @@
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json;
+using FluentValidation;
 using Squid.Core.Persistence;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -13,6 +16,8 @@ public interface IDeploymentTargetAvailabilityScanner : IScopedDependency
 
 public sealed class DeploymentTargetAvailabilityScanner(ILifetimeScope scope) : IDeploymentTargetAvailabilityScanner
 {
+    internal const int MaxEventAttempts = 5;
+
     public async Task ScanAsync(int limit, CancellationToken ct = default)
     {
         for (var i = 0; i < limit; i++)
@@ -21,7 +26,7 @@ public sealed class DeploymentTargetAvailabilityScanner(ILifetimeScope scope) : 
             var db = deliveryScope.Resolve<SquidDbContext>();
             await using var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
             var events = await db.Database.SqlQuery<AvailabilityEvent>($"""
-                SELECT id, trigger_id, execution_revision, occurred_at,
+                SELECT id, trigger_id, execution_revision, occurred_at, attempts,
                        (evidence_json || jsonb_build_object('eventId', id))::text AS evidence_json
                 FROM project_trigger_deployment_target_event
                 WHERE next_attempt_at <= now()
@@ -39,21 +44,36 @@ public sealed class DeploymentTargetAvailabilityScanner(ILifetimeScope scope) : 
                 await deliveryScope.Resolve<ProjectTriggerObserver>()
                     .ObserveAsync(availability.TriggerId, availability.ExecutionRevision, observation, ct).ConfigureAwait(false);
             }
-            catch (PermissionDeniedException)
+            catch (Exception ex) when (ex is PermissionDeniedException or ValidationException
+                or ProjectTriggerConfigurationException or ProjectTriggerNotFoundException or JsonException)
             {
-                // The observer has already recorded the authorization denial for this source.
+                // Permanent error or authorization denial; delete the event so it cannot retry forever.
+                Log.Warning("Deployment target availability event {EventId} discarded due to non-retryable error ({ErrorType})",
+                    availability.Id, ex.GetType().Name);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                Log.Warning("Deployment target availability event {EventId} could not be observed ({ErrorType})",
-                    availability.Id, ex.GetType().Name);
+                var nextAttempts = availability.Attempts + 1;
 
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    UPDATE project_trigger_deployment_target_event SET next_attempt_at = now() + interval '5 minutes'
-                    WHERE id = {availability.Id}
-                    """, ct).ConfigureAwait(false);
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-                continue;
+                if (nextAttempts >= MaxEventAttempts)
+                {
+                    Log.Warning("Deployment target availability event {EventId} exhausted {Attempts} attempts ({ErrorType}); discarding",
+                        availability.Id, nextAttempts, ex.GetType().Name);
+                }
+                else
+                {
+                    Log.Warning("Deployment target availability event {EventId} could not be observed (attempt {Attempt}, {ErrorType})",
+                        availability.Id, nextAttempts, ex.GetType().Name);
+
+                    var backoffMinutes = Math.Min(60, 5 * nextAttempts);
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        UPDATE project_trigger_deployment_target_event
+                        SET attempts = {nextAttempts}, next_attempt_at = now() + make_interval(mins => {backoffMinutes})
+                        WHERE id = {availability.Id}
+                        """, ct).ConfigureAwait(false);
+                    await transaction.CommitAsync(ct).ConfigureAwait(false);
+                    continue;
+                }
             }
 
             await db.Database.ExecuteSqlInterpolatedAsync(
@@ -72,6 +92,8 @@ public sealed class DeploymentTargetAvailabilityScanner(ILifetimeScope scope) : 
         public int ExecutionRevision { get; set; }
         [Column("occurred_at")]
         public DateTimeOffset OccurredAt { get; set; }
+        [Column("attempts")]
+        public int Attempts { get; set; }
         [Column("evidence_json")]
         public string EvidenceJson { get; set; }
     }

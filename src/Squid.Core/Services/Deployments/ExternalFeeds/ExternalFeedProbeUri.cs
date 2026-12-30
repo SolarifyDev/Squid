@@ -44,10 +44,14 @@ public static class ExternalFeedProbeUri
         if (schemeEnd < 0) return rawFeedUri;
 
         var authorityStart = schemeEnd + 2;
-        var at = rawFeedUri.IndexOf('@', authorityStart);
+        var authorityEnd = rawFeedUri.IndexOfAny(['/', '?', '#'], authorityStart);
+        var authoritySpan = authorityEnd < 0
+            ? rawFeedUri.AsSpan(authorityStart)
+            : rawFeedUri.AsSpan(authorityStart, authorityEnd - authorityStart);
+        var relativeAt = authoritySpan.LastIndexOf('@');
 
-        return at < 0 ? rawFeedUri
-            : string.Concat(rawFeedUri.AsSpan(0, authorityStart), rawFeedUri.AsSpan(at + 1));
+        return relativeAt < 0 ? rawFeedUri
+            : string.Concat(rawFeedUri.AsSpan(0, authorityStart), rawFeedUri.AsSpan(authorityStart + relativeAt + 1));
     }
 
     public static Uri AppendPath(Uri normalizedBaseUri, string relativePath)    {

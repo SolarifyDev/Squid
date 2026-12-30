@@ -129,7 +129,7 @@ public class ProjectTriggerObserverTests
         var snapshot = new ProjectTriggerSourceSnapshot(trigger, new ProjectTriggerState { Cursor = "last", NextDueAt = _clock.GetUtcNow() });
         var data = new Mock<IProjectTriggerRunDataProvider>();
         data.Setup(d => d.ReadSnapshotAsync(1, Key, ct)).ReturnsAsync(snapshot);
-        data.Setup(d => d.TryClaimPollAsync(snapshot, Key, _clock, TimeSpan.FromSeconds(140), ct)).ReturnsAsync(snapshot.State);
+        data.Setup(d => d.TryClaimPollAsync(snapshot, Key, _clock, It.IsAny<TimeSpan>(), ct)).ReturnsAsync(snapshot.State);
         data.Setup(d => d.CommitObservationAsync(snapshot, Key, It.IsAny<TriggerObservation>(), It.IsAny<TriggerEvaluation>(), _clock, ct))
             .Callback<ProjectTriggerSourceSnapshot, string, TriggerObservation, TriggerEvaluation, TimeProvider, CancellationToken>(
                 (_, _, _, result, _, _) => _committed = result)

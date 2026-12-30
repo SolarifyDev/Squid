@@ -10,6 +10,9 @@ public sealed record GitSource(string Url, string Reference = null, GitCredentia
 
     /// <summary>For an address typed by somebody who may not look into the server's network: only public addresses are reached, and hosts an administrator trusts.</summary>
     public bool PublicOnly { get; init; }
+
+    /// <summary>When true, requests a blobless partial fetch (<c>--filter=blob:none</c>) when supported by the remote (for commit/tree/path-diff inspection).</summary>
+    public bool OmitBlobs { get; init; }
 }
 
 /// <summary>A class, not a record: a generated ToString would print the password into any log it reaches.</summary>

@@ -61,7 +61,7 @@ public class AutoDeployService(
                 release.Id, environmentId);
 
             backgroundJobClient.Enqueue<IDeploymentTaskExecutor>(
-                executor => executor.ProcessAsync(0, CancellationToken.None, false),
+                executor => executor.ProcessAsync(0, CancellationToken.None),
                 queue: "deployment");
         }
     }

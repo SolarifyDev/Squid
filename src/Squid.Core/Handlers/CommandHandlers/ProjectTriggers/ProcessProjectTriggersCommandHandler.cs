@@ -27,13 +27,32 @@ public sealed class ProcessProjectTriggersCommandHandler(IProjectTriggerDueScann
         int executed, dispatched;
         do
         {
+            Exception executeError = null;
+            executed = 0;
+            dispatched = 0;
+
             try
             {
                 executed = await worker.ExecutePendingAsync(batchSize, cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception ex)
+            {
+                executeError = ex;
+                throw;
+            }
             finally
             {
-                dispatched = await worker.DispatchPendingAsync(batchSize, cancellationToken).ConfigureAwait(false);
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        dispatched = await worker.DispatchPendingAsync(batchSize, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception dispatchEx) when (executeError != null)
+                    {
+                        Log.Warning(dispatchEx, "DispatchPendingAsync failed after ExecutePendingAsync threw {ErrorType}", executeError.GetType().Name);
+                    }
+                }
             }
         } while ((executed == batchSize || dispatched == batchSize) && Stopwatch.GetElapsedTime(started) < TimeSpan.FromMinutes(1));
     }

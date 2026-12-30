@@ -125,7 +125,7 @@ public sealed class GitTriggerSourceService : IGitTriggerSourceService
         var exact = properties.FirstOrDefault(p => string.Equals(p.Name, exactName, StringComparison.OrdinalIgnoreCase)).Value;
         if (!string.IsNullOrWhiteSpace(exact)) return exact;
 
-        var suffix = properties.FirstOrDefault(p =>
+        var suffix = properties.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Value) &&
             p.Name != null && suffixes.Any(s => p.Name.EndsWith(s, StringComparison.OrdinalIgnoreCase))).Value;
         if (!string.IsNullOrWhiteSpace(suffix)) return suffix;
 

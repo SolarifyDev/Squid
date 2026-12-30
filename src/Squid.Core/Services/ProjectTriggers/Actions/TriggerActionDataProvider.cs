@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Enums;
 
@@ -93,19 +94,31 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
             .Select(r => (int?)r.Id).FirstOrDefaultAsync(ct);
     }
 
-    public Task<bool> IsFirstPhaseEnvironmentAsync(int spaceId, int projectId, int channelId, int environmentId, CancellationToken ct)
+    public async Task<bool> IsFirstPhaseEnvironmentAsync(int spaceId, int projectId, int channelId, int environmentId, CancellationToken ct)
     {
-        var firstPhase = from project in _repository.QueryNoTracking<Project>(p => p.Id == projectId && p.SpaceId == spaceId)
-                         join channel in _repository.QueryNoTracking<Channel>(c => c.Id == channelId && c.SpaceId == spaceId)
-                             on project.Id equals channel.ProjectId
-                         join lifecycle in _repository.QueryNoTracking<Lifecycle>(l => l.SpaceId == spaceId)
-                             on (channel.LifecycleId ?? project.LifecycleId) equals lifecycle.Id
-                         join phase in _repository.QueryNoTracking<LifecyclePhase>() on lifecycle.Id equals phase.LifecycleId
-                         orderby phase.SortOrder, phase.Id
-                         select phase.Id;
+        var lifecycleId = await (
+            from project in _repository.QueryNoTracking<Project>(p => p.Id == projectId && p.SpaceId == spaceId)
+            join channel in _repository.QueryNoTracking<Channel>(c => c.Id == channelId && c.SpaceId == spaceId)
+                on project.Id equals channel.ProjectId
+            join lifecycle in _repository.QueryNoTracking<Lifecycle>(l => l.SpaceId == spaceId)
+                on (channel.LifecycleId ?? project.LifecycleId) equals lifecycle.Id
+            select (int?)lifecycle.Id).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
-        return _repository.QueryNoTracking<LifecyclePhaseEnvironment>(e => e.EnvironmentId == environmentId)
-            .AnyAsync(e => firstPhase.Take(1).Contains(e.PhaseId), ct);
+        if (!lifecycleId.HasValue) return false;
+
+        var phases = await _repository.QueryNoTracking<LifecyclePhase>(p => p.LifecycleId == lifecycleId.Value)
+            .OrderBy(p => p.SortOrder).ThenBy(p => p.Id)
+            .ToListAsync(ct).ConfigureAwait(false);
+
+        if (phases.Count == 0) return false;
+
+        var phaseIds = phases.Select(p => p.Id).ToList();
+        var phaseEnvironments = await _repository.QueryNoTracking<LifecyclePhaseEnvironment>(e => phaseIds.Contains(e.PhaseId))
+            .ToListAsync(ct).ConfigureAwait(false);
+
+        var progression = LifecycleProgressionEvaluator.EvaluatePhases(phases, phaseEnvironments, []);
+
+        return progression.AllowedEnvironmentIds.Contains(environmentId);
     }
 
     public async Task<int> CountEnvironmentsAsync(int spaceId, int[] environmentIds, CancellationToken ct)

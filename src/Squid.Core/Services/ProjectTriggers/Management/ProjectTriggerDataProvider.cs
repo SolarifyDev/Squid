@@ -12,6 +12,8 @@ public interface IProjectTriggerDataProvider : IScopedDependency
 {
     Task AddAsync(ProjectTrigger trigger, CancellationToken ct);
 
+    Task AddAsync(ProjectTrigger trigger, Func<ProjectTrigger, ProjectTriggerState> createInitialState, CancellationToken ct);
+
     Task<ProjectTrigger> GetForEditAsync(Project project, int triggerId, CancellationToken ct);
 
     Task SaveRevisionAsync(
@@ -57,10 +59,28 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         _unitOfWork = unitOfWork;
     }
 
-    public async Task AddAsync(ProjectTrigger trigger, CancellationToken ct)
+    public Task AddAsync(ProjectTrigger trigger, CancellationToken ct) => AddAsync(trigger, null, ct);
+
+    public async Task AddAsync(
+        ProjectTrigger trigger, Func<ProjectTrigger, ProjectTriggerState> createInitialState, CancellationToken ct)
     {
+        var needsTransaction = createInitialState != null && _repository.Database.CurrentTransaction == null;
+        await using var transaction = needsTransaction
+            ? await _repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false)
+            : null;
+
         await _repository.InsertAsync(trigger, ct).ConfigureAwait(false);
         await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        var initialState = createInitialState?.Invoke(trigger);
+        if (initialState != null)
+        {
+            await _repository.InsertAsync(initialState, ct).ConfigureAwait(false);
+            await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+
+        if (transaction != null)
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<ProjectTrigger> GetForEditAsync(Project project, int triggerId, CancellationToken ct)
@@ -76,7 +96,8 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
         // Take the concurrency-checked row lock before removing cursors. Runs keep their occurrence keys.
         try
         {
-            await using var transaction = resetState
+            var needsTransaction = resetState && _repository.Database.CurrentTransaction == null;
+            await using var transaction = needsTransaction
                 ? await _repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false)
                 : null;
 
@@ -94,7 +115,8 @@ public sealed class ProjectTriggerDataProvider : IProjectTriggerDataProvider
                     await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
                 }
 
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                if (transaction != null)
+                    await transaction.CommitAsync(ct).ConfigureAwait(false);
             }
         }
         catch (DbUpdateConcurrencyException)

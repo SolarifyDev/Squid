@@ -79,6 +79,15 @@ internal sealed class ScheduledDeploymentClock
 
         if (!CronExpression.TryParse(expression, CronFormat.IncludeSeconds, out _cron))
             throw new ProjectTriggerConfigurationException("Invalid deployment cron expression.");
+
+        if (configuration.Schedule is CronDeploymentSchedule)
+        {
+            var probe = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var first = _cron.GetNextOccurrence(probe, inclusive: true);
+            if (first.HasValue && _cron.GetNextOccurrence(first.Value, inclusive: false) is { } second
+                && second - first.Value < TimeSpan.FromSeconds(15))
+                throw new ProjectTriggerConfigurationException("Cron schedules must have at least 15 seconds between occurrences.");
+        }
     }
 
     public DateTimeOffset? Next(DateTimeOffset after)

@@ -25,6 +25,10 @@ public interface IProjectTriggerRunDataProvider : IScopedDependency
 
     Task<bool> TaskExistsAsync(int taskId, CancellationToken ct);
 
+    Task<string> GetTaskStateAsync(int taskId, CancellationToken ct);
+
+    Task FailPendingTaskAsync(int taskId, string errorMessage, CancellationToken ct);
+
     Task AcknowledgeTaskAsync(int taskId, string jobId, CancellationToken ct);
 
     Task<ProjectTriggerSourceSnapshot> ReadSnapshotAsync(int triggerId, string sourceKey, CancellationToken ct);
@@ -133,6 +137,27 @@ public sealed partial class ProjectTriggerRunDataProvider : IProjectTriggerRunDa
     public async Task<bool> TaskExistsAsync(int taskId, CancellationToken ct)
     {
         return await _repository.AnyAsync<ServerTask>(t => t.Id == taskId, ct).ConfigureAwait(false);
+    }
+
+    public Task<string> GetTaskStateAsync(int taskId, CancellationToken ct)
+    {
+        return _repository.QueryNoTracking<ServerTask>(t => t.Id == taskId)
+            .Select(t => t.State)
+            .SingleOrDefaultAsync(ct);
+    }
+
+    public Task FailPendingTaskAsync(int taskId, string errorMessage, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        return _repository.ExecuteUpdateAsync<ServerTask>(
+            t => t.Id == taskId && t.State == Deployments.ServerTask.TaskState.Pending && (t.JobId == null || t.JobId == ""),
+            set => set
+                .SetProperty(t => t.State, Deployments.ServerTask.TaskState.Failed)
+                .SetProperty(t => t.ErrorMessage, errorMessage)
+                .SetProperty(t => t.CompletedTime, now)
+                .SetProperty(t => t.LastModifiedDate, now),
+            ct);
     }
 
     public async Task AcknowledgeTaskAsync(int taskId, string jobId, CancellationToken ct)

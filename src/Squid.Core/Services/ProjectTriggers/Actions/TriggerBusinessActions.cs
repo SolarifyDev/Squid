@@ -153,7 +153,7 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
             ChannelId = channelId,
             Version = version,
             SelectedPackages = plan.SelectedPackages ?? []
-        }, externalFeed ? new ReleaseDraftOptions { UseFrozenPackageSelections = true } : ReleaseDraftOptions.Default, ct)
+        }, new ReleaseDraftOptions { UseFrozenPackageSelections = true }, ct)
             .ConfigureAwait(false);
 
         await ValidateCreatedSnapshotAsync(

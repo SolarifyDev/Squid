@@ -122,6 +122,7 @@ public class McpToolTableTests
     [InlineData(McpTools.PlanDeploy, typeof(Squid.Message.Commands.Deployments.Deployment.CreateDeploymentCommand), Squid.Message.Enums.ChangeRisk.High)]
     [InlineData(McpTools.PlanPublish, typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), Squid.Message.Enums.ChangeRisk.High)]
     [InlineData(McpTools.PlanEnrollTarget, typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), Squid.Message.Enums.ChangeRisk.High)]
+    [InlineData(McpTools.PlanCreateTrigger, typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand), Squid.Message.Enums.ChangeRisk.High)]
     public void ACuratedPlanTool_PreviewsItsCommand_AsAPlan(string name, Type command, Squid.Message.Enums.ChangeRisk risk)
     {
         var tool = _host.Catalog.Find(name);

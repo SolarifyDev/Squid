@@ -6,6 +6,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Git;
 using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Actions;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Core.Settings.Git;
 using Squid.Message.Enums;
@@ -33,6 +34,15 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
         var configuration = GitRepositoryTriggerConfiguration.Read(definition.ConfigurationJson);
         foreach (var repository in configuration.Repositories)
             await client.ValidateAsync(Request(repository, definition), ct).ConfigureAwait(false);
+
+        try
+        {
+            await packages.LoadInputsAsync(definition, new TriggerActionPlan { ChannelId = configuration.ChannelId }, ct).ConfigureAwait(false);
+        }
+        catch (TriggerActionRejectedException ex)
+        {
+            throw new ProjectTriggerConfigurationException(ex.Message);
+        }
     }
 
     public async Task<TriggerObservation> PollAsync(ProjectTriggerDefinition definition, string cursor, DateTimeOffset now, CancellationToken ct)
@@ -58,7 +68,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             }
             catch (GitSourceException ex)
             {
-                return new RepositoryObservation(identity, repository.Branch, Failure: ex.Kind);
+                return new RepositoryObservation(identity, repository.Branch, Failure: ex.Kind, Host: ex.Host);
             }
             catch (PermissionDeniedException ex) when (ex.Permission == Permission.AccountView)
             {
@@ -97,7 +107,7 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             {
                 if (old != null) next.Add(identity, old);
                 var reason = found.AccessDenied ? "Source check authorization was denied."
-                    : GitSourceException.MessageOf(found.Failure.Value);
+                    : GitSourceException.MessageOf(found.Failure.Value, found.Host);
                 failures.Add(configuration.Repositories.Length == 1 ? reason : $"Repository #{index + 1}: {reason}");
                 continue;
             }
@@ -123,7 +133,10 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
             }
             if (!found.HasMatchingChanges.Value)
             {
-                occurrences.Add(new TriggerOccurrence(key, evidence, SkipReason: "No changed file matched the path filters."));
+                var hasPathFilters = repository.IncludePaths.Length > 0 || repository.ExcludePaths.Length > 0;
+                occurrences.Add(new TriggerOccurrence(key, evidence, SkipReason: hasPathFilters
+                    ? "No changed file matched the path filters."
+                    : "No file changes in commit."));
                 continue;
             }
             var plan = new TriggerActionPlan { ChannelId = configuration.ChannelId };
@@ -195,5 +208,5 @@ public sealed class GitRepositoryTriggerHandler(IGitRepositoryClient client, ITr
     private static Dictionary<string, string> ReadCursor(string cursor) => string.IsNullOrEmpty(cursor)
         ? new(StringComparer.Ordinal) : JsonSerializer.Deserialize<Dictionary<string, string>>(cursor) ?? throw new ArgumentException("Invalid Git cursor.");
     private sealed record RepositoryObservation(string Identity, string Branch, string Commit = null, bool? HasMatchingChanges = null,
-        bool BaselineReset = false, GitSourceErrorKind? Failure = null, bool AccessDenied = false);
+        bool BaselineReset = false, GitSourceErrorKind? Failure = null, bool AccessDenied = false, string Host = null);
 }

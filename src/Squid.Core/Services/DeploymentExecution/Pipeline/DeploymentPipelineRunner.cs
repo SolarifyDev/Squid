@@ -65,7 +65,10 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
     internal static readonly TimeSpan DefaultCompletingBudget = TimeSpan.FromSeconds(10);
     internal bool TimeoutResumable { get; init; } = ResolveTimeoutResumable();
 
-    public async Task ProcessAsync(int serverTaskId, CancellationToken ct, bool resume = false)
+    public Task ProcessAsync(int serverTaskId, CancellationToken ct) =>
+        ProcessAsync(serverTaskId, ct, resume: false);
+
+    public async Task ProcessAsync(int serverTaskId, CancellationToken ct, bool resume)
     {
         Persistence.Entities.Deployments.ServerTask task;
 
@@ -76,7 +79,9 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // The job can be interrupted on its first read, before it has claimed a lease.
-            await PauseForHostShutdownAsync(new DeploymentTaskContext { ServerTaskId = serverTaskId }).ConfigureAwait(false);
+            var shutdownContext = new DeploymentTaskContext { ServerTaskId = serverTaskId };
+            lifecycle.Initialize(shutdownContext);
+            await PauseForHostShutdownAsync(shutdownContext).ConfigureAwait(false);
             throw;
         }
 
@@ -150,7 +155,7 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
             executor => executor.ProcessAsync(taskId, CancellationToken.None, resume), ConcurrencyRequeueDelay);
 
         if (requireJob && string.IsNullOrWhiteSpace(jobId))
-            throw new InvalidOperationException($"The background job client did not schedule deployment task {taskId} for its concurrency slot.");
+            throw new DeploymentRequeueUnavailableException($"The background job client did not schedule deployment task {taskId} for its concurrency slot.");
 
         if (!string.IsNullOrEmpty(jobId))
             await serverTaskDataProvider.SetJobIdAsync(taskId, jobId, ct).ConfigureAwait(false);
@@ -202,7 +207,7 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
             if (IsLeaseLost(ctx)) return;
 
             // CompleteAsync announces the outcome that was written, including any cancel that raced the write.
-            if (userCancelled || registryCts.IsCancellationRequested)
+            if (userCancelled)
             {
                 await CompleteAsync(() => completion.OnCancelledAsync(ctx, timeout.Token), DeploymentOutcome.Cancelled, new DeploymentCancelledEvent(new DeploymentEventContext()), timeout.Token);
             }

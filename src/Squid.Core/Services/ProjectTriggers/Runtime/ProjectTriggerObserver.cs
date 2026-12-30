@@ -66,7 +66,7 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
             var source = pollingType == null ? null : actor.Resolve<IEnumerable<IProjectTriggerPollingSource>>()
                 .Single(s => s.TriggerType == pollingType && s.SourceKey == key);
             var budget = source == null ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(20) + source.AdditionalReadBudget;
-            if (pollingType == ProjectTriggerTypes.GitRepository)
+            if (pollingType != null)
             {
                 // Leave time for cancellation and commit. A crashed poll becomes due again after the lease.
                 var claimed = await dataProvider.TryClaimPollAsync(snapshot, key, _time, budget + TimeSpan.FromSeconds(30), ct)
@@ -80,7 +80,7 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
                 snapshot, key, check.Observation, check.Evaluation, _time, ct).ConfigureAwait(false);
 
             if (!result.CursorChanged) return result.Added;
-            if (pollingType == ProjectTriggerTypes.GitRepository) return null;
+            if (pollingType != null) return null;
         }
 
         throw new InvalidOperationException("The trigger source cursor changed repeatedly. Retry the observation.");

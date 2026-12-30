@@ -15,8 +15,12 @@ public sealed partial class ProjectTriggerManagementService
     {
         var (definition, _) = await ValidateCreateAsync(command, ct).ConfigureAwait(false);
         var trigger = BuildTrigger(definition, command);
+        var handler = _registry.Resolve(trigger.TriggerType, trigger.ActionType);
 
-        await _projectTriggerDataProvider.AddAsync(trigger, ct).ConfigureAwait(false);
+        await _projectTriggerDataProvider.AddAsync(
+            trigger,
+            trigger.IsDisabled ? null : saved => handler.CreateInitialState(saved),
+            ct).ConfigureAwait(false);
 
         return Change(trigger);
     }
@@ -47,7 +51,10 @@ public sealed partial class ProjectTriggerManagementService
             || trigger.ActionType != definition.ActionType
             || !SameConfiguration(trigger.ConfigurationJson, command.Configuration, definition);
 
-        if (executionChanged) UpdateExecution(trigger, definition);
+        if (executionChanged)
+            UpdateExecution(trigger, definition);
+        else if (!ProjectTriggerDefinitionValidator.SameConfiguration(trigger.ConfigurationJson, command.Configuration))
+            trigger.ConfigurationJson = definition.ConfigurationJson;
 
         trigger.Name = command.Name.Trim();
         trigger.Description = command.Description;

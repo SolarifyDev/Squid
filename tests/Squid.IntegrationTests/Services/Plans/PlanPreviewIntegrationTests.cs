@@ -67,7 +67,7 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
 
     private const string Secret = "plan-preview-secret-value";
 
-    private sealed record World(int Environment, int Doomed, int Release, int Interruption, int VariableSet, int Project, int Foreign, int Scoped, int Process, int Step, int Group, int Lifecycle, int ForeignGroup, int ForeignLifecycle);
+    private sealed record World(int Environment, int Doomed, int Release, int Interruption, int VariableSet, int Project, int Foreign, int Scoped, int Process, int Step, int Group, int Lifecycle, int ForeignGroup, int ForeignLifecycle, int Trigger);
 
     public enum Credential { Session, UserKey, AiAgentKey }
 
@@ -619,27 +619,19 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
         },
         [typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.CreateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } },
         [typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } },
-        [typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand
-        {
-            ProjectId = world.Project,
-            Name = "guard-trigger",
-            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
-            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
-            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1, environmentIds = new[] { world.Environment } })
-        },
         [typeof(Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand
         {
             ProjectId = world.Project,
-            TriggerId = 1,
+            TriggerId = world.Trigger,
             ExpectedRevision = 1,
             Name = "guard-trigger",
             TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
             ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
             Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1, environmentIds = new[] { world.Environment } })
         },
-        [typeof(Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 },
-        [typeof(Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 },
-        [typeof(Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 }
+        [typeof(Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand { ProjectId = world.Project, TriggerId = world.Trigger, ExpectedRevision = 1 },
+        [typeof(Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand { ProjectId = world.Project, TriggerId = world.Trigger, ExpectedRevision = 1 },
+        [typeof(Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand { ProjectId = world.Project, TriggerId = world.Trigger, ExpectedRevision = 1 }
     };
 
     [Fact]
@@ -792,6 +784,14 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
                     command.Configuration = JsonSerializer.SerializeToElement(configuration, TriggerConfigurationJson);
                 });
             }
+        }
+        else if (type == typeof(UpdateProjectTriggerCommand))
+        {
+            yield return ($"{path}/Configuration/EnvironmentIds", (target, id) =>
+            {
+                var command = (UpdateProjectTriggerCommand)target;
+                command.Configuration = JsonSerializer.SerializeToElement(new { schemaVersion = 1, environmentIds = new[] { id } });
+            });
         }
 
         foreach (var property in MessageScopeDeclarations.ScannableProperties(type))
@@ -1011,9 +1011,22 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
             db.Update(foreignLifecycle);
             db.Set<DeploymentInterruption>().Add(interruption);
             db.Set<VariableScope>().Add(new VariableScope { VariableId = stored.Id, ScopeType = VariableScopeType.Environment, ScopeValue = scoped.Id.ToString() });
+            var trigger = new ProjectTrigger
+            {
+                SpaceId = 1,
+                ProjectId = project.Id,
+                Name = "guard-trigger",
+                TriggerType = ProjectTriggerTypes.DeploymentTarget,
+                ActionType = ProjectTriggerActions.AutoDeploy,
+                ConfigurationJson = JsonSerializer.Serialize(new { schemaVersion = 1, environmentIds = new[] { environment.Id } }),
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = Allowed
+            };
+            db.Set<ProjectTrigger>().Add(trigger);
             await db.SaveChangesAsync();
 
-            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id, variableSet.Id, project.Id, foreign.Id, scoped.Id, process.Id, step.Id, group.Id, lifecycle.Id, foreignGroup.Id, foreignLifecycle.Id);
+            world = new World(environment.Id, doomed.Id, release.Id, interruption.Id, variableSet.Id, project.Id, foreign.Id, scoped.Id, process.Id, step.Id, group.Id, lifecycle.Id, foreignGroup.Id, foreignLifecycle.Id, trigger.Id);
         });
 
         await GrantAsync();

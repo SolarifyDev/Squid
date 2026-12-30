@@ -340,6 +340,7 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
         await SeedAsync();
         var (triggerId, releaseId, createdAt) = await Run<SquidDbContext, (int, int, DateTimeOffset)>(async db =>
         {
+            db.Add(new UserRolePermission { UserRoleId = _role, Permission = nameof(Permission.ReleaseView) });
             var release = new Release
             {
                 Version = "1.0.3", ProjectId = _project, SpaceId = _space, ChannelId = 7, ReleaseNote = "",

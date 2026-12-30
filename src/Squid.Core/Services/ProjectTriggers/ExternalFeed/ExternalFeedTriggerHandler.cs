@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.ProjectTriggers.Actions;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Models.ProjectTriggers;
@@ -18,6 +19,7 @@ public sealed class ExternalFeedTriggerHandler(
 {
     public string TriggerType => ProjectTriggerTypes.ExternalFeed;
     public string SourceKey => "external-feed";
+    public TimeSpan AdditionalReadBudget => TimeSpan.FromSeconds(70);
     public IReadOnlyList<string> ActionTypes => [ProjectTriggerActions.CreateRelease];
 
     public Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct)
@@ -39,7 +41,7 @@ public sealed class ExternalFeedTriggerHandler(
         catch (TriggerActionRejectedException ex)
         {
             // Resource checks belong on write. Preserve the specific reason (for example an unusable Helm OCI feed) as a 400.
-            throw new ArgumentException(ex.Message, ex);
+            throw new ProjectTriggerConfigurationException(ex.Message);
         }
     }
 
@@ -224,7 +226,7 @@ public sealed class ExternalFeedTriggerHandler(
                 && string.Equals(r.PackageReferenceName, source.PackageReferenceName, StringComparison.OrdinalIgnoreCase)).ToList();
 
             if (matches.Count != 1)
-                throw new ArgumentException("External feed trigger requires one applicable bound package reference per source in its Channel.");
+                throw new ProjectTriggerConfigurationException("External feed trigger requires one applicable bound package reference per source in its Channel.");
 
             var reference = matches[0];
             var feed = await feeds.GetFeedByIdAsync(reference.FeedId, ct).ConfigureAwait(false);
@@ -234,12 +236,12 @@ public sealed class ExternalFeedTriggerHandler(
             // A Helm OCI reference is served by the registry API, not an HTTP index. Reject it while the configuration is written so a
             // user never saves a trigger that can only fail on every poll.
             if (helm && ExternalFeedProbeUri.IsOciChartReference(feed.FeedUri))
-                throw new ArgumentException(HelmPackageVersionStrategy.HelmOciUnsupported);
+                throw new ProjectTriggerConfigurationException(HelmPackageVersionStrategy.HelmOciUnsupported);
 
             if (feed == null || feed.SpaceId != definition.SpaceId
                 || !(DockerRegistryAuthHelper.IsContainerRegistryFeed(feed) || helm)
                 || !ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out _))
-                throw new ArgumentException("External feed trigger requires a Container Registry or Helm feed in the Project's Space.");
+                throw new ProjectTriggerConfigurationException("External feed trigger requires a Container Registry or Helm feed in the Project's Space.");
 
             references.Add(reference);
         }
@@ -266,9 +268,20 @@ public sealed class ExternalFeedTriggerHandler(
             : JsonSerializer.Serialize(stripped[0]);
     }
 
-    private static List<FeedObservation> ReadObservations(string json, bool multiple) => multiple
-        ? JsonSerializer.Deserialize<FeedObservations>(json)?.Sources
-        : JsonSerializer.Deserialize<FeedObservation>(json) is { } source ? [source] : null;
+    private static List<FeedObservation> ReadObservations(string json, bool multiple)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+        var hasSources = document.RootElement.EnumerateObject()
+            .Any(p => string.Equals(p.Name, "Sources", StringComparison.OrdinalIgnoreCase));
+
+        return hasSources
+            ? JsonSerializer.Deserialize<FeedObservations>(json)?.Sources
+            : JsonSerializer.Deserialize<FeedObservation>(json) is { } source ? [source] : null;
+    }
 
     private static List<FeedObservation> ReadEvidence(string json)
     {
@@ -317,14 +330,14 @@ public sealed class ExternalFeedTriggerHandler(
     {
         ProjectTriggerConfiguration.Validate(definition.ConfigurationJson);
         if (definition.TriggerType != ProjectTriggerTypes.ExternalFeed || definition.ActionType != ProjectTriggerActions.CreateRelease)
-            throw new ArgumentException("External feed triggers support CreateRelease only.");
+            throw new ProjectTriggerConfigurationException("External feed triggers support CreateRelease only.");
 
         using var document = JsonDocument.Parse(definition.ConfigurationJson);
         var root = document.RootElement;
         if (root.EnumerateObject().Any(p => p.Name is not ("schemaVersion" or "channelId" or "actionName" or "packageReferenceName" or "sources"))
             || !root.TryGetProperty("channelId", out var channel) || channel.ValueKind != JsonValueKind.Number
             || !channel.TryGetInt32(out var channelId) || channelId <= 0)
-            throw new ArgumentException("External feed configuration requires a valid channelId and package sources.");
+            throw new ProjectTriggerConfigurationException("External feed configuration requires a valid channelId and package sources.");
 
         var multiple = root.TryGetProperty("sources", out var sources);
         List<Source> bindings;
@@ -332,7 +345,7 @@ public sealed class ExternalFeedTriggerHandler(
         {
             if (root.TryGetProperty("actionName", out _) || root.TryGetProperty("packageReferenceName", out _)
                 || sources.ValueKind != JsonValueKind.Array || sources.GetArrayLength() is < 1 or > 100)
-                throw new ArgumentException("External feed sources requires 1 to 100 entries and cannot be combined with a top-level package binding.");
+                throw new ProjectTriggerConfigurationException("External feed sources requires 1 to 100 entries and cannot be combined with a top-level package binding.");
 
             bindings = sources.EnumerateArray().Select(s => ReadSource(s, true)).ToList();
         }
@@ -342,7 +355,7 @@ public sealed class ExternalFeedTriggerHandler(
         }
 
         if (bindings.Select(s => s.Key).Distinct().Count() != bindings.Count)
-            throw new ArgumentException("External feed sources cannot contain duplicate package bindings.");
+            throw new ProjectTriggerConfigurationException("External feed sources cannot contain duplicate package bindings.");
 
         return new Configuration(channelId, bindings, multiple);
     }
@@ -355,7 +368,7 @@ public sealed class ExternalFeedTriggerHandler(
             || string.IsNullOrWhiteSpace(action.GetString()) || action.GetString().Length > 200
             || !source.TryGetProperty("packageReferenceName", out var reference) || reference.ValueKind != JsonValueKind.String
             || reference.GetString().Length > 200)
-            throw new ArgumentException("External feed source requires actionName and packageReferenceName.");
+            throw new ProjectTriggerConfigurationException("External feed source requires actionName and packageReferenceName.");
 
         return new Source(action.GetString(), reference.GetString());
     }

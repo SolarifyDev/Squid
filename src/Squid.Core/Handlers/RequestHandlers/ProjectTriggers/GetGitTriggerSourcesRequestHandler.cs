@@ -18,7 +18,7 @@ public class GetGitTriggerSourcesRequestHandler(
         var request = context.Message;
         var userId = currentUser.IsInternal ? 0 : currentUser.Id.GetValueOrDefault();
         var project = await access.EnsureProjectAsync(userId, request.ProjectId, request.SpaceId,
-            Permission.ProjectView, cancellationToken).ConfigureAwait(false);
+            Permission.ProcessView, cancellationToken).ConfigureAwait(false);
         var sources = await gitTriggerSourceService
             .ListAsync(project.Id, project.SpaceId, request.Keyword, cancellationToken).ConfigureAwait(false);
         var take = Math.Clamp(request.Take ?? MaxTake, 1, MaxTake);

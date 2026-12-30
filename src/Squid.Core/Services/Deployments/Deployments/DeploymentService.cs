@@ -114,8 +114,8 @@ public partial class DeploymentService : IDeploymentService
         var created = await PersistDeploymentAsync(command, isTriggerTask: false, cancellationToken).ConfigureAwait(false);
         var taskId = created.TaskId;
         var jobId = NormalizeUtc(command.QueueTime) is { } time && time > DateTimeOffset.UtcNow
-            ? _backgroundJobClient.Schedule<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None, false), time)
-            : _backgroundJobClient.Enqueue<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None, false));
+            ? _backgroundJobClient.Schedule<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None), time)
+            : _backgroundJobClient.Enqueue<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
 
         if (!string.IsNullOrEmpty(jobId))
             await _serverTaskDataProvider.ReplaceJobIdAsync(taskId, expectedJobId: null, jobId, cancellationToken).ConfigureAwait(false);

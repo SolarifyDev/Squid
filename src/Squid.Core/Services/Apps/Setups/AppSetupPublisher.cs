@@ -155,8 +155,8 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         if (task?.State != TaskState.Pending || !string.IsNullOrEmpty(task.JobId)) return;
 
         var jobId = task.QueueTime > DateTimeOffset.UtcNow
-            ? jobs.Schedule<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None, false), task.QueueTime)
-            : jobs.Enqueue<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None, false));
+            ? jobs.Schedule<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None), task.QueueTime)
+            : jobs.Enqueue<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
 
         await tasks.SetJobIdAsync(taskId, jobId, ct).ConfigureAwait(false);
     }

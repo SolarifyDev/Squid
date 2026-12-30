@@ -253,12 +253,11 @@ public class TriggerReleasePackageResolverTests
         public string Name => "Trigger actor";
     }
 
-    private System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<SearchFeedPackageVersionsResponseData>>> ReturnVersions(string package, params string[] versions)
+    private System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<FeedVersionListing>>> ReturnVersions(string package, params string[] versions)
     {
-        var cap = PackageVersionEnumerationCap.Resolve();
-        System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<SearchFeedPackageVersionsResponseData>>> lookup =
-            s => s.ListVersionsAsync(6, package, cap, true, null, It.IsAny<CancellationToken>());
-        _versions.Setup(lookup).ReturnsAsync(new SearchFeedPackageVersionsResponseData { Versions = versions.ToList() });
+        System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<FeedVersionListing>>> lookup =
+            s => s.ReadAllVersionsAsync(6, package, It.IsAny<CancellationToken>());
+        _versions.Setup(lookup).ReturnsAsync(FeedVersionListing.Of(versions.ToList()));
         return lookup;
     }
 

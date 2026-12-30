@@ -102,17 +102,17 @@ public class IntegrationRedisQueueFailover : IntegrationTestBase<IntegrationRedi
 
         await using var pod = NewPod(RedisAddress);
 
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         var call = pod.Client.StartScriptAsync(Command());
 
         await WaitUntilAsync(() => pod.HoldsAQueuedRequest(), "the request to reach Redis");
 
-        // Measure takeover from replica expiry, excluding the initial connection and enqueue.
-        using var pickupDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         pod.Replicas.Set(false);
 
-        var collected = await pod.Queue.DequeueAsync(pickupDeadline.Token).WaitAsync(pickupDeadline.Token);
+        var collected = await pod.Queue.DequeueAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(6));
 
         collected.ShouldNotBeNull("the request is collected from Redis by the poller of this pod");
+        timer.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(6), "well before the 8 s pickup timeout");
 
         await pod.Queue.ApplyResponse(ResponseMessage.FromException(collected.RequestMessage, new InvalidOperationException("answered-by-agent")), collected.RequestMessage.ActivityId);
 

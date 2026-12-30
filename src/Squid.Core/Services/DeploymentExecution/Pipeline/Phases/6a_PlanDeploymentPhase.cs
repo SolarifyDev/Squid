@@ -101,7 +101,7 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
         EnvironmentId = ctx.ExecutionEnvironmentId,
         ChannelId = ctx.ExecutionChannelId ?? 0,
         DeploymentProcessSnapshotId = ctx.ProcessSnapshot?.Id ?? 0,
-        Steps = ctx.Steps,
+        Steps = ctx.Steps ?? [],
         Variables = ctx.Variables ?? new List<Message.Models.Deployments.Variable.VariableDto>(),
         TargetContexts = ctx.AllTargetsContext ?? new List<DeploymentTargetContext>(),
         // Forward manual skip exactly as the preview does (DeploymentService.BuildPlanAsync), so the

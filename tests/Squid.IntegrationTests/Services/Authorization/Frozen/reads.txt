@@ -693,7 +693,7 @@ GetExternalFeedsRequest | in Other | b : PermissionDeniedException
 GetExternalFeedsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetExternalFeedsRequest | in no space | a : PermissionDeniedException
 GetExternalFeedsRequest | in no space | b : Data(Count=2 ExternalFeeds[1501,1502])
-GetGitTriggerSourcesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaabb
+GetGitTriggerSourcesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetGitTriggerSourcesRequest | naming nothing | a : ValidationException
 GetGitTriggerSourcesRequest | naming nothing | b : PermissionDeniedException
 GetGitTriggerSourcesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabbb
@@ -1198,14 +1198,16 @@ GetProjectTriggerRequest | a deleted project of the other space | c : Permission
 GetProjectTriggerRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetProjectTriggerRequest | ids that do not exist | a : ValidationException
 GetProjectTriggerRequest | ids that do not exist | b : PermissionDeniedException
+GetProjectTriggerTypeRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+GetProjectTriggerTypeRequest | in Main | a : answered
 GetProjectTriggerTypesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetProjectTriggerTypesRequest | naming nothing | a : ValidationException
 GetProjectTriggerTypesRequest | naming nothing | b : PermissionDeniedException
 GetProjectTriggerTypesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabbb
-GetProjectTriggerTypesRequest | Shop in Test | a : Data(Items[,,,,] TotalCount=5)
+GetProjectTriggerTypesRequest | Shop in Test | a : Data(Items[,,,,,] TotalCount=6)
 GetProjectTriggerTypesRequest | Shop in Test | b : PermissionDeniedException
 GetProjectTriggerTypesRequest | Billing in Production : aabbabaaaabbbababaababbb
-GetProjectTriggerTypesRequest | Billing in Production | a : Data(Items[,,,,] TotalCount=5)
+GetProjectTriggerTypesRequest | Billing in Production | a : Data(Items[,,,,,] TotalCount=6)
 GetProjectTriggerTypesRequest | Billing in Production | b : PermissionDeniedException
 GetProjectTriggerTypesRequest | the other space : abbbbbbbabccbbcaabbcbbcc
 GetProjectTriggerTypesRequest | the other space | a : ProjectTriggerNotFoundException
@@ -2287,6 +2289,8 @@ ListProjectRolesRequest | a deleted project of the other space | c : PermissionD
 ListProjectRolesRequest | ids that do not exist : aaaaaaaaabbbbbbababaaaab
 ListProjectRolesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 ListProjectRolesRequest | ids that do not exist | b : PermissionDeniedException
+ListProjectTriggerTypesRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
+ListProjectTriggerTypesRequest | in Main | a : Data(Items[,,,,,] TotalCount=6)
 ListProjectsRequest | in Main : aabcabdeaaffbafabaabagaf
 ListProjectsRequest | in Main | a : Data(Items[102,101,103] TotalCount=3)
 ListProjectsRequest | in Main | b : Data(Items[101] TotalCount=1)

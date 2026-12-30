@@ -13,6 +13,8 @@ public interface IDeploymentDataProvider : IScopedDependency
 
     Task UpdateDeploymentAsync(Deployment deployment, bool forceSave = true, CancellationToken cancellationToken = default);
 
+    Task SetDeployedToMachineIdsAsync(int deploymentId, string deployedToMachineIdsJson, CancellationToken cancellationToken = default);
+
     Task AddDeploymentAsync(Deployment deployment, bool forceSave = true, CancellationToken cancellationToken = default);
 
     Task DeleteDeploymentsAsync(List<int> deploymentIds, CancellationToken cancellationToken = default);
@@ -44,6 +46,14 @@ public class DeploymentDataProvider(IRepository repository, IUnitOfWork unitOfWo
         {
             await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    public Task SetDeployedToMachineIdsAsync(int deploymentId, string deployedToMachineIdsJson, CancellationToken cancellationToken = default)
+    {
+        return repository.ExecuteUpdateAsync<Deployment>(
+            d => d.Id == deploymentId,
+            s => s.SetProperty(d => d.DeployedToMachineIds, deployedToMachineIdsJson),
+            cancellationToken);
     }
 
     public async Task AddDeploymentAsync(Deployment deployment, bool forceSave = true, CancellationToken cancellationToken = default)
