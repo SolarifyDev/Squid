@@ -203,6 +203,7 @@ public class UserSessionValidatorIntegrationTests : IntegrationTestBase<UserSess
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Authentication:Jwt:SymmetricKey"] = "squid-integration-user-sessions-key" }).Build();
 
         builder.RegisterInstance(new UserTokenService(configuration)).As<IUserTokenService>();
+        builder.RegisterInstance(new MfaRateLimitKeyProvider(configuration)).As<IMfaRateLimitKeyProvider>();
         builder.RegisterInstance(new RecordingCacheManager()).As<ICacheManager>();
     }
 }
