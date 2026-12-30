@@ -152,7 +152,9 @@ public class ServerTaskLeaseKeeperTests : IDisposable
     {
         var beat = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         _provider.Setup(p => p.AcquireAsync(5, Owner, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(1);
-        _provider.SetupSequence(p => p.RenewAsync(5, Owner, It.IsAny<CancellationToken>())).ReturnsAsync(1).Returns(beat.Task);
+        var calls = 0;
+        // A busy machine gives up waiting for the second renewal and starts a third before the release: that one is in flight too.
+        _provider.Setup(p => p.RenewAsync(5, Owner, It.IsAny<CancellationToken>())).Returns(() => Interlocked.Increment(ref calls) == 1 ? Task.FromResult(1) : beat.Task);
         await using var lease = _keeper.Start(5);
         await WaitUntilAsync(() => Renewals() >= 2);
 

@@ -148,6 +148,9 @@ public sealed class ServerTaskLeaseKeeper : IServerTaskLeaseKeeper
                     return true;
                 }
 
+                // The run gave the lease up while this beat was on its way, so finding nothing to renew is its own doing.
+                if (ct.IsCancellationRequested) return held;
+
                 if (held) MarkLost(serverTaskId);
                 else WarnDeniedOnce(serverTaskId);
             }

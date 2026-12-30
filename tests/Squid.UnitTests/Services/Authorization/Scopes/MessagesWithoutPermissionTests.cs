@@ -33,6 +33,7 @@ public class MessagesWithoutPermissionTests
     private static readonly Dictionary<string, Because> Pinned = new()
     {
         ["AdvanceAppSetupCommand"] = Because.SentOnlyBySquid,
+        ["AnswerPackageAdviceCommand"] = Because.SentOnlyBySquid,
         ["ApplyPlanCommand"] = Because.ChecksInside,
         ["ApprovePlanCommand"] = Because.OnlyTheCallersOwn,
         ["CancelAssistantRunCommand"] = Because.OnlyTheCallersOwn,
@@ -59,6 +60,7 @@ public class MessagesWithoutPermissionTests
         ["GetMyPermissionsRequest"] = Because.OnlyTheCallersOwn,
         ["GetPackageUploadTicketRequest"] = Because.OnlyTheCallersOwn,
         ["GetPermissionsRequest"] = Because.SaysNothingAboutTheInstallation,
+        ["GetProjectTriggerTypeRequest"] = Because.SaysNothingAboutTheInstallation,
         ["GetResourceTypesRequest"] = Because.SaysNothingAboutTheInstallation,
         ["GetSecretSlotRequest"] = Because.OnlyTheCallersOwn,
         ["GetServerConfigurationRequest"] = Because.OneSettingForAnybodySignedIn,
@@ -68,7 +70,9 @@ public class MessagesWithoutPermissionTests
         ["ListAssistantRunnersRequest"] = Because.OnlyTheCallersOwn,
         ["ListPendingPlanApprovalsRequest"] = Because.OnlyTheCallersOwn,
         ["ListPermissionsRequest"] = Because.SaysNothingAboutTheInstallation,
+        ["ListProjectTriggerTypesRequest"] = Because.SaysNothingAboutTheInstallation,
         ["LoginRequest"] = Because.ChecksInside,
+        ["ProcessProjectTriggersCommand"] = Because.SentOnlyBySquid,
         ["PurgeIdempotencyRecordsCommand"] = Because.SentOnlyBySquid,
         ["PurgeSecretSlotsCommand"] = Because.SentOnlyBySquid,
         ["ReapStaleServerTasksCommand"] = Because.SentOnlyBySquid,
@@ -77,10 +81,12 @@ public class MessagesWithoutPermissionTests
         ["RejectPlanCommand"] = Because.OnlyTheCallersOwn,
         ["RevealSecretSlotValueCommand"] = Because.OnlyTheCallersOwn,
         ["SaveSecretSlotValueCommand"] = Because.OnlyTheCallersOwn,
+        ["ScanDeploymentTargetAvailabilityCommand"] = Because.SentOnlyBySquid,
         ["SearchOperationsRequest"] = Because.SaysNothingAboutTheInstallation,
         ["SendAssistantMessageCommand"] = Because.OnlyTheCallersOwn,
         ["SweepAppSetupsCommand"] = Because.SentOnlyBySquid,
         ["SweepOrphanedDataStreamsCommand"] = Because.SentOnlyBySquid,
+        ["SweepPackageAdviceCommand"] = Because.SentOnlyBySquid,
         ["WaitPackageUploadRequest"] = Because.OnlyTheCallersOwn
     };
 

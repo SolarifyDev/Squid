@@ -65,7 +65,7 @@ public class McpBindableOperationsE2ETests : IClassFixture<ApiHostE2EFixture<Mcp
         var operations = _fixture.Services.GetRequiredService<CanonicalOperations>();
         var marked = _fixture.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items.SelectMany(g => g.Items).Where(d => d.IsCanonical() && d.Metadata<BindsAsMessageAttribute>() != null).ToList();
 
-        marked.Select(d => d.Metadata<CanonicalRouteMetadata>().OperationId).Order(StringComparer.Ordinal).ShouldBe(["Agent_GetAgentContext", "ServerTask_GetTask", "ServerTask_GetTaskLogs"]);
+        marked.Select(d => d.Metadata<CanonicalRouteMetadata>().OperationId).Order(StringComparer.Ordinal).ShouldBe(["Agent_GetAgentContext", "DeploymentProcess_GetPackageReferences", "ServerTask_GetTask", "ServerTask_GetTaskLogs"]);
 
         foreach (var description in marked)
         {

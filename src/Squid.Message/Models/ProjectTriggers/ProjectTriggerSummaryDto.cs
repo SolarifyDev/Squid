@@ -16,9 +16,19 @@ public class ProjectTriggerSummaryDto
 
     public string ActionType { get; set; }
 
+    public int? ChannelId { get; set; }
+
+    public string ChannelName { get; set; }
+
     public bool IsAvailable { get; set; }
 
     public bool IsDisabled { get; set; }
+
+    /// <summary>Read-only source summary for External Feed triggers; the full configuration stays on the detail endpoint.</summary>
+    public List<ProjectTriggerSourceSummaryDto> Sources { get; set; }
+
+    /// <summary>Why this trigger cannot be used as stored: its type/action is unsupported or its configuration is unreadable.</summary>
+    public string UnavailableReason { get; set; }
 
     public int Revision { get; set; }
 
@@ -37,4 +47,12 @@ public class ProjectTriggerSummaryDto
     public DateTimeOffset LastModifiedDate { get; set; }
 
     public int LastModifiedBy { get; set; }
+}
+
+public sealed class ProjectTriggerSourceSummaryDto
+{
+    public string ActionName { get; set; }
+
+    /// <summary>May be empty for an unnamed Kubernetes container binding.</summary>
+    public string PackageReferenceName { get; set; }
 }

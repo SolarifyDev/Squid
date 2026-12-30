@@ -20,6 +20,35 @@ public sealed partial class ProjectTriggerRunDataProvider
             .SingleOrDefaultAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task<ProjectTriggerState> TryClaimPollAsync(ProjectTriggerSourceSnapshot snapshot, string sourceKey,
+        TimeProvider time, TimeSpan lease, CancellationToken ct)
+    {
+        // The trigger row also serializes the first poll, before a source state exists.
+        await using var transaction = await _repository.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var trigger = await LockObservationTriggerAsync(snapshot.Trigger.Id, ct).ConfigureAwait(false);
+        if (trigger == null || trigger.IsDisabled || trigger.IsDeleted ||
+            !ProjectTriggerRunPolicy.SameExecution(snapshot.Trigger, trigger)) return null;
+
+        var state = await _repository.SingleOrDefaultAsync<ProjectTriggerState>(
+            s => s.TriggerId == trigger.Id && s.SourceKey == sourceKey, ct).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        if (!SameCursor(snapshot.State, state) || state != null && !(state.NextDueAt <= now)) return null;
+
+        if (state == null)
+        {
+            state = new ProjectTriggerState { TriggerId = trigger.Id, SourceKey = sourceKey };
+            await _repository.InsertAsync(state, ct).ConfigureAwait(false);
+        }
+
+        // SameCursor checks this lease on commit. Match PostgreSQL's microsecond precision.
+        var until = now.Add(lease);
+        state.NextDueAt = until.AddTicks(-(until.Ticks % TimeSpan.TicksPerMicrosecond));
+        await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        _db.Entry(state).State = EntityState.Detached;
+        return state;
+    }
+
     public async Task<ProjectTriggerObservationCommit> CommitObservationAsync(
         ProjectTriggerSourceSnapshot snapshot,
         string sourceKey,

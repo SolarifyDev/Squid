@@ -31,6 +31,7 @@ public class McpPlanToolsTests
     [InlineData(McpTools.PlanCreateRelease, "Release_CreateRelease")]
     [InlineData(McpTools.PlanDeploy, "Deployment_CreateDeployment")]
     [InlineData(McpTools.PlanPublish, "BuiltInPackage_PublishPackage")]
+    [InlineData(McpTools.PlanCreateTrigger, "ProjectTrigger_CreateProjectTrigger")]
     public async Task ACuratedPlanTool_SendsAOneOperationPreview_OfItsCommand_NeverTheCommand(string tool, string operationId)
     {
         await _host.CallAsync(tool, McpToolInvokerTests.SampleArguments(tool));
@@ -211,6 +212,22 @@ public class McpPlanToolsTests
         structured["nextStep"]!.GetValue<string>().ShouldContain("confirmedPlanId \"plan-1\"");
         Text(result).ShouldContain("Deploy a release to an environment.");
         Text(result).ShouldContain("touches protected environment Production (#9)");
+    }
+
+    // The client's answer would not count, so the person would be asked for nothing, again and again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatOnlyAnApprovalInSquidConfirms_IsNeverAskedThroughTheClient(bool canElicit)
+    {
+        var confirmation = Confirmation();
+        confirmation.OnlyInSquid = true;
+        _host.Mediator.Throw = new PlanConfirmationRequiredException(confirmation);
+
+        var result = await _host.CallAsync(McpTools.ApplyPlan, new McpToolRequest(McpTestHost.Arguments(ApplyArguments()), CanElicit: canElicit));
+
+        Structured(result)["nextStep"]!.GetValue<string>().ShouldBe(McpNextSteps.ApproveInSquid);
+        Text(result).ShouldContain("Deploy a release to an environment.");
     }
 
     [Fact]

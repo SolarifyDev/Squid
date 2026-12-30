@@ -11,6 +11,8 @@ namespace Squid.Core.Services.ProjectTriggers.Management;
 
 public interface IProjectTriggerAccess : IScopedDependency
 {
+    Task<bool> CanViewReleasesAsync(int userId, Project project, CancellationToken ct);
+
     Task EnsureActionAsync(
         int userId, ProjectTriggerDefinition definition, TriggerResourceScope resources, CancellationToken ct);
 
@@ -158,10 +160,22 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
         await EnsurePermissionAsync(userId, project, Permission.DeploymentView, environmentId, ct).ConfigureAwait(false);
     }
 
+    public async Task<bool> CanViewReleasesAsync(int userId, Project project, CancellationToken ct)
+    {
+        var result = await _authorizationService.CheckPermissionAsync(
+            PermissionRequest(userId, project, Permission.ReleaseView, null), ct).ConfigureAwait(false);
+        return result.IsAuthorized;
+    }
+
     private Task EnsurePermissionAsync(
         int userId, Project project, Permission permission, int? environmentId, CancellationToken ct)
     {
-        return _authorizationService.EnsurePermissionAsync(new PermissionCheckRequest
+        return _authorizationService.EnsurePermissionAsync(PermissionRequest(userId, project, permission, environmentId), ct);
+    }
+
+    private static PermissionCheckRequest PermissionRequest(int userId, Project project, Permission permission, int? environmentId)
+    {
+        return new PermissionCheckRequest
         {
             UserId = userId,
             Permission = permission,
@@ -169,6 +183,6 @@ public sealed class ProjectTriggerAccess : IProjectTriggerAccess
             ProjectId = project.Id,
             ProjectGroupId = project.ProjectGroupId,
             EnvironmentId = environmentId
-        }, ct);
+        };
     }
 }

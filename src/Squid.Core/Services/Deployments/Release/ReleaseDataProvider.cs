@@ -15,6 +15,9 @@ public interface IReleaseDataProvider : IScopedDependency
 
     Task<Persistence.Entities.Deployments.Release> GetReleaseByIdAsync(int releaseId, CancellationToken cancellationToken = default);
 
+    /// <summary>The versions of all of the project's releases, those the caller may not see too: for finding one that is free, not for an answer.</summary>
+    Task<List<string>> GetVersionsAsync(int projectId, CancellationToken cancellationToken = default);
+
     Task<(int, List<Persistence.Entities.Deployments.Release>)> GetReleasesAsync(int pageIndex, int pageSize, int projectId, int? channelId = null, CancellationToken cancellationToken = default);
 
     Task<PagedResult<Persistence.Entities.Deployments.Release>> GetReleasePageAsync(ListReleasesRequest request, CancellationToken cancellationToken = default);
@@ -61,6 +64,11 @@ public class ReleaseDataProvider : IReleaseDataProvider
     public async Task<Persistence.Entities.Deployments.Release> GetReleaseByIdAsync(int releaseId, CancellationToken cancellationToken = default)
     {
         return await _repository.GetByIdAsync<Persistence.Entities.Deployments.Release>(releaseId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<List<string>> GetVersionsAsync(int projectId, CancellationToken cancellationToken = default)
+    {
+        return await _repository.QueryNoTracking<Persistence.Entities.Deployments.Release>(x => x.ProjectId == projectId).Select(x => x.Version).ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<(int, List<Persistence.Entities.Deployments.Release>)> GetReleasesAsync(int pageIndex, int pageSize, int projectId, int? channelId = null, CancellationToken cancellationToken = default)

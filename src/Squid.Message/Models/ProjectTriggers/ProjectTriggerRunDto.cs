@@ -12,6 +12,14 @@ public sealed class ProjectTriggerRunDto
 
     public string TriggerType { get; set; }
 
+    public string GitBranch { get; set; }
+
+    public string GitCommit { get; set; }
+
+    public string GitRepositoryKey { get; set; }
+
+    public string GitRepositoryUrl { get; set; }
+
     public string ActionType { get; set; }
 
     public DateTimeOffset ObservedAt { get; set; }
@@ -37,4 +45,23 @@ public sealed class ProjectTriggerRunDto
     public int? DeploymentId { get; set; }
 
     public int? TaskId { get; set; }
+
+    /// <summary>
+    /// External Feed runs only: the monitored package sources and the version each source reported for this run. Runs recorded before
+    /// the richer evidence was introduced may lack the source identifiers while still carrying the version.
+    /// </summary>
+    public List<ProjectTriggerDiscoveredPackageDto> DiscoveredPackages { get; set; }
+}
+
+public sealed class ProjectTriggerDiscoveredPackageDto
+{
+    public string ActionName { get; set; }
+
+    public string PackageReferenceName { get; set; }
+
+    public string PackageId { get; set; }
+
+    public int? FeedId { get; set; }
+
+    public string Version { get; set; }
 }

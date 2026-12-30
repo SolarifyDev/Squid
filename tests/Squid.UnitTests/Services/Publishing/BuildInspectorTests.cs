@@ -64,6 +64,48 @@ public class BuildInspectorTests
         Findings(facts, PackageFindingKeys.NodeStart).Select(f => (f.Value, f.Source.File)).ShouldBe(start == null ? [] : [(start, source)]);
     }
 
+    [Theory]
+    [InlineData("node server.js", false)]
+    [InlineData("NODE_ENV=production node dist/main.js", false)]
+    [InlineData("tsx src/index.ts", true)]
+    [InlineData("./node_modules/.bin/tsx src/index.ts", true)]
+    [InlineData("tsc && node dist", true)]
+    [InlineData("NODE_ENV=production&&tsx a.ts", true)]
+    [InlineData("npm run serve", true)]
+    [InlineData("node tsx.js", false)]
+    [InlineData("vite preview", false)]
+    public async Task AStartScript_ThatRunsADevelopmentPackage_IsNoted(string command, bool needs)
+    {
+        var package = JsonSerializer.Serialize(new { scripts = new { start = command }, dependencies = new { vite = "5" }, devDependencies = new { tsx = "4", typescript = "5" } });
+        var facts = await Inspect.ZipAsync(("package.json", package));
+
+        facts.Is(PackageFactKeys.NodeStartNeedsDevelopmentPackages).ShouldBe(needs);
+        JsonSerializer.Serialize(facts).ShouldNotContain(JsonSerializer.Serialize(command).Trim('"'));
+    }
+
+    [Theory]
+    [InlineData("npm run serve", true)]
+    [InlineData("node server.js", false)]
+    [InlineData("npm run round", false)]
+    public async Task AScriptThatRunsAnother_IsFollowed_EachOnlyOnce(string start, bool runsBun)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", JsonSerializer.Serialize(new { scripts = new { start, serve = "npm run really", really = "bun a.ts", round = "npm run about", about = "npm run round", other = "bun b.ts" } })));
+
+        facts.Is(PackageFactKeys.NodeStartRunsBun).ShouldBe(runsBun);
+    }
+
+    [Theory]
+    [InlineData("package.json .dockerignore", true)]
+    [InlineData("package.json .dockerignore Dockerfile", false)]
+    [InlineData("package.json", false)]
+    [InlineData(".dockerignore", false)]
+    public async Task AnIgnoreFileWithoutADockerfile_IsSaidNotToBeUsed(string files, bool said)
+    {
+        var facts = await Inspect.ZipAsync(files.Split(' ').Select(f => (f, f == "package.json" ? "{}" : "")).ToArray());
+
+        Values(facts, PackageFindingKeys.IgnoreFileNotUsed).ShouldBe(said ? [".dockerignore"] : []);
+    }
+
     // === Several apps ===
 
     [Fact]
@@ -92,11 +134,11 @@ public class BuildInspectorTests
         Findings(facts, PackageFindingKeys.App).Single().NeedsPerson.ShouldBe(needsPerson);
     }
 
-    // The root is judged as a folder is: by a start script, a start file, or a page that is built.
+    // A start script or a page that is built makes an app. At the root a start file does too; in a folder it is more often a library, which nobody has to choose.
     [Theory]
     [InlineData("""{ "scripts": { "build": "vite build" } }""", "index.html", "server", """{ "scripts": { "start": "node ." } }""", "", true)]
     [InlineData("{}", "server.js", "client", """{ "scripts": { "build": "vite build" } }""", "index.html", true)]
-    [InlineData("""{ "scripts": { "build": "vite build" } }""", "index.html", "server", "{}", "index.js", true)]
+    [InlineData("""{ "scripts": { "build": "vite build" } }""", "index.html", "server", "{}", "index.js", false)]
     [InlineData("""{ "workspaces": ["apps/*"] }""", "readme.md", "apps/web", """{ "scripts": { "start": "next start" } }""", "", false)]
     [InlineData("""{ "scripts": { "build": "tsc -b" } }""", "readme.md", "apps/web", "{}", "app.js", false)]
     [InlineData("{}", "index.html", "server", "{}", "server.js", false)]
@@ -105,6 +147,14 @@ public class BuildInspectorTests
         var facts = await Inspect.ZipAsync(("package.json", root), (rootFile, ""), ($"{folder}/package.json", package), ($"{folder}/{(file.Length > 0 ? file : "x")}", ""));
 
         Findings(facts, PackageFindingKeys.App).Select(f => (f.Value, f.NeedsPerson)).ShouldBe([(folder, needsPerson)]);
+    }
+
+    [Fact]
+    public async Task ALibraryWithAnIndexFile_IsReportedAsLessSure_AndNobodyHasToChoose()
+    {
+        var facts = await Inspect.ZipAsync(("package.json", """{ "scripts": { "start": "node ." } }"""), ("packages/a/package.json", "{}"), ("packages/a/index.js", ""), ("packages/b/package.json", "{}"), ("packages/b/index.js", ""));
+
+        Findings(facts, PackageFindingKeys.App).Select(f => (f.Value, f.Source.File, f.Confidence, f.NeedsPerson)).ShouldBe([("packages/a", "packages/a/index.js", FindingConfidence.Medium, false), ("packages/b", "packages/b/index.js", FindingConfidence.Medium, false)]);
     }
 
     // The page of the root is looked for by its name, so a large package does not hide it.
@@ -143,7 +193,7 @@ public class BuildInspectorTests
     {
         var facts = await Inspect.ZipAsync(("package.json", UsesExpress), (".npmrc", npmrc));
 
-        Values(facts, PackageFindingKeys.PrivateRegistry).ShouldBe(host == null ? [] : [host]);
+        Findings(facts, PackageFindingKeys.PrivateRegistry).Select(f => (f.Value, f.NeedsPerson)).ShouldBe(host == null ? [] : [(host, host != "registry.npmjs.org")]);
 
         var stored = JsonSerializer.Serialize(facts);
 

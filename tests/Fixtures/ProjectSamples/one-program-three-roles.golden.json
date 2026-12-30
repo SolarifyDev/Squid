@@ -1,0 +1,125 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "7",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "dotnet",
+      "Source": {
+        "File": "Shop.Host/Shop.Host.csproj"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "aspnetcore",
+      "Source": {
+        "File": "Shop.Host/Shop.Host.csproj",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "dockerfile.named",
+      "Value": "Dockerfile.dev",
+      "Source": {
+        "File": "Dockerfile.dev"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "dockerfile.named",
+      "Value": "Dockerfile.internal",
+      "Source": {
+        "File": "Dockerfile.internal"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "dockerfile.named",
+      "Value": "SmartHelperWorkerDockerfile",
+      "Source": {
+        "File": "SmartHelperWorkerDockerfile"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "dockerfile.named",
+      "Value": "WebApiDockerfile",
+      "Source": {
+        "File": "WebApiDockerfile"
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "dockerfile.base",
+      "Value": "ShopBaseDockerfile",
+      "Source": {
+        "File": "Dockerfile.internal",
+        "Line": 1
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "dockerfile.base-image",
+      "Value": "registry.example.com/shop/shop-base:3",
+      "Source": {
+        "File": "Dockerfile.internal",
+        "Line": 1
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Parts": [
+    {
+      "Name": "internal",
+      "Dockerfile": "Dockerfile.internal",
+      "Source": {
+        "File": "Dockerfile.internal"
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "smart-helper-worker",
+      "Dockerfile": "SmartHelperWorkerDockerfile",
+      "Source": {
+        "File": "SmartHelperWorkerDockerfile"
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "web-api",
+      "Dockerfile": "WebApiDockerfile",
+      "Port": 8080,
+      "Source": {
+        "File": "WebApiDockerfile"
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 5,
+      "Reasons": [
+        "The package is a project without a Dockerfile, and Squid cannot build this one"
+      ],
+      "Problem": "The input 'package' is missing or invalid: Squid cannot build a project in dotnet yet. Add a Dockerfile to the project, then it works"
+    }
+  ]
+}

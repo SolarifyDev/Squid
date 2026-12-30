@@ -11,6 +11,7 @@ using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Enums;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.ExternalFeeds;
+using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Message.Commands.Deployments.Release;
@@ -34,7 +35,8 @@ public class TriggerReleasePackageResolverTests
             .Returns(() => _feedAllowed ? Task.CompletedTask : Task.FromException(new PermissionDeniedException(Permission.FeedView, "revoked")));
     }
 
-    private static readonly ProjectTriggerDefinition Definition = new(1, 1, "Test", ProjectTriggerActions.CreateRelease, "{}");
+    private static readonly ProjectTriggerDefinition Definition = new(1, 1, ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployNewRelease, "{}");
+    private static readonly ProjectTriggerDefinition ExternalFeedDefinition = new(1, 1, ProjectTriggerTypes.ExternalFeed, ProjectTriggerActions.CreateRelease, "{}");
 
     [Fact]
     public async Task Prepare_PinsEveryApplicableDependencyUsingChannelRulesAndObservedVersions()
@@ -67,6 +69,21 @@ public class TriggerReleasePackageResolverTests
 
         await Should.ThrowAsync<InvalidOperationException>(() => Resolver(db).PrepareAsync(Definition, plan, default));
         _versions.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task LoadInputs_RejectsDynamicPackagesForScheduledTriggers_AndSkipsThemForExternalFeed()
+    {
+        using var db = await SeedAsync();
+        AddAction(db, 14, "Dynamic", "#{Package.Id}");
+        await db.SaveChangesAsync();
+
+        var resolver = Resolver(db);
+        await Should.ThrowAsync<TriggerActionRejectedException>(() =>
+            resolver.LoadInputsAsync(Definition, new() { ChannelId = 2 }, default));
+        var externalFeed = await resolver.LoadInputsAsync(ExternalFeedDefinition, new() { ChannelId = 2 }, default);
+
+        externalFeed.References.ShouldNotContain(r => r.ActionName == "Dynamic");
     }
 
     [Fact]
@@ -206,6 +223,21 @@ public class TriggerReleasePackageResolverTests
         _versions.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task PreparePropagatesAnIncompleteVersionListing()
+    {
+        using var db = await SeedAsync();
+        _versions.Setup(s => s.ReadAllVersionsAsync(6, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FeedVersionListing.Failed([], "Registry unavailable"));
+
+        var error = await Should.ThrowAsync<TriggerActionRejectedException>(() =>
+            Resolver(db).PrepareAsync(ExternalFeedDefinition, new() { ChannelId = 2 }, default));
+
+        error.Message.ShouldContain("Registry unavailable");
+        _versions.Verify(s => s.ListVersionsAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private TriggerReleasePackageResolver Resolver(SquidDbContext db, ICurrentUser user = null)
     {
         var repository = new EfRepository(db);
@@ -223,8 +255,9 @@ public class TriggerReleasePackageResolverTests
 
     private System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<SearchFeedPackageVersionsResponseData>>> ReturnVersions(string package, params string[] versions)
     {
+        var cap = PackageVersionEnumerationCap.Resolve();
         System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<SearchFeedPackageVersionsResponseData>>> lookup =
-            s => s.ListVersionsAsync(6, package, It.IsAny<int>(), true, null, It.IsAny<CancellationToken>());
+            s => s.ListVersionsAsync(6, package, cap, true, null, It.IsAny<CancellationToken>());
         _versions.Setup(lookup).ReturnsAsync(new SearchFeedPackageVersionsResponseData { Versions = versions.ToList() });
         return lookup;
     }

@@ -109,6 +109,12 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
 
         if (preview.ShouldRedeploy is bool shouldRedeploy)
             yield return $"Redeploy if already deployed: {(shouldRedeploy ? "Yes" : "No")}";
+
+        if (preview.ExtraDetails != null)
+        {
+            foreach (var detail in preview.ExtraDetails)
+                yield return detail;
+        }
     }
 
     private async Task<ProjectTriggerPreviewResult> PreviewOnceAsync(TCommand command, CancellationToken ct)

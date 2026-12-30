@@ -41,6 +41,29 @@ BuiltInPackageVersionListRequest | in Other | b : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 BuiltInPackageVersionListRequest | in no space | a : PermissionDeniedException
 BuiltInPackageVersionListRequest | in no space | b : ValidationException
+CheckPackageAdviceAccessRequest | naming nothing : aaaaaaaaabbbabbababaaaab
+CheckPackageAdviceAccessRequest | naming nothing | a : answered
+CheckPackageAdviceAccessRequest | naming nothing | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | Shop in Test : aaaaaabaabbbabbababaabab
+CheckPackageAdviceAccessRequest | Shop in Test | a : answered
+CheckPackageAdviceAccessRequest | Shop in Test | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | Billing in Production : aabbabaaabbbbbbababbabab
+CheckPackageAdviceAccessRequest | Billing in Production | a : answered
+CheckPackageAdviceAccessRequest | Billing in Production | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | the other space : abbbbbbbacccbccacbccbbac
+CheckPackageAdviceAccessRequest | the other space | a : answered
+CheckPackageAdviceAccessRequest | the other space | b : ResourceInUngrantedSpaceException
+CheckPackageAdviceAccessRequest | the other space | c : PermissionDeniedException
+CheckPackageAdviceAccessRequest | a deleted project : aabbabbbabbbbbbababbaaab
+CheckPackageAdviceAccessRequest | a deleted project | a : answered
+CheckPackageAdviceAccessRequest | a deleted project | b : PermissionDeniedException
+CheckPackageAdviceAccessRequest | a deleted project of the other space : abbbbbbbacccbccacbccbbac
+CheckPackageAdviceAccessRequest | a deleted project of the other space | a : answered
+CheckPackageAdviceAccessRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+CheckPackageAdviceAccessRequest | a deleted project of the other space | c : PermissionDeniedException
+CheckPackageAdviceAccessRequest | ids that do not exist : aaaaaaaaabbbabbababaaaab
+CheckPackageAdviceAccessRequest | ids that do not exist | a : answered
+CheckPackageAdviceAccessRequest | ids that do not exist | b : PermissionDeniedException
 CreatePlanRequest | in Main : aaaaaaaaaaaaaaaaaaaaaaaa
 CreatePlanRequest | in Main | a : ValidationException
 CreatePlanRequest | in Other : aaaaaaaaaaaaaaaaaaaaaaaa
@@ -149,6 +172,52 @@ GetAppSetupRequest | a deleted project of the other space | c : PermissionDenied
 GetAppSetupRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
 GetAppSetupRequest | ids that do not exist | a : DeploymentEntityNotFoundException
 GetAppSetupRequest | ids that do not exist | b : PermissionDeniedException
+GetAppStepsRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetAppStepsRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | naming nothing | b : PermissionDeniedException
+GetAppStepsRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetAppStepsRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | Shop in Test | b : PermissionDeniedException
+GetAppStepsRequest | Billing in Production : aabbabaaaabbbababaababab
+GetAppStepsRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | Billing in Production | b : PermissionDeniedException
+GetAppStepsRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetAppStepsRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppStepsRequest | the other space | c : PermissionDeniedException
+GetAppStepsRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetAppStepsRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | a deleted project | b : PermissionDeniedException
+GetAppStepsRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetAppStepsRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppStepsRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAppStepsRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetAppStepsRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppStepsRequest | ids that do not exist | b : PermissionDeniedException
+GetAppVariablesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetAppVariablesRequest | naming nothing | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | naming nothing | b : PermissionDeniedException
+GetAppVariablesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetAppVariablesRequest | Shop in Test | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | Shop in Test | b : PermissionDeniedException
+GetAppVariablesRequest | Billing in Production : aabbabaaaabbbababaababab
+GetAppVariablesRequest | Billing in Production | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | Billing in Production | b : PermissionDeniedException
+GetAppVariablesRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetAppVariablesRequest | the other space | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | the other space | b : ResourceInUngrantedSpaceException
+GetAppVariablesRequest | the other space | c : PermissionDeniedException
+GetAppVariablesRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetAppVariablesRequest | a deleted project | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | a deleted project | b : PermissionDeniedException
+GetAppVariablesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetAppVariablesRequest | a deleted project of the other space | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetAppVariablesRequest | a deleted project of the other space | c : PermissionDeniedException
+GetAppVariablesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetAppVariablesRequest | ids that do not exist | a : DeploymentEntityNotFoundException
+GetAppVariablesRequest | ids that do not exist | b : PermissionDeniedException
 GetAppsRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetAppsRequest | in Main | a : Data(Items[] TotalCount=0)
 GetAppsRequest | in Main | b : PermissionDeniedException
@@ -624,6 +693,29 @@ GetExternalFeedsRequest | in Other | b : PermissionDeniedException
 GetExternalFeedsRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetExternalFeedsRequest | in no space | a : PermissionDeniedException
 GetExternalFeedsRequest | in no space | b : Data(Count=2 ExternalFeeds[1501,1502])
+GetGitTriggerSourcesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaabb
+GetGitTriggerSourcesRequest | naming nothing | a : ValidationException
+GetGitTriggerSourcesRequest | naming nothing | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabbb
+GetGitTriggerSourcesRequest | Shop in Test | a : Data(Items[] TotalCount=0)
+GetGitTriggerSourcesRequest | Shop in Test | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | Billing in Production : aabbabaaaabbbababaababbb
+GetGitTriggerSourcesRequest | Billing in Production | a : Data(Items[] TotalCount=0)
+GetGitTriggerSourcesRequest | Billing in Production | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | the other space : abbbbbbbabccbbcaabbcbbcc
+GetGitTriggerSourcesRequest | the other space | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | the other space | b : ResourceInUngrantedSpaceException
+GetGitTriggerSourcesRequest | the other space | c : PermissionDeniedException
+GetGitTriggerSourcesRequest | a deleted project : aabbabbbaabbbababaabaabb
+GetGitTriggerSourcesRequest | a deleted project | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | a deleted project | b : PermissionDeniedException
+GetGitTriggerSourcesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbcc
+GetGitTriggerSourcesRequest | a deleted project of the other space | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetGitTriggerSourcesRequest | a deleted project of the other space | c : PermissionDeniedException
+GetGitTriggerSourcesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaabb
+GetGitTriggerSourcesRequest | ids that do not exist | a : ProjectTriggerNotFoundException
+GetGitTriggerSourcesRequest | ids that do not exist | b : PermissionDeniedException
 GetLatestKubernetesAgentVersionRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
 GetLatestKubernetesAgentVersionRequest | in Main | a : answered
 GetLatestKubernetesAgentVersionRequest | in Main | b : PermissionDeniedException
@@ -814,6 +906,15 @@ GetOctopusImportStatusRequest | in Other | b : PermissionDeniedException
 GetOctopusImportStatusRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
 GetOctopusImportStatusRequest | in no space | a : PermissionDeniedException
 GetOctopusImportStatusRequest | in no space | b : UnauthorizedAccessException
+GetPackageAdviceRequest | in Main : aaaaaaaaaabbaabaaaaaaaab
+GetPackageAdviceRequest | in Main | a : BuiltInPackageNotFoundException
+GetPackageAdviceRequest | in Main | b : PermissionDeniedException
+GetPackageAdviceRequest | in Other : abbbbbbbabbbbbaaabbabbab
+GetPackageAdviceRequest | in Other | a : BuiltInPackageNotFoundException
+GetPackageAdviceRequest | in Other | b : PermissionDeniedException
+GetPackageAdviceRequest | in no space : aaaaaaaaaaaaaaaaaaaaaaba
+GetPackageAdviceRequest | in no space | a : PermissionDeniedException
+GetPackageAdviceRequest | in no space | b : BuiltInFeedNotFoundException
 GetPackageNotesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
 GetPackageNotesRequest | naming nothing | a : Data(Packages[0])
 GetPackageNotesRequest | naming nothing | b : PermissionDeniedException
@@ -1051,6 +1152,98 @@ GetProjectSummariesRequest | EnvironmentIds from everywhere | g : Data(Groups[11
 GetProjectSummariesRequest | EnvironmentIds from everywhere | h : PermissionDeniedException
 GetProjectSummariesRequest | EnvironmentIds from everywhere | i : Data(Groups[11{Projects[101,103] EnvironmentIds[201,202]},12{Projects[102] EnvironmentIds[201,202]}] Environments[201,202] Items[801,802,804])
 GetProjectSummariesRequest | EnvironmentIds from everywhere | j : Data(Groups[] Environments[201,202] Items[])
+GetProjectTriggerHistoryRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetProjectTriggerHistoryRequest | naming nothing | a : ValidationException
+GetProjectTriggerHistoryRequest | naming nothing | b : PermissionDeniedException
+GetProjectTriggerHistoryRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetProjectTriggerHistoryRequest | Shop in Test | a : ValidationException
+GetProjectTriggerHistoryRequest | Shop in Test | b : PermissionDeniedException
+GetProjectTriggerHistoryRequest | Billing in Production : aabbabaaaabbbababaababab
+GetProjectTriggerHistoryRequest | Billing in Production | a : ValidationException
+GetProjectTriggerHistoryRequest | Billing in Production | b : PermissionDeniedException
+GetProjectTriggerHistoryRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectTriggerHistoryRequest | the other space | a : ValidationException
+GetProjectTriggerHistoryRequest | the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggerHistoryRequest | the other space | c : PermissionDeniedException
+GetProjectTriggerHistoryRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetProjectTriggerHistoryRequest | a deleted project | a : ValidationException
+GetProjectTriggerHistoryRequest | a deleted project | b : PermissionDeniedException
+GetProjectTriggerHistoryRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectTriggerHistoryRequest | a deleted project of the other space | a : ValidationException
+GetProjectTriggerHistoryRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggerHistoryRequest | a deleted project of the other space | c : PermissionDeniedException
+GetProjectTriggerHistoryRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetProjectTriggerHistoryRequest | ids that do not exist | a : ValidationException
+GetProjectTriggerHistoryRequest | ids that do not exist | b : PermissionDeniedException
+GetProjectTriggerRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetProjectTriggerRequest | naming nothing | a : ValidationException
+GetProjectTriggerRequest | naming nothing | b : PermissionDeniedException
+GetProjectTriggerRequest | Shop in Test : aaaaaabaaabbaabaaaaaabab
+GetProjectTriggerRequest | Shop in Test | a : ValidationException
+GetProjectTriggerRequest | Shop in Test | b : PermissionDeniedException
+GetProjectTriggerRequest | Billing in Production : aabbabaaaabbbababaababab
+GetProjectTriggerRequest | Billing in Production | a : ValidationException
+GetProjectTriggerRequest | Billing in Production | b : PermissionDeniedException
+GetProjectTriggerRequest | the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectTriggerRequest | the other space | a : ValidationException
+GetProjectTriggerRequest | the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggerRequest | the other space | c : PermissionDeniedException
+GetProjectTriggerRequest | a deleted project : aabbabbbaabbbababaabaaab
+GetProjectTriggerRequest | a deleted project | a : ValidationException
+GetProjectTriggerRequest | a deleted project | b : PermissionDeniedException
+GetProjectTriggerRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbac
+GetProjectTriggerRequest | a deleted project of the other space | a : ValidationException
+GetProjectTriggerRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggerRequest | a deleted project of the other space | c : PermissionDeniedException
+GetProjectTriggerRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaaab
+GetProjectTriggerRequest | ids that do not exist | a : ValidationException
+GetProjectTriggerRequest | ids that do not exist | b : PermissionDeniedException
+GetProjectTriggerTypesRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetProjectTriggerTypesRequest | naming nothing | a : ValidationException
+GetProjectTriggerTypesRequest | naming nothing | b : PermissionDeniedException
+GetProjectTriggerTypesRequest | Shop in Test : aaaaaabaaabbaabaaaaaabbb
+GetProjectTriggerTypesRequest | Shop in Test | a : Data(Items[,,,,] TotalCount=5)
+GetProjectTriggerTypesRequest | Shop in Test | b : PermissionDeniedException
+GetProjectTriggerTypesRequest | Billing in Production : aabbabaaaabbbababaababbb
+GetProjectTriggerTypesRequest | Billing in Production | a : Data(Items[,,,,] TotalCount=5)
+GetProjectTriggerTypesRequest | Billing in Production | b : PermissionDeniedException
+GetProjectTriggerTypesRequest | the other space : abbbbbbbabccbbcaabbcbbcc
+GetProjectTriggerTypesRequest | the other space | a : ProjectTriggerNotFoundException
+GetProjectTriggerTypesRequest | the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggerTypesRequest | the other space | c : PermissionDeniedException
+GetProjectTriggerTypesRequest | a deleted project : aabbabbbaabbbababaabaabb
+GetProjectTriggerTypesRequest | a deleted project | a : ProjectTriggerNotFoundException
+GetProjectTriggerTypesRequest | a deleted project | b : PermissionDeniedException
+GetProjectTriggerTypesRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbcc
+GetProjectTriggerTypesRequest | a deleted project of the other space | a : ProjectTriggerNotFoundException
+GetProjectTriggerTypesRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggerTypesRequest | a deleted project of the other space | c : PermissionDeniedException
+GetProjectTriggerTypesRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaabb
+GetProjectTriggerTypesRequest | ids that do not exist | a : ProjectTriggerNotFoundException
+GetProjectTriggerTypesRequest | ids that do not exist | b : PermissionDeniedException
+GetProjectTriggersRequest | naming nothing : aaaaaaaaaabbaabaaaaaaaab
+GetProjectTriggersRequest | naming nothing | a : ValidationException
+GetProjectTriggersRequest | naming nothing | b : PermissionDeniedException
+GetProjectTriggersRequest | Shop in Test : aaaaaabaaabbaabaaaaaabbb
+GetProjectTriggersRequest | Shop in Test | a : Data(Items[] TotalCount=0)
+GetProjectTriggersRequest | Shop in Test | b : PermissionDeniedException
+GetProjectTriggersRequest | Billing in Production : aabbabaaaabbbababaababbb
+GetProjectTriggersRequest | Billing in Production | a : Data(Items[] TotalCount=0)
+GetProjectTriggersRequest | Billing in Production | b : PermissionDeniedException
+GetProjectTriggersRequest | the other space : abbbbbbbabccbbcaabbcbbcc
+GetProjectTriggersRequest | the other space | a : ProjectTriggerNotFoundException
+GetProjectTriggersRequest | the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggersRequest | the other space | c : PermissionDeniedException
+GetProjectTriggersRequest | a deleted project : aabbabbbaabbbababaabaabb
+GetProjectTriggersRequest | a deleted project | a : ProjectTriggerNotFoundException
+GetProjectTriggersRequest | a deleted project | b : PermissionDeniedException
+GetProjectTriggersRequest | a deleted project of the other space : abbbbbbbabccbbcaabbcbbcc
+GetProjectTriggersRequest | a deleted project of the other space | a : ProjectTriggerNotFoundException
+GetProjectTriggersRequest | a deleted project of the other space | b : ResourceInUngrantedSpaceException
+GetProjectTriggersRequest | a deleted project of the other space | c : PermissionDeniedException
+GetProjectTriggersRequest | ids that do not exist : aaaaaaaaaabbaabaaaaaaabb
+GetProjectTriggersRequest | ids that do not exist | a : ProjectTriggerNotFoundException
+GetProjectTriggersRequest | ids that do not exist | b : PermissionDeniedException
 GetProjectsRequest | in Main : aabcabbcaaddbadabaabaead
 GetProjectsRequest | in Main | a : Data(Count=3 Projects[])
 GetProjectsRequest | in Main | b : Data(Count=1 Projects[])

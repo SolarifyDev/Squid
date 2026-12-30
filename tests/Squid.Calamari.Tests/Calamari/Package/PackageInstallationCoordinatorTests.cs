@@ -63,6 +63,37 @@ echo post > post.txt
         File.Exists(Path.Combine(finalDir, "post.txt")).ShouldBeTrue();
     }
 
+    // Names in any case: on a disk that does not tell cases apart, each of them is the script. Only "False" leaves them out.
+    [Theory]
+    [InlineData("False", false, "PreDeploy.sh", "PostDeploy.sh")]
+    [InlineData("false", false, "PreDeploy.ps1", "PostDeploy.ps1")]
+    [InlineData("False", false, "predeploy.SH", "POSTDEPLOY.sh")]
+    [InlineData("True", true, "PreDeploy.sh", "PostDeploy.sh")]
+    [InlineData(null, true, "PreDeploy.sh", "PostDeploy.sh")]
+    public async Task Install_RunsThePackagesScripts_UnlessTheVariableSaysFalse(string? says, bool run, params string[] scripts)
+    {
+        var archive = TestPackageBuilder.CreateZip(_root, scripts.Append("app.txt").ToDictionary(name => name, _ => "v1"));
+        var finalDir = Path.Combine(_root, "final");
+        var engine = new CountingScriptEngine();
+        var variables = new VariableSet();
+
+        if (says != null) variables.Set("Squid.Action.Package.RunPackageScripts", says);
+
+        await PackageInstallationCoordinator.InstallAsync(new PackageInstallRequest
+        {
+            ArchivePath = archive,
+            ExpectedSha256 = Sha256(archive),
+            Mode = "Versioned",
+            FinalInstallationDirectory = finalDir,
+            PreferredSyntax = ScriptSyntax.Bash,
+            Variables = variables,
+            ScriptEngine = engine
+        }, CancellationToken.None);
+
+        engine.Runs.ShouldBe(run ? 2 : 0);
+        File.ReadAllText(Path.Combine(finalDir, "app.txt")).ShouldBe("v1");
+    }
+
     [Fact]
     [Trait("Category", DeployPackageE2ECategories.Full)]
     public async Task Install_HashMismatch_DoesNotTouchFinalDirectory()
@@ -512,5 +543,17 @@ exit 9
         }
 
         throw new InvalidOperationException($"Current pointer not found under '{packageRoot}'.");
+    }
+
+    private sealed class CountingScriptEngine : IScriptEngine
+    {
+        public int Runs { get; private set; }
+
+        public Task<ScriptExecutionResult> ExecuteAsync(ScriptExecutionRequest request, CancellationToken ct)
+        {
+            Runs++;
+
+            return Task.FromResult(new ScriptExecutionResult(0, []));
+        }
     }
 }

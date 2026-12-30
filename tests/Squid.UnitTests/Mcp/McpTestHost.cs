@@ -20,6 +20,7 @@ using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Plans;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums.Events;
 using Squid.Message.Models.Events;
 using Squid.Message.Requests.Plans;
@@ -127,6 +128,8 @@ public sealed class McpTestHost
         (typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsResponse)),
         (typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageResponse)),
         (typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketResponse)),
+        (typeof(CreateProjectTriggerCommand), typeof(CreateProjectTriggerResponse)),
+        (typeof(GetProjectTriggersRequest), typeof(GetProjectTriggersResponse)),
         (typeof(ListProjectTriggerTypesRequest), typeof(ListProjectTriggerTypesResponse)),
         (typeof(GetProjectTriggerTypeRequest), typeof(GetProjectTriggerTypeResponse))
     ];
@@ -161,6 +164,8 @@ public sealed class McpTestHost
         Canonical("GET", "api/v2/packages/{packageId}/versions/{version}/recipe-recommendations", typeof(Squid.Message.Requests.Publishing.GetRecipeRecommendationsRequest), "BuiltInPackage_GetRecipeRecommendations"),
         Canonical("POST", "api/v2/packages/{packageId}/versions/{version}/publications", typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), "BuiltInPackage_PublishPackage"),
         Canonical("POST", "api/v2/machines/enrollment-tickets", typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), "Machine_CreateTargetEnrollmentTicket"),
+        Canonical("POST", "api/v2/project-triggers", typeof(CreateProjectTriggerCommand), "ProjectTrigger_CreateProjectTrigger"),
+        Canonical("GET", "api/v2/project-triggers", typeof(GetProjectTriggersRequest), "ProjectTrigger_GetProjectTriggers"),
         Canonical("GET", "api/v2/project-trigger-types", typeof(ListProjectTriggerTypesRequest), "ProjectTriggerType_ListProjectTriggerTypes"),
         Canonical("GET", "api/v2/project-trigger-types/{triggerType}/{actionType}", typeof(GetProjectTriggerTypeRequest), "ProjectTriggerType_GetProjectTriggerType")
     ];

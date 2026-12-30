@@ -96,6 +96,7 @@ public sealed class CreateReleasePreviewer(IReleaseService releases) : Operation
         ReleasePreviewProblemKind.FeedUnreachable => PlanIssueCodes.FeedUnreachable,
         ReleasePreviewProblemKind.VersionExists => PlanIssueCodes.ReleaseVersionExists,
         ReleasePreviewProblemKind.ChannelRuleViolation => PlanIssueCodes.ChannelRuleViolation,
+        ReleasePreviewProblemKind.PublicValuesNotConfirmed => PlanIssueCodes.PublicValuesNotConfirmed,
         _ => PlanIssueCodes.Rejected
     };
 

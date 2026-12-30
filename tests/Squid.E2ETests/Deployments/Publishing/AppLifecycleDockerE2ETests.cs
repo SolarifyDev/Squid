@@ -26,6 +26,8 @@ using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Apps;
 using Squid.Message.Models.Publishing;
+using Squid.Message.Requests.Apps;
+using Squid.Message.Response;
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
@@ -177,8 +179,10 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         await GoesOnlineAsync(new PublishAppCommand { SpaceId = _spaceId, Name = "My shop", MachineId = _serverId, PackageId = _packageId, Version = "1.0.0", ContainerPort = port }, shape, "built\n");
     }
 
-    [Fact]
-    public async Task TwoVersionsPublishedAtOnce_LeaveOneOfThemOnline_AndThePageSaysWhich()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TwoQueuedVersions_LeaveTheLastOneToFinishOnline_AndThePageSaysWhich(bool runInReverseOrder)
     {
         if (!DockerHost.IsUsable()) return;
 
@@ -195,20 +199,33 @@ public class AppLifecycleDockerE2ETests : IClassFixture<DeploymentPipelineFixtur
         var second = await PublishAsync(NewVersion(first.ProjectId, "1.0.1"));
         var third = await PublishAsync(NewVersion(first.ProjectId, "1.0.2"));
 
-        await Task.WhenAll(RunAsync(second.TaskId), RunAsync(third.TaskId));
+        if (runInReverseOrder)
+        {
+            // Reproduce the case where the newer task claims the slot first and the older one runs after it.
+            await RunAsync(third.TaskId);
+            await RunAsync(second.TaskId);
+        }
+        else
+        {
+            await Task.WhenAll(RunAsync(second.TaskId), RunAsync(third.TaskId));
 
-        var app = await AppAsync(first.ProjectId, "after two versions at once");
-        var waiting = app.Versions.Where(v => v.State == TaskState.Pending).ToList();
+            var concurrent = await AppAsync(first.ProjectId, "after two versions at once");
+            var waiting = concurrent.Versions.Where(v => v.State == TaskState.Pending).ToList();
 
-        waiting.Count.ShouldBeLessThanOrEqualTo(1, "one of the two must have run");
+            waiting.Count.ShouldBeLessThanOrEqualTo(1, "one of the two must have run");
 
-        // The one that found the place taken waits in the queue; the background job that takes it up again is this second run.
-        foreach (var version in waiting) await RunAsync(version.TaskId!.Value);
+            // The job that found the slot taken is requeued; run it as the background worker would.
+            foreach (var version in waiting) await RunAsync(version.TaskId!.Value);
+        }
 
-        app = await AppAsync(first.ProjectId, "after the one that waited");
+        var app = await AppAsync(first.ProjectId, "after both versions finished");
 
         app.Status.ShouldBe(AppStatus.Online);
         app.Versions.ShouldAllBe(v => v.State == TaskState.Success, "neither publish may be lost");
+        if (runInReverseOrder) app.Version.ShouldBe("1.0.1");
+        app.Versions.Single(v => v.IsOnline).Version.ShouldBe(app.Version);
+        var apps = await _fixture.Run<IAppQueryService, PagedResult<AppDto>>(s => s.GetAppsAsync(_spaceId, new GetAppsRequest(), CancellationToken.None));
+        apps.Items.Single().Version.ShouldBe(app.Version);
         (await Http.GetStringAsync(app.Address)).ShouldBe(app.Version == "1.0.1" ? "version two" : "version three");
         Lines(Run("docker", "ps", "-a", "--format", "{{.Names}}", "--filter", $"name={ContainerAppPlan.ContainerNameBase(_packageId)}")).Length.ShouldBe(1, "no copy of the other version is left running");
     }

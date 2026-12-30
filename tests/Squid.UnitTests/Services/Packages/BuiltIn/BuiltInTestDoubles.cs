@@ -129,11 +129,26 @@ internal sealed class FakeBuiltInPackageDataProvider : IBuiltInPackageDataProvid
         return Task.FromResult(_rows.Where(r => r.FeedId == feedId && string.Equals(r.PackageId, packageId, StringComparison.OrdinalIgnoreCase)).OrderByDescending(r => r.PublishedDate).ToList());
     }
 
+    public Task<List<BuiltInPackage>> ListNewestAsync(int feedId, string packageId, CancellationToken ct) => throw new NotSupportedException("asked of a real database in the integration tests");
+
     public Task<List<BuiltInPackageDto>> ListPackagesAsync(int feedId, string filter, int take, CancellationToken ct)
     {
         var matching = _rows.Where(r => r.FeedId == feedId && r.PackageId.Contains(filter ?? string.Empty, StringComparison.OrdinalIgnoreCase));
 
         return Task.FromResult(matching.GroupBy(r => r.PackageId).Select(g => new BuiltInPackageDto { PackageId = g.Key, VersionCount = g.Count(), LastPublishedDate = g.Max(r => r.PublishedDate) }).OrderBy(p => p.PackageId).Take(take).ToList());
+    }
+
+    public int Learned { get; private set; }
+
+    public Task LearnAsync(BuiltInPackage package, CancellationToken ct)
+    {
+        Learned++;
+
+        var row = _rows.Single(r => r.Id == package.Id && r.Sha256 == package.Sha256);
+
+        (row.Facts, row.PublicValues) = (package.Facts, package.PublicValues);
+
+        return Task.CompletedTask;
     }
 
     public Task InsertAsync(BuiltInPackage package, CancellationToken ct)
@@ -373,9 +388,11 @@ internal sealed class PushHarness
         Stores.Seed("Local disk", "FileSystem", isDefault: true);
     }
 
+    public Squid.Core.Services.Publishing.PublicValueChecks.IPublicValueHasher Hasher { get; set; } = Squid.UnitTests.Services.Publishing.PublicValueChecks.PublicValueTestSupport.HasherWith("a key");
+
     public BuiltInPackagePushService Service(Squid.Core.Services.Identity.ICurrentUser user = null)
     {
-        return new BuiltInPackagePushService(new BuiltInPackageCatalog(new FakeFeedLocator(Feed), Packages), new BuiltInUploadAcceptor(new BuiltInArchiveVerifier(new PackageInspectionService(Inspectors))), new BuiltInVersionResolver(Assigner, Rules), new BuiltInBlobWriter(Stores, Registry), new BuiltInPackageRecorder(Packages, Usage, user, TimeProvider.System), BlobLock);
+        return new BuiltInPackagePushService(new BuiltInPackageCatalog(new FakeFeedLocator(Feed), Packages), new BuiltInUploadAcceptor(new BuiltInArchiveVerifier(new PackageInspectionService(Inspectors))), new BuiltInVersionResolver(Assigner, Rules), new BuiltInBlobWriter(Stores, Registry), new BuiltInPackageRecorder(Packages, Usage, user, Hasher, TimeProvider.System), BlobLock);
     }
 
     public static Squid.Message.Commands.BuiltInPackages.PushBuiltInPackageCommand Push(byte[] bytes, string fileName = "Acme.Web.1.0.0.zip", string packageId = null, string version = null, bool replace = false, bool deleteAfterDeploy = false)

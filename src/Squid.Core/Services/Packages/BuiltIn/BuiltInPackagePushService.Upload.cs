@@ -24,6 +24,7 @@ internal sealed partial class BuiltInPackagePushService
         _ctx.Format = accepted.Format;
         _ctx.Inspection = accepted.Inspection;
         _ctx.Facts = accepted.Facts;
+        _ctx.PublicValues = accepted.PublicValues;
     }
 
     // After the checks above, so a push that is refused never fixes a package's casing. From here on the package id is the feed's canonical one.
@@ -44,6 +45,8 @@ internal sealed partial class BuiltInPackagePushService
         if (!HoldsTheSameContent(latest) || NamesAnotherVersion(latest) || IsNoLongerStored(latest)) return;
 
         if (!await KeepWhenAskedToAsync(latest, ct)) return;
+
+        await recorder.LearnAsync(latest, _ctx.Facts, _ctx.PublicValues, ct).ConfigureAwait(false);
 
         throw new PackageContentUnchangedException(latest);
     }

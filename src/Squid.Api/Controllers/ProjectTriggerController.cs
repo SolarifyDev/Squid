@@ -74,8 +74,11 @@ public class ProjectTriggerController : ControllerBase
 
     [CanonicalRoute("GET", "{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProjectTriggerResponse))]
-    public async Task<IActionResult> GetProjectTriggerAsync([FromQuery] GetProjectTriggerRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetProjectTriggerAsync([FromRoute] int? id, [FromQuery] GetProjectTriggerRequest request, CancellationToken cancellationToken)
     {
+        // Canonical callers put the trigger in the path; the legacy route keeps binding it from the query string.
+        if (id is int routeId) request.TriggerId = routeId;
+
         var response = await _mediator.RequestAsync<GetProjectTriggerRequest, GetProjectTriggerResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
@@ -95,6 +98,20 @@ public class ProjectTriggerController : ControllerBase
     public async Task<IActionResult> GetProjectTriggerTypesAsync([FromQuery] GetProjectTriggerTypesRequest request, CancellationToken cancellationToken)
     {
         var response = await _mediator.RequestAsync<GetProjectTriggerTypesRequest, GetProjectTriggerTypesResponse>(request, cancellationToken).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    // The sources belong to the project's deployment process, so the canonical route lives under the project.
+    [CanonicalRoute("GET", "/api/v2/projects/{projectId:int}/git-trigger-sources")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetGitTriggerSourcesResponse))]
+    public async Task<IActionResult> GetGitTriggerSourcesAsync(
+        [FromRoute] int projectId, [FromQuery] GetGitTriggerSourcesRequest request,
+        [FromHeader(Name = "X-Space-Id")] int? spaceId, CancellationToken cancellationToken)
+    {
+        request.ProjectId = projectId;
+        if (spaceId.HasValue) request.SpaceId = spaceId;
+        var response = await _mediator.RequestAsync<GetGitTriggerSourcesRequest, GetGitTriggerSourcesResponse>(request, cancellationToken).ConfigureAwait(false);
 
         return Ok(response);
     }

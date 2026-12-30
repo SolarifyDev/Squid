@@ -66,10 +66,21 @@ public abstract class PublishRecipeDockerTest
 
         public bool AutomaticPort { get; set; }
 
+        /// <summary>The port asked for in the container; null for the one its package declares.</summary>
+        public int? ContainerPort { get; set; }
+
         /// <summary>The app's variables, sent by the real script handler; null for an app that has none.</summary>
         public Dictionary<string, string> Variables { get; set; }
 
         public bool WithoutVariablesFile { get; set; }
+
+        /// <summary>The parts it runs as; null for an app that never had any.</summary>
+        public List<AppPart> Parts { get; set; }
+
+        /// <summary>The variables of single parts.</summary>
+        public Dictionary<(string Part, string Name), string> PartVariables { get; set; }
+
+        public string PartContainer(string part) => $"{ContainerName}.{part}";
 
         /// <summary>What happens in the extraction folder before the script runs, for things a zip written here cannot hold, such as a link.</summary>
         public Action<string> AfterExtraction { get; set; }
@@ -95,12 +106,15 @@ public abstract class PublishRecipeDockerTest
 
         public string[] FilesHolding(string text) => Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Where(f => File.ReadAllText(f).Contains(text, StringComparison.Ordinal)).ToArray();
 
+        private bool HasVariables => Variables != null || PartVariables != null;
+
         private void WriteVariablesFile(DeploymentPlan plan)
         {
-            if (Variables == null || WithoutVariablesFile) return;
+            if (!HasVariables || WithoutVariablesFile) return;
 
             var prefix = plan.Steps[1].Actions[0].Properties[Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix];
-            var variables = Variables.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = AppVariableNames.Name(v.Key), Value = v.Value }).ToList();
+            var named = (Variables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key), v.Value)).Concat((PartVariables ?? []).Select(v => (Name: AppVariableNames.Name(v.Key.Name, v.Key.Part), v.Value)));
+            var variables = named.Select(v => new Squid.Message.Models.Deployments.Variable.VariableDto { Name = v.Name, Value = v.Value }).ToList();
 
             File.WriteAllBytes(VariablesFile, ScriptVariablesFile.Build(prefix, variables).Content);
         }
@@ -190,7 +204,7 @@ public abstract class PublishRecipeDockerTest
             AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = Variables != null }, CancellationToken.None);
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
@@ -205,7 +219,7 @@ public abstract class PublishRecipeDockerTest
 
         private static async Task<PackageFacts> InspectAsync(string archive)
         {
-            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector(), new NodeBuildInspector(), new SubmoduleInspector(), new WrittenFilesInspector()];
+            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new PortInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector(), new NodeBuildInspector(), new SubmoduleInspector(), new WrittenFilesInspector()];
 
             return (await new BuiltInArchiveVerifier(new PackageInspectionService(inspectors)).VerifyAsync(archive, BuiltInPackageFormat.Zip, "pkg", CancellationToken.None)).Facts;
         }
@@ -218,11 +232,13 @@ public abstract class PublishRecipeDockerTest
             variables.Set(Squid.Message.Constants.SpecialVariables.Output.Variable(ContainerAppPlan.DeployPackageStepName, Squid.Message.Constants.SpecialVariables.Action.InstallationDirectoryPath), installDir);
             variables.Set(Squid.Message.Constants.SpecialVariables.Release.Number, version);
             variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
+            if (ContainerPort != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.ContainerPort), ContainerPort.ToString());
 
             if (!keepIdTokens)
             {
                 variables.Set(Squid.Message.Constants.SpecialVariables.Project.Id, ProjectId.ToString());
                 variables.Set(Squid.Message.Constants.SpecialVariables.Environment.Id, EnvironmentId.ToString());
+                variables.Set(Squid.Message.Constants.SpecialVariables.Deployment.Id, $"Deployments-{_deployments}");
             }
 
             var expanded = VariableExpander.ExpandString(script, variables);
@@ -366,8 +382,13 @@ public abstract class PublishRecipeDockerTest
 
         public void Dispose()
         {
-            foreach (var name in new[] { ContainerName, ContainerName + "-candidate", ContainerName + "-previous" })
+            foreach (var name in ContainersOf().Concat([ContainerName, ContainerName + "-candidate", ContainerName + "-previous"]).Distinct())
                 Run("docker", ["rm", "-f", name], null, TimeSpan.FromSeconds(60));
+
+            Run("docker", ["network", "rm", ContainerName], null, TimeSpan.FromSeconds(60));
+
+            foreach (var image in Run("docker", ["images", "--filter", $"reference={ContainerName}.*", "--format", "{{.Repository}}:{{.Tag}}"], null, TimeSpan.FromSeconds(30)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                Run("docker", ["rmi", "-f", image], null, TimeSpan.FromSeconds(60));
 
             // By name, not by id: another test may have an image with the same content.
             foreach (var tag in ImageTags())
@@ -447,6 +468,11 @@ public abstract class PublishRecipeDockerTest
 
         public int PauseNth { get; set; } = 1;
 
+        /// <summary>The pause ends after so many seconds, and the command with it; its line in <see cref="Arguments"/> then is <see cref="PauseEnded"/>. Without it the pause lasts until the test ends it.</summary>
+        public int? PauseSeconds { get; set; }
+
+        public const string PauseEnded = "the pause has ended";
+
         /// <summary>Stop the container the Nth <c>docker run</c> started, right after it started.</summary>
         public int? StopAfterRun { get; set; }
 
@@ -459,8 +485,14 @@ public abstract class PublishRecipeDockerTest
         /// <summary>The state of a container never says that it ran out of memory, as after Docker has started it again.</summary>
         public bool ForgetsMemory { get; set; }
 
+        /// <summary>Docker does not say what environment an image has.</summary>
+        public bool HidesImageEnvironment { get; set; }
+
         /// <summary>What happens before Docker answers with its events, as a line of bash.</summary>
         public string BeforeEvents { get; set; }
+
+        /// <summary>Nobody reads the script's output any more once it is paused, as after a lost connection.</summary>
+        public bool LosesItsReader { get; set; }
 
         /// <summary>Which builder <c>docker build</c> uses: false is the older one, which prints what a build prints as it is.</summary>
         public bool BuildKit { get; set; } = true;
@@ -478,16 +510,18 @@ public abstract class PublishRecipeDockerTest
             ["SHIM_STATE"] = Path.Combine(_directory, "state"),
             ["SHIM_PAUSE_AFTER"] = PauseAfter ?? string.Empty,
             ["SHIM_PAUSE_NTH"] = PauseNth.ToString(),
+            ["SHIM_PAUSE_SECONDS"] = PauseSeconds?.ToString() ?? string.Empty,
             ["SHIM_STOP_AFTER_RUN"] = StopAfterRun?.ToString() ?? string.Empty,
             ["SHIM_RUN_ARGUMENTS"] = RunArguments ?? string.Empty,
             ["SHIM_FAIL_RESTART_COUNT"] = FailRestartCount?.ToString() ?? string.Empty,
             ["SHIM_FORGETS_MEMORY"] = ForgetsMemory ? "1" : string.Empty,
+            ["SHIM_HIDES_IMAGE_ENVIRONMENT"] = HidesImageEnvironment ? "1" : string.Empty,
             ["SHIM_BEFORE_EVENTS"] = BeforeEvents ?? string.Empty
         };
 
         private static string RealDocker() => Run("/bin/bash", ["-c", "command -v docker"], null, TimeSpan.FromSeconds(10)).Output.Trim();
 
-        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\nif [ \"$sub\" = events ]; then eval \"$SHIM_BEFORE_EVENTS\"; fi\nif [ \"$sub\" = inspect ] && [ -n \"$SHIM_FORGETS_MEMORY\" ]; then\n  set -- \"${@//\\{\\{.State.OOMKilled\\}\\}/false}\"\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  exec sleep 300\nfi\nexit $code\n";
+        private const string Script = "#!/bin/bash\nreal=\"$SHIM_REAL_DOCKER\"\nsub=\"$1\"\nstate=\"$SHIM_STATE\"\necho \"$*\" >> \"$state/arguments\"\ncount=\"$state/$sub.count\"\nn=$(( $(cat \"$count\" 2>/dev/null || echo 0) + 1 ))\necho \"$n\" > \"$count\"\nif [ \"$sub\" = run ]; then shift; set -- run --env \"SHIM_RUN=$n\" $SHIM_RUN_ARGUMENTS \"$@\"; fi\nif [ \"$sub\" = inspect ] && [ \"$3\" = '{{.RestartCount}}' ]; then\n  echo >> \"$state/restart-counts\"\n  if [ \"$(( $(wc -l < \"$state/restart-counts\") ))\" = \"$SHIM_FAIL_RESTART_COUNT\" ]; then exit 1; fi\nfi\nif [ \"$sub\" = image ] && [ -n \"$SHIM_HIDES_IMAGE_ENVIRONMENT\" ] && [[ \"$4\" = *.Config.Env* ]]; then exit 1; fi\nif [ \"$sub\" = events ]; then eval \"$SHIM_BEFORE_EVENTS\"; fi\nif [ \"$sub\" = inspect ] && [ -n \"$SHIM_FORGETS_MEMORY\" ]; then\n  set -- \"${@//\\{\\{.State.OOMKilled\\}\\}/false}\"\nfi\n\"$real\" \"$@\"\ncode=$?\nif [ \"$sub\" = run ] && [ -n \"$SHIM_STOP_AFTER_RUN\" ] && [ \"$n\" = \"$SHIM_STOP_AFTER_RUN\" ]; then\n  name=\"\"; prev=\"\"\n  for a in \"$@\"; do if [ \"$prev\" = --name ]; then name=\"$a\"; fi; prev=\"$a\"; done\n  \"$real\" stop \"$name\" >/dev/null 2>&1\nfi\nif [ -n \"$SHIM_PAUSE_AFTER\" ] && [ \"$sub\" = \"$SHIM_PAUSE_AFTER\" ] && [ \"$n\" = \"$SHIM_PAUSE_NTH\" ]; then\n  : > \"$state/paused\"\n  if [ -z \"$SHIM_PAUSE_SECONDS\" ]; then exec sleep 300; fi\n  sleep \"$SHIM_PAUSE_SECONDS\"\n  echo \"" + PauseEnded + "\" >> \"$state/arguments\"\nfi\nexit $code\n";
     }
 
     /// <summary>A script started in the background: it can be waited for, or signalled while it sits at the shim's pause.</summary>
@@ -496,11 +530,17 @@ public abstract class PublishRecipeDockerTest
         private readonly Process _process;
         private readonly StringBuilder _output = new();
         private readonly DockerShim _shim;
+        private readonly string _scriptPath;
 
-        private RunningScript(Process process, DockerShim shim)
+        private const string SignalTree = "tree() { local child; echo $1; for child in $(pgrep -P $1); do tree $child; done; }; kill -TERM $(tree $0) 2>/dev/null";
+
+        private const string ReadUntilPaused = "exec /bin/bash \"$0\" > >(cat <&0 >/dev/null & cat=$!; while [ ! -e \"$1\" ] && kill -0 $cat 2>/dev/null; do sleep 0.1; done; kill $cat 2>/dev/null) 2>&1";
+
+        private RunningScript(Process process, DockerShim shim, string scriptPath)
         {
             _process = process;
             _shim = shim;
+            _scriptPath = scriptPath;
         }
 
         public string Output
@@ -515,12 +555,14 @@ public abstract class PublishRecipeDockerTest
         {
             var info = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = workingDirectory };
 
-            info.ArgumentList.Add(scriptPath);
+            // The script takes the place of this shell, so signals reach it all the same.
+            if (shim.LosesItsReader) foreach (var argument in new[] { "-c", ReadUntilPaused, scriptPath, shim.PausedMarker }) info.ArgumentList.Add(argument);
+            else info.ArgumentList.Add(scriptPath);
 
             foreach (var (key, value) in shim.Environment) info.Environment[key] = value;
 
             var process = Process.Start(info)!;
-            var running = new RunningScript(process, shim);
+            var running = new RunningScript(process, shim, scriptPath);
 
             process.OutputDataReceived += (_, e) => { lock (running._output) running._output.AppendLine(e.Data); };
             process.ErrorDataReceived += (_, e) => { lock (running._output) running._output.AppendLine(e.Data); };
@@ -552,14 +594,21 @@ public abstract class PublishRecipeDockerTest
             }
         }
 
-        /// <summary>SIGTERM to the script and to the paused command under it, as a stopping agent would; the script's trap then runs.</summary>
-        public ScriptRun Terminate() => Signal("TERM", children: true);
+        /// <summary>SIGTERM to the script and to everything under it, the paused command included; the script's trap then runs.</summary>
+        public ScriptRun Terminate() => End("TERM", () => Run("/bin/bash", ["-c", SignalTree, _process.Id.ToString()], null, TimeSpan.FromSeconds(10)));
 
-        /// <summary>SIGTERM to the script alone, as a stopped SSH deployment sends it: what the script started, it has to end itself.</summary>
-        public ScriptRun TerminateTheScriptAlone() => Signal("TERM", children: false);
+        /// <summary>SIGTERM to the script alone: what the script started, it has to end itself.</summary>
+        public ScriptRun TerminateTheScriptAlone() => End("TERM", () => Run("/bin/kill", ["-TERM", _process.Id.ToString()], null, TimeSpan.FromSeconds(10)));
+
+        /// <summary>SIGTERM as a stopped SSH deployment sends it, to every process that names the script: its subshells do, the docker command they run does not.</summary>
+        public ScriptRun TerminateByName() => End("TERM", () => Run("/usr/bin/pkill", ["-TERM", "-f", _scriptPath], null, TimeSpan.FromSeconds(10)));
 
         /// <summary>SIGKILL to the script and the paused command: nothing can trap it, so only the next run can put things right.</summary>
-        public ScriptRun Kill() => Signal("KILL", children: true);
+        public ScriptRun Kill() => End("KILL", () =>
+        {
+            Run("/usr/bin/pkill", ["-KILL", "-P", _process.Id.ToString()], null, TimeSpan.FromSeconds(10));
+            Run("/bin/kill", ["-KILL", _process.Id.ToString()], null, TimeSpan.FromSeconds(10));
+        });
 
         // The output ends when the last process that writes to it has ended; one that was left behind would keep this waiting for ever.
         private void WaitForTheRestOfTheOutput()
@@ -568,13 +617,9 @@ public abstract class PublishRecipeDockerTest
                 throw new TimeoutException($"The script ended, and after 60 seconds something it started still held its output open. Running now:\n{Run("/bin/ps", ["-eo", "pid,ppid,etime,args"], null, TimeSpan.FromSeconds(10)).Output}\nOutput of the script:\n{Output}");
         }
 
-        private ScriptRun Signal(string signal, bool children)
+        private ScriptRun End(string signal, Action send)
         {
-            var pid = _process.Id.ToString();
-
-            if (signal == "TERM") Run("/bin/kill", ["-TERM", pid], null, TimeSpan.FromSeconds(10));
-            if (children) Run("/usr/bin/pkill", [$"-{signal}", "-P", pid], null, TimeSpan.FromSeconds(10));
-            if (signal == "KILL") Run("/bin/kill", ["-KILL", pid], null, TimeSpan.FromSeconds(10));
+            send();
 
             if (!_process.WaitForExit(120_000)) throw new TimeoutException($"The script did not end after SIG{signal}. Output:\n{Output}");
 

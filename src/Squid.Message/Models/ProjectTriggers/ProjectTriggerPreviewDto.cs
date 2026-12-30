@@ -70,6 +70,9 @@ public sealed class ProjectTriggerPreviewDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<ProjectTriggerPreviewChangeDto> Changes { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string> ExtraDetails { get; init; }
+
     [JsonIgnore]
     public string StateStamp { get; set; }
 }

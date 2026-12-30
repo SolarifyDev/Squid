@@ -38,7 +38,8 @@ public static class PublishOutcomeMessages
         return new PublishOutcome
         {
             FailureCode = code != null && PublishFailureCodes.All.Contains(code) ? code : PublishFailureCodes.Unknown,
-            FailureDetail = Detail(code, message.GetAttribute("detail"))
+            FailureDetail = Detail(code, message.GetAttribute("detail")),
+            IsOnlyPort = code == PublishFailureCodes.PortMismatch && message.GetAttribute("only") == "1"
         };
     }
 

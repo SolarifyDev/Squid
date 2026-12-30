@@ -46,7 +46,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_wait_upgrade", "squid_wait_import", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_prepare_app_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish", "squid_list_project_trigger_types", "squid_describe_project_trigger_type"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_wait_upgrade", "squid_wait_import", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_prepare_app_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish", "squid_list_triggers", "squid_plan_create_trigger", "squid_list_project_trigger_types", "squid_describe_project_trigger_type"]);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public class McpToolTableTests
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("targetRoles");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("inputs");
         publish["properties"]!.AsObject().Select(p => p.Key).ShouldContain("spaceId");
-        publish["properties"]!["variables"]!["items"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["name", "value", "isSensitive", "generate", "remove"], ignoreOrder: true);
+        publish["properties"]!["variables"]!["items"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["name", "part", "value", "isSensitive", "generate", "remove"], ignoreOrder: true);
         _host.Catalog.Find(McpTools.PlanPublish).ProtocolTool.Description.ShouldContain("\"$secret\"");
 
         foreach (var name in new[] { McpTools.RecommendRecipes, McpTools.PlanPublish })
@@ -264,7 +264,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre30Tools() => McpTools.All.Count.ShouldBe(30);
+    public void ThereAre32Tools() => McpTools.All.Count.ShouldBe(32);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()

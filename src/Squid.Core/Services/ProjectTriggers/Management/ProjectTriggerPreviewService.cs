@@ -6,11 +6,13 @@ using System.Text.Json.Nodes;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
+using Squid.Core.Services.ProjectTriggers.GitRepositories;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
@@ -190,6 +192,21 @@ public sealed class ProjectTriggerPreviewService(
 
         await access.EnsureActionAsync(UserId, definition, scope, ct).ConfigureAwait(false);
 
+        if (registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator)
+        {
+            try
+            {
+                await validator.ValidateForWriteAsync(definition, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not PermissionDeniedException
+                && ex is ArgumentException or InvalidOperationException or JsonException or KeyNotFoundException or FormatException)
+            {
+                throw new ValidationException(string.IsNullOrWhiteSpace(ex.Message)
+                    ? "The configuration references resources that are unavailable for this trigger."
+                    : ex.Message);
+            }
+        }
+
         return scope;
     }
 
@@ -240,6 +257,7 @@ public sealed class ProjectTriggerPreviewService(
         var envNames = await data.GetEnvironmentNamesAsync(envIdsToName, project.SpaceId, ct).ConfigureAwait(false);
 
         var (timeZoneId, scheduleSummary, nextDueAt, eventType, eventCategories, tags, shouldRedeploy) = DescribeConfiguration(definition, includeNextDue: !isDisabled);
+        var extraDetails = DescribeExtraDetails(definition, strict: requireExecutionPermissions);
 
         var preview = new ProjectTriggerPreviewDto
         {
@@ -269,8 +287,9 @@ public sealed class ProjectTriggerPreviewService(
             Tags = tags,
             ShouldRedeploy = shouldRedeploy,
             Changes = operation == "Update" && trigger != null
-                ? await BuildUpdateChangesAsync(project, trigger, storedScope, description, channelName, previewChannelId: scope?.ChannelId, envNames, new PreviewSnapshot(name, description, definition.TriggerType, definition.ActionType, scope?.ChannelId, channelName, scope?.SourceEnvironmentId, scope?.SourceEnvironmentId is int sId ? envNames.GetValueOrDefault(sId) : null, scope == null ? [] : scope.Destinations.Select(id => new ProjectTriggerPreviewEnvironmentDto(id, envNames.GetValueOrDefault(id, $"#{id}"))).ToList(), scope?.AllDestinationEnvironments ?? false, timeZoneId, scheduleSummary, eventType, eventCategories, tags, shouldRedeploy), proposedConfiguration, ct).ConfigureAwait(false)
+                ? await BuildUpdateChangesAsync(project, trigger, storedScope, definition, description, channelName, previewChannelId: scope?.ChannelId, envNames, new PreviewSnapshot(name, description, definition.TriggerType, definition.ActionType, scope?.ChannelId, channelName, scope?.SourceEnvironmentId, scope?.SourceEnvironmentId is int sId ? envNames.GetValueOrDefault(sId) : null, scope == null ? [] : scope.Destinations.Select(id => new ProjectTriggerPreviewEnvironmentDto(id, envNames.GetValueOrDefault(id, $"#{id}"))).ToList(), scope?.AllDestinationEnvironments ?? false, timeZoneId, scheduleSummary, eventType, eventCategories, tags, shouldRedeploy), proposedConfiguration, ct).ConfigureAwait(false)
                 : null,
+            ExtraDetails = extraDetails,
             StateStamp = BuildStateStamp(operation, project, trigger, definition, channelName, envNames, allTouched)
         };
 
@@ -299,6 +318,7 @@ public sealed class ProjectTriggerPreviewService(
         Project project,
         ProjectTrigger trigger,
         TriggerResourceScope storedScope,
+        ProjectTriggerDefinition proposedDefinition,
         string proposedDescription,
         string proposedChannelName,
         int? previewChannelId,
@@ -373,10 +393,19 @@ public sealed class ProjectTriggerPreviewService(
 
         if (changes.Count == 0
             && proposedConfiguration.HasValue
-            && !ProjectTriggerDefinitionValidator.SameConfiguration(trigger.ConfigurationJson, proposedConfiguration.Value))
+            && !SameConfiguration(trigger.ConfigurationJson, proposedConfiguration.Value, proposedDefinition))
             changes.Add(new ProjectTriggerPreviewChangeDto("Configuration", "existing JSON", "updated JSON (resets trigger state and rebinds execution user)"));
 
         return changes;
+    }
+
+    private bool SameConfiguration(string stored, JsonElement proposed, ProjectTriggerDefinition definition)
+    {
+        if (ProjectTriggerDefinitionValidator.SameConfiguration(stored, proposed)) return true;
+
+        return registry.TryResolve(definition.TriggerType, definition.ActionType, out var handler)
+            && handler is IProjectTriggerWriteValidator validator
+            && validator.HasEquivalentConfiguration(definition, stored);
     }
 
     private static void AddRawChange(List<ProjectTriggerPreviewChangeDto> changes, string field, string rawBefore, string rawAfter)
@@ -502,10 +531,83 @@ public sealed class ProjectTriggerPreviewService(
         _ => null
     };
 
+    private static List<string> DescribeExtraDetails(ProjectTriggerDefinition definition, bool strict)
+    {
+        try
+        {
+            if (string.Equals(definition.TriggerType, ProjectTriggerTypes.GitRepository, StringComparison.OrdinalIgnoreCase))
+                return DescribeGitRepositories(definition.ConfigurationJson);
+
+            if (string.Equals(definition.TriggerType, ProjectTriggerTypes.ExternalFeed, StringComparison.OrdinalIgnoreCase))
+                return DescribeExternalFeed(definition.ConfigurationJson);
+        }
+        catch (ValidationException) when (strict)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or KeyNotFoundException or InvalidOperationException or ValidationException)
+        {
+            // Best-effort enrichment for legacy or invalid configs on Disable/Delete.
+        }
+
+        return null;
+    }
+
+    private static List<string> DescribeGitRepositories(string configurationJson)
+    {
+        var details = new List<string>();
+
+        foreach (var repository in GitRepositoryTriggerConfiguration.Read(configurationJson).Repositories)
+        {
+            var url = PersonText.Clean(GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url), int.MaxValue);
+            var branch = PersonText.LongValue(repository.Branch);
+            var account = repository.AccountId is int id ? $"account #{id}" : "anonymous access";
+            var detail = $"Watch branch \"{branch}\" of \"{url}\" using {account}.";
+
+            if (detail.Length > PersonText.MaxDetailLength)
+                throw new ValidationException("The escaped Git URL is too long to show in the confirmation.");
+
+            details.Add(detail);
+
+            foreach (var path in repository.IncludePaths) details.Add($"Include Git path \"{PersonText.LongValue(path)}\".");
+            foreach (var path in repository.ExcludePaths) details.Add($"Exclude Git path \"{PersonText.LongValue(path)}\".");
+        }
+
+        details.Add("The first poll establishes the Git baseline. Later commits that match the path filters can create a release in the selected channel.");
+
+        return details;
+    }
+
+    private static List<string> DescribeExternalFeed(string configurationJson)
+    {
+        var details = new List<string>();
+        using var document = JsonDocument.Parse(configurationJson);
+        var root = document.RootElement;
+        IEnumerable<JsonElement> sources = root.TryGetProperty("sources", out var entries) && entries.ValueKind == JsonValueKind.Array
+            ? entries.EnumerateArray()
+            : [root];
+
+        foreach (var source in sources)
+        {
+            var action = PersonText.Value(source.TryGetProperty("actionName", out var a) ? a.GetString() : string.Empty);
+            var reference = PersonText.Value(source.TryGetProperty("packageReferenceName", out var r) ? r.GetString() : string.Empty);
+
+            details.Add(reference.Length == 0
+                ? $"Watch primary package on action \"{action}\"."
+                : $"Watch package reference \"{reference}\" on action \"{action}\".");
+        }
+
+        details.Add("The first poll establishes a baseline. Later versions matching the channel rules can create a release automatically.");
+
+        return details;
+    }
+
     internal static string DescribeTriggerKind(string triggerType) => triggerType switch
     {
         ProjectTriggerTypes.Scheduled => "scheduled deployment",
         ProjectTriggerTypes.DeploymentTarget => "auto-deploy trigger",
+        ProjectTriggerTypes.GitRepository => "Git repository trigger",
+        ProjectTriggerTypes.ExternalFeed => "external feed trigger",
         _ => $"{V(triggerType)} trigger"
     };
 
@@ -515,6 +617,8 @@ public sealed class ProjectTriggerPreviewService(
         (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployNewRelease) => "Scheduled: Create and deploy new release",
         (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployLatestReleaseToEnvironment) => "Scheduled: Deploy latest release in channel",
         (ProjectTriggerTypes.DeploymentTarget, ProjectTriggerActions.AutoDeploy) => "Deployment target: Auto-deploy",
+        (ProjectTriggerTypes.GitRepository, ProjectTriggerActions.CreateRelease) => "Git repository: Create release",
+        (ProjectTriggerTypes.ExternalFeed, ProjectTriggerActions.CreateRelease) => "External feed: Create release",
         _ => $"{V(triggerType)} / {V(actionType)}"
     };
 
@@ -551,6 +655,8 @@ public sealed class ProjectTriggerPreviewService(
                 $"Deploy the latest release in {channelText} to {destText}",
             ProjectTriggerActions.AutoDeploy =>
                 $"Automatically deploy to targets in {destText} when a target becomes available ({DescribeEventCategories(eventCategories)})",
+            ProjectTriggerActions.CreateRelease =>
+                $"Create a new release in {channelText}",
             _ => V(actionType)
         };
     }

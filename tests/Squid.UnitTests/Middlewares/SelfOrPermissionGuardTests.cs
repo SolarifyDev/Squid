@@ -76,7 +76,7 @@ public class SelfOrPermissionGuardTests
     {
         var declared = Messages.SelectMany(t => Attributes(t).Where(a => a.UnlessNamed != null).Select(a => (Message: t, a.Permission, a.UnlessNamed))).ToList();
 
-        declared.Select(d => $"{d.Message.Name}: {d.Permission} unless {d.UnlessNamed}").ShouldBe(["StartAppSetupCommand: ProjectCreate unless ProjectId", "PublishAppCommand: ProjectCreate unless ProjectId"], "such a message must never make anything when the property is set, whatever happens meanwhile");
+        declared.Select(d => $"{d.Message.Name}: {d.Permission} unless {d.UnlessNamed}").ShouldBe(["StoreAppSourceCommand: FeedEdit unless ProjectId", "CheckPackageAdviceAccessRequest: ProjectCreate unless ProjectId", "CancelPackageAdviceCommand: ProjectCreate unless ProjectId", "RequestPackageAdviceCommand: ProjectCreate unless ProjectId", "StartAppSetupCommand: ProjectCreate unless ProjectId", "PublishAppCommand: ProjectCreate unless ProjectId"], ignoreOrder: true, "such a message must never make anything when the property is set, whatever happens meanwhile");
         declared.ShouldAllBe(d => d.Message.GetProperty(d.UnlessNamed).PropertyType == typeof(int?) && d.Message.GetProperty(d.UnlessNamed).IsDefined(typeof(ResourceScopeAttribute)));
     }
 

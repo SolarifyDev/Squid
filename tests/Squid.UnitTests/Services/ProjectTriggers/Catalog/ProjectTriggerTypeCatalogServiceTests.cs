@@ -5,6 +5,8 @@ using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Catalog;
 using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
+using Squid.Core.Services.ProjectTriggers.ExternalFeed;
+using Squid.Core.Services.ProjectTriggers.GitRepositories;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Models.ProjectTriggers;
@@ -87,8 +89,13 @@ public class ProjectTriggerTypeCatalogServiceTests
             .ToList();
 
         handlerTypes.ShouldBe(
-            [typeof(DeploymentTargetTriggerHandler), typeof(ScheduledDeploymentTriggerHandler)],
-            "register any new IProjectTriggerHandler in this guard and add a matching IProjectTriggerTypeDescriptor");
+        [
+            typeof(DeploymentTargetTriggerHandler),
+            typeof(ExternalFeedTriggerHandler),
+            typeof(GitRepositoryTriggerHandler),
+            typeof(ScheduledDeploymentTriggerHandler)
+        ],
+        "register any new IProjectTriggerHandler in this guard and decide whether to add a matching IProjectTriggerTypeDescriptor");
 
         var descriptorTypes = typeof(IProjectTriggerTypeDescriptor).Assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IProjectTriggerTypeDescriptor).IsAssignableFrom(t))

@@ -26,6 +26,7 @@ public class McpNextStepsTests
         [new OperationChangesStateException("squid_call_read", "X_Y"), HttpStatusCode.BadRequest, "squid_preview_plan"],
         [new PlanRequiredException("X", ChangeRisk.High), HttpStatusCode.PreconditionRequired, "squid_preview_plan"],
         [new PlanConfirmationRequiredException(new PlanConfirmationDto { PlanId = "p-1" }), HttpStatusCode.Conflict, "confirmedPlanId \"p-1\""],
+        [new PlanConfirmationRequiredException(new PlanConfirmationDto { PlanId = "p-1", OnlyInSquid = true }), HttpStatusCode.Conflict, McpNextSteps.ApproveInSquid],
         [new PlanDriftedException(), HttpStatusCode.Conflict, McpNextSteps.PreviewAgain],
         [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketUsedException(), HttpStatusCode.Conflict, "squid_plan_enroll_target"],
         [new Squid.Core.Services.Machines.Exceptions.TargetEnrollmentTicketExpiredException(DateTimeOffset.UtcNow), HttpStatusCode.Gone, "squid_plan_enroll_target"],
