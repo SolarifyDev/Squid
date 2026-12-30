@@ -140,8 +140,8 @@ public partial class DeploymentService : IDeploymentService
         var environment = await _environmentDataProvider.GetEnvironmentByIdAsync(payload.EnvironmentId, ct).ConfigureAwait(false);
         var variableSetSnapshotId = baseline?.VariableSetSnapshotId ?? release.ProjectVariableSetSnapshotId;
         var storedPayload = await AsStoredAsync(payload, command, release, environment, variableSetSnapshotId, ct).ConfigureAwait(false);
-        var task = await CreateServerTaskAsync(storedPayload, release, environment, isTriggerTask, ct).ConfigureAwait(false);
-        var deployment = BuildDeployment(storedPayload, release, task.Id, deployedBy);
+        var task = await BuildServerTaskAsync(storedPayload, release, environment, isTriggerTask, ct).ConfigureAwait(false);
+        var deployment = BuildDeployment(storedPayload, release, deployedBy);
 
         if (baseline != null)
         {
@@ -150,7 +150,7 @@ public partial class DeploymentService : IDeploymentService
             deployment.VariableSetSnapshotId = baseline.VariableSetSnapshotId;
         }
 
-        await _deploymentDataProvider.AddDeploymentAsync(deployment, cancellationToken: ct).ConfigureAwait(false);
+        await _deploymentDataProvider.AddDeploymentWithTaskAsync(deployment, task, ct).ConfigureAwait(false);
         Log.Information("Created deployment {DeploymentId} with task {TaskId}", deployment.Id, task.Id);
 
         return new DeploymentCreatedEvent { TaskId = task.Id, Deployment = _mapper.Map<DeploymentDto>(deployment) };
@@ -168,7 +168,7 @@ public partial class DeploymentService : IDeploymentService
         throw new DeploymentValidationException($"Deployment validation failed for release {payload.ReleaseId} and environment {payload.EnvironmentId}: {message}");
     }
 
-    private async Task<Persistence.Entities.Deployments.ServerTask> CreateServerTaskAsync(
+    private async Task<Persistence.Entities.Deployments.ServerTask> BuildServerTaskAsync(
         DeploymentRequestPayload payload, Persistence.Entities.Deployments.Release release,
         Persistence.Entities.Deployments.Environment environment, bool isTriggerTask, CancellationToken ct)
     {
@@ -176,7 +176,7 @@ public partial class DeploymentService : IDeploymentService
         var projectName = project?.Name ?? $"Project-{release.ProjectId}";
         var environmentName = environment?.Name ?? $"Environment-{payload.EnvironmentId}";
 
-        var task = new Persistence.Entities.Deployments.ServerTask
+        return new Persistence.Entities.Deployments.ServerTask
         {
             Name = payload.Name ?? "Deploy",
             Description = $"Deploy {projectName} release {release.Version} to {environmentName}",
@@ -193,19 +193,14 @@ public partial class DeploymentService : IDeploymentService
             ConcurrencyTag = $"deploy:env-{payload.EnvironmentId}",
             IsTriggerTask = isTriggerTask
         };
-
-        await _serverTaskDataProvider.AddServerTaskAsync(task, cancellationToken: ct).ConfigureAwait(false);
-
-        return task;
     }
 
     private static Persistence.Entities.Deployments.Deployment BuildDeployment(
-        DeploymentRequestPayload payload, Persistence.Entities.Deployments.Release release, int taskId, int deployedBy)
+        DeploymentRequestPayload payload, Persistence.Entities.Deployments.Release release, int deployedBy)
     {
         return new Persistence.Entities.Deployments.Deployment
         {
             Name = payload.Name ?? $"Deploy {release.Version}",
-            TaskId = taskId,
             SpaceId = release.SpaceId,
             ChannelId = release.ChannelId,
             ProjectId = release.ProjectId,

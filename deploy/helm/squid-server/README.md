@@ -47,6 +47,51 @@ Point `database.connectionString` at the existing database and put the existing 
 Without them the new install generates its own: registered agents stop trusting the server and
 encrypted variables can no longer be read.
 
+## Two-factor authentication
+
+When exposing Squid through an Ingress (`ingress.enabled=true`), configure `Authentication:TwoFactor:TrustedProxies` via `extraEnv` with your Ingress controller / proxy CIDR(s) so MFA IP rate limiting buckets real client IPs instead of the Ingress IP:
+
+```yaml
+extraEnv:
+  - name: Authentication__TwoFactor__TrustedProxies__0
+    value: "10.0.0.0/8"
+```
+
+Before enabling forced 2FA, enroll at least two `AdministerSystem` accounts and back up `master-key` (`Security:VariableEncryption:MasterKey`). For emergency lockout recovery steps, see [Two-Factor Authentication Operations & Recovery](https://github.com/SolarifyDev/Squid/blob/main/deploy/two-factor-authentication.md).
+
+## Run Script sources
+
+Squid Server reads Git and package scripts before sending them to the deployment target.
+
+Git sources use anonymous HTTPS. The server connects directly by default, using validated DNS
+addresses and preserving the repository hostname for TLS. The installed Git must support
+`http.curloptResolve` for direct connections to hostname URLs. Add a repository's hostname to
+`GitSource:TrustedHosts` if it needs a proxy or resolves to a restricted address. The setting accepts
+exact hostnames or patterns such as `*.corp.example`. A trusted host can use the server's `HTTPS_PROXY`
+and relies on the operator's network policy. With Helm, set standard proxy variables through
+`extraEnv`. To trust a private CA, configure the server trust store or set `GIT_SSL_CAINFO` to
+a CA bundle accessible inside the server container.
+
+Run Script scans `.tar`, `.tar.gz`, and `.tgz` archives with a default limit of 512 MiB of uncompressed
+data, including entries it skips. The external package acquisition check and the script reader use the
+same limit. For a larger trusted archive, set `RunScript:TarMaxScanMiB` to a positive integer in the
+server configuration. Missing, invalid, or non-positive values use 512 MiB. The script file itself
+still has a 1 MiB limit.
+
+Merge the following setting into `appsettings.json`, or into `/data/squid.json` for the Helm chart
+with the default persistent data directory. Apply the same configuration to every server replica and
+restart the server to load it.
+
+```json
+{
+  "GitSource": {
+    "TrustedHosts": ["git.corp.example"]
+  },
+  "RunScript": {
+    "TarMaxScanMiB": 1024
+  }
+}
+```
 ## Requirements
 
 Kubernetes: `>=1.23.0-0`
@@ -61,7 +106,7 @@ Kubernetes: `>=1.23.0-0`
 | database.connectionString | string | `""` | PostgreSQL connection string. Empty uses the built-in PostgreSQL on the persistent volume |
 | existingSecret | string | `""` | Existing Secret to read credentials from instead of the values above (the chart then creates no Secret). Optional keys: `admin-password`, `database`, `redis`. When moving an existing Squid onto this chart (same database), also add its `master-key` (Security:VariableEncryption:MasterKey), `server-certificate` and `server-certificate-password` (SelfCert:Base64 / SelfCert:Password) and `jwt-key` (Authentication:Jwt:SymmetricKey): without them the new install generates its own, every registered agent stops trusting the server and encrypted variables can no longer be read. |
 | externalUrl | string | `""` | Address users and agents open the web UI at. Empty derives it from `ingress.host` |
-| extraEnv | list | `[]` | Extra environment variables for the server container |
+| extraEnv | list | `[]` | Extra environment variables for the server container (e.g. `Authentication__TwoFactor__TrustedProxies__0` when running behind an Ingress) |
 | fullnameOverride | string | `""` | Override the full resource name |
 | image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | image.repository | string | `"squidcd/squid"` | Server image: the all-in-one Squid image (web UI, API, built-in PostgreSQL and Redis) |

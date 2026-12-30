@@ -32,6 +32,10 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
     private static readonly string[] ExpectedAnonymousEndpoints =
     [
         "GET api/setup/status",
+        "POST api/v2/mfa-challenges/enrollment/confirm",
+        "POST api/v2/mfa-challenges/enrollment/start",
+        "POST api/v2/mfa-challenges/password/complete",
+        "POST api/v2/mfa-challenges/verify",
         "POST auth/login",
     ];
 
@@ -128,7 +132,9 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
         var response = await _fixture.Client.SendAsync(BuildRequest(probe, credential));
         var body = await response.Content.ReadAsStringAsync();
 
-        IsAuthenticated(response, body).ShouldBe(expectAuthenticated, customMessage: $"{Describe(probe)} with {credential}: HTTP {(int)response.StatusCode}, body: {Truncate(body)}");
+        var passedAuthGate = IsAuthenticated(response, body) || (IsAnonymous(probe) && IsDomainChallengeRejection(response, body));
+
+        passedAuthGate.ShouldBe(expectAuthenticated, customMessage: $"{Describe(probe)} with {credential}: HTTP {(int)response.StatusCode}, body: {Truncate(body)}");
     }
 
     [Theory]
@@ -233,6 +239,16 @@ public class ApiAuthenticationE2ETests : IClassFixture<ApiHostE2EFixture<ApiAuth
 
     /// <summary>Handled errors come back as HTTP 200 with a <c>{code,msg,data}</c> envelope, so a 401 can hide in the body as well as in the status.</summary>
     private static bool IsAuthenticated(HttpResponseMessage response, string body) => response.StatusCode != HttpStatusCode.Unauthorized && !EnvelopeSaysUnauthorized(body);
+
+    /// <summary>An anonymous MFA challenge endpoint bypasses the HTTP auth gate and validates its own opaque challenge token, answering a domain 401 with <c>errorKind: "MfaChallengeInvalid"</c> and no <c>WWW-Authenticate</c> header.</summary>
+    private static bool IsDomainChallengeRejection(HttpResponseMessage response, string body)
+    {
+        if (response.Headers.WwwAuthenticate.Count > 0 || string.IsNullOrWhiteSpace(body) || body.TrimStart()[0] != '{') return false;
+
+        using var document = JsonDocument.Parse(body);
+
+        return document.RootElement.TryGetProperty("errorKind", out var errorKind) && string.Equals(errorKind.GetString(), "MfaChallengeInvalid", StringComparison.Ordinal);
+    }
 
     private static bool EnvelopeSaysUnauthorized(string body)
     {

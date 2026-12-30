@@ -19,12 +19,14 @@ using Squid.Core.Services.Account.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Assistant.Conversations.Exceptions;
 using Squid.Core.Services.Assistant.Settings.Exceptions;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
@@ -190,6 +192,7 @@ public class SquidErrorResponsesTests
         { typeof(PlanOperationRejectedException), HttpStatusCode.BadRequest },
         { typeof(Squid.Api.Mcp.Exceptions.OperationChangesStateException), HttpStatusCode.BadRequest },
         { typeof(McpRequestStateInvalidException), HttpStatusCode.BadRequest },
+        { typeof(ReleaseHasDeploymentsException), HttpStatusCode.Conflict },
         { typeof(PackageUploadTicketInvalidException), HttpStatusCode.Forbidden },
         { typeof(PackageUploadTicketExpiredException), HttpStatusCode.Gone },
         { typeof(PackageUploadTicketUsedException), HttpStatusCode.Conflict },
@@ -232,6 +235,19 @@ public class SquidErrorResponsesTests
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.RunnerLimitReachedException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantLocalEnginesDisabledException), HttpStatusCode.Conflict },
         { typeof(Squid.Core.Services.Assistant.Runners.Exceptions.AssistantEngineInvalidException), HttpStatusCode.BadRequest },
+        { typeof(MfaChallengeInvalidException), HttpStatusCode.Unauthorized },
+        { typeof(MfaChallengeExpiredException), HttpStatusCode.Gone },
+        { typeof(MfaChallengeLockedException), HttpStatusCode.TooManyRequests },
+        { typeof(MfaVerificationFailedException), HttpStatusCode.Unauthorized },
+        { typeof(MfaRateLimitedException), HttpStatusCode.TooManyRequests },
+        { typeof(MfaMasterKeyRequiredException), HttpStatusCode.Conflict },
+        { typeof(MfaNotEnrolledException), HttpStatusCode.Conflict },
+        { typeof(MfaAlreadyEnrolledException), HttpStatusCode.Conflict },
+        { typeof(MfaDisableForbiddenByPolicyException), HttpStatusCode.Conflict },
+        { typeof(MfaUnsupportedFactorException), HttpStatusCode.BadRequest },
+        { typeof(MfaNotSupportedForAccountException), HttpStatusCode.BadRequest },
+        { typeof(MfaSelfResetNotAllowedException), HttpStatusCode.Conflict },
+        { typeof(AuthenticationSettingsConcurrentChangeException), HttpStatusCode.Conflict },
     };
 
     [Fact]

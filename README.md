@@ -61,8 +61,13 @@ helm install squid oci://registry-1.docker.io/squidcd/squid-server
 ```
 
 If a Runbook is waiting for a script pod on a lost node, see [Recovering a script pod after node loss](deploy/k8s-script-pod-recovery.md).
+For two-factor authentication behind a reverse proxy (`TrustedProxies`) and emergency lockout recovery, see [Two-Factor Authentication Operations & Recovery](deploy/two-factor-authentication.md).
 
 <img src="branding/readme/setup-wizard.png" alt="Squid first-run setup page: choose the built-in or your own PostgreSQL, create the administrator, confirm the server URLs, choose where packages are stored, then install" width="100%">
+
+## Upgrade notes: Run a Script
+
+Upgrade Squid Server before Squid Web when enabling Git and package script sources. **Run a Script supports anonymous HTTPS only for Git sources.** The server must be able to read the repository without credentials. For private scripts, use a package source instead. See [server requirements](deploy/helm/squid-server/README.md#run-script-sources).
 
 ## 🔄 Migrating from Octopus
 

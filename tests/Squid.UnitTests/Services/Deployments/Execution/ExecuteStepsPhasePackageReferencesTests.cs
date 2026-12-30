@@ -157,6 +157,73 @@ public class ExecuteStepsPhasePackageReferencesTests : IDisposable
         request.PackageReferences[0].Hash.ShouldBe("abc123");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResumeGitScript_OnlyFetchesAndLogsACommitWhenFreshDispatchIsNeeded(bool reattached)
+    {
+        const string url = "https://example.com/repo.git";
+        var step = MakeStep("Run Git script");
+        step.IsRequired = true;
+        step.Actions[0].Properties.AddRange([
+            new() { PropertyName = SpecialVariables.Action.ScriptSource, PropertyValue = SpecialVariables.ScriptSources.GitRepository },
+            new() { PropertyName = SpecialVariables.Action.GitRepositoryUrl, PropertyValue = url },
+            new() { PropertyName = SpecialVariables.Action.ScriptPath, PropertyValue = "deploy.sh" }
+        ]);
+        _ctx.Steps = [step];
+        _ctx.IsResume = true;
+        _ctx.AllTargetsContext = [MakeTargetContext()];
+        var reader = new Mock<IGitScriptSourceReader>(MockBehavior.Strict);
+        var commit = new string('b', 40);
+        if (!reattached)
+            reader.Setup(r => r.ReadAsync(url, "main", "deploy.sh", It.IsAny<CancellationToken>())).ReturnsAsync(new GitScript("echo fresh", commit));
+        _handlerRegistryMock.Setup(r => r.ResolveScope(It.IsAny<DeploymentActionDto>())).Returns(ExecutionScope.TargetLevel);
+        _handlerRegistryMock.Setup(r => r.Resolve(It.IsAny<DeploymentActionDto>())).Returns(new RunScriptActionHandler(reader.Object));
+        _strategyMock.Setup(s => s.TryReattachScriptAsync(It.IsAny<ScriptExecutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(reattached ? new ScriptExecutionResult { Success = true, LogLines = [] } : null);
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        _strategyMock.Verify(s => s.TryReattachScriptAsync(It.Is<ScriptExecutionRequest>(r => r.ServerTaskId == 1 && r.StepId == 1 && r.ActionId == 1 && r.Machine.Id == 1 && r.ScriptBody == null), It.IsAny<CancellationToken>()), Times.Once);
+        _capturedRequests.Count.ShouldBe(reattached ? 0 : 1);
+        if (reattached) reader.VerifyNoOtherCalls();
+        _lifecycleMock.Verify(l => l.EmitAsync(It.Is<ScriptProgressReceivedEvent>(e => e.Context.ScriptOutputChunk.Any(line => line.Text.Contains(commit))), It.IsAny<CancellationToken>()), reattached ? Times.Never() : Times.Once());
+    }
+
+    [Fact]
+    public async Task PackageRunScript_UsesTheSameReleaseSelectionForTheBodyAndSshAttachment()
+    {
+        const string actionName = "Run deployment script";
+        var selected = new ReleaseSelectedPackage { ActionName = actionName, PackageReferenceName = "scripts", FeedId = 10, Version = "1.0" };
+        var other = new ReleaseSelectedPackage { ActionName = actionName, PackageReferenceName = "scripts", FeedId = 11, Version = "2.0" };
+        var expected = new PackageAcquisitionResult("/tmp/scripts.1.0.zip", "scripts", "1.0", 100, "hash1");
+        var unexpected = new PackageAcquisitionResult("/tmp/scripts.2.0.zip", "scripts", "2.0", 200, "hash2");
+        _ctx.SelectedPackages = [selected, other];
+        _ctx.AcquiredReleasePackages[selected] = expected;
+        _ctx.AcquiredReleasePackages[other] = unexpected;
+        _ctx.AcquiredPackages["scripts"] = unexpected;
+        var step = MakeStep(actionName);
+        step.Actions[0].Properties.AddRange([
+            new() { PropertyName = SpecialVariables.Action.ScriptSource, PropertyValue = SpecialVariables.ScriptSources.Package },
+            new() { PropertyName = SpecialVariables.Action.PackageId, PropertyValue = "scripts" },
+            new() { PropertyName = SpecialVariables.Action.PackageFeedId, PropertyValue = "10" },
+            new() { PropertyName = SpecialVariables.Action.ScriptFileName, PropertyValue = "deploy.sh" }
+        ]);
+        _ctx.Steps = [step];
+        _ctx.AllTargetsContext = [MakeTargetContext()];
+        var reader = new Mock<IPackageScriptSourceReader>(MockBehavior.Strict);
+        reader.Setup(r => r.Read(expected.LocalPath, "deploy.sh")).Returns("echo selected-release-script");
+        var handler = new RunScriptActionHandler(new Mock<IGitScriptSourceReader>(MockBehavior.Strict).Object, reader.Object);
+        _handlerRegistryMock.Setup(r => r.ResolveScope(It.IsAny<DeploymentActionDto>())).Returns(ExecutionScope.TargetLevel);
+        _handlerRegistryMock.Setup(r => r.Resolve(It.IsAny<DeploymentActionDto>())).Returns(handler);
+
+        await _phase.ExecuteAsync(_ctx, CancellationToken.None);
+
+        var request = _capturedRequests.Single();
+        request.ScriptBody.ShouldBe("echo selected-release-script");
+        request.PackageReferences.ShouldBe([expected]);
+    }
+
     [Fact]
     public async Task BuildPackageReferences_NoAcquiredPackages_ReturnsEmptyList()
     {

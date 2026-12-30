@@ -52,7 +52,6 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
     private static readonly string[] BoundButNotDerivable =
     [
-        "POST api/releases/delete: bound DeleteReleaseCommand, derived none",
         "POST api/releases/update-variables: bound UpdateReleaseVariableCommand, derived none",
     ];
 
@@ -229,9 +228,12 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
 
         foreach (var endpoint in _fixture.ControllerEndpoints().Where(e => MessageOf(e) != null))
         {
+            var message = MessageOf(endpoint);
             var header = OperationOf(document, endpoint).Parameters.SingleOrDefault(p => p.In == ParameterLocation.Header && p.Name == IdempotencyHeaders.Key);
+            var expectsHeader = typeof(ICommand).IsAssignableFrom(message)
+                && !message.IsDefined(typeof(NoIdempotencyAttribute), inherit: false);
 
-            (header != null).ShouldBe(typeof(ICommand).IsAssignableFrom(MessageOf(endpoint)), KeyOf(endpoint));
+            (header != null).ShouldBe(expectsHeader, KeyOf(endpoint));
             header?.Required.ShouldBeFalse(KeyOf(endpoint));
         }
     }

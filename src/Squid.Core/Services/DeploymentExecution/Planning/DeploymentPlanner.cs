@@ -421,7 +421,9 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
             StepName = step.Name,
             ActionName = action.Name,
             ScriptBody = string.Empty,
-            Syntax = Infrastructure.ScriptSyntaxHelper.ResolveSyntax(action),
+            Syntax = action.ActionType == SpecialVariables.ActionTypes.Script
+                ? RunScriptActionHandler.ResolvePlanningSyntax(action)
+                : Infrastructure.ScriptSyntaxHelper.ResolveSyntax(action),
             InjectRuntimeBundle = false
         };
     }

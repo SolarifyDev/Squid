@@ -5,9 +5,8 @@ namespace Squid.Core.Services.Security.Rewrap;
 /// <summary>
 /// Re-encrypts stored at-rest secrets that are not in the active envelope format + active master key ID
 /// (e.g. V1/V2 → V3 after rollout, or retired keyId → active keyId during master-key rotation).
-/// Gated on both <c>Security:VariableEncryption:WriteFormat=V3</c> and a strong active master key
-/// (so nothing is rewritten until the fleet reads V3, and weak-key V2 fallbacks never trigger a
-/// server_secret restart-wipe loop or downgrade existing V3 ciphertexts back to V2).
+/// All targets require a strong active key. During a rolling upgrade only <see cref="IV3OnlyAtRestRewrapTarget"/>
+/// targets may run before <c>Security:VariableEncryption:WriteFormat=V3</c> enables V3 writes fleet-wide.
 /// Serialized cluster-wide via <see cref="IAtRestRewrapLock"/> so overlapping recurring runs never duplicate work.
 /// <para>Note on key rotation: immutable historical snapshots (<c>DeploymentProcessSnapshot</c>) and active deployment
 /// payloads/checkpoints are not rewritten by this job; retain retired read-only keys in <c>Security:VariableEncryption:Keys</c>
@@ -26,7 +25,10 @@ public sealed class AtRestRewrapService(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!VariableEncryptionService.ResolveWriteFormat(securitySetting.WriteFormat))
+        var writeV3 = VariableEncryptionService.ResolveWriteFormat(securitySetting.WriteFormat);
+
+        // A default installation without at-rest secrets must not instantiate the key provider or encryption services.
+        if (!writeV3 && securitySetting.Keys is not { Count: > 0 } && string.IsNullOrWhiteSpace(securitySetting.MasterKey))
             return new AtRestRewrapSummary(Skipped: true, Targets: []);
 
         var provider = masterKeyProvider?.Value ?? new ConfigurationMasterKeyProvider(securitySetting);
@@ -34,7 +36,7 @@ public sealed class AtRestRewrapService(
         if (!activeKey.IsStrongKey)
         {
             Log.Warning(
-                "At-rest rewrap skipped: Security:VariableEncryption:WriteFormat is V3, but active master key (keyId={KeyId}) is weak or empty (V3 writes are inactive).",
+                "At-rest rewrap skipped: active master key (keyId={KeyId}) is weak or empty (V3 writes are inactive).",
                 activeKey.KeyId);
             return new AtRestRewrapSummary(Skipped: true, Targets: []);
         }
@@ -56,7 +58,8 @@ public sealed class AtRestRewrapService(
             var batchDelay = TimeSpan.FromMilliseconds(securitySetting.RewrapBatchDelayMs ?? DefaultBatchDelayMs);
             var results = new List<AtRestRewrapTargetResult>();
 
-            foreach (var target in targets.Value.OrderBy(t => t.Name, StringComparer.Ordinal))
+            var eligibleTargets = writeV3 ? targets.Value : targets.Value.OfType<IV3OnlyAtRestRewrapTarget>();
+            foreach (var target in eligibleTargets.OrderBy(t => t.Name, StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -71,7 +74,7 @@ public sealed class AtRestRewrapService(
                 }
             }
 
-            return new AtRestRewrapSummary(Skipped: false, Targets: results);
+            return new AtRestRewrapSummary(Skipped: !writeV3 && results.Count == 0, Targets: results);
         }
     }
 }

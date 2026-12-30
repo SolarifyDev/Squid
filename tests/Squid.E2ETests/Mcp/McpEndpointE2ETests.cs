@@ -14,6 +14,7 @@ using Squid.Api.Mcp;
 using Squid.Core.Services.DataSeeding;
 using Squid.E2ETests.Infrastructure;
 using Squid.E2ETests.Routing;
+using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Xunit;
 
@@ -174,8 +175,28 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
             all["items"]!.AsArray().Count.ShouldBe(all["totalCount"]!.GetValue<int>(), "the tool's default take lists the whole catalog");
             kubernetes.ShouldAllBe(t => t!["category"]!.GetValue<string>() == "Kubernetes");
             kubernetes[0]!.AsObject().ContainsKey("properties").ShouldBeFalse("a list line has no properties");
-            script["properties"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
-            script["properties"]![1]!.AsObject().ContainsKey("required").ShouldBeFalse("a default is not written");
+
+            var scriptProperties = script["properties"]!.AsArray().ToDictionary(p => p!["key"]!.GetValue<string>(), p => p!.AsObject());
+            var scriptSource = scriptProperties[SpecialVariables.Action.ScriptSource];
+            scriptSource["default"]!.GetValue<string>().ShouldBe(SpecialVariables.ScriptSources.Inline);
+            scriptSource.ContainsKey("required").ShouldBeFalse("the default requirement is omitted");
+            scriptProperties[SpecialVariables.Action.ScriptSyntax].ContainsKey("required").ShouldBeFalse("script syntax is optional");
+
+            foreach (var (key, source) in new[]
+            {
+                (SpecialVariables.Action.ScriptBody, SpecialVariables.ScriptSources.Inline),
+                (SpecialVariables.Action.GitRepositoryUrl, SpecialVariables.ScriptSources.GitRepository),
+                (SpecialVariables.Action.ScriptPath, SpecialVariables.ScriptSources.GitRepository),
+                (SpecialVariables.Action.PackageFeedId, SpecialVariables.ScriptSources.Package),
+                (SpecialVariables.Action.PackageId, SpecialVariables.ScriptSources.Package),
+                (SpecialVariables.Action.ScriptFileName, SpecialVariables.ScriptSources.Package)
+            })
+            {
+                var property = scriptProperties[key];
+                (property["required"]?.GetValue<string>()).ShouldBe("When", key);
+                (property["requiredWhen"]?.GetValue<string>()).ShouldBe($"{SpecialVariables.Action.ScriptSource}={source}", key);
+            }
+
             script["example"].ShouldNotBeNull();
             script["commonProperties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == "Squid.Action.TargetRoles")!["location"]!.GetValue<string>().ShouldBe("StepProperty");
             script["commonProperties"]!.AsArray().Single(p => p!["key"]!.GetValue<string>() == "startTrigger")!["location"]!.GetValue<string>().ShouldBe("StepField");
@@ -183,7 +204,7 @@ public class McpEndpointE2ETests : IClassFixture<KestrelApiHostE2EFixture<McpEnd
             containersSchema["type"]!.GetValue<string>().ShouldBe("array");
             containersSchema["items"]!["properties"]!["Ports"]!["items"]!["properties"]!["value"]!["type"]!.GetValue<string>().ShouldBe("string");
             containersSchema["items"]!["additionalProperties"]!.GetValue<bool>().ShouldBeFalse();
-            script["properties"]!.AsArray().ShouldAllBe(p => !p!.AsObject().ContainsKey("jsonSchema"), "only Json and Yaml properties carry a schema");
+            scriptProperties.Values.ShouldAllBe(p => !p.ContainsKey("jsonSchema"), "only Json and Yaml properties carry a schema");
         }
         finally
         {

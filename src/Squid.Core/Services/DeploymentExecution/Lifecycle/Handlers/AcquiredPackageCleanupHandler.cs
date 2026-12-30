@@ -21,7 +21,8 @@ public sealed class AcquiredPackageCleanupHandler(IAcquiredPackageCleaner cleane
 
     private async Task CleanUpAsync(CancellationToken ct)
     {
-        if (Ctx?.Deployment != null) cleaner.RemoveCopies(Ctx.Deployment.Id, Ctx.AcquiredPackages.Values);
+        if (Ctx?.Deployment != null)
+            cleaner.RemoveCopies(Ctx.Deployment.Id, Ctx.AcquiredPackages.Values.Union(Ctx.AcquiredReleasePackages.Values));
 
         await cleaner.SweepEndedAsync(ct).ConfigureAwait(false);
     }

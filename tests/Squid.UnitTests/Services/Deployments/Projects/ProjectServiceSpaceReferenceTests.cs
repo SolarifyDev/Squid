@@ -100,6 +100,8 @@ public class ProjectServiceSpaceReferenceTests
 
     private sealed class RunsAtOnce : IRoleGivingTransaction
     {
+        public Task AcquireLockAsync(CancellationToken ct) => Task.CompletedTask;
+
         public Task<T> RunAsync<T>(Func<Task<T>> change, CancellationToken ct) => change();
     }
 }

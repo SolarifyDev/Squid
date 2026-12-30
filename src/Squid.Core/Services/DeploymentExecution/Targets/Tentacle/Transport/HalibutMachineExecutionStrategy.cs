@@ -90,9 +90,15 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     // Halibut gives up on an answer that takes longer than its receive limit, which an installation can lower: a call held for longer looks like a lost agent, and the deployment pauses.
     internal static TimeSpan StatusWaitWithin(TimeSpan wait, TimeSpan receiveLimit) => wait < receiveLimit / 2 ? wait : receiveLimit / 2;
 
-    public async Task<ScriptExecutionResult> ExecuteScriptAsync(ScriptExecutionRequest request, CancellationToken ct)
+    public Task<ScriptExecutionResult> ExecuteScriptAsync(ScriptExecutionRequest request, CancellationToken ct)
+        => ExecuteAsync(request, probeOnly: false, ct);
+
+    public Task<ScriptExecutionResult> TryReattachScriptAsync(ScriptExecutionRequest request, CancellationToken ct)
+        => ExecuteAsync(request, probeOnly: true, ct);
+
+    private async Task<ScriptExecutionResult> ExecuteAsync(ScriptExecutionRequest request, bool probeOnly, CancellationToken ct)
     {
-        var plan = ScriptExecutionPlanFactory.Create(request);
+        var plan = probeOnly ? null : ScriptExecutionPlanFactory.Create(request);
         var endpoint = ParseMachineEndpoint(request.Machine);
 
         if (endpoint == null)
@@ -133,7 +139,13 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             try
             {
                 ScriptExecutionResult result;
-                if (plan is PackagedPayloadExecutionPlan packagedPlan)
+                if (probeOnly)
+                {
+                    var dispatch = BuildDispatch(request, endpoint, null, [], ct, probeOnly: true);
+                    result = await TryReattachAsync(dispatch, SlotFor(request), ct).ConfigureAwait(false);
+                    if (result == null) return null;
+                }
+                else if (plan is PackagedPayloadExecutionPlan packagedPlan)
                     result = await ExecuteCalamariViaHalibutAsync(packagedPlan, endpoint, ct).ConfigureAwait(false);
                 else
                     result = await ExecuteDirectScriptViaHalibutAsync((DirectScriptExecutionPlan)plan, endpoint, ct).ConfigureAwait(false);
@@ -225,7 +237,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
     /// ADVERTISED, and its session validates the spec and prepares its start call — before any in-flight
     /// record or agent probe.
     /// </summary>
-    private DispatchContext BuildDispatch(ScriptExecutionRequest request, ServiceEndPoint endpoint, string scriptBody, ScriptFile[] scriptFiles, CancellationToken ct)
+    private DispatchContext BuildDispatch(ScriptExecutionRequest request, ServiceEndPoint endpoint, string scriptBody, ScriptFile[] scriptFiles, CancellationToken ct, bool probeOnly = false)
     {
         // Ticket is fresh-per-attempt (Guid) so a retry doesn't trap on agent-side
         // state from the previous attempt. The isolation mutex name is MACHINE-SCOPED
@@ -252,7 +264,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
             FenceUnknownTicket = request.RequireStrictStopProof || request.RetainTicketOnTimeout
         };
         var session = dispatcher.Open(endpoint, context);
-        var start = session.PrepareStart(spec);
+        var start = probeOnly ? null : session.PrepareStart(spec);
         var slot = SlotFor(request);
         request.OnLegacyStopConfirmed = _inFlightStore == null
             ? null
@@ -652,7 +664,7 @@ public class HalibutMachineExecutionStrategy : IExecutionStrategy
 
             Log.Warning(ex, "[Deploy] Agent {MachineName} no longer advertises script service V2; probing V2 ticket {Ticket} over V1", dispatch.Request.Machine.Name, ticket.TaskId);
 
-            var v1 = SwitchToV1(dispatch).Session;
+            var v1 = _dispatcherSelector.ForVersion(ScriptProtocolVersion.V1).Open(dispatch.Endpoint, dispatch.Context);
 
             return new RecordedProbe(v1, await v1.ProbeAsync(ticket).ConfigureAwait(false), true);
         }

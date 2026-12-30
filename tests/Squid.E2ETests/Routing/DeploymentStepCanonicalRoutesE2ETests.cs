@@ -4,6 +4,7 @@ using Shouldly;
 using Squid.Core.Services.DataSeeding;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.E2ETests.Infrastructure;
+using Squid.Message.Constants;
 using Xunit;
 
 namespace Squid.E2ETests.Routing;
@@ -62,6 +63,49 @@ public class DeploymentStepCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFix
 
         read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
         ServerTimestamps.AtStoredPrecision(read.Data!).ShouldBe(ServerTimestamps.AtStoredPrecision(created.Data!));
+    }
+
+    [Fact]
+    public async Task CreateRunScriptFromGit_RoundTripsTheRepositoryConfiguration()
+    {
+        var source = new Dictionary<string, string>
+        {
+            [SpecialVariables.Action.ScriptSource] = SpecialVariables.ScriptSources.GitRepository,
+            [SpecialVariables.Action.GitRepositoryUrl] = "https://example.com/team/scripts.git",
+            [SpecialVariables.Action.GitReference] = "release-scripts",
+            [SpecialVariables.Action.ScriptPath] = "scripts/deploy.sh"
+        };
+        var step = new
+        {
+            name = "Run the deployment script",
+            stepType = SpecialVariables.StepTypes.RunScript,
+            condition = "Success",
+            startTrigger = SpecialVariables.StartTriggers.StartAfterPrevious,
+            packageRequirement = "LetSquidDecide",
+            actions = new[]
+            {
+                new
+                {
+                    name = "Run the deployment script",
+                    actionType = SpecialVariables.ActionTypes.Script,
+                    properties = source.Select(property => new { propertyName = property.Key, propertyValue = property.Value }).ToArray()
+                }
+            }
+        };
+
+        var created = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Post, Steps, new { step });
+        created.Status.ShouldBe(HttpStatusCode.Created, created.Raw);
+
+        var read = await _owner.SendAsync(_fixture.Client, Credential.Jwt, HttpMethod.Get, created.Header("Location"));
+        read.Status.ShouldBe(HttpStatusCode.OK, read.Raw);
+
+        var properties = read.Data!["actions"]!.AsArray().Single()!["properties"]!.AsArray()
+            .ToDictionary(property => property!["propertyName"]!.GetValue<string>(), property => property!["propertyValue"]!.GetValue<string>());
+
+        foreach (var (key, value) in source)
+            properties[key].ShouldBe(value);
+
+        properties.ShouldNotContainKey(SpecialVariables.Action.ScriptBody);
     }
 
     [Theory]

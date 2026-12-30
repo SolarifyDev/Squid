@@ -23,6 +23,9 @@ public class HumanOnlyMessagesGuardTests
         "CancelAssistantRunCommand",
         "CancelPackageAdviceCommand",
         "ChangePasswordCommand",
+        "CompletePasswordChangeChallengeCommand",
+        "ConfirmMfaEnrollmentCommand",
+        "ConfirmSelfMfaEnrollmentCommand",
         "CopyAppVersionCommand",
         "CreateAssistantConversationCommand",
         "CreateAssistantRunnerPairingCommand",
@@ -31,6 +34,7 @@ public class HumanOnlyMessagesGuardTests
         "DeleteAssistantRunnerCommand",
         "DeleteProjectRoleCommand",
         "DeleteTeamRoleAssignmentCommand",
+        "DisableSelfMfaCommand",
         "GetAssistantConversationRequest",
         "GetAssistantRunRequest",
         "ListAssistantConversationsRequest",
@@ -39,27 +43,33 @@ public class HumanOnlyMessagesGuardTests
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
         "RequestPackageAdviceCommand",
+        "ResetUserMfaCommand",
         "RevealSecretSlotValueCommand",
         "RotateBootstrapApiKeyCommand",
+        "RotateMfaRecoveryCodesCommand",
         "SaveSecretSlotValueCommand",
         "SendAssistantMessageCommand",
         "StartAppSetupCommand",
+        "StartMfaEnrollmentCommand",
+        "StartSelfMfaEnrollmentCommand",
         "StoreAppSourceCommand",
         "SubmitInterruptionCommand",
         "TakeResponsibilityCommand",
         "TestAssistantModelConnectionCommand",
         "UpdateAssistantEngineSettingsCommand",
         "UpdateAssistantModelSettingsCommand",
+        "UpdateAuthenticationSettingsCommand",
         "UpdateEnvironmentProtectionCommand",
         "UpdateProjectAccessCommand",
         "UpdateProjectRoleCommand",
         "UpdateRoleScopeCommand",
         "UpdateSpaceAgentPolicyCommand",
-        "UpdateUserRoleCommand"
+        "UpdateUserRoleCommand",
+        "VerifyMfaChallengeCommand"
     ];
 
     // A reveal shows a value an AI agent's call produced to its person, in the browser only; approving or rejecting a plan is the person's decision, never the agent's.
-    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "CreateAssistantConversationCommand", "CreateAssistantRunnerPairingCommand", "DeleteAssistantRunnerCommand", "RejectPlanCommand", "RevealSecretSlotValueCommand", "SendAssistantMessageCommand"];
+    private static readonly string[] InteractiveSessionOnly = ["ApprovePlanCommand", "CancelAssistantRunCommand", "ConfirmSelfMfaEnrollmentCommand", "CreateAssistantConversationCommand", "CreateAssistantRunnerPairingCommand", "DeleteAssistantRunnerCommand", "DisableSelfMfaCommand", "RejectPlanCommand", "ResetUserMfaCommand", "RevealSecretSlotValueCommand", "RotateMfaRecoveryCodesCommand", "SendAssistantMessageCommand", "StartSelfMfaEnrollmentCommand", "UpdateAuthenticationSettingsCommand"];
 
     [Fact]
     public void HumanOnlyMessages_AreExactlyTheListed()

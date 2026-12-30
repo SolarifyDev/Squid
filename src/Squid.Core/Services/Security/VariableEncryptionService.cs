@@ -323,6 +323,26 @@ public class VariableEncryptionService : IVariableEncryptionService
         }
     }
 
+    public string EncryptV3(string plainText, EncryptionContext context)
+    {
+        if (string.IsNullOrEmpty(plainText))
+            return plainText;
+
+        if (!_activeKey.IsStrongKey)
+            throw new InvalidOperationException("V3 encryption requires a strong active master key (at least 32 non-zero bytes).");
+
+        try
+        {
+            var result = EncryptV3(plainText, _activeKey, context);
+            Log.Debug("Successfully encrypted V3 payload for purpose {Purpose} scope {ScopeId}", context.NormalizedPurpose, context.ScopeId);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Failed to encrypt V3 payload for scope {context.ScopeId}", ex);
+        }
+    }
+
     private static string EncryptV2(string plainText, byte[] masterKey)
     {
         var salt = RandomNumberGenerator.GetBytes(SaltSizeBytesV2);
@@ -760,6 +780,14 @@ public class VariableEncryptionService : IVariableEncryptionService
         if (!_emitV3Writes || !_activeKey.IsStrongKey)
             return encryptedText.StartsWith(EncryptionPrefixV2, StringComparison.Ordinal);
 
+        return IsCurrentV3Key(encryptedText);
+    }
+
+    public bool IsCurrentV3Key(string encryptedText)
+    {
+        if (string.IsNullOrEmpty(encryptedText) || !_activeKey.IsStrongKey)
+            return false;
+
         if (!encryptedText.StartsWith(EncryptionPrefixV3, StringComparison.Ordinal))
             return false;
 
@@ -785,6 +813,9 @@ public class VariableEncryptionService : IVariableEncryptionService
 
         return ComputeV3SqlPrefixes(_activeKey.KeyId);
     }
+
+    public IReadOnlyList<string> GetCurrentV3EnvelopeSqlPrefixes()
+        => _activeKey.IsStrongKey ? ComputeV3SqlPrefixes(_activeKey.KeyId) : [];
 
     /// <summary>
     /// Computes the 4 exact 7-character Base64 prefixes for V3 envelopes stamped with <c>(EnvelopeVersionV3, keyId)</c>.
