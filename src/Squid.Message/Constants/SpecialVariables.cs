@@ -107,6 +107,10 @@ public static class SpecialVariables
         public const string ScriptSyntax = "Squid.Action.Script.Syntax";
         public const string ScriptVariablesFilePrefix = "Squid.Action.Script.VariablesFilePrefix";
         public const string ScriptSource = "Squid.Action.Script.ScriptSource";
+        public const string ScriptPath = "Squid.Action.Script.ScriptPath";
+        public const string ScriptFileName = "Squid.Action.Script.ScriptFileName";
+        public const string GitRepositoryUrl = "Squid.Action.Git.RepositoryUrl";
+        public const string GitReference = "Squid.Action.Git.Reference";
         public const string ScriptExecutionLocation = "Squid.Action.Script.ExecutionLocation";
         public const string PackageFeedId = "Squid.Action.Package.FeedId";
         public const string PackageId = "Squid.Action.Package.PackageId";
@@ -163,6 +167,13 @@ public static class SpecialVariables
         public const string Timeout = "Squid.Step.Timeout";
         public const string RetriesEnabled = "Squid.Step.RetriesEnabled";
         public const string RetriesCount = "Squid.Step.RetriesCount";
+    }
+
+    public static class ScriptSources
+    {
+        public const string Inline = "Inline";
+        public const string GitRepository = "GitRepository";
+        public const string Package = "Package";
     }
 
     public static class ScriptSyntax

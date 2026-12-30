@@ -64,6 +64,10 @@ helm install squid oci://registry-1.docker.io/squidcd/squid-server
 
 <img src="branding/readme/setup-wizard.png" alt="Squid 首次啟動引導頁：選擇內建或自己的 PostgreSQL、建立管理員、確認伺服器網址，然後安裝" width="100%">
 
+## 升級注意事項：執行指令碼（Run a Script）
+
+啟用 Git 與套件來源時，請先升級 Squid Server，再升級 Squid Web。**Run a Script 的 Git 來源僅支援匿名 HTTPS**，伺服器必須能在不提供憑證的情況下讀取儲存庫。私有指令碼可改用套件來源。詳見[伺服器需求](deploy/helm/squid-server/README.md#run-script-sources)。
+
 ## 🔄 從 Octopus 遷移
 
 上傳 Octopus 匯出檔，預覽、驗證後一鍵匯入專案、環境、變數與部署流程。敏感值不會從匯出檔還原，需在 Squid 中重新填寫。

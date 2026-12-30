@@ -11,6 +11,7 @@ namespace Squid.Core.Services.DeploymentExecution.Script;
 public class ScriptExecutionRequest
 {
     public string ScriptBody { get; set; }
+    public string GitCommit { get; set; }
 
     /// <summary>
     /// Typed, validated collection of files that must accompany the script on the target.

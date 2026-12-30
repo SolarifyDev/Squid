@@ -344,7 +344,7 @@ public class RunbookTaskExecutorTests
         _machines.Setup(m => m.GetMachinesInSpaceInListOrderAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync([machine]);
         _variableResolver.Setup(v => v.ResolveRunbookVariablesAsync(project, runbook, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        var handler = new RunScriptActionHandler();
+        var handler = new RunScriptActionHandler(new Mock<IGitScriptSourceReader>(MockBehavior.Strict).Object);
         _handlers.Setup(h => h.Resolve(It.IsAny<Squid.Message.Models.Deployments.Process.DeploymentActionDto>())).Returns(handler);
         _handlers.Setup(h => h.ResolveScope(It.IsAny<Squid.Message.Models.Deployments.Process.DeploymentActionDto>())).Returns(ExecutionScope.TargetLevel);
 

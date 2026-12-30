@@ -1,4 +1,5 @@
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.Deployments.Process;
@@ -26,7 +27,23 @@ public sealed partial class ReleaseDraftResolver
 
         var references = (await packageReferences.GetPackageReferencesAsync(_ctx.Project.Id, _ctx.Channel.Id, ct).ConfigureAwait(false)).Where(IsInScope).ToList();
 
-        foreach (var reference in references) _ctx.Preview.Packages.Add(await ResolvePackageAsync(reference, selections, ct).ConfigureAwait(false));
+        // Check both stored references and request selections before querying any package versions or persisting a selection.
+        var feedIds = references.Select(reference => reference.FeedId).Concat(selections.Select(selection => selection.FeedId))
+            .Where(id => id > 0).Distinct().ToList();
+        var spaceId = _ctx.Project.SpaceId;
+
+        if (feedIds.Count > 0 && await repository.QueryNoTracking<ExternalFeed>()
+                .AnyAsync(feed => feedIds.Contains(feed.Id) && feed.SpaceId > 0 && feed.SpaceId != spaceId, ct).ConfigureAwait(false))
+            throw new DeploymentValidationException("A selected or referenced package feed is not available in the project's space.");
+
+        foreach (var reference in references)
+        {
+            var matching = selections.Where(selection => Matches(selection, reference)).ToList();
+            var selected = matching.FirstOrDefault(selection => selection.FeedId == reference.FeedId)
+                ?? matching.FirstOrDefault(selection => references.Count(candidate => Matches(selection, candidate)) == 1);
+
+            _ctx.Preview.Packages.Add(await ResolvePackageAsync(reference, selected, ct).ConfigureAwait(false));
+        }
 
         _ctx.Preview.Packages.AddRange(selections.Where(s => !references.Any(r => Matches(s, r))).Select(s => Selected(s, null)));
     }
@@ -34,9 +51,9 @@ public sealed partial class ReleaseDraftResolver
     // A disabled step does not deploy, and a step outside OnlyActions is left as the request has it.
     private bool IsInScope(PackageReferenceDto reference) => !reference.StepIsDisabled && (_ctx.Options.OnlyActions == null || _ctx.Options.OnlyActions.Contains(reference.ActionName, StringComparer.OrdinalIgnoreCase));
 
-    private async Task<ReleasePreviewPackageDto> ResolvePackageAsync(PackageReferenceDto reference, List<CreateReleaseSelectedPackageDto> selections, CancellationToken ct)
+    private async Task<ReleasePreviewPackageDto> ResolvePackageAsync(PackageReferenceDto reference, CreateReleaseSelectedPackageDto selected, CancellationToken ct)
     {
-        if (selections.FirstOrDefault(s => Matches(s, reference)) is { } selected) return Selected(selected, reference);
+        if (selected != null) return Selected(selected, reference);
 
         if (IsVariableExpression(reference.DefaultVersion)) return Resolved(reference, string.Empty, ReleasePackageVersionSource.AtDeployment, $"the step's version is the expression {reference.DefaultVersion}, evaluated when it deploys");
 

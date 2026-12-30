@@ -20,6 +20,7 @@ using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
 using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
@@ -111,6 +112,7 @@ public static class SquidErrorResponses
         PackageVersionTemplateException => HttpStatusCode.BadRequest,
         MachineNameConflictException => HttpStatusCode.Conflict,
         DeploymentAccountInUseException => HttpStatusCode.Conflict,
+        ReleaseHasDeploymentsException => HttpStatusCode.Conflict,
         DeploymentAccountNotFoundException => HttpStatusCode.NotFound,
         CertificateInUseException => HttpStatusCode.Conflict,
         MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,

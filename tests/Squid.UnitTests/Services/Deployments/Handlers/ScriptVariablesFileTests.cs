@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Intents;
 using Squid.Core.Services.DeploymentExecution.Kubernetes;
 using Squid.Core.Services.DeploymentExecution.Kubernetes.Rendering;
 using Squid.Core.Services.DeploymentExecution.Rendering;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Core.Services.DeploymentExecution.Ssh.Rendering;
 using Squid.Core.Services.DeploymentExecution.Tentacle.Rendering;
@@ -149,7 +150,7 @@ public class ScriptVariablesFileTests
 
         var context = new ActionExecutionContext { Step = new DeploymentStepDto { Name = "step" }, Action = action, Variables = variables.ToList() };
 
-        return (RunScriptIntent)await ((IActionHandler)new RunScriptActionHandler()).DescribeIntentAsync(context, CancellationToken.None);
+        return (RunScriptIntent)await ((IActionHandler)new RunScriptActionHandler(new Mock<IGitScriptSourceReader>(MockBehavior.Strict).Object)).DescribeIntentAsync(context, CancellationToken.None);
     }
 
     private static IntentRenderContext Context(IIntentRenderer renderer) => new()

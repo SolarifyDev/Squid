@@ -12,6 +12,8 @@ public sealed record RunScriptIntent : ExecutionIntent
     /// <summary>The script body as authored by the user, with deployment variables already substituted.</summary>
     public required string ScriptBody { get; init; }
 
+    public string GitCommit { get; init; }
+
     /// <summary>The syntax/language of <see cref="ScriptBody"/> (bash, PowerShell, Python, ...).</summary>
     public ScriptSyntax Syntax { get; init; } = ScriptSyntax.Bash;
 
