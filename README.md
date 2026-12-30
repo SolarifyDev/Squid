@@ -64,6 +64,10 @@ If a Runbook is waiting for a script pod on a lost node, see [Recovering a scrip
 
 <img src="branding/readme/setup-wizard.png" alt="Squid first-run setup page: choose the built-in or your own PostgreSQL, create the administrator, confirm the server URLs, choose where packages are stored, then install" width="100%">
 
+## Upgrade notes: Run a Script
+
+Upgrade Squid Server before Squid Web when enabling Git and package script sources. **Run a Script supports anonymous HTTPS only for Git sources.** The server must be able to read the repository without credentials. For private scripts, use a package source instead. See [server requirements](deploy/helm/squid-server/README.md#run-script-sources).
+
 ## 🔄 Migrating from Octopus
 
 Upload an Octopus export, preview and validate it, then import projects, environments, variables, and deployment processes in one step. Sensitive values are never restored from the export and must be re-entered in Squid.

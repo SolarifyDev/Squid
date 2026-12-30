@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
@@ -38,7 +39,7 @@ public partial class BuiltInFeedDeployE2ETests
         {
             var context = new Moq.Mock<Mediator.Net.Context.IReceiveContext<GetReleaseDetailRequest>>();
 
-            context.Setup(c => c.Message).Returns(new GetReleaseDetailRequest { SpaceId = 1, ReleaseId = releaseId });
+            context.Setup(c => c.Message).Returns(new GetReleaseDetailRequest { SpaceId = DefaultSpaceId, ReleaseId = releaseId });
 
             response = await new Squid.Core.Handlers.RequestHandlers.Deployments.Release.GetReleaseDetailRequestHandler(releases, selections, packages).Handle(context.Object, CancellationToken.None);
         });
@@ -200,7 +201,8 @@ public partial class BuiltInFeedDeployE2ETests
         var unrelated = await SeedDeploymentAsync(feedId, "2.6.0", packageReferenceName: "#{AppPackage}");
 
         // The acquisition fetches a built-in package by the selection's reference name, so this deployment can deliver nothing and fails.
-        await Should.ThrowAsync<Exception>(() => RunAsync(unrelated, _ => new ScriptExecutionResult { Success = true, ExitCode = 0 }));
+        var error = await Should.ThrowAsync<DeploymentAbortedException>(() => RunAsync(unrelated, _ => new ScriptExecutionResult { Success = true, ExitCode = 0 }));
+        error.Message.ShouldContain($"The built-in feed {feedId} has no version '2.6.0' of package '#{{AppPackage}}'");
         await AssertTaskStateAsync(unrelated.ServerTaskId, TaskState.Failed);
 
         StoredFileCount().ShouldBe(1, "the ended deployment used no built-in package, so it must not remove the waiting upload's file; check the scope of BuiltInEphemeralPackageService.ReleaseAfterDeploymentAsync");

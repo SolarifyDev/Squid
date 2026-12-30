@@ -64,6 +64,24 @@ public class DeploymentPackageReferenceServiceTests
     }
 
     [Fact]
+    public async Task GetPackageReferences_RunScriptFindsMixedCaseFeedAndPackageKeys()
+    {
+        SetupBasicProjectPipeline(
+            [new DeploymentAction { Id = 1, Name = "Run script", StepId = 100, ActionType = SpecialVariables.ActionTypes.Script }],
+            [
+                new DeploymentActionProperty { ActionId = 1, PropertyName = SpecialVariables.Action.PackageFeedId.ToLowerInvariant(), PropertyValue = "5" },
+                new DeploymentActionProperty { ActionId = 1, PropertyName = SpecialVariables.Action.PackageId.ToUpperInvariant(), PropertyValue = "scripts" },
+                new DeploymentActionProperty { ActionId = 1, PropertyName = SpecialVariables.Action.PackageVersion.ToLowerInvariant(), PropertyValue = "1.2.3" }
+            ]);
+
+        var reference = (await CreateService().GetPackageReferencesAsync(1)).ShouldHaveSingleItem();
+
+        reference.PackageId.ShouldBe("scripts");
+        reference.FeedId.ShouldBe(5);
+        reference.DefaultVersion.ShouldBe("1.2.3");
+    }
+
+    [Fact]
     public async Task GetPackageReferences_ActionLevel_UsesPackageIdAsReferenceName()
     {
         var actions = new List<DeploymentAction>

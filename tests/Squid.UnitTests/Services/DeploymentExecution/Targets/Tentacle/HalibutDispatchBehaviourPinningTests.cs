@@ -237,6 +237,24 @@ public class HalibutDispatchBehaviourPinningTests
 
     // ── Re-attach ────────────────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProbeOnly_NeverNeedsAScriptBodyOrStartsAScript(bool known)
+    {
+        _store.Seed(new DispatchSlot(MachineId, StepId, ActionId), "OLD");
+        if (known) _agent.Know("OLD");
+        var request = DirectRequest();
+        request.ScriptBody = null;
+
+        var result = await Strategy().TryReattachScriptAsync(request, CancellationToken.None);
+
+        if (known) result.Success.ShouldBeTrue();
+        else result.ShouldBeNull();
+        _agent.StartCommands.ShouldBeEmpty();
+        _events.ShouldContain("Store.Clear:42/11/22");
+    }
+
     [Fact]
     public async Task Reattach_Hit_ObservesRecordedTicket_NoDuplicateDispatch()
     {

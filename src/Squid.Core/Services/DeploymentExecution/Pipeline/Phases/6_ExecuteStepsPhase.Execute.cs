@@ -1,7 +1,9 @@
+using Squid.Core.Extensions;
 using Squid.Core.Halibut.Resilience;
 using Squid.Core.Observability;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Planning;
@@ -12,10 +14,11 @@ using Squid.Message.Models.Deployments.Execution;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Core.Services.DeploymentExecution.Variables;
-using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Message.Constants;
 using Squid.Message.Hardening;
 using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Core.Services.DeploymentExecution.Intents;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 
 namespace Squid.Core.Services.DeploymentExecution.Pipeline.Phases;
@@ -370,23 +373,41 @@ public sealed partial class ExecuteStepsPhase
                 if (strategy == null)
                     throw new DeploymentTargetException($"No execution strategy for {tc.CommunicationStyle}");
 
-                var request = await DescribeExpandAndRenderAsync(prepared, tc, step, effectiveVariables, stepTimeout, stepDisplayOrder, ct).ConfigureAwait(false);
-
-                // Live log tail: stream each incremental output batch to the task log as it arrives, so a
-                // long-running action shows progress instead of sitting on an empty node until completion.
-                request.OutputSink = (lines, sinkCt) => lifecycle.EmitAsync(
-                    new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
-
-                request.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
-                request.RequireStrictStopProof = _ctx.RequireStrictStopProof;
-                var requireStrictTicket = request.RequireStrictStopProof || _ctx.RequireDispatchTicket;
-                if (requireStrictTicket)
+                void ConfigureObservation(ScriptExecutionRequest target)
                 {
-                    request.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
-                    request.RetainTicketOnTimeout = true;
+                    target.OutputSink = (lines, sinkCt) => lifecycle.EmitAsync(
+                        new ScriptProgressReceivedEvent(new DeploymentEventContext { StepDisplayOrder = stepDisplayOrder, MachineName = tc.Machine.Name, ActionSortOrder = actionSortOrder, ScriptOutputChunk = lines }), sinkCt);
+                    target.ShouldCancelRemoteScript = _ctx.ShouldCancelRemoteScript;
+                    target.RequireStrictStopProof = _ctx.RequireStrictStopProof;
+                    if (target.RequireStrictStopProof || _ctx.RequireDispatchTicket)
+                    {
+                        target.RequiredDispatchLeaseOwner = _ctx.LeaseOwner;
+                        target.RetainTicketOnTimeout = true;
+                    }
                 }
 
-                var execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+                // An existing ticket runs the original commit. Never depend on Git (or log a newly moved branch) to observe it.
+                ScriptExecutionRequest request = null;
+                ScriptExecutionResult execResult = null;
+                if (_ctx.IsResume && RunScriptSourceConfiguration.GetConfiguredSource(prepared.Context.Action) == SpecialVariables.ScriptSources.GitRepository)
+                {
+                    request = new ScriptExecutionRequest
+                    {
+                        ServerTaskId = _ctx.ServerTaskId, Machine = tc.Machine, StepId = step.Id, ActionId = prepared.Context.Action.Id,
+                        StepName = step.Name, ActionName = actionName, Timeout = stepTimeout, Masker = BuildSensitiveMasker(effectiveVariables)
+                    };
+                    ConfigureObservation(request);
+                    execResult = await strategy.TryReattachScriptAsync(request, ct).ConfigureAwait(false);
+                }
+
+                if (execResult == null)
+                {
+                    request = await DescribeExpandAndRenderAsync(prepared, tc, step, effectiveVariables, stepTimeout, stepDisplayOrder, ct).ConfigureAwait(false);
+                    ConfigureObservation(request);
+                    if (request.GitCommit != null)
+                        await request.OutputSink([new ScriptOutputLine($"Run Script source: Git commit {request.GitCommit}", false)], ct).ConfigureAwait(false);
+                    execResult = await strategy.ExecuteScriptAsync(request, ct).ConfigureAwait(false);
+                }
                 stopUnconfirmed = execResult.RemoteStopConfirmed == false && request.RetainTicketOnTimeout;
 
                 // P1-B.7: cross-reference output-variable values against the
@@ -488,7 +509,7 @@ public sealed partial class ExecuteStepsPhase
 
         await EmitPreparationWarningsAsync(warnings, stepDisplayOrder, actionName, tc.Machine.Name, ct).ConfigureAwait(false);
 
-        var packageReferences = BuildPackageReferences(actionName);
+        var packageReferences = BuildPackageReferences(prepared.Context.Action);
 
         // The render context is transport-agnostic: it carries the effective variables and the
         // variable dictionary, and each transport's renderer resolves whatever target-specific
@@ -509,6 +530,7 @@ public sealed partial class ExecuteStepsPhase
         var renderer = intentRendererRegistry.Resolve(tc.CommunicationStyle, expandedIntent);
 
         var request = await renderer.RenderAsync(expandedIntent, renderContext, ct).ConfigureAwait(false);
+        request.GitCommit = (intent as RunScriptIntent)?.GitCommit;
 
         // Attach the sensitive-value masker. Built from the action's effective variables
         // (the renderer doesn't know about variables — it only knows about the rendered
@@ -659,9 +681,29 @@ public sealed partial class ExecuteStepsPhase
         return new StepExecutionResult { Executed = true };
     }
 
+    // Defence in depth: the feed's space is checked when the step is saved, and again here so a feed that slipped through is never read with
+    // another space's credentials. A feed without a space is shared by every space and stays available.
+    private bool IsFeedInDeploymentSpace(ExternalFeed feed)
+        => feed.SpaceId <= 0 || feed.SpaceId == _ctx.Deployment?.SpaceId;
+
+    private static bool MayReferencePackage(DeploymentActionDto action, ReleaseSelectedPackage package)
+    {
+        var id = action.GetProperty(SpecialVariables.Action.PackageId);
+
+        return string.IsNullOrWhiteSpace(id) || id.Contains("#{", StringComparison.Ordinal)
+            || string.Equals(id, package.PackageReferenceName, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task AcquirePackagesAsync(int stepSortOrder, CancellationToken ct)
     {
-        var packages = _ctx.SelectedPackages ?? [];
+        var actionsByName = (_ctx.Steps ?? []).SelectMany(step => step.Actions ?? []).Where(action => action != null)
+            .ToLookup(action => action.Name, StringComparer.OrdinalIgnoreCase);
+        var archiveActionsByName = actionsByName.SelectMany(group => group)
+            .Where(action => PackageAcquisitionInjector.RequiresArchivePackageAcquisition(action.ActionType))
+            .ToLookup(action => action.Name, StringComparer.OrdinalIgnoreCase);
+        var packages = (_ctx.SelectedPackages ?? [])
+            .Where(package => !actionsByName.Contains(package.ActionName) || archiveActionsByName.Contains(package.ActionName)).ToList();
+
         if (packages.Count == 0)
         {
             Log.Information("[Deploy] No packages selected for acquisition");
@@ -674,6 +716,21 @@ public sealed partial class ExecuteStepsPhase
             ? await externalFeedDataProvider.GetExternalFeedsByIdsAsync(feedIds, ct).ConfigureAwait(false)
             : new List<ExternalFeed>();
         var feedById = feeds.ToDictionary(f => f.Id);
+
+        // A release stores action names, so an archive action can share a selection's name with a registry action.
+        // Use the selected feed's kind and any literal archive package ID to distinguish those selections.
+        packages.RemoveAll(package =>
+        {
+            var archiveActions = archiveActionsByName[package.ActionName];
+            if (archiveActions.Count() == actionsByName[package.ActionName].Count()) return false;
+
+            if (feedById.TryGetValue(package.FeedId, out var feed) && PackageAcquisitionService.IsUnsupportedPackageFeed(feed.FeedType))
+                return !archiveActions.Any(action => int.TryParse(action.GetProperty(SpecialVariables.Action.PackageFeedId), out var id) && id == package.FeedId);
+
+            return !archiveActions.Any(action => MayReferencePackage(action, package));
+        });
+
+        if (packages.Count == 0) return;
 
         var totalSize = 0L;
         var packageCount = packages.Count;
@@ -732,7 +789,7 @@ public sealed partial class ExecuteStepsPhase
                     $"Package acquisition failed for '{pkg.PackageReferenceName}' v{pkg.Version} (feed {pkg.FeedId}): Invalid FeedId: {pkg.FeedId}. FeedId must be a positive integer.");
             }
 
-            if (!feedById.TryGetValue(pkg.FeedId, out var feed))
+            if (!feedById.TryGetValue(pkg.FeedId, out var feed) || !IsFeedInDeploymentSpace(feed))
             {
                 Log.Error("[Deploy] Feed {FeedId} not found for package {PackageId} v{Version}", pkg.FeedId, pkg.PackageReferenceName, pkg.Version);
                 await lifecycle.EmitAsync(new PackageDownloadFailedEvent(new DeploymentEventContext
@@ -787,9 +844,13 @@ public sealed partial class ExecuteStepsPhase
 
             try
             {
-                var result = await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment?.Id ?? 0, ct).ConfigureAwait(false);
+                var scriptPackage = archiveActionsByName[pkg.ActionName].Any(action => UsesPackageScript(action) && MayReferencePackage(action, pkg));
+                var result = scriptPackage
+                    ? await packageAcquisitionService.AcquireScriptPackageAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment?.Id ?? 0, ct).ConfigureAwait(false)
+                    : await packageAcquisitionService.AcquireAsync(feed, pkg.PackageReferenceName, pkg.Version, _ctx.Deployment?.Id ?? 0, ct).ConfigureAwait(false);
 
                 _ctx.AcquiredPackages[pkg.PackageReferenceName] = result;
+                _ctx.AcquiredReleasePackages[pkg] = result;
                 totalSize += result.SizeBytes;
 
                 var downloadedCtx = new DeploymentEventContext

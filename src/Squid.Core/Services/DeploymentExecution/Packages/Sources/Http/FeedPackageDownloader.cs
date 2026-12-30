@@ -10,13 +10,13 @@ namespace Squid.Core.Services.DeploymentExecution.Packages.Sources.Http;
 /// </summary>
 public class FeedPackageDownloader(ISquidHttpClientFactory httpClientFactory) : IScopedDependency
 {
-    public async Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, Func<Task<string>> resolveUrl, CancellationToken ct)
+    public async Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, Func<Task<string>> resolveUrl, CancellationToken ct, bool extractFiles = true)
     {
         var warnings = new List<string>();
 
         try
         {
-            return await DownloadAsync(feed, resolveUrl, warnings, ct).ConfigureAwait(false);
+            return await DownloadAsync(feed, resolveUrl, warnings, ct, extractFiles).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -27,7 +27,7 @@ public class FeedPackageDownloader(ISquidHttpClientFactory httpClientFactory) : 
         }
     }
 
-    private async Task<PackageFetchResult> DownloadAsync(ExternalFeed feed, Func<Task<string>> resolveUrl, List<string> warnings, CancellationToken ct)
+    private async Task<PackageFetchResult> DownloadAsync(ExternalFeed feed, Func<Task<string>> resolveUrl, List<string> warnings, CancellationToken ct, bool extractFiles)
     {
         var url = await resolveUrl().ConfigureAwait(false);
         var client = httpClientFactory.CreateClient(timeout: TimeSpan.FromMinutes(5), headers: FeedAuthHeaders.Build(feed));
@@ -43,7 +43,7 @@ public class FeedPackageDownloader(ISquidHttpClientFactory httpClientFactory) : 
         }
 
         var archiveBytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        var files = PackageArchiveExtractor.Extract(archiveBytes);
+        Dictionary<string, byte[]> files = extractFiles ? PackageArchiveExtractor.Extract(archiveBytes) : [];
 
         Log.Information("[Deploy] Extracted {FileCount} files from package", files.Count);
 

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.IntegrationTests.Helpers;
@@ -744,6 +745,27 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
 
         persisted.Type.ShouldBe(SpecialVariables.ActionTypes.Manual);
         persisted.Properties.ShouldBe([(SpecialVariables.Action.ManualInstructions, "Check"), ("Squid.Action.Manual.BlockDeployments", "True")], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task UpdateInlineScript_KeepsDeletedFeed_ButCannotReuseItOnAnInsertedAction()
+    {
+        var processId = await SeedProcessAsync();
+        var step = await CreateStepAsync(processId, "old", actions: [SpecAction(SpecialVariables.ActionTypes.Script, (SpecialVariables.Action.ScriptBody, "echo old"))]);
+        const string staleFeed = "999999";
+        await Run<IDeploymentActionDataProvider, IRepository, IUnitOfWork>(async (actions, repository, unitOfWork) =>
+        {
+            var action = (await actions.GetDeploymentActionsByStepIdAsync(step.Id)).Single();
+            await new TestDataBuilder(repository, unitOfWork).CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.PackageFeedId, staleFeed));
+        });
+
+        var update = SpecAction(SpecialVariables.ActionTypes.Script, (SpecialVariables.Action.ScriptBody, "echo new"), (SpecialVariables.Action.PackageFeedId, staleFeed));
+        await Run<IDeploymentStepService>(service => service.UpdateDeploymentStepAsync(new UpdateDeploymentStepCommand { Id = step.Id, Step = SpecStep("renamed", update) }, CancellationToken.None));
+
+        var persisted = await PersistedActionAsync(step.Id);
+        persisted.Properties.ShouldContain((SpecialVariables.Action.ScriptBody, "echo new"));
+        persisted.Properties.ShouldContain((SpecialVariables.Action.PackageFeedId, staleFeed));
+        await Should.ThrowAsync<DeploymentValidationException>(() => Run<IDeploymentStepService>(service => service.InsertActionAsync(step.Id, update, 1, CancellationToken.None)));
     }
 
     [Fact]
