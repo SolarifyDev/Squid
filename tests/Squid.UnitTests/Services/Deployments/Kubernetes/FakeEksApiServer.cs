@@ -33,15 +33,12 @@ public sealed class FakeEksApiServer : IAsyncDisposable
     {
         (_clusterName, _region, _secretsByAccessKey, _stsHost, _clockSkew) = (clusterName, region, secretsByAccessKey, stsHost ?? $"sts.{region}.amazonaws.com", clockSkew);
 
-        var port = FreePort();
         var builder = WebApplication.CreateSlimBuilder();
 
-        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, port, listen => listen.UseHttps(SelfSignedCertificate())));
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(SelfSignedCertificate())));
 
         _app = builder.Build();
         _app.Run(ServeAsync);
-
-        Url = $"https://127.0.0.1:{port}";
     }
 
     /// <param name="secretsByAccessKey">The identities this "STS" recognises: access key id → secret access key.</param>
@@ -52,11 +49,12 @@ public sealed class FakeEksApiServer : IAsyncDisposable
         var server = new FakeEksApiServer(clusterName, region, secretsByAccessKey, stsHost, clockSkew);
 
         await server._app.StartAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        server.Url = server._app.Urls.Single();
 
         return server;
     }
 
-    public string Url { get; }
+    public string Url { get; private set; }
 
     /// <summary>One entry per request: the access key and signing time of an accepted token, or why it was rejected.</summary>
     public ConcurrentQueue<(bool Accepted, string Detail)> Verdicts { get; } = new();
@@ -133,6 +131,7 @@ public sealed class FakeEksApiServer : IAsyncDisposable
         return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
     }
 
+    /// <summary>A port nothing listens on. Never listen on it: another test can take it first; listen on port 0 and read which one it became.</summary>
     internal static int FreePort()
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);

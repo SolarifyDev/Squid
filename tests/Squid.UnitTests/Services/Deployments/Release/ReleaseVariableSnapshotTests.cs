@@ -74,5 +74,6 @@ public class ReleaseVariableSnapshotTests
         Mock.Of<IResourceScopeFilter>(),
         Mock.Of<IReleaseDraftResolver>(),
         Mock.Of<ICallerOriginAccessor>(),
-        Mock.Of<IAgentCallContext>());
+        Mock.Of<IAgentCallContext>(),
+        Mock.Of<Squid.Core.Services.Publishing.PublicValueChecks.IReleasePublicValues>());
 }

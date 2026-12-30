@@ -43,7 +43,7 @@ public class AppPublishServiceTests
             .ReturnsAsync(new PublishPackageResponseData { ProjectId = AppId, ReleaseId = 700, DeploymentId = 800, TaskId = 900 });
     }
 
-    private Task<PublishAppResponseData> PublishAsync(PublishAppCommand command) => new AppPublishService(_data.Object, _projects.Object, _publishing.Object, _scope.Object, _mediator.Object).PublishAsync(command, CancellationToken.None);
+    private Task<PublishAppResponseData> PublishAsync(PublishAppCommand command) => new AppPublishService(_data.Object, _projects.Object, _publishing.Object, new AppPackageGuard(Mock.Of<IAppPackageDataProvider>(), _projects.Object, _scope.Object), _mediator.Object).PublishAsync(command, CancellationToken.None);
 
     private static PublishAppCommand NewApp() => new() { SpaceId = SpaceId, Name = "Shop", MachineId = ServerId, PackageId = "acme.shop", Version = "1.0.0" };
 
@@ -65,7 +65,7 @@ public class AppPublishServiceTests
         var result = await PublishAsync(NewApp());
 
         _published.ShouldSatisfyAllConditions(c => c.SpaceId.ShouldBe(SpaceId), c => c.PackageId.ShouldBe("acme.shop"), c => c.Version.ShouldBe("1.0.0"), c => c.ProjectName.ShouldBe("Shop"), c => c.EnvironmentId.ShouldBe(5), c => c.LifecycleId.ShouldBe(60), c => c.TargetRoles.ShouldBe(["web"]), c => c.Inputs.ShouldBeEmpty());
-        _placement.MachineIds.ShouldBe([ServerId]);
+        (_placement.MachineIds.Single(), _placement.ProjectId).ShouldBe((ServerId, null));
         result.ShouldSatisfyAllConditions(r => r.ProjectId.ShouldBe(AppId), r => r.EnvironmentId.ShouldBe(5), r => r.DeploymentId.ShouldBe(800), r => r.TaskId.ShouldBe(900));
         _mediator.VerifyNoOtherCalls();
     }
@@ -93,6 +93,25 @@ public class AppPublishServiceTests
         _published.Inputs.ShouldBe(new Dictionary<string, string> { ["containerPort"] = "3000", ["healthPath"] = "/healthz" }, ignoreOrder: true);
     }
 
+    // Null is "as they are", which is not the same as none.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task TheParts_ArePassedOnAsSaid_AndTheirPortWinsOverTheStoredOne(int? count)
+    {
+        ExistingApp();
+        Stored("containerPort", "3000");
+        List<AppPart> parts = count == null ? null : new List<AppPart> { new() { Name = "api", Public = true, Port = 8080 }, new() { Name = "worker" } }.Take(count.Value).ToList();
+
+        var command = NewVersion();
+        command.Parts = parts;
+        await PublishAsync(command);
+
+        _published.Parts.ShouldBe(parts);
+        _published.Inputs["containerPort"].ShouldBe(count == 2 ? "8080" : "3000");
+    }
+
     [Fact]
     public async Task ANewVersion_GoesWhereTheAppRuns_WithTheRolesAndSettingsItHas()
     {
@@ -103,7 +122,7 @@ public class AppPublishServiceTests
         await PublishAsync(NewVersion());
 
         _published.ShouldSatisfyAllConditions(c => c.EnvironmentId.ShouldBe(6), c => c.TargetRoles.ShouldBe(["frontend"]), c => c.Inputs.ShouldBe(new Dictionary<string, string> { ["hostPort"] = "8080", ["healthPath"] = "/up" }, ignoreOrder: true));
-        _placement.MachineIds.ShouldBe([ServerId]);
+        (_placement.MachineIds.Single(), _placement.ProjectId).ShouldBe((ServerId, AppId), "it goes to this app or nowhere");
     }
 
     [Fact]

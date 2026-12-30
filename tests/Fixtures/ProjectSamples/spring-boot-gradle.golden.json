@@ -1,0 +1,49 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "1",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "java",
+      "Source": {
+        "File": "build.gradle"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "spring-boot",
+      "Source": {
+        "File": "build.gradle",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "service",
+      "Value": "mysql",
+      "Source": {
+        "File": "build.gradle",
+        "Line": 7
+      },
+      "Confidence": "Medium",
+      "NeedsPerson": true
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "build",
+      "Score": 5,
+      "Reasons": [
+        "The package is a project without a Dockerfile, and Squid cannot build this one"
+      ],
+      "Problem": "The input 'package' is missing or invalid: Squid cannot build a project in java yet. Add a Dockerfile to the project, then it works"
+    }
+  ]
+}

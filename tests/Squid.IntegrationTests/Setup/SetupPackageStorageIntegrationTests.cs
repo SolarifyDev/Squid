@@ -23,7 +23,7 @@ namespace Squid.IntegrationTests.Setup;
 /// The installer's package storage step against a real PostgreSQL that the installer itself migrated, so the row it updates is the one the
 /// migration seeded. A shared <see cref="SetupSchemaOrigin"/> stands for retries within one setup session.
 /// </summary>
-public sealed class SetupPackageStorageIntegrationTests : IDisposable
+public sealed class SetupPackageStorageIntegrationTests : IDisposable, IClassFixture<IntegrationClassLifetime<SetupPackageStorageIntegrationTests>>
 {
     private const string SecretKind = "SecretProbe";
     private const string Token = "setup-token-PLAINTEXT-VALUE";

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Squid.Core.Services.Deployments.Account;
+using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Account;
 
@@ -25,6 +26,18 @@ public class DeploymentAccountCredentialsConverterTests
         var json = DeploymentAccountCredentialsConverter.Serialize(new UsernamePasswordCredentials { Username = "admin", Password = "secret" });
 
         json.ShouldBe("""{"username":"admin","password":"secret"}""");
+    }
+
+    [Theory]
+    [InlineData("""{"username":"admin","password":{"value":"hunter2"}}""", "Check the value of 'password'.")]
+    [InlineData("""["hunter2"]""", "They have to be an object with its fields.")]
+    [InlineData("\"hunter2\"", "They have to be an object with its fields.")]
+    public void Credentials_OfAnotherShape_NameTheField_AndNeverItsValue(string sent, string expected)
+    {
+        var refused = Should.Throw<AccountCredentialsUnreadableException>(() => DeploymentAccountCredentialsConverter.Deserialize(AccountType.UsernamePassword, JsonDocument.Parse(sent).RootElement));
+
+        refused.Message.ShouldBe($"The credentials do not fit an account of the type UsernamePassword. {expected}");
+        refused.InnerException.ShouldBeOfType<JsonException>();
     }
 
     [Fact]

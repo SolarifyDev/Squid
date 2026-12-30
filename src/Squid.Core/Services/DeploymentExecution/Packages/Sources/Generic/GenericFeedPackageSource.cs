@@ -9,8 +9,8 @@ namespace Squid.Core.Services.DeploymentExecution.Packages.Sources.Generic;
 /// </summary>
 public class GenericFeedPackageSource(FeedPackageDownloader downloader) : IScopedDependency
 {
-    public Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct) =>
-        downloader.FetchAsync(feed, packageId, version, () => Task.FromResult(BuildDownloadUrl(feed, packageId, version)), ct);
+    public Task<PackageFetchResult> FetchAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct, bool extractFiles = true) =>
+        downloader.FetchAsync(feed, packageId, version, () => Task.FromResult(BuildDownloadUrl(feed, packageId, version)), ct, extractFiles);
 
     internal static string BuildDownloadUrl(ExternalFeed feed, string packageId, string version)
     {

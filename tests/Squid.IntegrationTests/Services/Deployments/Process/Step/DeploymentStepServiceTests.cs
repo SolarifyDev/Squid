@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Process.Action;
 using Squid.Core.Services.Deployments.Process.Step;
 using Squid.IntegrationTests.Helpers;
@@ -669,7 +670,7 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
         ]);
     }
 
-    // The number of the process, the steps, and one per related table. It used to grow with every step and every action.
+    // The context guard loads the process and its project once, then paging and related data take eight queries.
     [Theory]
     [InlineData(1)]
     [InlineData(6)]
@@ -686,7 +687,9 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
         var steps = await ListStepsAsync(processId, capture.Registration(connectionString)).ConfigureAwait(false);
 
         steps.Count.ShouldBe(stepCount);
-        capture.Commands.Count.ShouldBe(8, string.Join("\n---\n", capture.Commands));
+        capture.Commands[0].ShouldContain("FROM deployment_process ");
+        capture.Commands[1].ShouldContain("FROM project ");
+        capture.Commands.Skip(2).Count().ShouldBe(8, string.Join("\n---\n", capture.Commands));
     }
 
     private async Task<List<DeploymentStepDto>> ListStepsAsync(int processId, Action<ContainerBuilder> registration = null)
@@ -742,6 +745,27 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
 
         persisted.Type.ShouldBe(SpecialVariables.ActionTypes.Manual);
         persisted.Properties.ShouldBe([(SpecialVariables.Action.ManualInstructions, "Check"), ("Squid.Action.Manual.BlockDeployments", "True")], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task UpdateInlineScript_KeepsDeletedFeed_ButCannotReuseItOnAnInsertedAction()
+    {
+        var processId = await SeedProcessAsync();
+        var step = await CreateStepAsync(processId, "old", actions: [SpecAction(SpecialVariables.ActionTypes.Script, (SpecialVariables.Action.ScriptBody, "echo old"))]);
+        const string staleFeed = "999999";
+        await Run<IDeploymentActionDataProvider, IRepository, IUnitOfWork>(async (actions, repository, unitOfWork) =>
+        {
+            var action = (await actions.GetDeploymentActionsByStepIdAsync(step.Id)).Single();
+            await new TestDataBuilder(repository, unitOfWork).CreateActionPropertiesAsync(action.Id, (SpecialVariables.Action.PackageFeedId, staleFeed));
+        });
+
+        var update = SpecAction(SpecialVariables.ActionTypes.Script, (SpecialVariables.Action.ScriptBody, "echo new"), (SpecialVariables.Action.PackageFeedId, staleFeed));
+        await Run<IDeploymentStepService>(service => service.UpdateDeploymentStepAsync(new UpdateDeploymentStepCommand { Id = step.Id, Step = SpecStep("renamed", update) }, CancellationToken.None));
+
+        var persisted = await PersistedActionAsync(step.Id);
+        persisted.Properties.ShouldContain((SpecialVariables.Action.ScriptBody, "echo new"));
+        persisted.Properties.ShouldContain((SpecialVariables.Action.PackageFeedId, staleFeed));
+        await Should.ThrowAsync<DeploymentValidationException>(() => Run<IDeploymentStepService>(service => service.InsertActionAsync(step.Id, update, 1, CancellationToken.None)));
     }
 
     [Fact]
@@ -808,7 +832,8 @@ public class DeploymentStepServiceTests : IntegrationTestBase<DeploymentStepServ
         await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
             var builder = new TestDataBuilder(repository, unitOfWork);
-            process = await builder.CreateDeploymentProcessAsync().ConfigureAwait(false);
+            process = await builder.CreateProjectDeploymentProcessAsync("Deployment Step Project")
+                .ConfigureAwait(false);
         }).ConfigureAwait(false);
 
         return process!.Id;

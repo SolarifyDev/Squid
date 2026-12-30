@@ -1,0 +1,105 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "3",
+    "marker.dockerfile": "true",
+    "node.package-json": "true",
+    "dockerfile.expose.port": "8080",
+    "node.package-manager": "npm",
+    "node.lock-file": "none",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "framework",
+      "Value": "fastify",
+      "Source": {
+        "File": "package.json",
+        "Line": 1
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "build.no-lock-file",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "node.start",
+      "Value": "server.js",
+      "Source": {
+        "File": "server.js"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "dockerfile",
+      "Score": 80,
+      "Reasons": [
+        "The package has a Dockerfile"
+      ],
+      "Steps": [
+        "Deploy package",
+        "Build and run"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        },
+        {
+          "Name": "containerPort",
+          "Type": "TcpPort",
+          "Optional": true
+        }
+      ]
+    },
+    {
+      "Kind": "kubernetes-containers",
+      "Score": 60,
+      "Reasons": [
+        "The package has a Dockerfile",
+        "Runs the image built from it on Kubernetes: build and push the image first, then give its reference as the image input"
+      ],
+      "Steps": [
+        "Deploy to Kubernetes"
+      ],
+      "Inputs": [
+        {
+          "Name": "image",
+          "Type": "ContainerImage",
+          "Optional": false
+        },
+        {
+          "Name": "namespace",
+          "Type": "KubernetesNamespace",
+          "Optional": true
+        }
+      ]
+    }
+  ]
+}

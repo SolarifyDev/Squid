@@ -1,0 +1,224 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "3",
+    "marker.dockerfile": "true",
+    "marker.compose": "true",
+    "node.package-json": "true",
+    "dockerfile.expose.port": "3000",
+    "node.package-manager": "npm",
+    "node.lock-file": "none",
+    "package.scripts": "none"
+  },
+  "Findings": [
+    {
+      "Key": "language",
+      "Value": "node",
+      "Source": {
+        "File": "package.json"
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Key": "compose.build",
+      "Value": "api",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "compose.build",
+      "Value": "mail_worker",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 11
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Key": "compose.service",
+      "Value": "redis",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 17
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    }
+  ],
+  "Variables": [
+    {
+      "Name": "REPORT_TOKEN",
+      "Kind": "Person",
+      "Secret": true,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 8
+      },
+      "Confidence": "High",
+      "NeedsPerson": true
+    },
+    {
+      "Name": "ROLE",
+      "Kind": "Default",
+      "Secret": false,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Value": "worker",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 14
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "LOG_LEVEL",
+      "Kind": "Default",
+      "Secret": false,
+      "BuildTime": false,
+      "NamesLocalhost": false,
+      "Value": "info",
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 15
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Parts": [
+    {
+      "Name": "api",
+      "Dockerfile": "Dockerfile",
+      "Folder": ".",
+      "Port": 3000,
+      "Public": true,
+      "Variables": [
+        {
+          "Name": "ROLE",
+          "Kind": "Default",
+          "Secret": false,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Value": "api",
+          "Source": {
+            "File": "compose.yaml",
+            "Line": 6
+          },
+          "Confidence": "High",
+          "NeedsPerson": false
+        },
+        {
+          "Name": "REPORT_TOKEN",
+          "Kind": "Person",
+          "Secret": true,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Source": {
+            "File": "compose.yaml",
+            "Line": 8
+          },
+          "Confidence": "High",
+          "NeedsPerson": true
+        }
+      ],
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 3
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    },
+    {
+      "Name": "mail-worker",
+      "Dockerfile": "Dockerfile",
+      "Folder": ".",
+      "Command": "node worker.js --queue 'mail and more'",
+      "Public": false,
+      "Variables": [
+        {
+          "Name": "ROLE",
+          "Kind": "Default",
+          "Secret": false,
+          "BuildTime": false,
+          "NamesLocalhost": false,
+          "Value": "worker",
+          "Source": {
+            "File": "compose.yaml",
+            "Line": 14
+          },
+          "Confidence": "High",
+          "NeedsPerson": false
+        }
+      ],
+      "Source": {
+        "File": "compose.yaml",
+        "Line": 11
+      },
+      "Confidence": "High",
+      "NeedsPerson": false
+    }
+  ],
+  "Plans": [
+    {
+      "Kind": "dockerfile",
+      "Score": 80,
+      "Reasons": [
+        "The package has a Dockerfile"
+      ],
+      "Steps": [
+        "Deploy package",
+        "Build and run"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        },
+        {
+          "Name": "containerPort",
+          "Type": "TcpPort",
+          "Optional": true
+        }
+      ]
+    },
+    {
+      "Kind": "kubernetes-containers",
+      "Score": 60,
+      "Reasons": [
+        "The package has a Dockerfile",
+        "Runs the image built from it on Kubernetes: build and push the image first, then give its reference as the image input"
+      ],
+      "Steps": [
+        "Deploy to Kubernetes"
+      ],
+      "Inputs": [
+        {
+          "Name": "image",
+          "Type": "ContainerImage",
+          "Optional": false
+        },
+        {
+          "Name": "namespace",
+          "Type": "KubernetesNamespace",
+          "Optional": true
+        }
+      ]
+    }
+  ]
+}

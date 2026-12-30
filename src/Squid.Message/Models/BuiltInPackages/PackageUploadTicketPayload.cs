@@ -62,6 +62,14 @@ public sealed class PackageUploadTicketPayload
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long MaxSizeBytes { get; init; }
 
+    /// <summary>
+    /// The app the ticket was issued for: it stores a version of that app's own package and nothing else. 0, and not written, for a ticket of the space's packages. A server that does not know it asks
+    /// for the permission on the space's packages instead.
+    /// </summary>
+    [JsonPropertyName("prj")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ProjectId { get; init; }
+
     /// <summary>Whether the ticket names the exact file (size and SHA-256); one that does not takes the size and SHA-256 the upload declares.</summary>
     [JsonIgnore]
     public bool BindsFile => !string.IsNullOrEmpty(Sha256);

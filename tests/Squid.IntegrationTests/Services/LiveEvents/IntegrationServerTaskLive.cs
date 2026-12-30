@@ -12,7 +12,6 @@ using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Lease;
 using Squid.Core.Services.LiveEvents;
 using Squid.Core.Services.LiveEvents.Relays;
-using Squid.Core.Settings.Caching;
 using Squid.Core.Settings.LiveEvents;
 using Squid.Core.Settings.System;
 using Squid.IntegrationTests.Helpers;
@@ -27,6 +26,7 @@ namespace Squid.IntegrationTests.Services.LiveEvents;
 /// Fidelity: HIGH. Real Postgres and the production container: a task followed through the hub while the production services write its progress. The fallback read is a minute away here, so a change is only seen in time
 /// because whoever wrote it said so: each test fails when its write place stops signalling.
 /// </summary>
+[Collection(SharedRedisCollection.Name)]
 public class IntegrationServerTaskLive : IntegrationTestBase<IntegrationServerTaskLive>, IDisposable
 {
     private const string DatabaseName = "squid_it_live_task";
@@ -44,6 +44,7 @@ public class IntegrationServerTaskLive : IntegrationTestBase<IntegrationServerTa
     {
         builder.Register(c => new DbContextOptionsBuilder<SquidDbContext>().UseNpgsql(new NpgsqlConnectionStringBuilder(c.Resolve<SquidConnectionString>().Value) { Database = TestDatabaseNames.ForProcess(DatabaseName), ConnectionIdleLifetime = 2, ConnectionPruningInterval = 1 }.ToString()).UseSnakeCaseNamingConvention().AddInterceptors(Sql).Options).As<DbContextOptions<SquidDbContext>>().SingleInstance();
         builder.Register(c => new SquidDbContext(c.Resolve<DbContextOptions<SquidDbContext>>())).AsSelf().As<DbContext>().AsImplementedInterfaces().InstancePerLifetimeScope();
+        TestRedis.Register(builder);
         builder.RegisterInstance(new LiveEventSetting { FallbackReadMilliseconds = 60_000, RememberedLines = 100 });
     }
 
@@ -253,20 +254,16 @@ public class IntegrationServerTaskLive : IntegrationTestBase<IntegrationServerTa
     public async Task AWaitingCall_IsWokenByAChangeMadeOnAnotherServer(bool untilDone)
     {
         var taskId = await CreateTaskAsync(TaskState.Executing);
-        using var relay = new RedisLiveRelay(CurrentScope.Resolve<RedisCacheConnectionStringSetting>());
+        using var relay = new RedisLiveRelay(TestRedis.Setting);
         var otherServer = new LiveSignal(relay);
+        await TestRedis.UntilHeardAsync(otherServer, CurrentScope.Resolve<ILiveWatcher>());
         var waits = WaitAsync(taskId, 1, untilDone);
         await UntilQuietAsync(taskId);
 
         await Run<IRepository>(repository => repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.State, TaskState.Success)));
-        // The first messages may be sent before both servers are connected to Redis.
-        while (!waits.IsCompleted && !_closing.IsCancellationRequested)
-        {
-            otherServer.Changed(LiveTopic.ServerTask(taskId));
-            await Task.WhenAny(waits, Task.Delay(500));
-        }
+        otherServer.Changed(LiveTopic.ServerTask(taskId));
 
-        (await waits).ShouldHaveSingleItem().State.ShouldBe(TaskState.Success);
+        (await waits.WaitAsync(TimeSpan.FromSeconds(10))).ShouldHaveSingleItem().State.ShouldBe(TaskState.Success);
     }
 
     [Fact]

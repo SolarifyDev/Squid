@@ -12,6 +12,37 @@ public class PublishedProjectMarkerTests
         var marker = new PublishedProjectMarker("Acme.Web", "static-site", "abc123");
 
         PublishedProjectMarker.TryParse(marker.ToJson()).ShouldBe(marker);
+        marker.ToJson().ShouldBe("""{"squidPublish":{"packageId":"Acme.Web","recipe":"static-site","planHash":"abc123"}}""", "what is not known is not written");
+
+        var full = marker with { StepsHash = "def456", KeepsSteps = true };
+
+        PublishedProjectMarker.TryParse(full.ToJson()).ShouldBe(full);
+    }
+
+    // An app that never had parts keeps the marker every Squid before wrote; one that had some says so for good.
+    [Fact]
+    public void Parts_AreWritten_OnlyByAnAppThatHadSome()
+    {
+        var marker = new PublishedProjectMarker("p", "r", "h");
+        AppPart[] parts = [new() { Name = "api", Dockerfile = "Dockerfile", Port = 8080, Public = true }, new() { Name = "worker", Command = "work --all" }];
+
+        marker.ToJson().ShouldBe("""{"squidPublish":{"packageId":"p","recipe":"r","planHash":"h"}}""");
+        (marker with { Parts = parts }).ToJson().ShouldBe("""{"squidPublish":{"packageId":"p","recipe":"r","planHash":"h","parts":[{"name":"api","dockerfile":"Dockerfile","port":8080,"public":true},{"name":"worker","command":"work --all"}]}}""");
+
+        PublishedProjectMarker.TryParse(marker.ToJson()).Parts.ShouldBeNull();
+        PublishedProjectMarker.TryParse((marker with { Parts = [] }).ToJson()).Parts.ShouldBeEmpty();
+        PublishedProjectMarker.TryParse((marker with { Parts = parts }).ToJson()).Parts.ShouldBe(parts);
+    }
+
+    // The Json of an app, sent to make another project or to change one: neither gets its parts that way.
+    [Fact]
+    public void Parts_AreNeitherCopiedToAnotherProject_NorChangedByAnEdit()
+    {
+        var app = (new PublishedProjectMarker("p", "r", "h") { Parts = [new AppPart { Name = "api", Public = true }, new AppPart { Name = "worker" }] }).ToJson();
+        var edited = app.Replace("worker", "evil", StringComparison.Ordinal);
+
+        PublishedProjectMarker.Keep(app, storedJson: null).ShouldBe("{}");
+        PublishedProjectMarker.TryParse(PublishedProjectMarker.Keep(edited, app)).Parts.Select(p => p.Name).ShouldBe(["api", "worker"]);
     }
 
     [Theory]
@@ -48,6 +79,38 @@ public class PublishedProjectMarkerTests
     public void ToJson_WithNothingUsableToKeep_IsJustTheMarker(string existing)
     {
         PublishedProjectMarker.TryParse(new PublishedProjectMarker("p", "r", "h").ToJson(existing)).ShouldNotBeNull();
+    }
+
+    private const string Marker = "\"squidPublish\":{\"packageId\":\"p\",\"recipe\":\"r\",\"planHash\":\"h\"}";
+    private const string Older = "\"squidPublish\":{\"packageId\":\"p\",\"recipe\":\"r\",\"planHash\":\"old\"}";
+
+    [Theory]
+    // Nothing of publishing's on either side, or the right marker already: byte for byte what was sent, whatever it is.
+    [InlineData(null, null, null)]
+    [InlineData("", "", "")]
+    [InlineData("not json", null, "not json")]
+    [InlineData("[1, 2]", "{}", "[1, 2]")]
+    [InlineData("{ \"description\" : \"Ürün 商店\" }", "{\"description\":\"x\"}", "{ \"description\" : \"Ürün 商店\" }")]
+    [InlineData("{ \"description\": \"new\", " + Marker + " }", "{" + Marker + "}", "{ \"description\": \"new\", " + Marker + " }")]
+    // Added, changed or sent twice.
+    [InlineData("{\"SourceId\":\"Projects-1\"," + Marker + "}", "{\"SourceId\":\"Projects-1\"}", "{\"SourceId\":\"Projects-1\"}")]
+    [InlineData("{" + Marker + "}", null, "{}")]
+    [InlineData("{" + Marker + "}", "not json", "{}")]
+    [InlineData("{" + Older + ",\"a\":1.0}", "{" + Marker + "}", "{\"a\":1.0," + Marker + "}")]
+    [InlineData("{\"squidPublish\":null}", "{" + Marker + "}", "{" + Marker + "}")]
+    [InlineData("{" + Marker + "," + Older + "}", "{" + Marker + "}", "{" + Marker + "}")]
+    [InlineData("{\"\\u0073quidPublish\":{\"packageId\":\"q\"}}", null, "{}")]
+    // Removed, or no Json to put it in.
+    [InlineData("{\"d\\\"é\":{ \"b\" : [1, 2] },\"n\":\"\\u5546\"}", "{" + Marker + "}", "{\"d\\\"é\":{ \"b\" : [1, 2] },\"n\":\"\\u5546\"," + Marker + "}")]
+    [InlineData("{}", "{\"description\":\"old\"," + Marker + "}", "{" + Marker + "}")]
+    [InlineData("", "{" + Marker + "}", "{" + Marker + "}")]
+    [InlineData(null, "{" + Marker + "}", null)]
+    [InlineData("not json", "{" + Marker + "}", "{" + Marker + "}")]
+    // Only the object's own key is publishing's.
+    [InlineData("{\"nested\":{" + Marker + "},\"SquidPublish\":1}", "{}", "{\"nested\":{" + Marker + "},\"SquidPublish\":1}")]
+    public void Keep_LeavesTheMarkerAsItIsStored_AndTheRestAsSent(string sent, string stored, string kept)
+    {
+        PublishedProjectMarker.Keep(sent, stored).ShouldBe(kept);
     }
 
     [Fact]

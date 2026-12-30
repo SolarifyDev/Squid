@@ -38,7 +38,7 @@ public abstract class VariableSetPreviewer<TCommand>(IVariableScopeSpaceReferenc
     {
         if (write.ExpectedVersion == null || write.StoredVariableSetId <= 0) return [];
 
-        var stored = await repository.QueryNoTracking<VariableSet>(s => s.Id == write.StoredVariableSetId).SingleOrDefaultAsync(ct).ConfigureAwait(false);
+        var stored = await repository.QueryNoTracking<VariableSet>(s => s.Id == write.StoredVariableSetId && s.OwnerType != VariableSetOwnerType.Runbook).SingleOrDefaultAsync(ct).ConfigureAwait(false);
 
         try
         {
@@ -81,6 +81,7 @@ public abstract class VariableSetPreviewer<TCommand>(IVariableScopeSpaceReferenc
         var types = Reach.VariableScopeReach.ReachingTypes.ToList();
         var rows = await (from scope in repository.QueryNoTracking<VariableScope>(s => types.Contains(s.ScopeType))
             join variable in repository.QueryNoTracking<Variable>(v => v.VariableSetId == variableSetId) on scope.VariableId equals variable.Id
+            join variableSet in repository.QueryNoTracking<VariableSet>(s => s.OwnerType != VariableSetOwnerType.Runbook) on variable.VariableSetId equals variableSet.Id
             select new { scope.ScopeType, scope.ScopeValue }).ToListAsync(ct).ConfigureAwait(false);
 
         return rows.Select(r => (r.ScopeType, r.ScopeValue)).ToList();

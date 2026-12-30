@@ -18,7 +18,8 @@ public class MessageScopeGuardTests
     [
         "ProjectId", "ProjectIds", "ProjectGroupId", "ProjectGroupIds", "EnvironmentId", "EnvironmentIds", "ReleaseId", "ReleaseIds", "DeploymentId", "DeploymentIds",
         "ProcessId", "StepId", "ChannelId", "TaskId", "VariableSetId", "VariableSetIds", "MachineId", "MachineIds", "InterruptionId",
-        "LifecycleId", "AccountId", "CertificateId", "FeedId", "MachinePolicyId", "TeamId", "ScopedUserRoleId", "LibraryVariableSetId", "LibraryVariableSetIds"
+        "LifecycleId", "AccountId", "CertificateId", "FeedId", "MachinePolicyId", "TeamId", "ScopedUserRoleId", "LibraryVariableSetId", "LibraryVariableSetIds",
+        "RunbookId", "RunbookRunId"
     ];
 
     // One entry per line, keep sorted (ordinal): branches that add or remove different entries then merge cleanly.
@@ -55,6 +56,7 @@ public class MessageScopeGuardTests
         "FetchOctopusImportHistoryCommand",
         "GenerateKubernetesAgentInstallScriptCommand",
         "GenerateTentacleInstallScriptCommand",
+        "GetAppRunRetentionRequest",
         "GetAppServersRequest",
         "GetAppsRequest",
         "GetAssistantEngineSettingsRequest",
@@ -75,6 +77,7 @@ public class MessageScopeGuardTests
         "GetOctopusImportPreviewRequest",
         "GetOctopusImportProjectsRequest",
         "GetOctopusImportStatusRequest",
+        "GetPackageAdviceRequest",
         "GetPackageStoreRequest",
         "GetProjectGroupsRequest",
         "GetProjectSummariesRequest",
@@ -94,6 +97,7 @@ public class MessageScopeGuardTests
         "GetUserRolesRequest",
         "GetUsersRequest",
         "ListApiKeysRequest",
+        "ListAppSetupsRequest",
         "ListAssistantModelFormatsRequest",
         "ListBuiltInPackageVersionsRequest",
         "ListBuiltInPackagesRequest",
@@ -125,6 +129,7 @@ public class MessageScopeGuardTests
         "RegisterTentaclePollingCommand",
         "RevokeTargetEnrollmentTicketCommand",
         "RotateBootstrapApiKeyCommand",
+        "SaveAppRunRetentionCommand",
         "SelectOctopusImportProjectsCommand",
         "SendOpenClawChatCommand",
         "SetBuiltInRepositoryRetentionCommand",
@@ -142,7 +147,8 @@ public class MessageScopeGuardTests
         "UpdateUserStatusCommand",
         "UploadOctopusImportCommand",
         "UploadPackageWithTicketCommand",
-        "ValidateOctopusImportCommand"
+        "ValidateOctopusImportCommand",
+        "WaitOctopusImportRequest"
     ];
 
     public static TheoryData<string> PermissionedMessageNames => new(PermissionedMessages().Select(t => t.Name));

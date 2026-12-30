@@ -1,0 +1,317 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using Moq;
+using Npgsql;
+using Squid.Core.Persistence.Entities.Apps;
+using Squid.Api.Errors;
+using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Apps.Setups;
+using Squid.Core.Services.Git;
+using Squid.Core.Services.Git.Exceptions;
+using Squid.Core.Services.Packages.BuiltIn;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Models.Git;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Jobs;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Security;
+using Squid.Core.Settings.Apps;
+using Squid.Core.Validators.Apps;
+using Squid.Core.Validators.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Attributes;
+using Squid.Message.Commands.Apps;
+using Squid.Message.Enums;
+using Squid.Message.Enums.Apps;
+using Squid.Message.Enums.Events;
+using Squid.Message.Models.Apps;
+using Squid.Message.Models.Events;
+
+namespace Squid.UnitTests.Services.Apps.Setups;
+
+public class AppSetupTests
+{
+    // The task is stopped by then: whoever stopped it is not told that it failed, and the sweep finds the run.
+    [Fact]
+    public async Task ARunThatCannotBeWoken_IsNoFailureOfStoppingItsTask()
+    {
+        var store = new Mock<IAppSetupStore>();
+        store.Setup(s => s.WakeByTaskAsync(42, It.IsAny<CancellationToken>())).ThrowsAsync(new NpgsqlException("gone"));
+
+        await new AppSetupMaintenance(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IAppSetupQueue>(), null).ContinueAfterTaskAsync(42, CancellationToken.None);
+
+        store.VerifyAll();
+    }
+
+    // Starting a run is the approval of one publish, so it must ask for all that the publish asks for, and offer the same. Only a run can also fetch what it publishes.
+    [Fact]
+    public void StartingARun_AsksForThePermissionsOfPublishing_AndTakesTheSameFields()
+    {
+        Permissions(typeof(StartAppSetupCommand)).ShouldBe(Permissions(typeof(PublishAppCommand)), ignoreOrder: true);
+        Fields(typeof(PublishAppCommand)).Except(Fields(typeof(StartAppSetupCommand))).ShouldBe([$"{nameof(PublishAppCommand.SeenDeploymentId)} {typeof(int?)} "], "a run looks itself, at the moment it is started");
+        Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).ShouldHaveSingleItem().ShouldStartWith(nameof(StartAppSetupCommand.SourceAddress));
+    }
+
+    // Every list and the live stream load the whole run: what it keeps for the app must not come along. Only whether there were some is told, which is a yes or no.
+    [Theory]
+    [InlineData(typeof(AppSetupRun))]
+    [InlineData(typeof(AppSetupDto))]
+    public void TheVariablesOfARun_AreNoPropertyOfIt(Type run) => run.GetProperties().Where(p => p.Name.Contains("Variable")).Select(p => (p.Name, p.PropertyType)).ShouldBe([("HadVariables", typeof(bool?))]);
+
+    private static string[] Permissions(Type message) => message.GetCustomAttributes<RequiresPermissionAttribute>().Select(a => $"{a.Permission} unless {a.UnlessNamed}").ToArray();
+
+    private static string[] Fields(Type message) => message.GetProperties().Select(p => $"{p.Name} {p.PropertyType} {p.GetCustomAttribute<ResourceScopeAttribute>()?.Kind}").ToArray();
+
+    [Theory]
+    [InlineData("Acme", "1.0", null, null)]
+    [InlineData("", "1.0", null, null)]
+    [InlineData("Acme", " ", null, null)]
+    [InlineData("Acme", "1.0", "a\u200bb", null)]
+    [InlineData("Acme", "1.0", null, 0)]
+    [InlineData("Acme", "1.0", null, 65536)]
+    [InlineData("Acme", "1.0", "long", 80)]
+    public async Task WhatPublishingRefusesAtOnce_StartingARunRefusesWithTheSameWords(string packageId, string version, string name, int? port)
+    {
+        if (name == "long") name = new string('x', PublishAppCommandValidator.MaxNameLength + 1);
+
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { PackageId = packageId, Version = version, Name = name, ContainerPort = port });
+        var publish = await new PublishAppCommandValidator().ValidateAsync(new PublishAppCommand { PackageId = packageId, Version = version, Name = name, ContainerPort = port });
+
+        start.Errors.Select(e => e.ErrorMessage).ShouldBe(publish.Errors.Select(e => e.ErrorMessage));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef0123", true)]
+    [InlineData("", false)]
+    [InlineData("abc", false)]
+    [InlineData("z123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef0123", false)]
+    public async Task OnlyAWholeSha256_CanBeAskedFor(string sha256, bool isValid)
+    {
+        var publish = await new PublishAppCommandValidator().ValidateAsync(new PublishAppCommand { PackageId = "Acme", Version = "1.0", PackageSha256 = sha256 });
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { PackageId = "Acme", Version = "1.0", PackageSha256 = sha256 });
+
+        (publish.IsValid, start.IsValid).ShouldBe((isValid, isValid));
+    }
+
+    // The server has no rights of its own that could be asked again later, not even when a call of it carries a key.
+    [Theory]
+    [InlineData(false, 5, true)]
+    [InlineData(true, 5, false)]
+    [InlineData(false, null, false)]
+    [InlineData(false, 0, false)]
+    public void OnlyAPersonIsKeptWithARun(bool isServer, int? userId, bool isKept)
+    {
+        var caller = Mock.Of<ICurrentUser>(u => u.IsInternal == isServer && u.Id == userId);
+        var request = Mock.Of<IRequestProvenanceAccessor>(p => p.Current == new RequestProvenance(EventIdentityEstablishedWith.ApiKey, 7, null));
+        var reader = new ActingPersonReader(caller, request);
+
+        if (isKept) reader.Current(2).ShouldBe(new ActingPerson(5, 2, 7, null));
+        else Should.Throw<ActingPersonLostException>(() => reader.Current(2));
+    }
+
+    // What says that Squid is in trouble is tried again; an answer of publishing is final, and a person who lost their access is told so.
+    [Theory]
+    [InlineData("database", null)]
+    [InlineData("save", null)]
+    [InlineData("disk", null)]
+    [InlineData("stopped", null)]
+    [InlineData("refused", AppSetupResultCodes.Refused)]
+    [InlineData("app gone", AppSetupResultCodes.Refused)]
+    [InlineData("not confirmed", AppSetupResultCodes.PublicValuesNotConfirmed)]
+    [InlineData("changed meanwhile", AppSetupResultCodes.Refused)]
+    [InlineData("fault", AppSetupResultCodes.UnexpectedError)]
+    [InlineData("scripts", AppSetupResultCodes.PackageScriptsNotRun)]
+    [InlineData("steps", AppSetupResultCodes.StepsChangedByHand)]
+    [InlineData("permission", AppSetupResultCodes.AccessLost)]
+    [InlineData("person", AppSetupResultCodes.AccessLost)]
+    public async Task APublishThatThrows_EndsTheRun_OrIsTriedAgain(string what, string code)
+    {
+        Exception thrown = what switch
+        {
+            "database" => new NpgsqlException("secret host name"),
+            "save" => new DbUpdateException("secret table"),
+            "disk" => new IOException("disk"),
+            "stopped" => new OperationCanceledException(),
+            "permission" => new PermissionDeniedException(Permission.ReleaseCreate, "no"),
+            "person" => new ActingPersonLostException("the account is disabled"),
+            "not confirmed" => new Squid.Core.Services.Publishing.Exceptions.PublicValuesNotConfirmedException([], Squid.Core.Services.Publishing.Exceptions.PublicValuesNotConfirmedException.OnlyAPerson),
+            "app gone" => new DeploymentEntityNotFoundException("Project", 7),
+            "changed meanwhile" => new LastProjectOwnerException(7),
+            "scripts" => new PackageScriptsNotRunException(["PreDeploy.sh", "PostDeploy.ps1"]),
+            "steps" => new StepsChangedByHandException(new Squid.Message.Models.Publishing.ChangedSteps { Names = ["Deploy package", "Build and run"] }),
+            "fault" => new NullReferenceException("secret detail"),
+            _ => new AppServerChangeException("Shop")
+        };
+
+        var detail = what switch
+        {
+            "fault" => "Squid ran into an unexpected error while it published this version. Its log says more.",
+            "scripts" => "PreDeploy.sh, PostDeploy.ps1",
+            "steps" => "Deploy package, Build and run",
+            _ => thrown.Message
+        };
+
+        var (store, runner) = Runner(p => p.ThrowsAsync(thrown));
+
+        await runner.AdvanceAsync(7, CancellationToken.None);
+
+        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Status == AppSetupStatus.Failed && o.Code == code && o.Detail == detail), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
+        store.Verify(s => s.ReleaseAsync(7, 3, true), Times.Exactly(code == null ? 1 : 0));
+    }
+
+    // The words of these are for the person, so the run ends with them. Trouble of Squid is tried again, as it is while publishing.
+    [Theory]
+    [InlineData("git", AppSetupResultCodes.SourceUnusable)]
+    [InlineData("empty", AppSetupResultCodes.SourceUnusable)]
+    [InlineData("permission", AppSetupResultCodes.AccessLost)]
+    [InlineData("package", AppSetupResultCodes.Refused)]
+    [InlineData("disk", null)]
+    public async Task AFetchThatThrows_EndsTheRun_OrIsTriedAgain_AndPublishesNothing(string what, string code)
+    {
+        Exception thrown = what switch
+        {
+            "git" => new GitSourceException(GitSourceErrorKind.FolderNotFound),
+            "empty" => new AppSetupSourceEmptyException([".env"]),
+            "permission" => new PermissionDeniedException(Permission.FeedEdit, "no"),
+            "package" => new AppAlreadyExistsException("shop", null),
+            _ => new IOException("disk")
+        };
+
+        var fetcher = new Mock<IAppSetupFetcher>();
+        fetcher.Setup(f => f.FetchAsync(It.IsAny<AppSetupRun>(), 3, It.IsAny<CancellationToken>())).ThrowsAsync(thrown);
+        var (store, runner) = Runner(p => p.ThrowsAsync(new InvalidOperationException("published")), AppSetupStep.Fetch, fetcher.Object);
+
+        await runner.AdvanceAsync(7, CancellationToken.None);
+
+        store.Verify(s => s.FinishAsync(7, 3, It.Is<AppSetupOutcome>(o => o.Code == code && o.Detail == thrown.Message), It.IsAny<CancellationToken>()), Times.Exactly(code == null ? 0 : 1));
+        store.Verify(s => s.ReleaseAsync(7, 3, true), Times.Exactly(code == null ? 1 : 0));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/acme/shop/tree/main/web", null, null, null, null)]
+    [InlineData("https://github.com/acme/shop", null, null, "shop", null)]
+    [InlineData("https://github.com/acme/shop", "1.0.0", null, null, "Give a version or the address of a repository, not both.")]
+    [InlineData("https://github.com/acme/shop", null, 7, "shop", "A new version of an app always uses the app's own package.")]
+    [InlineData("https://github.com/acme/shop", null, 7, null, null)]
+    [InlineData("https://github.com/acme/shop/pull/7", null, null, null, "This is not the https address of a repository or of a folder in it.")]
+    [InlineData("", null, null, null, "This is not the https address of a repository or of a folder in it.")]
+    public async Task AnAddress_StandsInForThePackageAndTheVersion(string address, string version, int? projectId, string packageId, string expected)
+    {
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { SourceAddress = address, Version = version, ProjectId = projectId, PackageId = packageId });
+
+        start.Errors.Select(e => e.ErrorMessage).ShouldBe(expected == null ? [] : [expected]);
+    }
+
+    [Fact]
+    public async Task TheFileOfAVersion_IsNotGivenWithAnAddress()
+    {
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { SourceAddress = "https://github.com/acme/shop", PackageSha256 = new string('a', 64) });
+
+        start.Errors.ShouldHaveSingleItem().PropertyName.ShouldBe(nameof(StartAppSetupCommand.PackageSha256));
+    }
+
+    // People paste addresses with a password in them: such a field is left out of the log and of a plan.
+    [Fact]
+    public void TheAddress_IsTreatedAsASecret_UntilItIsCleaned()
+    {
+        typeof(StartAppSetupCommand).GetProperty(nameof(StartAppSetupCommand.SourceAddress))!.GetCustomAttribute<SecretFieldAttribute>().ShouldNotBeNull();
+
+        AppSetupSources.Read(AppSetupSources.Of("https://amy:hunter2@github.com/acme/shop/tree/main/web?token=x#y")).Address.ShouldBe("https://github.com/acme/shop/tree/main/web");
+        AppSetupSources.Of(null).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("https://github.com/acme/shop", "shop")]
+    [InlineData("https://github.com/acme/Shop.js.git", "Shop.js")]
+    [InlineData("https://github.com/acme/.github/tree/main/web", "github")]
+    [InlineData("https://gitlab.com/a/b/my%20shop", "my-shop")]
+    [InlineData("https://gitlab.com/a/b/a--b_-_c~", "a-b-c")]
+    [InlineData("https://gitlab.com/a/b/%E5%95%86%E5%BA%97", null)]
+    public void ANewApp_IsNamedAfterItsRepository(string address, string expected)
+    {
+        if (expected == null)
+        {
+            Should.Throw<RecipeInputInvalidException>(() => AppSetupSources.NameOf(address));
+            return;
+        }
+
+        AppSetupSources.NameOf(address).ShouldBe(expected);
+        BuiltInPackageIds.Resolve(expected, null).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void ARunKeepsOnlyTheFirstNamesOfWhatWasLeftOut_AndHowManyThereAre()
+    {
+        var names = Enumerable.Range(0, 200).Select(i => $"{i}.pem").ToList();
+        var snapshot = new GitSnapshot(new GitRevision("https://github.com/acme/shop", "main", "abc"), 1, 1, true, true, names, names);
+
+        var kept = AppSetupSources.Read(AppSetupSources.Of(new AppSetupSourceDto { Address = "https://github.com/acme/shop" }, new GitLocation(null, "web"), snapshot));
+
+        (kept.LeftOut.Count, kept.LeftOutCount, kept.LinksLeftOut.Count, kept.LinksLeftOutCount).ShouldBe((AppSetupSources.MaxNames, 200, AppSetupSources.MaxNames, 200));
+        (kept.Address, kept.Reference, kept.Folder, kept.Commit, kept.HasSubmodules, kept.UsesLfs).ShouldBe(("https://github.com/acme/shop", "main", "web", "abc", true, true));
+    }
+
+    [Fact]
+    public async Task AServerThatIsShuttingDown_LetsGoOfTheRun_WithoutCountingItAsAFailure()
+    {
+        using var stopping = new CancellationTokenSource();
+        var (store, runner) = Runner(p => p.Returns<AppSetupState, int, CancellationToken>(async (_, _, ct) =>
+        {
+            await stopping.CancelAsync();
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }));
+
+        await runner.AdvanceAsync(7, stopping.Token);
+
+        store.Verify(s => s.ReleaseAsync(7, 3, false), Times.Once);
+    }
+
+    // Between counting the publish and reading what goes with it another server can take the run. An empty answer must not look like "no variables".
+    [Fact]
+    public async Task ARunLostBeforeItsVariablesAreRead_IsNotPublishedWithoutThem()
+    {
+        var store = new Mock<IAppSetupStore>();
+        var people = new Mock<IActingPersonRunner>(MockBehavior.Strict);
+        store.Setup(s => s.BeginPublishAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        store.Setup(s => s.ReadVariablesAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync((false, null));
+        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), Mock.Of<IServerTaskDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<IAppSetupRepairer>(), Mock.Of<ISquidBackgroundJobClient>(), new AppSetupSetting());
+
+        (await publisher.PublishAsync(new AppSetupState(new AppSetupRun { Id = 7, SpaceId = 1, PackageId = "Acme", CreatedDate = DateTimeOffset.UtcNow }, null), 3, CancellationToken.None)).ShouldBeNull();
+
+        people.VerifyNoOtherCalls();
+    }
+
+    // The parser quotes the text it stumbles over.
+    [Fact]
+    public void VariablesThatCannotBeRead_AreNotQuotedInTheError()
+    {
+        var protector = Mock.Of<IAtRestSecretProtector>(p => p.Unprotect(It.IsAny<string>(), It.IsAny<EncryptionContext>()) == "hunter2");
+
+        Should.Throw<AppSetupVariablesUnreadableException>(() => new AppSetupVariables(protector).Read("stored", 1)).ToString().ShouldNotContain("JsonException");
+    }
+
+    private static (Mock<IAppSetupStore>, AppSetupRunner) Runner(Action<Moq.Language.Flow.ISetup<IAppSetupPublisher, Task<AppSetupOutcome>>> publish, AppSetupStep step = AppSetupStep.Prepare, IAppSetupFetcher fetcher = null)
+    {
+        var store = new Mock<IAppSetupStore>();
+        var data = new Mock<IAppSetupDataProvider>();
+        var publisher = new Mock<IAppSetupPublisher>();
+
+        store.Setup(s => s.ClaimAsync(7, It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(3);
+        store.Setup(s => s.RenewAsync(7, 3, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        data.Setup(d => d.FindAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new AppSetupState(new AppSetupRun { Id = 7, Step = step }, null));
+        publish(publisher.Setup(p => p.PublishAsync(It.IsAny<AppSetupState>(), 3, It.IsAny<CancellationToken>())));
+
+        return (store, new AppSetupRunner(store.Object, data.Object, fetcher ?? Mock.Of<IAppSetupFetcher>(), publisher.Object, Mock.Of<IAppSetupVerifier>(), new SquidRefusalReader(), new AppSetupSetting()));
+    }
+}

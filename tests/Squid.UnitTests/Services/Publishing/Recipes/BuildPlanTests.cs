@@ -1,0 +1,125 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Squid.Core.Services.Publishing.Recipes;
+using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Message.Models.Publishing;
+
+namespace Squid.UnitTests.Services.Publishing.Recipes;
+
+public class BuildPlanTests
+{
+    private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "Fixtures", "BuildDockerfiles");
+
+    public static readonly Dictionary<string, BuildChoices> Recorded = new()
+    {
+        ["app-npm"] = new BuildChoices { HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
+        ["app-npm-tsx-node22"] = new BuildChoices { Node = NodeRelease.Node22, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
+        ["app-bun"] = new BuildChoices { PackageManager = BuildPackageManager.Bun, HasLockFile = true, HasBuildScript = true, Start = AppStart.ServerJs },
+        ["site-npm"] = new BuildChoices { Kind = BuildKind.Site, HasLockFile = true, HasBuildScript = true },
+        ["site-bun"] = new BuildChoices { Kind = BuildKind.Site, PackageManager = BuildPackageManager.Bun, HasBuildScript = true }
+    };
+
+    public static TheoryData<string> Names() => new(Recorded.Keys);
+
+    // A change here is a change of what every such app is built with. When it is meant, copy the .actual file over the recorded one.
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void TheDockerfile_IsTheRecordedOne(string name)
+    {
+        var actual = BuildDockerfile.Write(Recorded[name]);
+        var recorded = Path.Combine(Folder, name + ".Dockerfile");
+
+        if (!File.Exists(recorded) || Normalised(File.ReadAllText(recorded)) != actual)
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(Path.Combine(Folder, name + ".actual"), actual);
+        }
+
+        File.Exists(recorded).ShouldBeTrue($"no recorded Dockerfile; what was written is in {Folder}/{name}.actual");
+        actual.ShouldBe(Normalised(File.ReadAllText(recorded)), $"when the change is meant, copy {Folder}/{name}.actual over tests/Fixtures/BuildDockerfiles/{name}.Dockerfile");
+    }
+
+    [Fact]
+    public void EveryChoice_GivesADockerfile_OfExactImagesThatRunsAsAnOrdinaryUser()
+    {
+        foreach (var choices in AllChoices())
+        {
+            var lines = BuildDockerfile.Write(choices).Split('\n');
+            var images = lines.Where(l => l.StartsWith("FROM ") || l.StartsWith("COPY --from=oven")).Select(l => l.Split(' ')[1].Replace("--from=", "")).Distinct().Order().ToList();
+
+            images.ShouldBe(BuildDockerfile.Images(choices).Order().ToList(), $"{choices}");
+            images.ShouldAllBe(i => Regex.IsMatch(i, @":\d+\.\d+\.\d+$"));
+            lines.Last(l => l.StartsWith("USER ")).ShouldBeOneOf("USER node", "USER 1000:1000");
+            lines.Where(l => l.StartsWith("RUN ") && Regex.IsMatch(l, "npm |bun ")).ShouldAllBe(l => l.StartsWith("RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; "));
+            lines.TakeWhile(l => l != "USER node").ShouldNotContain(l => l.Contains("npm ") || l.Contains("bun run") || l.Contains("bun install"), "nothing of the project may run before the build gives up its rights");
+        }
+    }
+
+    // Only enums and flags go in, so nothing a project says can change the text. A property of another type would open that way.
+    [Fact]
+    public void TheChoices_HoldNoText() => typeof(BuildChoices).GetProperties().ShouldAllBe(p => p.PropertyType.IsEnum || p.PropertyType == typeof(bool));
+
+    // The part between the settings and what every container app shares, whichever files it is joined from. A change here rebuilds the process of every app Squid builds.
+    [Theory]
+    [InlineData("app-npm")]
+    [InlineData("site-bun")]
+    public void TheBuildPartOfTheScript_IsThePinnedOne(string name)
+    {
+        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), Recorded[name]));
+        var part = script[script.IndexOf("prepare_image() {")..script.IndexOf("# ---- Safe replacement")];
+
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(part))).ToLowerInvariant().ShouldBe("6304f67eaec7484726886fc5493a84da6b2c3cec35afc6e1c4f9a5a8368633f5");
+    }
+
+    [Fact]
+    public void ThePlan_HoldsTheDockerfileOnlyEncoded_AndNothingLeftToFillIn()
+    {
+        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of(RecipeFacts.Root("shop"))), Recorded["site-npm"]));
+
+        script.ShouldContain($"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildDockerfile.Write(Recorded["site-npm"])))}'");
+        script.ShouldNotContain("FROM node");
+        script.ShouldNotMatch(@"docker\s+(\w+\s+)?prune");
+        script.ShouldContain("BUILD_SUB_PATH='shop'\n");
+        script.ShouldContain("CONTAINER_PORT=3000\n");
+        script.ShouldContain("PUBLIC_PREFIXES='NEXT_PUBLIC_|NUXT_PUBLIC_|EXPO_PUBLIC_|REACT_APP_|VUE_APP_|GATSBY_|VITE_|PUBLIC_'\n");
+    }
+
+    [Theory]
+    [InlineData(false, "NODE_TO_TELL=''\n")]
+    [InlineData(true, "NODE_TO_TELL=22\n")]
+    public void TheScript_NamesTheNodeVersion_OnlyWhenTheProjectAskedForAnother(bool isNotTheOneAsked, string line)
+    {
+        var choices = new BuildChoices { Node = NodeRelease.Node22, NodeIsNotTheOneAsked = isNotTheOneAsked };
+
+        RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), choices)).ShouldContain(line);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheAppsVariables_AreAskedForLikeInTheOtherRecipes(bool passes)
+    {
+        var context = RecipeFacts.Context(RecipeFacts.Of());
+
+        context.PassesVariables = passes;
+
+        var action = BuildPlan.Render(context, new BuildChoices()).Steps[1].Actions[0];
+
+        action.Properties.ContainsKey(Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix).ShouldBe(passes);
+        action.Properties["Squid.Action.Script.ScriptBody"].Contains("docker_run_app -d --name").ShouldBe(passes);
+    }
+
+    private static IEnumerable<BuildChoices> AllChoices() =>
+        from kind in Enum.GetValues<BuildKind>()
+        from node in Enum.GetValues<NodeRelease>()
+        from manager in Enum.GetValues<BuildPackageManager>()
+        from start in Enum.GetValues<AppStart>()
+        from flags in Enumerable.Range(0, 8)
+        select new BuildChoices { Kind = kind, Node = node, PackageManager = manager, Start = start, HasLockFile = (flags & 1) != 0, HasBuildScript = (flags & 2) != 0, StartNeedsDevelopmentPackages = (flags & 4) != 0 };
+
+    private static string Normalised(string text) => text.Replace("\r\n", "\n");
+}

@@ -178,7 +178,7 @@ public sealed class CheckpointPersistRetryTests
 
         var checkpointService = new Mock<IDeploymentCheckpointService>();
         checkpointService
-            .Setup(s => s.EnsureExistsAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.EnsureExistsAsync(It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
             .Returns(() =>
             {
                 ensureAttempts++;

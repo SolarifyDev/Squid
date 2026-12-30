@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
+
 namespace Squid.Message.Enums;
 
 /// <summary>Who a project is open to, besides the people and teams given a role on it. Stored as its number.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum ProjectAccess
 {
     /// <summary>Everyone holding a role on the space or on the project's group, as far as that role goes.</summary>

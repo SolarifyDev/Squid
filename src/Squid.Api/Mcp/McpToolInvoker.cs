@@ -57,7 +57,7 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
 
             return ToToolResult();
         }
-        catch (PlanConfirmationRequiredException ex) when (CanAskToConfirm)
+        catch (PlanConfirmationRequiredException ex) when (CanAskToConfirm && !ex.Confirmation.OnlyInSquid)
         {
             throw AskToConfirm(ex.Confirmation);
         }
@@ -163,7 +163,7 @@ public sealed partial class McpToolInvoker(IMediator mediator, IAgentCallContext
     {
         var tool = _ctx?.Tool.Definition.Name;
 
-        if ((int)SquidErrorResponses.StatusFor(exception) >= 500) Log.Error(exception, "MCP tool {Tool} failed", tool);
+        if ((int)CanonicalErrorRule.StatusFor(exception) >= 500) Log.Error(exception, "MCP tool {Tool} failed", tool);
         else Log.Warning("MCP tool {Tool} refused: {Message}", tool, exception.Message);
     }
 

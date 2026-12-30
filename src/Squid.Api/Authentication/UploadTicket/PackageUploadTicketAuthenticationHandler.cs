@@ -26,6 +26,9 @@ public sealed class PackageUploadTicketAuthenticationHandler(IOptionsMonitor<Aut
     /// <summary>The space the ticket is for, read by the upload endpoint into the command it sends (which checks it against the ticket again).</summary>
     public const string SpaceIdClaim = "squid:upload_ticket_space_id";
 
+    /// <summary>The app the ticket is for, 0 for one of the space's packages: which command the upload endpoint sends (which checks it against the ticket again).</summary>
+    public const string ProjectIdClaim = "squid:upload_ticket_project_id";
+
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (Request.RouteValues[RouteValue] is not string ticket) return AuthenticateResult.NoResult();
@@ -52,12 +55,17 @@ public sealed class PackageUploadTicketAuthenticationHandler(IOptionsMonitor<Aut
         await Response.WriteAsJsonAsync(error, PackageUploadEndpointJson.Options).ConfigureAwait(false);
     }
 
-    public static int SpaceIdOf(ClaimsPrincipal principal) => int.TryParse(principal.FindFirst(SpaceIdClaim)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0;
+    public static int SpaceIdOf(ClaimsPrincipal principal) => IdOf(principal, SpaceIdClaim);
+
+    public static int ProjectIdOf(ClaimsPrincipal principal) => IdOf(principal, ProjectIdClaim);
+
+    private static int IdOf(ClaimsPrincipal principal, string claim) => int.TryParse(principal.FindFirst(claim)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0;
 
     private static ClaimsPrincipal BuildPrincipal(PackageUploadTicketCaller caller) => new(new ClaimsIdentity(
     [
         new Claim(ClaimTypes.NameIdentifier, caller.Ticket.UserId.ToString(CultureInfo.InvariantCulture)),
         new Claim(ClaimTypes.Name, caller.UserName ?? string.Empty),
-        new Claim(SpaceIdClaim, caller.Ticket.SpaceId.ToString(CultureInfo.InvariantCulture))
+        new Claim(SpaceIdClaim, caller.Ticket.SpaceId.ToString(CultureInfo.InvariantCulture)),
+        new Claim(ProjectIdClaim, caller.Ticket.ProjectId.ToString(CultureInfo.InvariantCulture))
     ], AuthenticationSchemeConstants.PackageUploadTicketScheme));
 }

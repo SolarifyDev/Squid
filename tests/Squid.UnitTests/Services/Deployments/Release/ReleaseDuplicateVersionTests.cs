@@ -61,9 +61,10 @@ public class ReleaseDuplicateVersionTests
             _environmentDataProvider.Object,
             _repository.Object,
             new Mock<IResourceScopeFilter>().Object,
-            new ReleaseDraftResolver(_projectDataProvider.Object, _channelDataProvider.Object, _releaseDataProvider.Object, _packageReferences.Object, _feedVersions.Object, _channelVersionRuleDataProvider.Object, _channelVersionRuleValidator.Object),
+            new ReleaseDraftResolver(_projectDataProvider.Object, _channelDataProvider.Object, _releaseDataProvider.Object, _packageReferences.Object, _feedVersions.Object, _channelVersionRuleDataProvider.Object, _channelVersionRuleValidator.Object, _repository.Object),
             _origin.Object,
-            _callContext.Object);
+            _callContext.Object,
+            new Mock<Squid.Core.Services.Publishing.PublicValueChecks.IReleasePublicValues>().Object);
     }
 
     [Fact]

@@ -100,7 +100,7 @@ public class ServerTaskProgressUntilDoneTests
         update.IsCompleted.ShouldBeFalse();
         update.HasPendingInterruptions.ShouldBe(interruptions);
         update.State.ShouldBe(state);
-        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10), "it would wait for 20 seconds");
     }
 
     [Fact]

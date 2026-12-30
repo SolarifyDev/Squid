@@ -13,4 +13,13 @@ public class RoutingPackageContentFetcher(IEnumerable<IFeedPackageSource> source
             ? source.FetchAsync(feed, packageId, version, ct)
             : fallback.FetchAsync(feed, packageId, version, ct);
     }
+
+    public Task<PackageFetchResult> FetchArchiveAsync(ExternalFeed feed, string packageId, string version, CancellationToken ct)
+    {
+        var source = sources.SingleOrDefault(s => s.CanHandle(feed.FeedType));
+
+        return source != null
+            ? source.FetchArchiveAsync(feed, packageId, version, ct)
+            : fallback.FetchAsync(feed, packageId, version, ct, extractFiles: false);
+    }
 }

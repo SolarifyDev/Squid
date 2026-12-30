@@ -3,6 +3,7 @@ using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Rendering;
 using Squid.Core.Services.DeploymentExecution.Rendering.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.DeploymentExecution.Script.Files;
 using Squid.Core.Services.DeploymentExecution.Ssh.Packages;
 using Squid.Message.Constants;
 using Squid.Message.Enums;
@@ -41,6 +42,7 @@ public sealed class SshIntentRenderer : IIntentRenderer
             ExecutionMode = ExecutionMode.DirectScript,
             ContextPreparationPolicy = ContextPreparationPolicy.Apply,
             PayloadKind = PayloadKind.None,
+            DeploymentFiles = new DeploymentFileCollection(intent.Assets),
             Variables = context.EffectiveVariables.ToList(),
             Machine = context.Target.Machine,
             EndpointContext = context.Target.EndpointContext,
@@ -102,7 +104,8 @@ public sealed class SshIntentRenderer : IIntentRenderer
             RetentionCount = IntVar(variablesList, SpecialVariables.Action.PackageRetentionCount),
             UseCurrentPointer = Flag(variablesList, SpecialVariables.Action.PackageUseCurrentPointer),
             // Default false when property is missing; only explicit True enables restore.
-            RollbackOnFailure = string.Equals(Var(variablesList, SpecialVariables.Action.PackageRollbackOnFailure), "True", StringComparison.OrdinalIgnoreCase)
+            RollbackOnFailure = string.Equals(Var(variablesList, SpecialVariables.Action.PackageRollbackOnFailure), "True", StringComparison.OrdinalIgnoreCase),
+            RunPackageScripts = intent.RunPackageScripts
         });
 
         var variables = variablesList;

@@ -22,6 +22,18 @@ internal static class RecipeFacts
 
     public static (string, string) Root(string root) => (PackageFactKeys.ArchiveRoot, root);
 
+    /// <summary>A Node project Squid can build: a site, or an app that starts with server.js.</summary>
+    public static PackageFacts Node(bool site, params (string Key, string Value)[] more)
+    {
+        var facts = Of([(PackageFactKeys.NodePackageJson, PackageFactKeys.True), (PackageFactKeys.NodeBuildScript, PackageFactKeys.True), (PackageFactKeys.NodeLockFile, "package-lock.json"), (PackageFactKeys.NodePackageManager, "npm"), .. more]);
+
+        facts.Findings = [site ? Finding(PackageFindingKeys.Framework, "vite") : Finding(PackageFindingKeys.NodeStart, "server.js")];
+
+        return facts;
+    }
+
+    private static PackageFinding Finding(string key, string value) => new() { Key = key, Value = value, Source = new PackageFindingSource { File = "package.json" } };
+
     public static RecipeRenderContext Context(PackageFacts facts, string packageId = "Acme.Web", params string[] roles)
     {
         return new RecipeRenderContext { PackageId = packageId, Facts = facts, TargetRoles = roles.Length == 0 ? ["web"] : roles.ToList() };

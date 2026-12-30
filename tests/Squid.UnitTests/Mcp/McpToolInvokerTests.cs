@@ -8,6 +8,7 @@ using Squid.Api.Mcp;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Services.DeploymentExecution.Handlers;
+using Squid.Message.Constants;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.AiAgents;
@@ -267,8 +268,12 @@ public class McpToolInvokerTests
         var described = Structured(await _host.CallAsync(McpTools.DescribeStepType, new { type = "Squid.Script" }))["data"]!;
 
         described["runsOn"]!.GetValue<string>().ShouldBe("Target");
-        described["properties"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
-        described["properties"]![1]!.AsObject().ContainsKey("required").ShouldBeFalse("a default is not written");
+        var properties = described["properties"]!.AsArray();
+        var body = properties.Single(p => p!["key"]!.GetValue<string>() == SpecialVariables.Action.ScriptBody)!;
+        var source = properties.Single(p => p!["key"]!.GetValue<string>() == SpecialVariables.Action.ScriptSource)!;
+        body["required"]!.GetValue<string>().ShouldBe("When");
+        body["requiredWhen"]!.GetValue<string>().ShouldBe($"{SpecialVariables.Action.ScriptSource}={SpecialVariables.ScriptSources.Inline}");
+        source.AsObject().ContainsKey("required").ShouldBeFalse("a default requirement is not written");
     }
 
     // How many lines it carries when the call does not say depends on what it waits for (200, or the last 30 of a wait for the end), so the tool fills in none.
@@ -418,6 +423,8 @@ public class McpToolInvokerTests
         McpTools.DescribeOperation => new { operationId = "Environment_ListEnvironments" },
         McpTools.CallRead => new { operationId = "Environment_ListEnvironments" },
         McpTools.GetTask or McpTools.GetTaskLog or McpTools.WaitTask or McpTools.ListInterruptions => new { taskId = 1 },
+        McpTools.WaitUpgrade => new { machineId = 1 },
+        McpTools.WaitImport => new { sessionId = "0f8fad5b-d9cb-469f-a165-70867728950e" },
         McpTools.DescribeStepType => new { type = "Squid.Script" },
         McpTools.DescribeResourceType => new { kind = "accounts" },
         McpTools.PreviewPlan => new { operations = new[] { new { operationId = "Environment_UpdateEnvironment", routeValues = new { id = 1 }, body = new { name = "x" } } } },
@@ -426,6 +433,7 @@ public class McpToolInvokerTests
         McpTools.PlanCreateRelease => new { projectId = 5, channelId = 6, version = "1.0.0" },
         McpTools.PlanDeploy => new { releaseId = 7, environmentId = 8 },
         McpTools.PreparePackageUpload => UploadArguments(),
+        McpTools.PrepareAppUpload => new { projectId = 5, version = "1.2.3", sizeBytes = 42, sha256 = new string('a', 64) },
         McpTools.WaitUpload => new { ticketId = "0123456789abcdef0123456789abcdef" },
         McpTools.RecommendRecipes => new { packageId = "Acme.Web", version = "1.2.3", spaceId = 3 },
         McpTools.PlanPublish => new { packageId = "Acme.Web", version = "1.2.3", environmentId = 8, targetRoles = new[] { "web" }, inputs = new { hostPort = "8080" }, spaceId = 3 },

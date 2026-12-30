@@ -4,7 +4,6 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
@@ -112,10 +111,9 @@ public sealed class PublishedJwtKeyAuthenticationTests
     private static async Task<HttpStatusCode> StatusOfAsync(IConfiguration configuration, string token)
     {
         var contentRoot = Path.Combine(Path.GetTempPath(), $"squid-jwt-{Guid.NewGuid():N}");
-        var port = FreePort();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = Directory.CreateDirectory(contentRoot).FullName });
 
-        builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddCustomAuthentication(configuration);
         builder.Services.AddSingleton(Mock.Of<IApiKeyAuthenticationService>());
         builder.Services.AddSingleton(Mock.Of<IUserSessionValidator>(s => s.IsActiveAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)));
@@ -129,7 +127,7 @@ public sealed class PublishedJwtKeyAuthenticationTests
 
         await app.StartAsync();
 
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
@@ -138,18 +136,5 @@ public sealed class PublishedJwtKeyAuthenticationTests
         Directory.Delete(contentRoot, true);
 
         return status;
-    }
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-
-        listener.Start();
-
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-        listener.Stop();
-
-        return port;
     }
 }

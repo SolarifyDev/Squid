@@ -23,6 +23,31 @@ public sealed class LiveScriptOutputLogTests : IDisposable
 
     public void Dispose() => Log.Logger = _previous;
 
+    [Fact]
+    public async Task NextBatch_ResumesLiveOutputWithTheFailedBatchFirst()
+    {
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var shown = new ConcurrentQueue<string>();
+        using var live = new LiveScriptOutput((lines, _) =>
+        {
+            if (++calls == 1)
+            {
+                failed.TrySetResult();
+                throw new TimeoutException();
+            }
+
+            foreach (var line in lines) shown.Enqueue(line.Text);
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+
+        live.Add(new("first", false));
+        await failed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        live.Add(new("last", true));
+        (await live.EndAsync().WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
+        shown.ToArray().ShouldBe(["first", "last"]);
+    }
+
     [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 1)]
@@ -32,7 +57,7 @@ public sealed class LiveScriptOutputLogTests : IDisposable
         using var live = new LiveScriptOutput((_, _) => throw new InvalidOperationException("the log cannot be written"), stop.Token);
 
         if (cancelled) stop.Cancel();
-        else live.Add("a line", isStdErr: false);
+        else live.Add(new("a line", IsStdErr: false));
 
         (await live.EndAsync().WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeFalse();
         _events.Count(e => e.MessageTemplate.Text.StartsWith("[Deploy] Live log streaming failed for a process", StringComparison.Ordinal)).ShouldBe(warnings);

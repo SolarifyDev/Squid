@@ -32,6 +32,26 @@ public class AppController(IMediator mediator) : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>Whether the app's steps are still as Squid made them. When a person changed them, publishing asks whether they stay (<c>steps: keep</c>) or are made again (<c>steps: replace</c>).</summary>
+    [CanonicalRoute("GET", "{projectId:int}/steps")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppStepsResponse))]
+    public async Task<IActionResult> GetAppStepsAsync([FromRoute] int projectId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAppStepsRequest, GetAppStepsResponse>(new GetAppStepsRequest { ProjectId = projectId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>The variables the app runs with where it is published to, and whether the online version has each of them yet. The value of a secret is never in it. They are changed with a publish.</summary>
+    [CanonicalRoute("GET", "{projectId:int}/variables")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppVariablesResponse))]
+    public async Task<IActionResult> GetAppVariablesAsync([FromRoute] int projectId, CancellationToken ct)
+    {
+        var response = await mediator.RequestAsync<GetAppVariablesRequest, GetAppVariablesResponse>(new GetAppVariablesRequest { ProjectId = projectId }, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
     /// <summary>The servers an app can run on; the ones that cannot be chosen now say why.</summary>
     [CanonicalRoute("GET", "servers")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAppServersResponse))]
@@ -48,6 +68,47 @@ public class AppController(IMediator mediator) : ControllerBase
     public async Task<IActionResult> PublishAppAsync([FromBody] PublishAppCommand command, CancellationToken ct)
     {
         var response = await mediator.SendAsync<PublishAppCommand, PublishAppResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Uploads a new version of the app's own package, for whoever may change the app. The request body is the file itself (not multipart); the other fields travel in the query string, for example
+    /// <c>?fileName=shop.zip&amp;version=1.2.0</c>. Refused with 409 when the package is used elsewhere too, or the version exists. The body limit is lifted here because the push service enforces the
+    /// package size limit itself, as it reads.
+    /// </summary>
+    [CanonicalRoute("POST", "{projectId:int}/versions")]
+    [DisableRequestSizeLimit]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PushAppVersionResponse))]
+    public async Task<IActionResult> PushAppVersionAsync([FromQuery] PushAppVersionCommand command, CancellationToken ct)
+    {
+        command.Content = Request.Body;
+        command.DeclaredSizeBytes = Request.ContentLength;
+
+        var response = await mediator.SendAsync<PushAppVersionCommand, PushAppVersionResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Issues a one-time upload URL for a new version of the app's own package. The file is then sent to that URL as the raw body, without an API key, within ten minutes, once; the answer carries a ready
+    /// curl command. In page mode the size and SHA-256 may be left out. Refused with 409 when the package is used elsewhere too.
+    /// </summary>
+    [CanonicalRoute("POST", "{projectId:int}/upload-tickets")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(CreateAppUploadTicketResponse))]
+    public async Task<IActionResult> CreateAppUploadTicketAsync([FromBody] CreateAppUploadTicketCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<CreateAppUploadTicketCommand, CreateAppUploadTicketResponse>(command, ct).ConfigureAwait(false);
+
+        return Ok(response);
+    }
+
+    /// <summary>Deletes a version the caller has just uploaded to the app and could not publish: within the hour, while it is the newest and no release uses it. Any other version is refused with 409.</summary>
+    [CanonicalRoute("DELETE", "{projectId:int}/versions/{version}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DeleteAppVersionResponse))]
+    public async Task<IActionResult> DeleteAppVersionAsync([FromBody] DeleteAppVersionCommand command, CancellationToken ct)
+    {
+        var response = await mediator.SendAsync<DeleteAppVersionCommand, DeleteAppVersionResponse>(command, ct).ConfigureAwait(false);
 
         return Ok(response);
     }

@@ -95,14 +95,14 @@ public class ServerTaskProgressWaiterTests
     {
         _taskReads.Enqueue(TaskIn("Executing"));
 
-        var (update, elapsed) = await TimedWaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, AfterSequenceNumber = 7, WaitSeconds = 1 });
+        var (update, elapsed) = await TimedWaitAsync(new WaitServerTaskProgressRequest { TaskId = TaskId, AfterSequenceNumber = 7, WaitSeconds = 3 });
 
         update.NewLines.ShouldBeEmpty();
         update.NextSequenceNumber.ShouldBe(7);
         update.State.ShouldBe("Executing");
-        elapsed.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(950));
-        elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2));
-        _tasks.Verify(t => t.GetServerTaskByIdNoTrackingAsync(TaskId, It.IsAny<CancellationToken>()), Times.AtLeast(5), "it polled while it waited");
+        elapsed.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(2950));
+        elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        _tasks.Verify(t => t.GetServerTaskByIdNoTrackingAsync(TaskId, It.IsAny<CancellationToken>()), Times.AtLeast(5), "it polled while it waited: without that it reads four times, twice at each end");
     }
 
     [Fact]

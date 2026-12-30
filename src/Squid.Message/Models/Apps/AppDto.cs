@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.Message.Models.Apps;
 
@@ -75,6 +76,10 @@ public class AppProblemDto
 
     /// <summary>The version it is about; null when it is about the server.</summary>
     public string Version { get; set; }
+
+    /// <summary>What helps now, for whoever may publish the app; left out for an older publish.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublishHelpDto Help { get; set; }
 }
 
 public static class AppProblemCodes
@@ -85,8 +90,26 @@ public static class AppProblemCodes
     public const string TimedOut = "timed_out";
 }
 
+/// <summary>Why a version cannot be uploaded through an app.</summary>
+public static class AppUploadRefusals
+{
+    /// <summary>The steps publishing made do not name exactly the one built-in package the app is known by.</summary>
+    public const string NoSinglePackage = "no_single_package";
+
+    /// <summary>Something else in the space uses the package too. It is not said what: the caller may not be allowed to see it.</summary>
+    public const string UsedElsewhere = "used_elsewhere";
+}
+
 public class AppDetailDto : AppDto
 {
+    /// <summary>Whether the caller may upload a new version here now (<c>POST apps/{projectId}/versions</c>); left out when not.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanUpload { get; set; }
+
+    /// <summary>Why nobody can upload a version here, one of <see cref="AppUploadRefusals"/>; left out when somebody can, and for a caller who may not change the app.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string UploadRefusal { get; set; }
+
     /// <summary>The task of the last publish, for its progress and log.</summary>
     public int? LastTaskId { get; set; }
 
@@ -95,6 +118,10 @@ public class AppDetailDto : AppDto
 
     /// <summary>The page given to check it by; null when its package's own is used.</summary>
     public string HealthPath { get; set; }
+
+    /// <summary>The parts it runs as, the public one with the port and the page that are used now; left out for an app that is one program.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AppPart> Parts { get; set; }
 
     /// <summary>Its publishes in this environment, newest first, up to a fixed number.</summary>
     public List<AppVersionDto> Versions { get; set; } = new();
@@ -121,6 +148,39 @@ public class AppVersionDto
     public bool CanGoBackTo { get; set; }
 
     public AppProblemDto Problem { get; set; }
+
+    /// <summary>SHA-256 of the version's file as it is now, lower-case hex: named when the version is published again, it is this file or none. Left out when it is not known.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string PackageSha256 { get; set; }
+
+    /// <summary>Where the version came from; left out when it is not known.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppVersionOriginDto Origin { get; set; }
+}
+
+public class AppVersionOriginDto
+{
+    /// <summary>One of <c>PackageOriginKinds</c>.</summary>
+    public string Kind { get; set; }
+
+    /// <summary>The name of who sent it; left out when that person is gone or Squid did it itself.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string UploadedBy { get; set; }
+
+    /// <summary>The repository Squid fetched it from; left out, with the two below, for a file somebody sent.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Repository { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Reference { get; set; }
+
+    /// <summary>The folder of the repository; left out for all of it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Folder { get; set; }
+
+    /// <summary>The commit it was built from; left out when none was given.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Commit { get; set; }
 }
 
 public class AppServerDto

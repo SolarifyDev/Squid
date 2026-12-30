@@ -269,6 +269,30 @@ public class InFlightScriptStoreTests : IntegrationTestBase<InFlightScriptStoreT
             customMessage: "The scan MUST span all tasks — a second task's in-flight machine is equally blocked.");
     }
 
+    [Theory]
+    [InlineData(Squid.Core.Services.Deployments.ServerTask.TaskState.Cancelled, 9108)]
+    [InlineData(Squid.Core.Services.Deployments.ServerTask.TaskState.TimedOut, 9109)]
+    public async Task IsMachineBusy_IgnoresCheckpointsForTerminalServerTasks(string terminalState, int machineId)
+    {
+        int terminalTaskId = 0;
+
+        await Run<IRepository, IUnitOfWork>(async (repo, uow) =>
+        {
+            var builder = new Squid.IntegrationTests.Helpers.TestDataBuilder(repo, uow);
+            var task = await builder.CreateServerTaskAsync(terminalState).ConfigureAwait(false);
+            task.ServerTaskType = "Runbook";
+            await repo.UpdateAsync(task).ConfigureAwait(false);
+            await uow.SaveChangesAsync().ConfigureAwait(false);
+            terminalTaskId = task.Id;
+        }).ConfigureAwait(false);
+
+        await EnsureRowAsync(terminalTaskId).ConfigureAwait(false);
+        await Run<IInFlightScriptStore>(s => s.RecordDispatchedAsync(terminalTaskId, Slot(machineId), "ticket-terminal")).ConfigureAwait(false);
+
+        (await IsBusyAsync(machineId).ConfigureAwait(false)).ShouldBeFalse(
+            customMessage: $"A leftover checkpoint on a terminal ({terminalState}) task must never block Tentacle upgrades.");
+    }
+
     [Fact]
     public async Task IsMachineBusy_NoCheckpointForMachine_ReturnsFalse()
         // A machine no deployment has ever touched in this DB → not busy → upgrade proceeds.

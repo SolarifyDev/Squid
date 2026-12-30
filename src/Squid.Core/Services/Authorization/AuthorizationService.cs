@@ -18,6 +18,9 @@ public interface IAuthorizationService : IScopedDependency
     /// </summary>
     Task<IReadOnlyList<RoleScopeGrant>> GetScopeGrantsAsync(ResourceScopeRequest request, CancellationToken ct = default);
 
+    /// <summary>What the person holds, loaded once and then asked for any space and permissions, with what every member of a space sees of its open projects.</summary>
+    Task<CallerGrants> LoadGrantsAsync(int userId, CancellationToken ct = default);
+
     /// <summary>
     /// What the person holds through roles, loaded once and then asked for any space and permissions. What every member of a space sees of its
     /// open projects comes from no role and is left out.
@@ -71,12 +74,11 @@ public partial class AuthorizationService(ITeamDataProvider teamDataProvider, IS
         return grants.Grants;
     }
 
-    public async Task<CallerGrants> LoadRoleGrantsAsync(int userId, CancellationToken ct = default)
-    {
-        var caller = WithoutOpenProjects(await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false));
+    public async Task<CallerGrants> LoadGrantsAsync(int userId, CancellationToken ct = default) => GrantsOf(await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false));
 
-        return new CallerGrants((spaceId, permissions) => GrantsIn(caller, permissions, spaceId), spaceId => HasPrivateProject(caller, spaceId));
-    }
+    public async Task<CallerGrants> LoadRoleGrantsAsync(int userId, CancellationToken ct = default) => GrantsOf(WithoutOpenProjects(await LoadCallerRolesAsync(userId, ct).ConfigureAwait(false)));
+
+    private static CallerGrants GrantsOf(CallerRoles caller) => new((spaceId, permissions) => GrantsIn(caller, permissions, spaceId), spaceId => HasPrivateProject(caller, spaceId));
 
     public async Task<ResourceScope> GetResourceScopeAsync(ResourceScopeRequest request, CancellationToken ct = default)
     {

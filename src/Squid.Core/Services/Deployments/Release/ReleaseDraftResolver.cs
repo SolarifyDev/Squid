@@ -1,3 +1,4 @@
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Channels;
 using Squid.Core.Services.Deployments.ExternalFeeds;
@@ -20,6 +21,9 @@ public sealed record ReleaseDraftOptions
     /// <summary>Only the package steps of these actions are worked out; every other step is left as the request has it. Null: every step. Publishing passes the actions it owns.</summary>
     public IReadOnlyCollection<string> OnlyActions { get; init; }
 
+    /// <summary>The file publishing asked about before it made the release, by its SHA-256: no other file is taken for confirmed. Null: nobody asked.</summary>
+    public string AskedPackageSha256 { get; init; }
+
     /// <summary>The channel id is a placeholder for an earlier plan operation's result: no default channel, and no version or package worked out from it.</summary>
     public bool ChannelFromEarlierOperation { get; init; }
 
@@ -41,7 +45,7 @@ public interface IReleaseDraftResolver : IScopedDependency
     Task<ReleaseDraft> ResolveAsync(CreateReleaseCommand command, ReleaseDraftOptions options, CancellationToken ct);
 }
 
-public sealed partial class ReleaseDraftResolver(IProjectDataProvider projects, IChannelDataProvider channels, IReleaseDataProvider releases, IDeploymentPackageReferenceService packageReferences, IExternalFeedPackageVersionService feedVersions, IChannelVersionRuleDataProvider ruleData, IChannelVersionRuleValidator rules) : IReleaseDraftResolver
+public sealed partial class ReleaseDraftResolver(IProjectDataProvider projects, IChannelDataProvider channels, IReleaseDataProvider releases, IDeploymentPackageReferenceService packageReferences, IExternalFeedPackageVersionService feedVersions, IChannelVersionRuleDataProvider ruleData, IChannelVersionRuleValidator rules, IRepository repository) : IReleaseDraftResolver
 {
     private Context _ctx;
 

@@ -28,6 +28,8 @@ public static class TaskState
         Executing, Cancelling, Paused
     };
 
+    internal static readonly string[] NonTerminalStates = [Pending, Executing, Cancelling, Paused];
+
     private static readonly Dictionary<string, HashSet<string>> ValidTransitions =
         new(StringComparer.OrdinalIgnoreCase)
         {

@@ -1,8 +1,8 @@
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -36,10 +36,9 @@ public sealed class JwtSessionIsInteractiveTests
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { [KnownPublishedSecrets.JwtSymmetricKeyPath] = Guid.NewGuid().ToString("N") }).Build();
         var contentRoot = Path.Combine(Path.GetTempPath(), $"squid-jwt-session-{Guid.NewGuid():N}");
-        var port = FreePort();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = Directory.CreateDirectory(contentRoot).FullName });
 
-        builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddCustomAuthentication(configuration);
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(Mock.Of<IApiKeyAuthenticationService>());
@@ -57,7 +56,7 @@ public sealed class JwtSessionIsInteractiveTests
 
         var token = new UserTokenService(configuration).GenerateToken(new UserAccount { Id = 1, UserName = "admin", DisplayName = "Admin", IsSystem = false }).AccessToken;
 
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
@@ -68,18 +67,5 @@ public sealed class JwtSessionIsInteractiveTests
         result.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         return await result.Content.ReadAsStringAsync();
-    }
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-
-        listener.Start();
-
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-        listener.Stop();
-
-        return port;
     }
 }

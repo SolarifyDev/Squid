@@ -11,6 +11,7 @@ namespace Squid.Core.Services.DeploymentExecution.Script;
 public class ScriptExecutionRequest
 {
     public string ScriptBody { get; set; }
+    public string GitCommit { get; set; }
 
     /// <summary>
     /// Typed, validated collection of files that must accompany the script on the target.
@@ -65,6 +66,20 @@ public class ScriptExecutionRequest
     /// re-attach). Runtime-only; null = legacy behavior (cancel on every interruption).
     /// </summary>
     public RemoteScriptCancelDecision ShouldCancelRemoteScript { get; set; }
+
+    // The caller owns remote cleanup after an observer timeout and needs the recorded ticket to confirm it.
+    public bool RetainTicketOnTimeout { get; set; }
+
+    // Policy: require verified remote process-tree / pod stop evidence before settling cancellation or failure.
+    public bool RequireStrictStopProof { get; set; }
+
+    // Runtime-only state from the live capability negotiation. Legacy confirmation stays distinct from
+    // the Agent's stop-proof fields and requires a known-ticket probe plus a completed cancel.
+    public bool? StopProofRequired { get; set; }
+    public Func<ScriptTicket, Task> OnLegacyStopConfirmed { get; set; }
+
+    // When supplied, the transport must record the ticket under this active lease before starting the script.
+    public string RequiredDispatchLeaseOwner { get; set; }
 
     public ExecutionMode ResolveExecutionMode()
     {

@@ -1,0 +1,35 @@
+{
+  "Values": {
+    "archive.wrapped": "false",
+    "archive.root": "",
+    "files.count": "2",
+    "marker.index-html": "true",
+    "marker.index-html.dir": ".",
+    "package.scripts": "none"
+  },
+  "Plans": [
+    {
+      "Kind": "static-site",
+      "Score": 70,
+      "Reasons": [
+        "The package has an index.html in '.'"
+      ],
+      "Steps": [
+        "Deploy package",
+        "Serve site"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        }
+      ]
+    }
+  ]
+}

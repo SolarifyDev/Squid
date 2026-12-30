@@ -37,11 +37,36 @@ public class PublishOutcomeTests
     [InlineData("port_mismatch", "3000", "port_mismatch", "3000")]
     [InlineData("build_failed", "", "build_failed", null)]
     [InlineData("made_up", "<script>", "unknown", null)]
-    public void AFailure_IsAKnownCode_AndANumericDetail(string code, string detail, string expectedCode, string expectedDetail)
+    [InlineData("server_too_small", "memory", "server_too_small", "memory")]
+    [InlineData("server_too_small", "disk", "server_too_small", "disk")]
+    [InlineData("server_too_small", "Memory of /home/me", "server_too_small", null)]
+    [InlineData("server_too_small", "512", "server_too_small", null)]
+    [InlineData("build_too_long", "20", "build_too_long", "20")]
+    [InlineData("agent_too_old", "PreDeploy.sh", "agent_too_old", null)]
+    [InlineData("build_too_long", "20 minutes", "build_too_long", null)]
+    [InlineData("build_too_long", "memory", "build_too_long", null)]
+    [InlineData("build_failed", "22", "build_failed", "22")]
+    [InlineData("build_failed", "memory", "build_failed", null)]
+    [InlineData("made_up", "memory", "unknown", null)]
+    public void AFailure_IsAKnownCode_AndADetailThatIsANumber_OrOneOfItsWords(string code, string detail, string expectedCode, string expectedDetail)
     {
         var outcome = PublishOutcomeMessages.Read(Parser, [Failure(code, detail)]);
 
         outcome.ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(expectedCode), o => o.FailureDetail.ShouldBe(expectedDetail), o => o.Port.ShouldBeNull());
+    }
+
+    [Theory]
+    [InlineData("port_mismatch", "1", true)]
+    [InlineData("port_mismatch", "true", false)]
+    [InlineData("port_mismatch", "", false)]
+    [InlineData("port_mismatch", null, false)]
+    [InlineData("no_answer", "1", false)]
+    public void ThatAPortIsTheOnlyOne_IsSaidOnlyInItsOwnWord_AndOfAWrongPort(string code, string only, bool expected)
+    {
+        var line = Failure(code, "3000").Replace("]", only == null ? "]" : $" only=\"{B64(only)}\"]");
+
+        PublishOutcomeMessages.Read(Parser, [line]).IsOnlyPort.ShouldBe(expected);
+        PublishOutcomeJson.Read(PublishOutcomeJson.With(null, PublishOutcomeMessages.Read(Parser, [line]))).Single().IsOnlyPort.ShouldBe(expected, "as it is kept with the task");
     }
 
     [Fact]
@@ -81,6 +106,7 @@ public class PublishOutcomeTests
     public void TheStoredKeyAndTheCodes_ArePinned()
     {
         PublishOutcomeJson.JsonKey.ShouldBe("squidPublishOutcomes", "tasks already stored with it are read by it");
-        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["build_failed", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "port_mismatch", "port_taken", "unknown"]);
+        PublishFailureCodes.All.Order(StringComparer.Ordinal).ShouldBe(["agent_too_old", "build_failed", "build_too_long", "docker_unreachable", "error_status", "exited_at_start", "localhost_only", "no_answer", "no_docker", "out_of_memory", "port_mismatch", "port_taken", "restart_loop", "server_too_small", "unknown"]);
+        (PublishShortages.Memory, PublishShortages.Disk).ShouldBe(("memory", "disk"));
     }
 }

@@ -1,3 +1,5 @@
+using Squid.Core.Services.Packages.Reading.Exceptions;
+using Squid.Core.Services.Publishing.Advice.Exceptions;
 using System.Net;
 using FluentValidation;
 using Squid.Core.Services.Account.ApiKeys.Exceptions;
@@ -16,6 +18,9 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Account.Exceptions;
 using Squid.Core.Services.Deployments.Certificates.Exceptions;
 using Squid.Core.Services.Deployments.ExternalFeeds.Exceptions;
+using Squid.Core.Services.Deployments.Process;
+using Squid.Core.Services.Deployments.Releases.Exceptions;
+using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
 using Squid.Core.Services.Deployments.Variables.Exceptions;
 using Squid.Core.Services.Idempotency.Exceptions;
@@ -39,7 +44,7 @@ namespace Squid.Api.Errors;
 /// The one mapping from an exception to the <see cref="SquidResponse"/> error envelope (code, msg, errorKind, missingPermission,
 /// suggestedRoles, fieldErrors, and the plan summary as data when a confirmation is required). Every surface that answers a failed
 /// request uses it, so they cannot drift apart: <c>GlobalExceptionFilter</c> for REST, and any other entry point in this API host.
-/// It knows nothing of HTTP: route-specific rules (canonical not-found / conflict), response headers and logging stay with the caller;
+/// It knows nothing of HTTP: the rules of canonical operations (<see cref="CanonicalErrorRule"/>), response headers and logging stay with the caller;
 /// <see cref="RetryAfterSeconds"/> tells the caller how long to ask the client to wait.
 /// </summary>
 public static class SquidErrorResponses
@@ -61,6 +66,16 @@ public static class SquidErrorResponses
         if (exception is PermissionDeniedException permissionEx) EnrichForPermissionDenial(response, permissionEx);
 
         if (exception is ValidationException validationEx) response.FieldErrors = FieldErrorsOf(validationEx);
+        else if (exception is RunbookValidationException runbookValidationEx && !string.IsNullOrWhiteSpace(runbookValidationEx.Field))
+            response.FieldErrors = [new SquidFieldError(runbookValidationEx.Field, response.Msg)];
+        else if (exception is PublicValuesNotConfirmedException { Values: { } unconfirmed })
+            response.FieldErrors = unconfirmed.Select(v => new SquidFieldError($"{PublicValuesNotConfirmedException.Field}.{v.Name}", $"{v.Name} in {v.File} looks private")).ToList();
+        else if (exception is PackageScriptsNotRunException scripts)
+            response.FieldErrors = [new SquidFieldError(PackageScriptsNotRunException.Field, scripts.FileNames)];
+        else if (exception is StepsChangedByHandException { Steps: not null } steps)
+            response.FieldErrors = [new SquidFieldError(StepsChangedByHandException.Field, steps.Names), new SquidFieldError(StepsChangedByHandException.Sha256Field, steps.Steps.Sha256)];
+        else if (exception is ReleaseWithoutSettingsException without)
+            response.FieldErrors = [new SquidFieldError(without.Input, without.Missing)];
 
         return response;
     }
@@ -76,17 +91,24 @@ public static class SquidErrorResponses
     public static HttpStatusCode StatusFor(Exception exception) => exception switch
     {
         ValidationException => HttpStatusCode.BadRequest,
+        RunbookNameConflictException => HttpStatusCode.Conflict,
+        RunbookConflictException => HttpStatusCode.Conflict,
+        RunbookValidationException => HttpStatusCode.BadRequest,
+        RunbookEntityNotFoundException => HttpStatusCode.NotFound,
+        ProcessContextMismatchException => HttpStatusCode.BadRequest,
         UnauthorizedAccessException => HttpStatusCode.Unauthorized,
         PermissionDeniedException => HttpStatusCode.Forbidden,
         ResourceNotFoundException => HttpStatusCode.NotFound,
         RoleAssignmentInAnotherSpaceException => HttpStatusCode.BadRequest,
         SystemRoleAssignmentToSpaceTeamException => HttpStatusCode.BadRequest,
         RoleScopeInAnotherSpaceException => HttpStatusCode.BadRequest,
+        RoleNotForProjectsException => HttpStatusCode.BadRequest,
         MachineNotFoundException => HttpStatusCode.NotFound,
         PackageVersionFeedNotFoundException => HttpStatusCode.NotFound,
         PackageVersionTemplateException => HttpStatusCode.BadRequest,
         MachineNameConflictException => HttpStatusCode.Conflict,
         DeploymentAccountInUseException => HttpStatusCode.Conflict,
+        ReleaseHasDeploymentsException => HttpStatusCode.Conflict,
         DeploymentAccountNotFoundException => HttpStatusCode.NotFound,
         CertificateInUseException => HttpStatusCode.Conflict,
         MachineEndpointUpdateNotApplicableException => HttpStatusCode.BadRequest,
@@ -96,6 +118,7 @@ public static class SquidErrorResponses
         OctopusImportSessionConcurrencyException => HttpStatusCode.Conflict,
         OctopusImportSessionExpiredException => HttpStatusCode.Conflict,
         ImportedServerTaskReadOnlyException => HttpStatusCode.Conflict,
+        RunbookTaskOperationNotSupportedException => HttpStatusCode.Conflict,
         VariableSetVersionConflictException => HttpStatusCode.Conflict,
         OctopusRestException => HttpStatusCode.BadRequest,
         OctopusImportSessionNotServerSourceException => HttpStatusCode.BadRequest,
@@ -137,6 +160,7 @@ public static class SquidErrorResponses
         InvalidPackageIdException => HttpStatusCode.BadRequest,
         PackageVersionAlreadyExistsException => HttpStatusCode.Conflict,
         PackageVersionInUseException => HttpStatusCode.Conflict,
+        PackageVersionBusyException => HttpStatusCode.Conflict,
         BuiltInPackageNoLongerStoredException => HttpStatusCode.Conflict,
         BuiltInFeedStoreInvalidException => HttpStatusCode.BadRequest,
         BuiltInPackageTooLargeToDeployException => HttpStatusCode.Conflict,
@@ -149,15 +173,31 @@ public static class SquidErrorResponses
         DeploymentValidationException => HttpStatusCode.BadRequest,
         RecipeInputInvalidException => HttpStatusCode.BadRequest,
         PublishFactsMissingException => HttpStatusCode.Conflict,
+        PublishPackageReplacedException => HttpStatusCode.Conflict,
+        PublicValuesNotConfirmedException => HttpStatusCode.Conflict,
         PublishRecipeUnknownException => HttpStatusCode.BadRequest,
         PublishNoRecipeFitsException => HttpStatusCode.BadRequest,
         PublishDefaultsMissingException => HttpStatusCode.BadRequest,
         PublishProjectNameConflictException => HttpStatusCode.Conflict,
         PublishTargetRolesConflictException => HttpStatusCode.Conflict,
+        PackageScriptsNotRunException => HttpStatusCode.Conflict,
+        StepsChangedByHandException => HttpStatusCode.Conflict,
         PublishRecipeTargetMismatchException => HttpStatusCode.Conflict,
         AppServerNotUsableException => HttpStatusCode.Conflict,
         AppServerChangeException => HttpStatusCode.Conflict,
+        AppPublishedMeanwhileException => HttpStatusCode.Conflict,
         AppAlreadyExistsException => HttpStatusCode.Conflict,
+        AppUploadRefusedException => HttpStatusCode.Conflict,
+        AppVersionNotDeletableException => HttpStatusCode.Conflict,
+        AppSetupInProgressException => HttpStatusCode.Conflict,
+        AppSetupLimitReachedException => HttpStatusCode.Conflict,
+        AppSetupFetchLimitReachedException => HttpStatusCode.Conflict,
+        AppSourcePackageTakenException => HttpStatusCode.Conflict,
+        AppSetupBusyException => HttpStatusCode.Conflict,
+        PackageContentChangedException => HttpStatusCode.Conflict,
+        PackageAdviceNotAvailableException => HttpStatusCode.Conflict,
+        PackageAdviceProviderChangedException => HttpStatusCode.Conflict,
+        PackageAdviceLimitReachedException => HttpStatusCode.Conflict,
         PackageStoreConcurrentChangeException => HttpStatusCode.Conflict,
         InvalidPackageBlobKeyException => HttpStatusCode.BadRequest,
         PackageBlobNotFoundException => HttpStatusCode.NotFound,
@@ -228,9 +268,27 @@ public static class SquidErrorResponses
         _ => HttpStatusCode.InternalServerError
     };
 
-    private static string MessageFor(Exception exception) => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message;
+    private static string MessageFor(Exception exception) => exception switch
+    {
+        // Keep missing Runbook / Runbook Run responses indistinguishable from cross-space ResourceNotFoundException.
+        RunbookEntityNotFoundException => ResourceNotFoundException.PublicMessage,
+        // What the system said names a folder of the server; the log has it.
+        UploadedFileNotKeptException or PackageBlobUnreadableException => exception.Message,
+        _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
+    };
 
-    private static string ErrorKindFor(Exception exception) => OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception) ?? PublishErrorKind(exception);
+
+    private static string PublishErrorKind(Exception exception) => exception switch
+    {
+        PublicValuesNotConfirmedException => PublicValuesNotConfirmedException.ErrorKind,
+        PackageScriptsNotRunException => PackageScriptsNotRunException.ErrorKind,
+        StepsChangedByHandException => StepsChangedByHandException.ErrorKind,
+        ReleaseWithoutSettingsException => ReleaseWithoutSettingsException.ErrorKind,
+        _ => null
+    };
+
+    private static string RunbookErrorKind(Exception exception) => exception is RunbookValidationException validation ? validation.Code : null;
 
     // A plan waiting for a person's confirmation answers the plan's summary as data, for the AI agent to show before it sends the apply again.
     private static SquidResponse ResponseFor(Exception exception) => exception is PlanConfirmationRequiredException confirmation ? new SquidResponse<PlanConfirmationDto> { Data = confirmation.Confirmation } : new SquidResponse();

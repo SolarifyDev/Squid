@@ -8,6 +8,7 @@ using Squid.Core.Services.DeploymentExecution.Tentacle;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Machines.Upgrade;
 using Squid.Core.Services.Machines.Upgrade.Methods;
+using Squid.Message.Constants;
 using Squid.Message.Commands.Machine;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums;
@@ -485,6 +486,7 @@ public sealed class LinuxTentacleUpgradeStrategyTests : IDisposable
     [InlineData("Linux", true)]    // explicit Linux — claims
     [InlineData("linux", true)]    // case-insensitive
     [InlineData("LINUX", true)]
+    [InlineData("Unix 5.15.49.0", true)]
     // H5 — Linux strategy NO LONGER claims cold-cache / Unknown OS. The
     // pre-H5 "historical default" routed cold-cache Windows machines through
     // Linux's Docker Hub path → misleading "Docker Hub unreachable" UX.
@@ -936,6 +938,24 @@ public sealed class LinuxTentacleUpgradeStrategyTests : IDisposable
         outcome.Detail.ShouldContain("disconnect");
         outcome.AgentVersionMayHaveChanged.ShouldBeTrue(
             "mid-script disconnect = script reached restart phase → version most likely changed → cache must refresh");
+    }
+
+    // Seen with a real agent: it was back before the server's next question, and the page said Failed while the upgrade went on and succeeded.
+    [Fact]
+    public async Task UpgradeAsync_AgentRestartedAndNoLongerKnowsTheScript_TreatedAsInitiatedNotFailed()
+    {
+        var (strategy, _, observer) = BuildMockedStrategy();
+        var machine = MakeMachine(26, "TentaclePolling", "sub-26", "AABB");
+
+        observer
+            .Setup(o => o.ObserveAndCompleteAsync(It.IsAny<Machine>(), It.IsAny<IAsyncScriptService>(), It.IsAny<ScriptTicket>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>(), It.IsAny<SensitiveValueMasker>(), It.IsAny<ScriptStatusResponse>(), It.IsAny<ServiceEndPoint>(), It.IsAny<ScriptOutputSink>()))
+            .ReturnsAsync(new ScriptExecutionResult { Success = false, ExitCode = ScriptExitCodes.UnknownResult, LogLines = new List<string> { "Restarting service" } });
+
+        var outcome = await strategy.UpgradeAsync(machine, "1.5.5", CancellationToken.None);
+
+        outcome.Status.ShouldBe(MachineUpgradeStatus.Initiated);
+        outcome.Detail.ShouldContain("restarted");
+        outcome.AgentVersionMayHaveChanged.ShouldBeTrue();
     }
 
     [Fact]

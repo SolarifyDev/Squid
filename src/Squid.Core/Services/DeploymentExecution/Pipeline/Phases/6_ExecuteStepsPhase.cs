@@ -1,3 +1,4 @@
+using Squid.Core.Extensions;
 using Squid.Core.Observability;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
@@ -5,12 +6,14 @@ using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.Checkpoints;
 using Squid.Core.Services.Deployments.Interruptions;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Message.Constants;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Handlers;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Rendering;
+using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Security;
@@ -44,6 +47,7 @@ public sealed partial class ExecuteStepsPhase(
     public async Task ExecuteAsync(DeploymentTaskContext ctx, CancellationToken ct)
     {
         _ctx = ctx;
+        _batchStates.Clear();
         foreach (var (batch, state) in ctx.ResumeBatchStates)
             _batchStates[batch] = state;
 
@@ -108,7 +112,8 @@ public sealed partial class ExecuteStepsPhase(
 
             ApplyBatchResults(batchResults);
 
-            await PersistCheckpointAsync(_currentBatchIndex, ct).ConfigureAwait(false);
+            if (_ctx.PersistBatchProgress)
+                await PersistCheckpointAsync(_currentBatchIndex, ct).ConfigureAwait(false);
 
             _currentBatchIndex++;
         }
@@ -131,10 +136,21 @@ public sealed partial class ExecuteStepsPhase(
     // what the runner has to see (the task is already Paused), so it wins over whatever the stopped siblings threw.
     private async Task<StepExecutionResult[]> ExecuteBatchAsync(List<(DeploymentStepDto Step, int SortOrder)> entries, CancellationToken ct)
     {
-        var running = entries.Select(entry => ExecuteStepAcrossTargetsAsync(entry.Step, entry.SortOrder, ct)).ToList();
-
         try
         {
+            var running = new List<Task<StepExecutionResult>>(entries.Count);
+            var first = entries[0];
+
+            // A StartWithPrevious script can share the synthetic acquisition batch. Keep the checkpoint boundary,
+            // but finish acquisition before preparing an intent that reads the archive.
+            if (IsSyntheticStep(first.Step) && entries.Skip(1).Any(entry => entry.Step.Actions?.Any(UsesPackageScript) == true))
+            {
+                var acquisition = ExecuteStepAcrossTargetsAsync(first.Step, first.SortOrder, ct);
+                await acquisition.ConfigureAwait(false);
+                running.Add(acquisition);
+            }
+
+            running.AddRange(entries.Skip(running.Count).Select(entry => ExecuteStepAcrossTargetsAsync(entry.Step, entry.SortOrder, ct)));
             return await Task.WhenAll(running).ConfigureAwait(false);
         }
         catch (Exception) when (_ctx.Suspended != null)
@@ -142,6 +158,10 @@ public sealed partial class ExecuteStepsPhase(
             throw _ctx.Suspended;
         }
     }
+
+    private static bool UsesPackageScript(DeploymentActionDto action) => action is { IsDisabled: false }
+        && string.Equals(action.ActionType, SpecialVariables.ActionTypes.Script, StringComparison.OrdinalIgnoreCase)
+        && RunScriptSourceConfiguration.MayReadPackage(action);
 
     /// <summary>
     /// Resume-by-ticket: ensure a checkpoint row exists before any script is
@@ -159,10 +179,10 @@ public sealed partial class ExecuteStepsPhase(
     /// </summary>
     private async Task EnsureCheckpointRowAsync(CancellationToken ct)
         => await RunCheckpointWriteWithRetryAsync(
-            () => checkpointService.EnsureExistsAsync(_ctx.ServerTaskId, _ctx.Deployment?.Id ?? 0, ct),
+            () => checkpointService.EnsureExistsAsync(_ctx.ServerTaskId, _ctx.Deployment?.Id, ct),
             "ensure the checkpoint row exists",
             "Resume-by-ticket is disabled for this run; a mid-script server restart will re-dispatch instead of re-attaching.",
-            ct).ConfigureAwait(false);
+            ct, required: _ctx.RequireDispatchTicket).ConfigureAwait(false);
 
     /// <summary>
     /// Maximum attempts for <see cref="PersistCheckpointAsync"/> before
@@ -226,7 +246,7 @@ public sealed partial class ExecuteStepsPhase(
         var checkpoint = new DeploymentExecutionCheckpoint
         {
             ServerTaskId = _ctx.ServerTaskId,
-            DeploymentId = _ctx.Deployment.Id,
+            DeploymentId = _ctx.Deployment?.Id,
             LastCompletedBatchIndex = batchIndex,
             FailureEncountered = _ctx.FailureEncountered,
             OutputVariablesJson = outputVariablesJson,
@@ -255,7 +275,7 @@ public sealed partial class ExecuteStepsPhase(
     /// the ensure-row was a single un-retried write, so one transient blip could
     /// silently disable resume-by-ticket for the whole run. Both now share this.</para>
     /// </summary>
-    private async Task RunCheckpointWriteWithRetryAsync(Func<Task> write, string operation, string exhaustedGuidance, CancellationToken ct)
+    private async Task RunCheckpointWriteWithRetryAsync(Func<Task> write, string operation, string exhaustedGuidance, CancellationToken ct, bool required = false)
     {
         var delay = CheckpointPersistInitialDelay;
         Exception lastException = null;
@@ -294,6 +314,9 @@ public sealed partial class ExecuteStepsPhase(
                 lastException = ex;
             }
         }
+
+        if (required)
+            throw new InvalidOperationException($"Cannot {operation} for task {_ctx.ServerTaskId}. No scripts were dispatched.", lastException);
 
         Log.Error(lastException,
             "[Deploy] Failed to {Operation} after {MaxAttempts} attempts. {Guidance}",

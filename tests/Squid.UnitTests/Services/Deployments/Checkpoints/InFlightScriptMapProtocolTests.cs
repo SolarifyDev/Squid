@@ -15,6 +15,19 @@ public class InFlightScriptMapProtocolTests
     private static readonly DispatchSlot Slot = new(7, 11, 22);
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StopProofRequirement_SurvivesCheckpointRoundTrip(bool? required)
+    {
+        var endpoint = new ScriptDispatchEndpoint("https://agent:10933/", "ABCD") { StopProofRequired = required };
+        var json = InFlightScriptMap.Add("[]", Slot, "ticket", ScriptProtocolVersion.V2, endpoint);
+
+        InFlightScriptMap.List(json).ShouldHaveSingleItem().Endpoint.ShouldBe(endpoint);
+        if (required == null) json.ShouldNotContain("StopProofRequired");
+    }
+
+    [Theory]
     [InlineData(ScriptProtocolVersion.V1)]
     [InlineData(ScriptProtocolVersion.V2)]
     public void Add_WithProtocol_RoundTripsTheVersion_AndTheTicket(ScriptProtocolVersion version)

@@ -1,6 +1,7 @@
 using System.Linq;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
+using Squid.Message.Constants;
 using Squid.Message.Models.Publishing;
 using static Squid.UnitTests.Services.Publishing.Recipes.RecipeFacts;
 
@@ -50,6 +51,34 @@ public class DockerfileRecipeTests
         if (runPort != null) facts.Values[PackageFactKeys.SquidRunPort] = runPort;
 
         ScriptOf(await _recipe.RenderAsync(Context(facts), CancellationToken.None)).ShouldContain($"CONTAINER_PORT={expected}");
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task OnlyAProjectThatNamesPort_IsGivenOne(bool variables, bool parts)
+    {
+        var without = await ScriptAsync(named: false);
+        var with = await ScriptAsync(named: true);
+
+        without.ShouldNotContain("PORT=$CONTAINER_PORT");
+        without.ShouldNotContain("docker_run_with_port");
+        without.ShouldNotContain("look_for_port_of_image");
+        with.ShouldContain($"  {(variables ? "docker_run_app" : "docker run")} --env \"PORT=$CONTAINER_PORT\" \"$@\"\n");
+        with.ShouldContain("\n  docker_run_with_port ");
+        with.ShouldContain($"\n  look_for_port_of_image \"{(parts ? "${PART_IMAGES[$PUBLIC_PART]}" : "$IMAGE")}\"\n");
+        with.ShouldNotMatch(@"\{\{\w+\}\}");
+
+        async Task<string> ScriptAsync(bool named)
+        {
+            var facts = Of(Dockerfile(), (PackageFactKeys.DockerfileExposePort, "8080"));
+
+            if (named) facts.Values[PackageFactKeys.PortNamed] = PackageFactKeys.True;
+
+            return ScriptOf(await _recipe.RenderAsync(new RecipeRenderContext { PackageId = "Acme.Web", Facts = facts, TargetRoles = ["web"], PassesVariables = variables, Parts = parts ? [] : null }, CancellationToken.None));
+        }
     }
 
     [Fact]
@@ -108,5 +137,23 @@ public class DockerfileRecipeTests
 
         script.ShouldContain("APP_NAME='a'\\''; rm -rf / #'");
         script.ShouldContain("CONTAINER_NAME_BASE='squid-a-rm-rf'");
+    }
+
+    [Fact]
+    public async Task AnAppWithoutVariables_HasNoTraceOfThem_AndOneWithThemAsksForTheFile()
+    {
+        var context = Context(Of(Dockerfile(), (PackageFactKeys.DockerfileExposePort, "8080")));
+        var without = await new DockerfileRecipe().RenderAsync(context, CancellationToken.None);
+
+        context.PassesVariables = true;
+        var with = await new DockerfileRecipe().RenderAsync(context, CancellationToken.None);
+
+        without.Steps[1].Actions[0].Properties.ShouldNotContainKey(SpecialVariables.Action.ScriptVariablesFilePrefix);
+        ScriptOf(without).ShouldNotContain("squid-variables");
+        with.Steps[1].Actions[0].Properties[SpecialVariables.Action.ScriptVariablesFilePrefix].ShouldBe("Squid.Publish.Env.");
+        with.Steps[0].Actions[0].Properties.ShouldNotContainKey(SpecialVariables.Action.ScriptVariablesFilePrefix, "only the step that runs the app needs them");
+        ScriptOf(with).ShouldContain("docker_run_app -d --name");
+        ScriptOf(with).ShouldContain("VARIABLES_FILE=squid-variables.txt");
+        AppVariableNames.Name("TOKEN").ShouldBe("Squid.Publish.Env.TOKEN", "stored variables carry this name");
     }
 }

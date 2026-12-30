@@ -1,0 +1,15 @@
+-- composer.json --
+{
+  "require": { "php": "^8.2", "laravel/framework": "^12.0" },
+  "require-dev": { "predis/predis": "^2.0" }
+}
+-- package.json --
+{ "scripts": { "build": "vite build" }, "devDependencies": { "vite": "^6.0" } }
+-- composer.lock --
+{}
+-- artisan --
+#!/usr/bin/env php
+-- .env.example --
+APP_NAME=Laravel
+APP_KEY=
+DB_CONNECTION=sqlite

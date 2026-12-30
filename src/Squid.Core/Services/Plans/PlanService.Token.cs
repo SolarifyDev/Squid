@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Plans.Approvals;
 using Squid.Core.Services.Plans.Previewers;
+using Squid.Message.Commands;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
@@ -65,6 +66,8 @@ public partial class PlanService
 
     // What needs a person's confirmation is PlanConfirmationDecision's: High risk for anyone, and every change the in-product assistant applies.
     private bool RequiresConfirmation(ChangeRisk risk) => PlanConfirmationDecision.IsRequired(origin.Current, risk);
+
+    private static IReadOnlyList<string> PersonsDecisionsOf(BoundOperation bound) => (bound?.Message as ITakesPersonsDecision)?.PersonsDecisions ?? [];
 
     private IssuedToken IssueToken(ChangeRisk risk)
     {

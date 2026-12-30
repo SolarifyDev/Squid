@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
@@ -24,7 +25,7 @@ public class ResourceScopeResolverTests
     public ResourceScopeResolverTests()
     {
         Seed(new ProjectGroup { Id = 10 }, new ProjectGroup { Id = 20 });
-        Seed(new Project { Id = 1, ProjectGroupId = 10 }, new Project { Id = 2, ProjectGroupId = 20 });
+        Seed(new Project { Id = 1, ProjectGroupId = 10 }, new Project { Id = 2, ProjectGroupId = 20, SpaceId = 2 });
         Seed(new DeploymentEnvironment { Id = 100 }, new DeploymentEnvironment { Id = 200 });
         Seed(new Release { Id = 31, ProjectId = 1 }, new Release { Id = 32, ProjectId = 2 }, new Release { Id = 39, ProjectId = 9, SpaceId = 2 });
         Seed(new Channel { Id = 41, ProjectId = 1 }, new Channel { Id = 49, ProjectId = 9, SpaceId = 2 });
@@ -33,7 +34,7 @@ public class ResourceScopeResolverTests
         Seed(new DeploymentAction { Id = 66, StepId = 61 }, new DeploymentAction { Id = 68, StepId = 69 });
         Seed(new Deployment { Id = 71, ProjectId = 1, EnvironmentId = 100 }, new Deployment { Id = 72, ProjectId = 2, EnvironmentId = 200 }, new Deployment { Id = 79, ProjectId = 9, EnvironmentId = 200, SpaceId = 2 });
         Seed(new ServerTask { Id = 81, ProjectId = 1, EnvironmentId = 100 }, new ServerTask { Id = 82, ProjectId = 0, EnvironmentId = 0 }, new ServerTask { Id = 89, ProjectId = 9, EnvironmentId = 200, SpaceId = 2 });
-        Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 }, new VariableSet { Id = 99, OwnerType = VariableSetOwnerType.Project, OwnerId = 9, SpaceId = 2 });
+        Seed(new VariableSet { Id = 91, OwnerType = VariableSetOwnerType.Project, OwnerId = 1 }, new VariableSet { Id = 92, OwnerType = VariableSetOwnerType.LibraryVariableSet, OwnerId = 5 }, new VariableSet { Id = 93, OwnerType = VariableSetOwnerType.Environment, OwnerId = 200 }, new VariableSet { Id = 94, OwnerType = VariableSetOwnerType.Runbook, OwnerId = 221, SpaceId = 2 }, new VariableSet { Id = 99, OwnerType = VariableSetOwnerType.Project, OwnerId = 9, SpaceId = 2 });
         Seed(new Machine { Id = 101, EnvironmentIds = "[100,200]" }, new Machine { Id = 102, EnvironmentIds = "" });
         Seed(new DeploymentInterruption { Id = 111, DeploymentId = 72 }, new DeploymentInterruption { Id = 119, DeploymentId = 79, SpaceId = 2 });
         Seed(new Lifecycle { Id = 121, SpaceId = 2 });
@@ -46,6 +47,11 @@ public class ResourceScopeResolverTests
         Seed(new ScopedUserRole { Id = 191, TeamId = 182, SpaceId = 2 }, new ScopedUserRole { Id = 192, TeamId = 181, SpaceId = null }, new ScopedUserRole { Id = 193, TeamId = 182, SpaceId = null }, new ScopedUserRole { Id = 194, TeamId = 183, SpaceId = 2 }, new ScopedUserRole { Id = 195, TeamId = 184, SpaceId = null });
         Seed(new Space { Id = 2, OwnerTeamId = 183 }, new Space { Id = 3, OwnerTeamId = 184 }, new Space { Id = 4, OwnerTeamId = 185 }, new Space { Id = 5, OwnerTeamId = 185 }, new Space { Id = 6 });
         Seed(new LibraryVariableSet { Id = 201, SpaceId = 2 });
+        Seed(new RunbookRun { Id = 211, ProjectId = 2, EnvironmentId = 200, SpaceId = 2 },
+            new RunbookRun { Id = 212, ProjectId = 2, EnvironmentId = 100, SpaceId = 1 });
+        Seed(new Runbook { Id = 221, ProjectId = 2, SpaceId = 2 },
+            new Runbook { Id = 222, ProjectId = 2, SpaceId = 1 });
+        Seed(new AppSetupRun { Id = 231, ProjectId = 2, SpaceId = 2 }, new AppSetupRun { Id = 232, SpaceId = 2 }, new AppSetupRun { Id = 239, ProjectId = 9, SpaceId = 2 });
     }
 
     // Kinds that only belong to a space: each found resource carries its space (none when shared by every space) and no placement. A team of
@@ -97,9 +103,14 @@ public class ResourceScopeResolverTests
         { ResourceKind.DeploymentAction, [66, 999], [new(1, 10)] },
         { ResourceKind.Deployment, [71, 72], [new(1, 10, 100), new(2, 20, 200)] },
         { ResourceKind.ServerTask, [81, 82], [new(1, 10, 100)] },
-        { ResourceKind.VariableSet, [91, 92, 93], [new(1, 10), new(EnvironmentId: 200)] },
+        { ResourceKind.VariableSet, [91, 92, 93, 94], [new(1, 10), new(EnvironmentId: 200)] },
         { ResourceKind.Machine, [101, 102], [new(EnvironmentId: 100), new(EnvironmentId: 200)] },
-        { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] }
+        { ResourceKind.Interruption, [111, 999], [new(2, 20, 200)] },
+        // A historical run keeps its stored placement without inheriting a project group from another space.
+        { ResourceKind.RunbookRun, [211, 212, 999], [new(2, 20, 200), new(ProjectId: 2, EnvironmentId: 100)] },
+        { ResourceKind.Runbook, [221, 222, 999], [new(2, 20), new(ProjectId: 2)] },
+        // The second one has no app yet, so it is only in its space.
+        { ResourceKind.AppSetup, [231, 232, 999], [new(2, 20)] }
     };
 
     [Theory]
@@ -109,6 +120,15 @@ public class ResourceScopeResolverTests
         var targets = await Registry().Get(kind).ResolveAsync(ids, CancellationToken.None);
 
         targets.ShouldBe(expected, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task VariableSetScopeResolver_ExcludesRunbookOwnedVariableSets()
+    {
+        var resolver = Registry().Get(ResourceKind.VariableSet);
+
+        (await resolver.LocateAsync([94], CancellationToken.None)).ShouldBeEmpty();
+        (await resolver.ResolveAsync([94], CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Theory]
@@ -129,6 +149,7 @@ public class ResourceScopeResolverTests
     [InlineData(ResourceKind.ServerTask, 89, 200)]
     [InlineData(ResourceKind.VariableSet, 99, null)]
     [InlineData(ResourceKind.Interruption, 119, 200)]
+    [InlineData(ResourceKind.AppSetup, 239, null)]
     public async Task WhatADeletedProjectLeft_StaysInItsSpaceAndProject(ResourceKind kind, int id, int? expectedEnvironment)
     {
         var located = (await Registry().Get(kind).LocateAsync([id], CancellationToken.None)).Single();

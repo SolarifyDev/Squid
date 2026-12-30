@@ -1,0 +1,15 @@
+-- app.json --
+{
+  "name": "shop",
+  "env": {
+    "SESSION_KEYS": { "description": "Signs sessions", "generator": "secret" },
+    "WEB_CONCURRENCY": "2",
+    "SENTRY_DSN": { "required": false }
+  }
+}
+-- Procfile --
+web: gunicorn shop.wsgi --log-file -
+worker: python worker.py
+-- requirements.txt --
+django
+gunicorn

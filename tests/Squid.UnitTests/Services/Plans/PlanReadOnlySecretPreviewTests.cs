@@ -2,12 +2,15 @@ using System.Linq;
 using System.Text.Json;
 using Mediator.Net;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
+using Squid.Api.Errors;
 using Squid.Core.Middlewares.DryRun;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Errors;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
@@ -95,9 +98,19 @@ public class PlanReadOnlySecretPreviewTests
         _gate.Verify(g => g.AccessOfAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task AFaultInTheChecks_IsToldInSquidsWords()
+    {
+        _mediator.Setup(m => m.SendAsync<UpdateVariableSetCommand, UpdateVariableSetResponse>(It.IsAny<UpdateVariableSetCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(new PostgresException("relation \"secret_table\" does not exist", "ERROR", "ERROR", "42P01"));
+
+        var preview = (await Service(new SquidFaultReader()).PreviewAsync(Request("generate"), CancellationToken.None)).Operations.Single();
+
+        preview.Blockers.Single(b => b.Code == PlanIssueCodes.Rejected).Message.ShouldBe("Squid ran into an unexpected error. Its log says more.");
+    }
+
     private static CreatePlanRequest Request(string source) => new() { SpaceId = 1, Operations = [new PlanOperationDto { Ref = "vars", OperationId = "VariableSet_UpdateVariableSet", Body = JsonDocument.Parse($$"""{"id":5,"variables":[{"name":"DbPassword","value":{"$secret":"{{source}}","label":"Password"},"isSensitive":true}]}""").RootElement.Clone() }] };
 
-    private PlanService Service()
+    private PlanService Service(IFaultReader faults = null)
     {
         var user = new Mock<ICurrentUser>();
         var provenance = new Mock<IRequestProvenanceAccessor>();
@@ -108,7 +121,7 @@ public class PlanReadOnlySecretPreviewTests
         provenance.Setup(p => p.Current).Returns(new RequestProvenance(Squid.Message.Enums.Events.EventIdentityEstablishedWith.SessionCookie, null, null));
         stamps.Setup(s => s.StampAsync(It.IsAny<ResourceKind>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<int, string>());
 
-        return new PlanService(new Binder(), _mediator.Object, _dryRun, new HttpAgentCallContext(), Registry(), Authorization(), user.Object, provenance.Object, _origin.Object, stamps.Object, new PlanRequestHash(key), new PlanTokenCodec(key), new PlanSetting(), [], Protected(), Mock.Of<IAppliedPlans>(), Mock.Of<IRepository>(), Mock.Of<IUnitOfWork>(), Mock.Of<IEventService>(), _secrets.Object, _gate.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovals>(), Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), new Squid.Core.Services.Assistant.Writes.AssistantWritePolicy());
+        return new PlanService(new Binder(), _mediator.Object, _dryRun, new HttpAgentCallContext(), Registry(), Authorization(), user.Object, provenance.Object, _origin.Object, stamps.Object, new PlanRequestHash(key), new PlanTokenCodec(key), new PlanSetting(), [], Protected(), Mock.Of<IAppliedPlans>(), Mock.Of<IRepository>(), Mock.Of<IUnitOfWork>(), Mock.Of<IEventService>(), _secrets.Object, _gate.Object, Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovals>(), Mock.Of<Squid.Core.Services.Plans.Approvals.IPlanApprovalRequesters>(), Mock.Of<Squid.Core.Services.Plans.Approvals.IPersonBehindCall>(), Mock.Of<Squid.Core.Services.AiAgents.IAssistantRunAccessor>(), new Squid.Core.Services.Assistant.Writes.AssistantWritePolicy(), faults ?? Mock.Of<IFaultReader>());
     }
 
     private static IProtectedEnvironmentReasons Protected()

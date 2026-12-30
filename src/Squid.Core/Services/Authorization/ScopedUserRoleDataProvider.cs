@@ -20,6 +20,9 @@ public interface IScopedUserRoleDataProvider : IScopedDependency
     /// <summary>Every assignment of the user role, to a team or a person, each with its scope, in one query.</summary>
     Task<List<ScopedUserRoleWithScope>> GetWithScopesByUserRoleAsync(int userRoleId, CancellationToken ct = default);
 
+    /// <summary>Every assignment limited to the project group, to a team or a person, each with its whole scope, in one query.</summary>
+    Task<List<ScopedUserRoleWithScope>> GetWithScopesByProjectGroupAsync(int projectGroupId, CancellationToken ct = default);
+
     /// <summary>The ids of the user roles held by the person or by one of the teams.</summary>
     Task<List<int>> GetUserRoleIdsByHolderAsync(int userId, List<int> teamIds, CancellationToken ct = default);
 
@@ -27,6 +30,9 @@ public interface IScopedUserRoleDataProvider : IScopedDependency
     Task<List<int>> GetEnvironmentScopeAsync(int scopedUserRoleId, CancellationToken ct = default);
     Task<List<int>> GetProjectGroupScopeAsync(int scopedUserRoleId, CancellationToken ct = default);
     Task AddAsync(ScopedUserRole scopedRole, bool forceSave = true, CancellationToken ct = default);
+
+    /// <summary>True for a role given to one person rather than to a team.</summary>
+    Task<bool> IsHeldByPersonAsync(int scopedUserRoleId, CancellationToken ct = default);
 
     /// <summary>Removes a role held by a team. A role held by one person is not a team's to remove and is left as it is.</summary>
     Task DeleteAsync(int scopedUserRoleId, CancellationToken ct = default);
@@ -59,6 +65,13 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
     public Task<List<ScopedUserRoleWithScope>> GetWithScopesByTeamAsync(int teamId, CancellationToken ct = default) => WithScopesAsync(repository.QueryNoTracking<ScopedUserRole>(r => r.TeamId == teamId), ct);
 
     public Task<List<ScopedUserRoleWithScope>> GetWithScopesByUserRoleAsync(int userRoleId, CancellationToken ct = default) => WithScopesAsync(repository.QueryNoTracking<ScopedUserRole>(r => r.UserRoleId == userRoleId), ct);
+
+    public Task<List<ScopedUserRoleWithScope>> GetWithScopesByProjectGroupAsync(int projectGroupId, CancellationToken ct = default)
+    {
+        var limited = repository.QueryNoTracking<ScopedUserRoleProjectGroup>(s => s.ProjectGroupId == projectGroupId).Select(s => s.ScopedUserRoleId);
+
+        return WithScopesAsync(repository.QueryNoTracking<ScopedUserRole>(r => limited.Contains(r.Id)), ct);
+    }
 
     private async Task<List<ScopedUserRoleWithScope>> WithScopesAsync(IQueryable<ScopedUserRole> held, CancellationToken ct)
     {
@@ -129,6 +142,8 @@ public class ScopedUserRoleDataProvider(IUnitOfWork unitOfWork, IRepository repo
 
         if (forceSave) await unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
     }
+
+    public Task<bool> IsHeldByPersonAsync(int scopedUserRoleId, CancellationToken ct = default) => repository.QueryNoTracking<ScopedUserRole>(r => r.Id == scopedUserRoleId && r.UserId != null).AnyAsync(ct);
 
     public async Task DeleteAsync(int scopedUserRoleId, CancellationToken ct = default)
     {

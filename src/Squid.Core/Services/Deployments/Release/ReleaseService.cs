@@ -10,6 +10,7 @@ using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Deployments.Snapshots;
 using Squid.Core.Services.Security;
+using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Constants;
 using Squid.Message.Events.Deployments.Release;
@@ -64,6 +65,7 @@ public partial class ReleaseService : IReleaseService
     private readonly IReleaseDraftResolver _releaseDraftResolver;
     private readonly ICallerOriginAccessor _origin;
     private readonly IAgentCallContext _callContext;
+    private readonly IReleasePublicValues _publicValues;
 
     public ReleaseService(
         IMapper mapper,
@@ -82,10 +84,12 @@ public partial class ReleaseService : IReleaseService
         IResourceScopeFilter scopeFilter,
         IReleaseDraftResolver releaseDraftResolver,
         ICallerOriginAccessor origin,
-        IAgentCallContext callContext)
+        IAgentCallContext callContext,
+        IReleasePublicValues publicValues)
     {
         _origin = origin;
         _callContext = callContext;
+        _publicValues = publicValues;
         _scopeFilter = scopeFilter;
         _releaseDraftResolver = releaseDraftResolver;
         _mapper = mapper;
@@ -122,6 +126,8 @@ public partial class ReleaseService : IReleaseService
         await EnsureChannelRulesAsync(command, project, cancellationToken).ConfigureAwait(false);
         await EnsureVersionIsNewAsync(command, cancellationToken).ConfigureAwait(false);
 
+        await using var held = await _publicValues.HoldConfirmedAsync(project, command, options?.AskedPackageSha256, cancellationToken).ConfigureAwait(false);
+
         release.SpaceId = project.SpaceId;
         
         var deploymentProcessSnapshot = await AttachSnapshotsAsync(release, command, cancellationToken).ConfigureAwait(false);
@@ -142,6 +148,8 @@ public partial class ReleaseService : IReleaseService
         LogSelectedPackageActionNameComparison(release.Id, deploymentProcessSnapshot, command.SelectedPackages);
 
         await PersistSelectedPackagesAsync(release.Id, command.SelectedPackages, cancellationToken).ConfigureAwait(false);
+
+        if (held != null) await held.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return new ReleaseCreatedEvent
         {
@@ -234,8 +242,28 @@ public partial class ReleaseService : IReleaseService
 
         if (release == null)
             throw new ReleaseNotFoundException(command.ReleaseId);
-        
-        await _releaseDataProvider.DeleteReleaseAsync(release, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
+            throw new ReleaseHasDeploymentsException(release.Id);
+
+        await using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        // Holds the row (FOR UPDATE) for the whole delete, so two deletes of the same release queue here: the one that loses finds the
+        // row gone and answers not found, instead of deleting nothing and reporting success.
+        var locked = await _repository.SqlQueryRawAsync<int>("SELECT 1 FROM release WHERE id = {0} FOR UPDATE", release.Id).ConfigureAwait(false);
+
+        if (locked.Count == 0)
+            throw new ReleaseNotFoundException(release.Id);
+
+        if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
+            throw new ReleaseHasDeploymentsException(release.Id);
+
+        await _repository.ExecuteDeleteAsync<ReleaseSelectedPackage>(p => p.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false);
+
+        // A tracked delete (not ExecuteDelete) so the save writes the DocumentDeleted audit event: Release is an audited document.
+        await _releaseDataProvider.DeleteReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<GetReleasesResponse> GetReleasesAsync(GetReleasesRequest request, CancellationToken cancellationToken = default)

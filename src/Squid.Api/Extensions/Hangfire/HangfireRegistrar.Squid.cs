@@ -12,15 +12,19 @@ public class SquidHangfireRegistrar : HangfireRegistrarBase
     {
         base.RegisterHangfire(services, configuration);
         
-        services.AddHangfireServer(opt =>
+        services.AddHangfireServer(ConfigureServer);
+    }
+
+    internal static void ConfigureServer(BackgroundJobServerOptions opt)
+    {
+        opt.WorkerCount = 30;
+        opt.ServerTimeout = TimeSpan.FromHours(2);
+        // Scheduled jobs start when Hangfire next looks: with its default of 15 seconds, one due in 3 seconds came up to 15 seconds late.
+        opt.SchedulePollingInterval = TimeSpan.FromSeconds(1);
+        opt.Queues = new[]
         {
-            opt.WorkerCount = 30;
-            opt.ServerTimeout = TimeSpan.FromHours(2);
-            opt.Queues = new[]
-            {
-                HangfireConstants.DefaultQueue
-            };
-        });
+            HangfireConstants.DefaultQueue
+        };
     }
 
     public override void ApplyHangfire(IApplicationBuilder app, IConfiguration configuration)

@@ -15,15 +15,21 @@ using Squid.Core.Services.Plans.Exceptions;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Secrets.Exceptions;
 using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Enums;
 using Squid.Message.Enums.BuiltInPackages;
 using Squid.Message.Commands.Machine;
+using Squid.Message.Commands.OctopusImport;
+using Squid.Message.Enums.Machines;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.BuiltInPackages;
 using Squid.Message.Models.Deployments.Interruption;
 using Squid.Message.Models.Deployments.ServerTask;
+using Squid.Message.Models.OctopusImport;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.Publishing;
+using Squid.Message.Requests.Machines;
+using Squid.Message.Requests.OctopusImport;
 using Squid.Message.Response;
 
 namespace Squid.Api.Mcp;
@@ -43,6 +49,9 @@ public static class McpNextSteps
     /// <summary>For the in-product assistant, whose plan waits for a person's approval: its own <c>confirmedPlanId</c> counts for nothing, so all it can do is wait.</summary>
     public const string AwaitPersonsApproval = "Nothing changed. The person was asked to approve this plan in Squid and has not yet: tell them it waits for their approval, and do not apply it again or try to confirm it yourself.";
 
+    /// <summary>For a plan with a decision only a person can take: what the agent or its client says a person confirmed does not count.</summary>
+    public const string ApproveInSquid = "Nothing changed. Show this summary to the user and tell them that only they can decide it, in Squid itself: the plan waits there for their approval. Once they say they approved it, call squid_apply_plan again with the same arguments. A confirmedPlanId does not count here.";
+
     /// <summary>
     /// A retry of an apply under the key derived from its token that no longer matches what was stored: the plan was already applied with the
     /// confirmation it got then (when Squid asked the person, the model cannot send that answer again). Its result stands.
@@ -55,6 +64,8 @@ public static class McpNextSteps
     public static string ForApplied(ApplyPlanResultDto applied) => applied.Status switch
     {
         PlanApplyStatus.Applied when applied.Operations.Select(o => o.Data).OfType<TargetEnrollmentTicketDto>().FirstOrDefault() is { } ticket => ForEnrollmentTicket(ticket),
+        PlanApplyStatus.Applied when applied.Operations.Select(o => o.Data).OfType<UpgradeMachineResponseData>().Where(u => u.Status == MachineUpgradeStatus.Initiated).ToList() is { Count: > 0 } upgrades => ForStartedUpgrades(upgrades),
+        PlanApplyStatus.Applied when applied.Operations.Select(o => o.Data).OfType<ConfirmOctopusImportResponseData>().Select(c => c.Session).FirstOrDefault(IsImported) is { } session => $"The import runs in the background. Follow it with {McpTools.WaitImport}: {ImportArguments(session.SessionId, session.LastConfirmationFailure?.AttemptId)}. Tell the user how far it is.",
         PlanApplyStatus.Applied => "Applied. Follow a deployment it started with squid_wait_task (taskId in that operation's data), and tell the user what it is doing.",
         PlanApplyStatus.Interrupted => "The apply was interrupted; what ran stays applied. To resume, call squid_apply_plan again with the same arguments and a new idempotencyKey.",
         _ => "An operation failed (see its errors) and the ones after it did not run; what ran before it stays applied. Calling again with the same arguments answers this same result: fix the cause, then call squid_apply_plan with the same arguments and a new idempotencyKey to resume, or preview the plan again."
@@ -65,6 +76,8 @@ public static class McpNextSteps
     {
         ServerTaskProgressUpdateDto update => ForProgress(update),
         ServerTaskSummaryDto task => ForTask(task),
+        MachineUpgradeProgressDto upgrade => ForUpgrade(upgrade),
+        OctopusImportRunDto import => ForImport(import),
         PagedResult<InterruptionDto> interruptions => ForInterruptions(interruptions),
         PackageUploadTicketDto ticket => ForUploadTicket(ticket),
         PackageUploadTicketStatusDto upload => ForUpload(upload),
@@ -148,6 +161,42 @@ public static class McpNextSteps
         return $"Tell the user what the task is doing, then call squid_wait_task again with {CursorOf(update)}.";
     }
 
+    private static string ForStartedUpgrades(List<UpgradeMachineResponseData> upgrades) => $"The upgrade was sent; the agent reports how it goes and restarts in the middle. Follow each with {McpTools.WaitUpgrade}: {string.Join("; ", upgrades.Select(u => UpgradeArguments(u.MachineId, u.PreviousStartedAt)))}. Tell the user what happens.";
+
+    private static string UpgradeArguments(int machineId, DateTimeOffset? after) => after == null ? $"machineId {machineId}" : $"machineId {machineId}, afterStartedAt {after:O}";
+
+    // An agent can fall silent for good, so whoever waits is told when to stop.
+    private static string ForUpgrade(MachineUpgradeProgressDto upgrade)
+    {
+        var again = $"call {McpTools.WaitUpgrade} again with {UpgradeArguments(upgrade.MachineId, upgrade.AfterStartedAt)}";
+
+        return upgrade.State switch
+        {
+            MachineUpgradeState.Finished => $"The upgrade ended: {upgrade.Status}. Tell the user how it went (detail and steps say why when it failed); do not wait for it again.",
+            MachineUpgradeState.NotReported => $"The agent has reported no {(upgrade.AfterStartedAt == null ? string.Empty : "later ")}upgrade. If one was started just now, {again}; after a few more tries stop and tell the user: it may never have begun, or the agent is too old to report it ({McpTools.ListTargets} shows the target's health).",
+            _ => $"Tell the user what the upgrade is doing, then {again}. If the steps and updatedAt stay the same for several minutes, tell the user the agent has gone silent and stop."
+        };
+    }
+
+    // A queued import leaves the session Validated until it begins.
+    private static bool IsImported(OctopusImportSessionDto session) => session?.State is OctopusImportSessionState.Validated or OctopusImportSessionState.Importing;
+
+    private static string ImportArguments(Guid sessionId, Guid? after) => after == null ? $"sessionId {sessionId}" : $"sessionId {sessionId}, afterAttemptId {after}";
+
+    private static string ForImport(OctopusImportRunDto import)
+    {
+        var again = $"call {McpTools.WaitImport} again with {ImportArguments(import.SessionId, import.AfterAttemptId)}";
+
+        return import switch
+        {
+            { State: OctopusImportRunState.Finished, SessionState: OctopusImportSessionState.Succeeded } => "The import ended well. Tell the user how many items ended in each way, and that missingSecrets, when there are any, must be filled in by a person; do not wait for it again.",
+            { State: OctopusImportRunState.Finished, SessionState: OctopusImportSessionState.Validated } => $"Nothing was imported (problems say why) and the session can be imported again as it is. Tell the user and ask before you confirm it again; then follow that attempt with {McpTools.WaitImport}: {ImportArguments(import.SessionId, import.FailedAttemptId)}.",
+            { State: OctopusImportRunState.Finished } => $"The import ended: {import.SessionState}. Tell the user why (problems); do not wait for it again.",
+            { State: OctopusImportRunState.NotStarted } => $"Nothing is being imported. If the import was confirmed just now, {again}; after a few more tries stop and tell the user.",
+            _ => $"Tell the user how far the import is, then {again}."
+        };
+    }
+
     // Answering is a person's: the submit is human-only, whatever the agent's key may do.
     private static string ForInterruptions(PagedResult<InterruptionDto> interruptions) => interruptions.Items.Count == 0 ? "Nothing waits for a person now: follow the task with squid_wait_task." : $"Only a person answers these, in Squid (on the deployment's page); you cannot. Tell the user each one's instructions and options{(interruptions.Items.Any(i => i.ResponsibleTeams is { Count: > 0 }) ? " and that a member of its responsible teams must answer it" : string.Empty)}, then follow the task with squid_wait_task.";
 
@@ -191,7 +240,7 @@ public static class McpNextSteps
     public const string UseASecretSlot = "Never put a secret in a tool argument: where a password, key or token goes, put {\"$secret\":\"new\",\"label\":\"<what it is>\"} and Squid asks the user for it on its own page (or {\"$secret\":\"generate\"} to have Squid make one up). Call again without the value.";
 
     // The resend path: the agent shows the summary to the person, and applies only on their yes.
-    private static string ConfirmFirst(PlanConfirmationRequiredException exception) => $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
+    private static string ConfirmFirst(PlanConfirmationRequiredException exception) => exception?.Confirmation.OnlyInSquid == true ? ApproveInSquid : $"Show this summary to the user and ask them whether to apply the plan. Only if they confirm, call squid_apply_plan again with the same arguments and confirmedPlanId \"{exception?.Confirmation.PlanId}\". If they do not, do not apply it.";
 
     private static string ForErrorKind(SquidResponse envelope, Exception exception) => ForKind(envelope.ErrorKind, exception);
 
@@ -297,6 +346,10 @@ public static class McpNextSteps
         [PlanIssueCodes.NoRecipeFits] = "Pass recipeKind from the kinds squid_recommend_recipes lists, upload again if the version was never inspected, or build the steps yourself (squid_list_step_types).",
         [PlanIssueCodes.InputInvalid] = "Fix the named input as the recipe's inputs describe it (squid_recommend_recipes), or ask the user, then preview again.",
         [PlanIssueCodes.RecipeTargetMismatch] = "The recipe does not run on the targets this publish deploys to (the message names one that does, if any): preview again with that recipeKind, or ask the user which targets to use; do not change targets unasked.",
+        [PlanIssueCodes.PublicValuesNotConfirmed] = "The build would make the named values readable for everybody. Never decide that yourself: show the user the names and files and suggest removing what is private. Only if they say a value may be public, preview again with confirmedPublicNames and the version's packageSha256, and apply without confirming: the user approves the plan in Squid.",
+        [PlanIssueCodes.PackageScriptsNotRun] = "An app never runs the package's PreDeploy or PostDeploy scripts (the message names them). Tell the user. If the app works without them, or their work moved into the app's own start, preview again with withoutPackageScripts true; if it needs them on the target, deploy the package with a project of its own and a \"Deploy a Package\" step instead.",
+        [PlanIssueCodes.StepsChangedByHand] = "Somebody changed the steps of this app in Squid, and this version would replace them (the message names the steps, not what was changed). Tell the user and let them decide. To keep the steps, preview again with steps keep. To have Squid make them again, which loses the changes, preview again with steps replace and the stepsSha256 the message gives, and apply without confirming: the user approves the plan in Squid.",
+        [PlanIssueCodes.ReleaseWithoutSettings] = "This version was published before without what is asked for now (the message says what), and its release stays as it is. Uploading the same files again gives the same version, unless you name a version of your own: do that with squid_prepare_package_upload and publish that one, or tell the user that Publish on the app's page does it by itself.",
         [PlanIssueCodes.TargetRolesConflict] = "The app's process already targets other roles: use one of those, or ask the user; do not change the process unasked.",
 
         // Releases
@@ -377,6 +430,7 @@ public static class McpNextSteps
 
     private static string ForStatus(SquidResponse envelope) => envelope.Code switch
     {
+        HttpStatusCode.Forbidden when envelope.MissingPermission == nameof(Permission.FeedEdit) => $"Your key lacks the FeedEdit permission (roles that grant it: {string.Join(", ", envelope.SuggestedRoles ?? [])}). To upload the next version of an app the user may change, call {McpTools.PrepareAppUpload} with its projectId instead; otherwise tell the user, and do not retry.",
         HttpStatusCode.Forbidden when envelope.MissingPermission != null => $"Your key lacks the {envelope.MissingPermission} permission (roles that grant it: {string.Join(", ", envelope.SuggestedRoles ?? [])}); tell the user, and do not retry.",
         HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized => "You are not allowed to do this; tell the user, and do not retry.",
         HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => envelope.FieldErrors is { Count: > 0 } errors ? $"Fix {string.Join(", ", errors.Select(e => McpFieldPaths.Of(e.Field)))} (JSON pointers into what you sent), then call again." : "Fix the arguments, then call again.",

@@ -3,9 +3,9 @@
 # The recipe part above sets the settings and defines prepare_image (sets IMAGE, and IMAGE_REPO/IMAGE_TAG when it builds one)
 # and start_container NAME PUBLISH.
 #
-# The new version is first started next to the old one on a temporary port and health-checked there; the old one is not
-# touched until that passes. Only then is the old one stopped (its port is needed) and renamed to <name>-previous, which is
-# kept until the new one has been confirmed healthy on the real port. While the swap is in progress a trap puts the previous
+# The new version is first started next to the old one on a temporary port, health-checked there and watched for a moment; the
+# old one is not touched until that passes. Only then is the old one stopped (its port is needed) and renamed to <name>-previous, which is
+# kept until the new one has been confirmed healthy on the real port and watched there too. While the swap is in progress a trap puts the previous
 # one back if the script is stopped or fails, and the next run puts it back (or finishes the swap) if the script was killed
 # outright, so a version that cannot run never replaces one that can.
 
@@ -23,9 +23,25 @@ CANDIDATE_NAME="${CONTAINER_NAME}-candidate"
 PREVIOUS_NAME="${CONTAINER_NAME}-previous"
 PREVIOUS_IMAGE_TAG=""
 SWAP_ACTIVE=0
+WORK_PID=""
 START_ERROR=""
+HAS_ANSWERED=0
 FAILURE_CODE=unknown
 FAILURE_DETAIL=""
+FAILURE_ONLY=0
+
+# A Docker tag is at most 128 characters of [A-Za-z0-9_.-] and cannot start with '.' or '-'.
+docker_tag() {
+  local tag
+  tag="$(printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-128)"
+
+  case "$tag" in
+    [A-Za-z0-9_]*) ;;
+    *) tag="$(printf 'v%s' "$tag" | cut -c1-128)" ;;
+  esac
+
+  printf '%s' "$tag"
+}
 
 require_docker() {
   command -v docker >/dev/null 2>&1 || fail_because no_docker "" "Docker is required on this target but 'docker' was not found on the PATH. Install Docker on the target, then deploy again."
@@ -52,15 +68,21 @@ remove_container() { docker rm -f "$1" >/dev/null 2>&1 || true; }
 
 show_logs() {
   log "Last log lines of $1:"
-  docker logs --tail 40 "$1" 2>&1 || true
+  shown docker logs --tail 40 "$1" || true
 }
 
-# wait_healthy NAME PORT [SECONDS]
+# The host port a container is published on, whatever it was started with.
+published_port() { docker port "$1" "${CONTAINER_PORT}/tcp" 2>/dev/null | head -n 1 | sed 's/.*://' || true; }
+
+# wait_healthy NAME [SECONDS]
 wait_healthy() {
-  local name="$1" port="$2" deadline=$((SECONDS + ${3:-$HEALTH_TIMEOUT_SECONDS}))
+  local name="$1" port deadline=$((SECONDS + ${2:-$HEALTH_TIMEOUT_SECONDS}))
 
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if http_ok "http://127.0.0.1:${port}${HEALTH_PATH}"; then return 0; fi
+    # Read every time: a temporary port is another one after each restart of the container.
+    port="$(published_port "$name")"
+
+    if [ -n "$port" ] && http_ok "http://127.0.0.1:${port}${HEALTH_PATH}"; then return 0; fi
     if ! container_running "$name"; then return 1; fi
     sleep 1
   done
@@ -68,8 +90,33 @@ wait_healthy() {
   return 1
 }
 
-# The host port a container is published on, whatever it was started with.
-published_port() { docker port "$1" "${CONTAINER_PORT}/tcp" 2>/dev/null | head -n 1 | sed 's/.*://' || true; }
+restart_count() { docker inspect --format '{{.RestartCount}}' "$1" 2>/dev/null || true; }
+
+# An app can answer and crash a moment later, when it first needs its database for example, and Docker starts it again and again. So a container that has answered must
+# then run for WATCH_SECONDS without a restart, and still answer. One restart is allowed and starts the time anew: some apps restart themselves once after setting up.
+stays_healthy() {
+  local name="$1" quiet_until=$((SECONDS + WATCH_SECONDS)) restarts now restarted=0
+
+  HAS_ANSWERED=1
+  restarts="$(restart_count "$name")"
+
+  while [ "$SECONDS" -lt "$quiet_until" ]; do
+    sleep 1
+    now="$(restart_count "$name")"
+
+    # Nothing: Docker was too busy to say. That is no restart, so it is asked again; whether the app runs is checked at the end in any case.
+    if [ -z "$now" ]; then continue; fi
+    if [ -z "$restarts" ]; then restarts="$now"; fi
+    if [ "$now" = "$restarts" ]; then continue; fi
+    if [ "$restarted" = "1" ] || ! wait_healthy "$name"; then return 1; fi
+
+    restarted=1
+    restarts="$now"
+    quiet_until=$((SECONDS + WATCH_SECONDS))
+  done
+
+  wait_healthy "$name" 10
+}
 
 # The status the app answers the health path with, or 000 when nothing answers.
 http_status() {
@@ -96,16 +143,47 @@ listening_sockets() {
   done
 }
 
-# Sets FAILURE_CODE and FAILURE_DETAIL to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
-explain_unhealthy() {
-  local state running restarting restarts exit_code status address port loopback=0 other=""
+# Whether a container was ever stopped for using too much memory: ID STATE. The state can forget it as soon as Docker starts the container again; Docker's events do not.
+# Docker loses an oom event now and then, but not the container's end. An end with 137 and no kill event before it was not asked for through Docker, and is nearly always memory:
+# otherwise somebody killed the process on the server itself, or the app ended with that very code.
+# They only make the reason better: when they do not come within 5 seconds, or cannot be read, what the state says stands.
+# A docker that hangs must not keep the script's own output open either, or whoever runs the script would go on waiting for it.
+ran_out_of_memory() {
+  local event code killed=0
 
-  state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}}' "$1" 2>/dev/null || true)"
-  read -r running restarting restarts exit_code <<< "$state" || true
+  if [ "$2" = "true" ]; then return 0; fi
+  if [ -z "$1" ]; then return 1; fi
+
+  while read -r -t 5 event code; do
+    case "$event $code" in
+      oom*) return 0 ;;
+      kill*) killed=1 ;;
+      "die 137") if [ "$killed" = "0" ]; then return 0; fi ;;
+    esac
+  done < <(exec 2>/dev/null; exec docker events --since 1h --until "$(($(date +%s) + 1))" --filter "container=$1" --filter event=oom --filter event=kill --filter event=die --format '{{.Action}} {{ index .Actor.Attributes "exitCode" }}')
+
+  return 1
+}
+
+# Sets FAILURE_CODE, FAILURE_DETAIL and FAILURE_ONLY to why a container that was started is not healthy. NAME PORT, the port being the one it is published on.
+explain_unhealthy() {
+  local state running restarting restarts exit_code out_of_memory id status address port loopback=0 other="" several=0 inside=""
+
+  state="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.Id}}' "$1" 2>/dev/null || true)"
+  read -r running restarting restarts exit_code out_of_memory id <<< "$state" || true
 
   if [ "$running" != "true" ] || [ "$restarting" = "true" ] || [ "${restarts:-0}" != "0" ]; then
-    FAILURE_CODE=exited_at_start
-    FAILURE_DETAIL="$exit_code"
+    if ran_out_of_memory "$id" "$out_of_memory"; then
+      FAILURE_CODE=out_of_memory
+    elif [ "$HAS_ANSWERED" = "1" ]; then
+      FAILURE_CODE=restart_loop
+      # Docker forgets the exit code as soon as the container runs again.
+      if [ "$running" != "true" ] || [ "$restarting" = "true" ]; then FAILURE_DETAIL="$exit_code"; fi
+    else
+      FAILURE_CODE=exited_at_start
+      FAILURE_DETAIL="$exit_code"
+    fi
+
     return 0
   fi
 
@@ -123,9 +201,15 @@ explain_unhealthy() {
     if [ -z "$port" ]; then continue; fi
 
     case "$address" in
-      *7F|00000000000000000000000001000000) if [ "$port" = "$CONTAINER_PORT" ]; then loopback=1; fi ;;
+      # Docker's own name server, 127.0.0.11, is no part of the app.
+      0B00007F) ;;
+      *7F|00000000000000000000000001000000)
+        inside="$inside $port"
+        if [ "$port" = "$CONTAINER_PORT" ]; then loopback=1; fi
+        ;;
       *)
         if [ "$port" = "$CONTAINER_PORT" ]; then return 0; fi
+        if [ -n "$other" ] && [ "$port" != "$other" ]; then several=1; fi
         if [ -z "$other" ] || [ "$port" -lt "$other" ]; then other="$port"; fi
         ;;
     esac
@@ -136,18 +220,29 @@ explain_unhealthy() {
   elif [ -n "$other" ]; then
     FAILURE_CODE=port_mismatch
     FAILURE_DETAIL="$other"
+    for port in $inside; do if [ "$port" != "$other" ]; then several=1; fi; done
+    if [ "$several" = "0" ]; then FAILURE_ONLY=1; fi
   fi
 }
 
-# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained.
+# With only="1" the port that is named is the only one anything in the container listens on. Of several, one on localhost included, which one is the app is not known.
+fail_unhealthy() {
+  if [ "$FAILURE_ONLY" = "1" ]; then fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1" only 1; fi
+
+  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "$1"
+}
+
+# start_container, keeping what it wrote to stderr in START_ERROR so a failure can be explained. In a subshell: a script that is stopped here goes back with its output where this one's is,
+# and what it says of that belongs in the log. Its own trap makes a stop that reaches the script and this subshell, but not docker, wait until docker has ended: a container that comes later could
+# take the name the previous one is getting back.
 start_new() {
   local status=0 errors
   errors="$(mktemp)"
-  start_container "$1" "$2" 2>"$errors" >/dev/null || status=$?
+  (trap 'exit 143' TERM; start_container "$1" "$2") 2>"$errors" >/dev/null || status=$?
   START_ERROR="$(cat "$errors")"
   rm -f "$errors"
 
-  if [ -n "$START_ERROR" ]; then log "$START_ERROR"; fi
+  if [ -n "$START_ERROR" ]; then shown printf '%s\n' "$START_ERROR"; fi
 
   return "$status"
 }
@@ -208,10 +303,12 @@ start_on_host_port() {
 }
 
 live_is_healthy() {
-  local port
-  port="$(published_port "$CONTAINER_NAME")"
+  container_running "$CONTAINER_NAME" && wait_healthy "$CONTAINER_NAME" 20
+}
 
-  [ -n "$port" ] && container_running "$CONTAINER_NAME" && wait_healthy "$CONTAINER_NAME" "$port" 20
+# Only what goes wrong is worth showing; on success docker prints the name.
+start_again() {
+  docker start "$CONTAINER_NAME" >/dev/null
 }
 
 # Puts the previous container back under the live name and starts it. Safe to call when nothing is in progress.
@@ -222,7 +319,7 @@ restore_previous() {
   fi
 
   if container_exists "$CONTAINER_NAME" && ! container_running "$CONTAINER_NAME"; then
-    docker start "$CONTAINER_NAME" >/dev/null || log "ERROR: the previous version could not be started again. Its container is '$CONTAINER_NAME'; start it by hand."
+    shown start_again || log "ERROR: the previous version could not be started again. Its container is '$CONTAINER_NAME'; start it by hand."
   fi
 }
 
@@ -234,11 +331,52 @@ rollback_swap() {
   restore_previous
 }
 
+# with_children PID: it and everything it started, the youngest first. The docker command can be a wrapper around the real one, which would go on without it.
+with_children() {
+  local child
+
+  for child in $({ ps -A -o pid= -o ppid= 2>/dev/null || ps -o pid,ppid 2>/dev/null; } | awk -v parent="$1" '$2 == parent { print $1 }' || true); do with_children "$child"; done
+
+  printf '%s\n' "$1"
+}
+
+# ended_within SECONDS PID...: whether all of them ended in that time.
+ended_within() {
+  local until=$((SECONDS + $1))
+  shift
+
+  while kill -0 "$@" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$until" ]; then return 1; fi
+    sleep 0.5
+  done
+}
+
+# A command the recipe part started in the background and names in WORK_PID must not go on when this script ends.
+stop_work() {
+  local pids
+
+  if [ -z "$WORK_PID" ]; then return 0; fi
+
+  pids="$(with_children "$WORK_PID")"
+  WORK_PID=""
+
+  # Not quoted: one id a word.
+  kill $pids 2>/dev/null || true
+  ended_within 10 $pids || kill -9 $pids 2>/dev/null || true
+}
+
 on_exit() {
   local code=$?
 
   trap - EXIT
+  stop_work
+  # Going back is finished whether or not anybody still reads the output: after a lost connection, writing to it would end the script. It is not itself in a pipe, or it would go on
+  # beside the next deployment when this script is killed.
+  exec > >({ cat || cat >/dev/null; } 2>/dev/null) 2>&1
   rollback_swap
+  # What it said is out before the script ends; a bash that cannot wait for that just goes on.
+  exec >/dev/null 2>&1
+  wait "${!:-}" || true
   exit "$code"
 }
 
@@ -263,32 +401,37 @@ recover_interrupted_swap() {
 
   if container_exists "$CONTAINER_NAME" && ! container_running "$CONTAINER_NAME"; then
     log "The running version was found stopped; starting it again."
-    docker start "$CONTAINER_NAME" >/dev/null || true
+    shown start_again || true
   fi
 }
 
 verify_candidate() {
-  local port="" started=0
+  local started=0
 
+  HAS_ANSWERED=0
   remove_container "$CANDIDATE_NAME"
   log "Starting the new version on a temporary port to check it before it replaces anything."
 
   if start_new "$CANDIDATE_NAME" "127.0.0.1::${CONTAINER_PORT}"; then
     started=1
-    port="$(published_port "$CANDIDATE_NAME")"
   fi
 
-  if [ -n "$port" ] && wait_healthy "$CANDIDATE_NAME" "$port"; then
+  if [ "$started" = "1" ] && wait_healthy "$CANDIDATE_NAME" && stays_healthy "$CANDIDATE_NAME"; then
     remove_container "$CANDIDATE_NAME"
     return 0
   fi
 
   # A container that exited at once has no port any more, but is there to say so.
-  if [ "$started" = "1" ]; then explain_unhealthy "$CANDIDATE_NAME" "$port"; fi
+  if [ "$started" = "1" ]; then explain_unhealthy "$CANDIDATE_NAME" "$(published_port "$CANDIDATE_NAME")"; fi
 
   show_logs "$CANDIDATE_NAME"
   remove_container "$CANDIDATE_NAME"
-  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version did not start, or did not answer 'GET ${HEALTH_PATH}' with a success status within ${HEALTH_TIMEOUT_SECONDS} seconds. The version that was running (if any) was left untouched."
+
+  if [ "$HAS_ANSWERED" = "1" ]; then
+    fail_unhealthy "The new version answered 'GET ${HEALTH_PATH}' and then did not keep running. The version that was running (if any) was left untouched."
+  fi
+
+  fail_unhealthy "The new version did not start, or did not answer 'GET ${HEALTH_PATH}' with a success status within ${HEALTH_TIMEOUT_SECONDS} seconds. The version that was running (if any) was left untouched."
 }
 
 record_previous_image_tag() {
@@ -298,6 +441,24 @@ record_previous_image_tag() {
   case "$image" in
     "${IMAGE_REPO}:"*) if [ -n "$IMAGE_REPO" ]; then PREVIOUS_IMAGE_TAG="${image#"${IMAGE_REPO}":}"; fi ;;
   esac
+}
+
+# When Squid writes the Dockerfile, Docker's older builder leaves the image the project was built in without a name, which makes the next build fast. The newest stays; older ones go, only this app's, and
+# none that a container uses. Docker does not always remove the images below one with it; they are then without a name themselves, so it is asked again until nothing changes.
+remove_older_leftovers() {
+  local id older before=""
+
+  while older="$(docker images -q --filter dangling=true --filter "label=squid.app=$CONTAINER_NAME" 2>/dev/null | tail -n +2 || true)" && [ "$older" != "$before" ]; do
+    for id in $older; do docker rmi "$id" >/dev/null 2>&1 || true; done
+
+    before="$older"
+  done
+}
+
+# Docker sends a file of the build folder again only when its size or time changed. The files of an archive can carry the same fixed time in every version, so a
+# change that keeps a file's size would be missed and the old content built again. The layer cache compares contents, so it still works.
+renew_file_times() {
+  shown find "$BUILD_DIR" -type f -exec touch {} + || log "The files' times could not be updated."
 }
 
 # After a successful swap: the images of this app except the running one and the one it replaced (kept for a quick rollback).
@@ -310,6 +471,8 @@ cleanup_images() {
 
     docker rmi "${IMAGE_REPO}:${tag}" >/dev/null 2>&1 || true
   done
+
+  remove_older_leftovers
 }
 
 swap_in() {
@@ -322,9 +485,11 @@ swap_in() {
 
   local started=0
 
+  HAS_ANSWERED=0
+
   if start_on_host_port; then started=1; fi
 
-  if [ "$started" = "1" ] && wait_healthy "$CONTAINER_NAME" "$HOST_PORT"; then
+  if [ "$started" = "1" ] && wait_healthy "$CONTAINER_NAME" && stays_healthy "$CONTAINER_NAME"; then
     SWAP_ACTIVE=0
     remove_container "$PREVIOUS_NAME"
     cleanup_images
@@ -342,13 +507,6 @@ swap_in() {
 
   show_logs "$CONTAINER_NAME"
   remove_container "$CONTAINER_NAME"
-  fail_because "$FAILURE_CODE" "$FAILURE_DETAIL" "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
+  fail_unhealthy "The new version could not take over port ${HOST_PORT}. Any previous version is being restored."
 }
 
-require_docker
-require_http_client
-recover_interrupted_swap
-choose_host_port
-prepare_image
-verify_candidate
-swap_in

@@ -1043,7 +1043,12 @@ public class ProjectServiceProgressionTests : IntegrationTestBase<ProjectService
 
         await ctx.Database.ExecuteSqlRawAsync("INSERT INTO server_task (name, description, queue_time, start_time, completed_time, state, has_warnings_or_errors, server_node_id, project_id, environment_id, duration_seconds, batch_id, json, space_id, concurrency_tag, error_message, business_process_state) SELECT {0} || g, '', now(), now(), now(), CASE WHEN g % 7 = 0 THEN 'Failed' ELSE 'Success' END, false, {2}, 0, 0, 1, 0, {3}, 1, '', '', '' FROM generate_series(1, {1}) g", marker, deploymentCount, Guid.Empty, "{}").ConfigureAwait(false);
 
+        // Without statistics PostgreSQL takes these tables for nearly empty and reads them row by row; a running server's autovacuum gathers them by itself.
+        await ctx.Database.ExecuteSqlRawAsync("ANALYZE release, server_task").ConfigureAwait(false);
+
         await ctx.Database.ExecuteSqlRawAsync("INSERT INTO deployment (name, task_id, space_id, channel_id, project_id, release_id, environment_id, machine_id, json, deployed_by, deployed_to_machine_ids, created_date) SELECT 'bulk', t.id, 1, r.channel_id, {1}, r.id, ({2})[1 + t.n % 3], 0, {3}, 0, '', r.created_date + make_interval(mins => 1 + (t.n - 1) / {4}) FROM (SELECT id, CAST(substring(name FROM length({0}) + 1) AS int) AS n FROM server_task WHERE name LIKE {0} || '%') t JOIN (SELECT id, channel_id, created_date, CAST(substring(version FROM length({0}) + 1) AS int) AS g FROM release WHERE project_id = {1}) r ON r.g = ((t.n - 1) % {4}) + 1", marker, seed.ProjectId, seed.EnvironmentIds, "{}", releaseCount).ConfigureAwait(false);
+
+        await ctx.Database.ExecuteSqlRawAsync("ANALYZE deployment").ConfigureAwait(false);
     }
 
     private async Task<List<int>> QueryCurrentDeploymentIdsAsync(int projectId)

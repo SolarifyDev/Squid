@@ -41,4 +41,13 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Starts an HttpListener on a port nothing else took. Shared with the E2E tests of the Linux agent, which test it. -->
+    <Compile Include="..\Squid.LinuxTentacleE2ETests\Infrastructure\LoopbackHttpListener.cs" Link="Support\LoopbackHttpListener.cs" />
+    <!-- A real Git server on this machine. Shared with the unit tests of the Git module, which test it; the E2E tests take it from here. -->
+    <Compile Include="..\Squid.UnitTests\Services\Publishing\OwnSteps\PublishedStepsSample.cs" Link="Support\PublishedStepsSample.cs" />
+    <None Include="..\Fixtures\PublishedSteps\*.json" Link="Fixtures\PublishedSteps\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\Squid.UnitTests\Services\Git\GitHttpsServer.cs" Link="Support\GitHttpsServer.cs" />
+  </ItemGroup>
+
 </Project>
