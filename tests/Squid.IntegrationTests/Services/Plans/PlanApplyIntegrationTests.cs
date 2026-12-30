@@ -28,6 +28,8 @@ using Squid.Message.Enums;
 using Squid.Message.Enums.AiAgents;
 using Squid.Message.Enums.Plans;
 using Squid.Message.Models.Plans;
+using Squid.Message.Commands.ProjectTriggers;
+using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.Plans;
 
 namespace Squid.IntegrationTests.Services.Plans;
@@ -385,6 +387,111 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
         (await SnapshotAsync()).ShouldBe(before);
     }
 
+    [Fact]
+    public async Task TriggerWithProjectRefAndConcreteProtectedEnvironment_SurfacesDetailsAndProtectedRiskAndApplies()
+    {
+        var lifecycle = await SeedAsync();
+        await EnsureAllowedUserAccountAsync();
+        var protectedEnvId = await Run<SquidDbContext, int>(async db =>
+        {
+            var env = new Squid.Core.Persistence.Entities.Deployments.Environment
+            {
+                SpaceId = 1, Name = "Production", Slug = $"prod-{Guid.NewGuid():N}", IsProtected = true
+            };
+            db.Add(env);
+            await db.SaveChangesAsync();
+            return env.Id;
+        });
+
+        var operations = new List<PlanOperationDto>
+        {
+            CreateGroup("grp", $"grp-{Guid.NewGuid():N}"),
+            CreateProject("proj", lifecycle, $"proj-{Guid.NewGuid():N}"),
+            Op("trg", "ProjectTrigger_Create", new
+            {
+                spaceId = 1,
+                projectId = new JsonObject { ["$ref"] = "proj", ["path"] = "/id" },
+                name = "Prod Auto Deploy",
+                triggerType = ProjectTriggerTypes.DeploymentTarget,
+                actionType = ProjectTriggerActions.AutoDeploy,
+                configuration = new { schemaVersion = 1, environmentIds = new[] { protectedEnvId }, tags = new[] { "web" } }
+            })
+        };
+
+        var plan = await PreviewAsync(operations, entry: CallerOrigin.Mcp);
+
+        plan.Risk.ShouldBe(ChangeRisk.High);
+        plan.Operations[2].RiskReasons.ShouldContain(r => r.Code == PlanRiskReasonDto.ProtectedEnvironment && r.EnvironmentId == protectedEnvId);
+        plan.Operations[2].Details.ShouldContain(d => d.Contains("Prod Auto Deploy"));
+        plan.Operations[2].Details.ShouldContain(d => d.Contains("Production"));
+
+        var planId = Payload(plan).Id;
+        var applied = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "resend"; }), entry: CallerOrigin.Mcp);
+
+        applied.Status.ShouldBe(PlanApplyStatus.Applied, Errors(applied));
+        applied.Operations[2].Status.ShouldBe(PlanOperationStatus.Applied);
+    }
+
+    [Fact]
+    public async Task TriggerWithEnvRefResolvingToProtectedEnvironment_StopsForReconfirmationEvenOnHighPlan()
+    {
+        var lifecycle = await SeedAsync();
+        await EnsureAllowedUserAccountAsync();
+        var projectId = 0;
+        var protectedEnvId = 0;
+        await Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            var builder = new TestDataBuilder(repository, unitOfWork);
+            var env = await builder.CreateEnvironmentAsync($"Production-{Guid.NewGuid():N}");
+            env.IsProtected = true;
+            var group = await builder.CreateProjectGroupAsync($"g-{Guid.NewGuid():N}");
+            var varSet = await builder.CreateVariableSetAsync();
+            var project = await builder.CreateProjectAsync(varSet.Id, 0, group.Id, lifecycle);
+            await unitOfWork.SaveChangesAsync();
+            projectId = project.Id;
+            protectedEnvId = env.Id;
+        });
+
+        // Step 0 updates the already-protected environment (returning its id as a $ref); step 1 creates a trigger
+        // referencing that environment via $ref, so preview did not see the protected environment on step 1.
+        var operations = new List<PlanOperationDto>
+        {
+            Rename("env", protectedEnvId),
+            Op("trg", "ProjectTrigger_Create", new
+            {
+                spaceId = 1,
+                projectId,
+                name = "Hidden Prod Trigger",
+                triggerType = ProjectTriggerTypes.DeploymentTarget,
+                actionType = ProjectTriggerActions.AutoDeploy,
+                configuration = new
+                {
+                    schemaVersion = 1,
+                    environmentIds = new object[] { new JsonObject { ["$ref"] = "env", ["path"] = "/environment/id" } }
+                }
+            })
+        };
+
+        var plan = await PreviewAsync(operations, entry: CallerOrigin.Mcp);
+
+        plan.Risk.ShouldBe(ChangeRisk.High);
+        plan.Operations[1].RiskReasons.ShouldBeEmpty();
+
+        var planId = Payload(plan).Id;
+        var applied = await ApplyAsync(Apply(plan, operations, c => { c.ConfirmedPlanId = planId; c.ConfirmationMethod = "resend"; }), entry: CallerOrigin.Mcp);
+
+        applied.Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
+        applied.Operations[1].Status.ShouldBe(PlanOperationStatus.Failed);
+        applied.Operations[1].Errors.ShouldHaveSingleItem().Code.ShouldBe(PlanConfirmationRequiredException.ErrorKind);
+    }
+
+    private async Task EnsureAllowedUserAccountAsync()
+    {
+        if (await ScalarAsync<long>($"SELECT count(*) FROM user_account WHERE id = {Allowed}") > 0) return;
+
+        await ExecuteSqlAsync($"INSERT INTO user_account (id, user_name, normalized_user_name, display_name, password_hash, is_disabled, is_system, must_change_password, created_date, created_by, last_modified_date, last_modified_by) VALUES ({Allowed}, 'plan-user', 'PLAN-USER', 'Plan User', '', false, false, false, now(), 0, now(), 0)");
+    }
+
     // One whole character of the signature changed (its last character also carries padding bits a decoder ignores).
     private static string Tampered(string token) => token[..^10] + (token[^10] == 'A' ? 'B' : 'A') + token[^9..];
 
@@ -441,6 +548,7 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
         ["Environment_Update"] = new(typeof(UpdateEnvironmentCommand), "PUT", typeof(UpdateEnvironmentResponse)),
         ["Environment_Delete"] = new(typeof(DeleteEnvironmentsCommand), "DELETE", typeof(DeleteEnvironmentsResponse)),
         ["Machine_CreateSshRegistration"] = new(typeof(RegisterSshCommand), "POST", typeof(RegisterMachineResponse)),
+        ["ProjectTrigger_Create"] = new(typeof(CreateProjectTriggerCommand), "POST", typeof(CreateProjectTriggerResponse)),
         ["Plan_Apply"] = new(typeof(ApplyPlanCommand), "POST", typeof(ApplyPlanResponse))
     };
 
@@ -472,7 +580,7 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
 
     public enum Credential { Session, UserKey }
 
-    private Task<PlanDto> PreviewAsync(List<PlanOperationDto> operations) => AsCallerAsync(Allowed, Credential.Session, null, async () =>
+    private Task<PlanDto> PreviewAsync(List<PlanOperationDto> operations, CallerOrigin? entry = null) => AsCallerAsync(new CallerSetup(Allowed, Credential.Session, null, entry), async () =>
     {
         var response = await Run<IMediator, CreatePlanResponse>(m => m.RequestAsync<CreatePlanRequest, CreatePlanResponse>(new CreatePlanRequest { SpaceId = 1, Operations = operations }), builder => AsCaller(builder, Allowed));
 

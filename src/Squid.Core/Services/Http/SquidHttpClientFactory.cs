@@ -3,29 +3,194 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Squid.Core.Services.Deployments.ExternalFeeds;
 
 namespace Squid.Core.Services.Http;
 
 /// <summary>
-/// Dedicated HTTP clients for external package feeds and container registries: redirects are disabled so a hostile
-/// feed/registry cannot redirect Squid to cloud metadata or internal endpoints, and DNS answers are validated before connecting.
+/// Dedicated HTTP clients for external package feeds and container registries: automatic redirects are disabled so redirect hops can be
+/// validated individually without leaking credentials across origins, and DNS answers are validated before connecting.
 /// </summary>
 public static class ExternalFeedHttpClient
 {
     public const string Name = "external-feed";
     public const string PublicOnlyName = "external-feed-public";
+    internal const int MaxRedirects = 5;
 
     public static SocketsHttpHandler CreateHandler(bool publicOnly = false) => new()
     {
         AllowAutoRedirect = false,
         UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        ConnectCallback = (context, ct) => ConnectAsync(context.DnsEndPoint, publicOnly, ct)
+        ConnectCallback = (context, ct) => ConnectAsync(context, publicOnly, ct)
     };
 
-    private static async ValueTask<Stream> ConnectAsync(DnsEndPoint endPoint, bool publicOnly, CancellationToken ct)
+    /// <summary>
+    /// Issues a GET request and follows up to <see cref="MaxRedirects"/> redirects hop-by-hop, re-validating every hop's scheme, host,
+    /// and address policy, and never forwarding <c>Authorization</c> headers across origins.
+    /// </summary>
+    internal static async Task<HttpResponseMessage> GetFollowingRedirectsAsync(
+        ISquidHttpClientFactory httpClientFactory,
+        Uri initialUri,
+        TimeSpan timeout,
+        Dictionary<string, string> headers,
+        bool publicOnly,
+        CancellationToken ct,
+        Uri credentialOrigin = null)
     {
-        var addresses = IPAddress.TryParse(endPoint.Host, out var literal)
+        var authOrigin = credentialOrigin ?? initialUri;
+        var currentUri = initialUri;
+        var currentPublicOnly = publicOnly || !DockerRegistryAuthHelper.IsSameOrigin(authOrigin, currentUri);
+
+        for (var hop = 0; ; hop++)
+        {
+            var sameAuthOrigin = DockerRegistryAuthHelper.IsSameOrigin(authOrigin, currentUri);
+            var hopHeaders = sameAuthOrigin ? headers : StripAuthorization(headers);
+            var client = CreateClient(httpClientFactory, timeout, headers: null, currentPublicOnly);
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+
+            if (hopHeaders != null)
+            {
+                foreach (var (key, value) in hopHeaders)
+                    request.Headers.TryAddWithoutValidation(key, value);
+            }
+
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+
+            if (!IsRedirect(response.StatusCode) || response.Headers.Location == null || hop >= MaxRedirects)
+                return response;
+
+            var location = response.Headers.Location;
+            var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+
+            if (!IsAllowedRedirectTarget(authOrigin, currentUri, nextUri, publicOnly))
+                return response;
+
+            response.Dispose();
+            currentUri = nextUri;
+            currentPublicOnly = publicOnly || !IsSameHost(authOrigin, nextUri);
+        }
+    }
+
+    internal static bool IsAllowedRedirectTarget(Uri initialUri, Uri currentUri, Uri nextUri, bool publicOnly)
+    {
+        if (nextUri == null || !nextUri.IsAbsoluteUri || !string.IsNullOrEmpty(nextUri.UserInfo))
+            return false;
+
+        if (!nextUri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && !nextUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (currentUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && nextUri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var host = NormalizeHost(nextUri.DnsSafeHost);
+        if (string.IsNullOrWhiteSpace(host))
+            return false;
+
+        var requirePublic = publicOnly || !IsSameHost(initialUri, nextUri);
+
+        if (requirePublic)
+        {
+            if (IsLocalhostName(host))
+                return false;
+
+            return !IPAddress.TryParse(host, out var publicCandidate) || RestrictedAddresses.IsPublic(publicCandidate);
+        }
+
+        return !IPAddress.TryParse(host, out var candidate) || !RestrictedAddresses.IsRestricted(candidate);
+    }
+
+    private static HttpClient CreateClient(
+        ISquidHttpClientFactory httpClientFactory, TimeSpan timeout, Dictionary<string, string> headers, bool publicOnly) =>
+        httpClientFactory is IExternalFeedHttpClientFactory safe
+            ? safe.CreateExternalFeedClient(timeout: timeout, headers: headers, publicOnly: publicOnly)
+            : httpClientFactory.CreateClient(timeout: timeout, headers: headers);
+
+    private static Dictionary<string, string> StripAuthorization(Dictionary<string, string> headers)
+    {
+        if (headers == null || headers.Count == 0)
+            return null;
+
+        Dictionary<string, string> filtered = null;
+
+        foreach (var (key, value) in headers)
+        {
+            if (string.Equals(key, "Authorization", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            filtered ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            filtered[key] = value;
+        }
+
+        return filtered;
+    }
+
+    private static bool IsRedirect(HttpStatusCode statusCode) => statusCode is
+        HttpStatusCode.MovedPermanently or
+        HttpStatusCode.Found or
+        HttpStatusCode.SeeOther or
+        HttpStatusCode.TemporaryRedirect or
+        HttpStatusCode.PermanentRedirect;
+
+    private static bool IsSameHost(Uri left, Uri right) =>
+        left != null && right != null
+        && string.Equals(NormalizeHost(left.DnsSafeHost), NormalizeHost(right.DnsSafeHost), StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLocalhostName(string host) =>
+        string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeHost(string host) =>
+        host?.Trim().Trim('[', ']').TrimEnd('.');
+
+    private static bool IsProxyConnection(DnsEndPoint endPoint, Uri targetUri)
+    {
+        if (targetUri == null)
+            return false;
+
+        var endPointHost = NormalizeHost(endPoint.Host);
+        var targetHost = NormalizeHost(targetUri.DnsSafeHost);
+
+        return !string.Equals(endPointHost, targetHost, StringComparison.OrdinalIgnoreCase)
+            || endPoint.Port != targetUri.Port;
+    }
+
+    private static void ValidateProxiedTarget(Uri targetUri, bool publicOnly)
+    {
+        var host = NormalizeHost(targetUri.DnsSafeHost);
+
+        if (publicOnly && IsLocalhostName(host))
+            throw new HttpRequestException($"Blocked connection to restricted address for host '{host}'.");
+
+        if (!IPAddress.TryParse(host, out var literal))
+            return;
+
+        var allowed = publicOnly
+            ? RestrictedAddresses.IsPublic(literal)
+            : !RestrictedAddresses.IsRestricted(literal);
+
+        if (!allowed)
+            throw new HttpRequestException($"Blocked connection to restricted address for host '{host}'.");
+    }
+
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, bool publicOnly, CancellationToken ct)
+    {
+        var endPoint = context.DnsEndPoint;
+        var targetUri = context.InitialRequestMessage?.RequestUri;
+
+        if (IsProxyConnection(endPoint, targetUri))
+        {
+            ValidateProxiedTarget(targetUri, publicOnly);
+            var proxyAddresses = IPAddress.TryParse(NormalizeHost(endPoint.Host), out var proxyLiteral)
+                ? [proxyLiteral]
+                : await Dns.GetHostAddressesAsync(endPoint.Host, ct).ConfigureAwait(false);
+            return await ConnectToAddressesAsync(proxyAddresses, endPoint, ct).ConfigureAwait(false);
+        }
+
+        var addresses = IPAddress.TryParse(NormalizeHost(endPoint.Host), out var literal)
             ? [literal]
             : await Dns.GetHostAddressesAsync(endPoint.Host, ct).ConfigureAwait(false);
 
@@ -36,9 +201,14 @@ public static class ExternalFeedHttpClient
         if (allowed.Length == 0)
             throw new HttpRequestException($"Blocked connection to restricted address for host '{endPoint.Host}'.");
 
+        return await ConnectToAddressesAsync(allowed, endPoint, ct).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<Stream> ConnectToAddressesAsync(IPAddress[] addresses, DnsEndPoint endPoint, CancellationToken ct)
+    {
         Exception lastError = null;
 
-        foreach (var address in allowed)
+        foreach (var address in addresses)
         {
             var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
 

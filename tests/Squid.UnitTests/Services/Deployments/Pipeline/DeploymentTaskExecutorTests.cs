@@ -32,11 +32,11 @@ public class DeploymentTaskExecutorTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task DefaultDelivery_ResumesOnlyHostShutdownPauses(bool isTriggerTask, bool resumeOnRedelivery)
+    [InlineData(false, false, true)]  // pre-upgrade / manual paused task resumes automatically on default 2-arg redelivery
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]  // trigger task waits for explicit resume unless paused by host shutdown
+    [InlineData(true, true, true)]
+    public async Task DefaultDelivery_PreservesPreUpgradeAutoResumeAndProtectsTriggerPauses(bool isTriggerTask, bool resumeOnRedelivery, bool shouldRun)
     {
         var task = TaskWithState(TaskState.Paused);
         task.IsTriggerTask = isTriggerTask;
@@ -46,8 +46,8 @@ public class DeploymentTaskExecutorTests
         await executor.ProcessAsync(task.Id, CancellationToken.None);
 
         _phase.Verify(p => p.ExecuteAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<CancellationToken>()),
-            resumeOnRedelivery ? Times.Once() : Times.Never());
-        if (!resumeOnRedelivery) _completion.VerifyNoOtherCalls();
+            shouldRun ? Times.Once() : Times.Never());
+        if (!shouldRun) _completion.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -186,8 +186,8 @@ public class DeploymentTaskExecutorTests
         var call = (MethodCallExpression)delivery.Body;
 
         call.Method.Name.ShouldBe(nameof(IDeploymentTaskExecutor.ProcessAsync));
-        call.Arguments.Count.ShouldBe(3);
-        Expression.Lambda<Func<bool>>(call.Arguments[2]).Compile()().ShouldBe(resume);
+        call.Arguments.Count.ShouldBe(resume ? 3 : 2);
+        if (resume) Expression.Lambda<Func<bool>>(call.Arguments[2]).Compile()().ShouldBeTrue();
         _tasks.Verify(t => t.SetJobIdAsync(task.Id, "slot-job", It.IsAny<CancellationToken>()), Times.Once);
         task.State = TaskState.Paused;
         _tasks.Setup(t => t.HasActiveTaskWithTagAsync(task.ConcurrencyTag, task.Id, It.IsAny<CancellationToken>()))
@@ -197,7 +197,8 @@ public class DeploymentTaskExecutorTests
 
         await delivery.Compile()(executor);
 
-        _phase.Verify(p => p.ExecuteAsync(It.Is<DeploymentTaskContext>(ctx => ctx.ServerTaskId == task.Id), It.IsAny<CancellationToken>()), resume ? Times.Once() : Times.Never());
+        var expectedRuns = resume || !isTriggerTask ? Times.Once() : Times.Never();
+        _phase.Verify(p => p.ExecuteAsync(It.Is<DeploymentTaskContext>(ctx => ctx.ServerTaskId == task.Id), It.IsAny<CancellationToken>()), expectedRuns);
     }
 
     private Func<Expression<Func<IDeploymentTaskExecutor, Task>>> CaptureDeferredDelivery()

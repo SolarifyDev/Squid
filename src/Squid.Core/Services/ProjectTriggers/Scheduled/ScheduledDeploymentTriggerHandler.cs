@@ -11,7 +11,7 @@ namespace Squid.Core.Services.ProjectTriggers.Scheduled;
 
 public sealed class ScheduledDeploymentTriggerHandler(
     ITriggerActionDataProvider data, ITriggerDeploymentHistory history, ITriggerReleasePackageResolver packages)
-    : IProjectTriggerHandler, IProjectTriggerPollingSource
+    : IProjectTriggerHandler, IProjectTriggerPollingSource, IProjectTriggerWriteValidator
 {
     internal const string ScheduleSourceKey = "schedule";
 
@@ -45,6 +45,9 @@ public sealed class ScheduledDeploymentTriggerHandler(
                 break;
             case ProjectTriggerActions.DeployNewRelease when config.ChannelId.HasValue
                 && config.SourceEnvironmentId == null && config.ShouldRedeploy == null:
+                if (!await data.IsFirstPhaseEnvironmentAsync(definition.SpaceId, definition.ProjectId,
+                        config.ChannelId.Value, config.DestinationEnvironmentId, ct).ConfigureAwait(false))
+                    throw new ProjectTriggerConfigurationException("Select an environment in the first phase of the channel lifecycle.");
                 break;
             case ProjectTriggerActions.DeployLatestReleaseToEnvironment when config.ChannelId.HasValue && config.SourceEnvironmentId == null:
                 if (!await data.IsFirstPhaseEnvironmentAsync(definition.SpaceId, definition.ProjectId,
@@ -62,6 +65,22 @@ public sealed class ScheduledDeploymentTriggerHandler(
             RequiresReleaseView: definition.ActionType == ProjectTriggerActions.DeployLatestReleaseToEnvironment,
             RequiresDestinationHistoryRead: definition.ActionType is ProjectTriggerActions.DeployLatestRelease or ProjectTriggerActions.DeployLatestReleaseToEnvironment
                 && config.ShouldRedeploy != true);
+    }
+
+    public async Task ValidateForWriteAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    {
+        if (definition.ActionType != ProjectTriggerActions.DeployNewRelease) return;
+
+        var config = ReadConfiguration(definition.ConfigurationJson);
+
+        try
+        {
+            await packages.LoadInputsAsync(definition, new TriggerActionPlan { ChannelId = config.ChannelId }, ct).ConfigureAwait(false);
+        }
+        catch (TriggerActionRejectedException ex)
+        {
+            throw new ProjectTriggerConfigurationException(ex.Message);
+        }
     }
 
     public TriggerResourceScope TryExtractScope(ProjectTriggerDefinition definition)
@@ -265,6 +284,10 @@ public sealed class ScheduledDeploymentTriggerHandler(
     internal async Task<string> DestinationSkipReasonAsync(ProjectTriggerDefinition definition,
         ScheduledDeploymentTriggerConfiguration config, TriggerActionPlan plan, CancellationToken ct)
     {
+        if (plan.ReleaseId is > 0 && await data.HasActiveDeploymentAsync(
+                definition.SpaceId, definition.ProjectId, config.DestinationEnvironmentId, plan.ReleaseId.Value, ct).ConfigureAwait(false))
+            return "A deployment of this release to the destination environment is already active.";
+
         if (config.ShouldRedeploy == true) return null;
 
         var current = await history.FindLatestSuccessfulAsync(definition.SpaceId, definition.ProjectId,

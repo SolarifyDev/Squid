@@ -53,7 +53,7 @@ public class ExternalFeedTriggerTests
         initial.Occurrences.ShouldBeEmpty();
         EvidenceVersion(initial.NextCursor).ShouldBe("1.0.0");
         initial.NextDueAt.ShouldBe(Now.AddMinutes(1));
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
         ReturnVersions("event", "1.2.0", "latest", "3.0.0", "1.10.0", "1.9.0", "1.10.0");
         ReturnVersions("web", "1.8.0", "1.0.0");
@@ -75,8 +75,8 @@ public class ExternalFeedTriggerTests
             .ShouldBe(new[] { ("Observed", "event", "1.10.0") });
         plan.PackageReferenceFingerprint.ShouldNotBeNullOrWhiteSpace();
         await Resolver(db).ValidateAsync(definition, plan, default);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "web", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "web", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
     }
 
@@ -138,7 +138,7 @@ public class ExternalFeedTriggerTests
         result.Occurrences.ShouldBeEmpty();
         result.NextCursor.ShouldBe(initial.NextCursor);
         result.NextDueAt.ShouldBe(Now.AddMinutes(2));
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
         _versions.VerifyNoOtherCalls();
     }
 
@@ -160,8 +160,8 @@ public class ExternalFeedTriggerTests
 
         duplicate.Occurrences.ShouldBeEmpty();
         duplicate.NextCursor.ShouldBe(result.NextCursor);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "web", It.IsAny<CancellationToken>()), Times.Once);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(3));
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "web", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(3));
         _versions.VerifyNoOtherCalls();
     }
 
@@ -357,7 +357,7 @@ public class ExternalFeedTriggerTests
         await Should.ThrowAsync<PermissionDeniedException>(() => trigger.EvaluateAsync(Definition(), observation, null, default));
 
         _feeds.Verify(f => f.GetFeedByIdAsync(6, It.IsAny<CancellationToken>()), Times.Once);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
     }
 
@@ -366,7 +366,7 @@ public class ExternalFeedTriggerTests
     {
         using var db = await SeedAsync();
         var trigger = Trigger(db);
-        _versions.Setup(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()))
+        _versions.Setup(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()))
             .ReturnsAsync(FeedVersionListing.Failed([], "Registry unavailable"));
 
         var error = await Should.ThrowAsync<InvalidOperationException>(() => trigger.PollAsync(Definition(), null, Now, default));
@@ -376,7 +376,7 @@ public class ExternalFeedTriggerTests
 
         retry.Occurrences.ShouldBeEmpty();
         EvidenceVersion(retry.NextCursor).ShouldBe("1.0.0");
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
         _versions.VerifyNoOtherCalls();
     }
 
@@ -393,7 +393,7 @@ public class ExternalFeedTriggerTests
         var observation = await trigger.PollAsync(Definition(), baseline.NextCursor, Now.AddMinutes(1), default);
         ReturnVersions("web", "3.0.0");
         if (queryFails)
-            _versions.Setup(v => v.ReadAllVersionsAsync(6, "web", It.IsAny<CancellationToken>()))
+            _versions.Setup(v => v.ReadCompleteVersionsAsync(6, "web", It.IsAny<CancellationToken>()))
                 .ReturnsAsync(FeedVersionListing.Failed([], "Dependency feed unavailable"));
 
         var error = await Should.ThrowAsync<TriggerActionRejectedException>(() => trigger.EvaluateAsync(Definition(), observation, baseline.NextCursor, default));
@@ -445,8 +445,8 @@ public class ExternalFeedTriggerTests
         result.Occurrences.ShouldBeEmpty();
         result.NextCursor.ShouldNotBe(baseline.NextCursor);
         EvidenceVersion(result.NextCursor).ShouldBe("1.9.0");
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "replacement", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "replacement", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
     }
 
@@ -477,7 +477,7 @@ public class ExternalFeedTriggerTests
 
         await Should.ThrowAsync<InvalidOperationException>(() => trigger.EvaluateAsync(Definition(), observation, null, default));
 
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Once);
         _versions.VerifyNoOtherCalls();
     }
 
@@ -498,7 +498,7 @@ public class ExternalFeedTriggerTests
 
         var plan = result.Occurrences.ShouldHaveSingleItem().Action;
         plan.SelectedPackages.Single(p => p.ActionName == "Dependency").Version.ShouldBe("1.1.0");
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "event", It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [Theory]
@@ -539,7 +539,7 @@ public class ExternalFeedTriggerTests
         var duplicate = await PollAndEvaluate(trigger, definition, result.NextCursor, Now.AddMinutes(2));
         duplicate.Occurrences.ShouldBeEmpty();
         duplicate.NextCursor.ShouldBe(result.NextCursor);
-        _versions.Verify(v => v.ReadAllVersionsAsync(6, "dependency", It.IsAny<CancellationToken>()), Times.Once);
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(6, "dependency", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -573,7 +573,7 @@ public class ExternalFeedTriggerTests
         ReturnVersions("web", "1.0.0");
         var baseline = await PollAndEvaluate(trigger, definition, null, Now);
         ReturnVersions("event", "1.2.0");
-        _versions.Setup(v => v.ReadAllVersionsAsync(6, "web", It.IsAny<CancellationToken>()))
+        _versions.Setup(v => v.ReadCompleteVersionsAsync(6, "web", It.IsAny<CancellationToken>()))
             .ReturnsAsync(FeedVersionListing.Failed([], "Second feed unavailable"));
 
         var error = await Should.ThrowAsync<InvalidOperationException>(() => trigger.PollAsync(definition,
@@ -719,7 +719,7 @@ public class ExternalFeedTriggerTests
     }
 
     private void ReturnVersions(string package, params string[] versions) =>
-        _versions.Setup(v => v.ReadAllVersionsAsync(6, package, It.IsAny<CancellationToken>()))
+        _versions.Setup(v => v.ReadCompleteVersionsAsync(6, package, It.IsAny<CancellationToken>()))
             .ReturnsAsync(FeedVersionListing.Of(versions.ToList()));
 
     private ExternalFeedTriggerHandler Trigger(SquidDbContext db)

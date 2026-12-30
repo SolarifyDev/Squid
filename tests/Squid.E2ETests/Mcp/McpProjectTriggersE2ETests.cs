@@ -369,7 +369,7 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
         appliedProjectPlan["status"]!.GetValue<string>().ShouldBe("Applied");
         appliedProjectPlan["operations"]![1]!["data"]!["id"]!.GetValue<int>().ShouldBeGreaterThan(0);
 
-        // 2. Chain CreateEnvironment -> CreateProjectTrigger (configuration.destinationEnvironmentId is $ref)
+        // 2. Chain CreateEnvironment -> CreateProjectTrigger (configuration.environmentIds[0] is $ref)
         var envSlug = $"ref-env-{Guid.NewGuid():N}";
         var envTriggerPlan = await PreviewAsync(client, McpTools.PreviewPlan, new
         {
@@ -383,21 +383,18 @@ public class McpProjectTriggersE2ETests : IClassFixture<KestrelApiHostE2EFixture
                 },
                 new
                 {
-                    @ref = "sched",
+                    @ref = "auto",
                     operationId = "ProjectTrigger_CreateProjectTrigger",
                     body = new
                     {
                         projectId = _world.ProjectId,
-                        name = "Scheduled for new env",
-                        triggerType = ProjectTriggerTypes.Scheduled,
-                        actionType = ProjectTriggerActions.DeployNewRelease,
+                        name = "Auto deploy for new env",
+                        triggerType = ProjectTriggerTypes.DeploymentTarget,
+                        actionType = ProjectTriggerActions.AutoDeploy,
                         configuration = new
                         {
                             schemaVersion = 1,
-                            channelId = _world.ChannelId,
-                            destinationEnvironmentId = new Dictionary<string, string> { ["$ref"] = "env", ["path"] = "/environment/id" },
-                            timeZoneId = "UTC",
-                            schedule = new { type = "CronExpression", expression = "0 0 4 * * *" }
+                            environmentIds = new object[] { new Dictionary<string, string> { ["$ref"] = "env", ["path"] = "/environment/id" } }
                         }
                     }
                 }

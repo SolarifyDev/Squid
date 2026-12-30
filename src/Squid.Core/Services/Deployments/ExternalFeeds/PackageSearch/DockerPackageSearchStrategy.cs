@@ -80,7 +80,7 @@ public class DockerPackageSearchStrategy(ISquidHttpClientFactory httpClientFacto
 
     private async Task<List<string>> TrySearchWithBearerTokenAsync(ExternalFeed feed, string catalogUrl, HttpResponseMessage challengeResponse, string query, int take, CancellationToken ct)
     {
-        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, "registry:catalog:*", out var tokenEndpoint))
+        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, new Uri(catalogUrl), "registry:catalog:*", out var tokenEndpoint))
             return null;
 
         var tokenResult = await DockerRegistryAuthHelper.RequestBearerTokenAsync(httpClientFactory, tokenEndpoint, feed.Username, feed.Password, ct).ConfigureAwait(false);

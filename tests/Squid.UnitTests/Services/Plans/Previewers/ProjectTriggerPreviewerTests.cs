@@ -316,13 +316,73 @@ public class ProjectTriggerPreviewerTests
 
         touched.ShouldBeEmpty();
         preview.Blockers.ShouldBeEmpty();
-        preview.Details.ShouldContain(d => d.Contains("Deferred Trigger") && d.Contains("validated when the plan is applied"));
+        preview.Details.ShouldContain(d => d.Contains("Deferred Trigger"));
+        preview.Details.ShouldContain(d => d.Contains("0 0 2 * * *"));
+        preview.Details.ShouldContain(d => d.Contains("validated when the plan is applied"));
 
         var configRefStamp = await previewer.StampAsync(command, [new PlanReferenceSite("/configuration/destinationEnvironmentId", "env", "/id")], CancellationToken.None);
         var projectRefStamp = await previewer.StampAsync(command, [new PlanReferenceSite("/projectId", "proj", "/id")], CancellationToken.None);
 
         configRefStamp.ShouldBeNull();
         projectRefStamp.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DeferredProjectId_StillSurfacesConcreteProtectedEnvironmentAndDetails()
+    {
+        var command = new CreateProjectTriggerCommand
+        {
+            SpaceId = 1,
+            ProjectId = 0,
+            Name = "Auto deploy prod on ref project",
+            TriggerType = ProjectTriggerTypes.DeploymentTarget,
+            ActionType = ProjectTriggerActions.AutoDeploy,
+            Configuration = JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                environmentIds = new[] { 20 },
+                tags = new[] { "web" },
+                shouldRedeploy = false
+            })
+        };
+
+        var preview = new PlanOperationPreviewDto
+        {
+            Deferred = [new PlanIssueDto { Code = PlanIssueCodes.UnresolvedReference, Field = "/projectId" }]
+        };
+
+        var touched = await new CreateProjectTriggerPreviewer(BuildService()).PreviewAsync(command, preview, CancellationToken.None);
+
+        touched.ShouldBe([20]);
+        preview.Blockers.ShouldBeEmpty();
+        preview.Details.ShouldContain(d => d.Contains("Auto deploy prod on ref project"));
+        preview.Details.ShouldContain(d => d.Contains("Production"));
+        preview.Details.ShouldContain(d => d.Contains("Target tags: web"));
+        preview.Details.ShouldContain(d => d.Contains("validated when the plan is applied"));
+    }
+
+    [Fact]
+    public void UpdatePreview_SplitsLongBeforeAndAfterSoNewValueIsNeverTruncatedAway()
+    {
+        var longBefore = new string('a', 380);
+        var afterValue = "https://git.example.com/org/new-repo.git";
+        var preview = new ProjectTriggerPreviewDto
+        {
+            Operation = "Update",
+            ProjectId = 41,
+            ProjectName = "Shop",
+            TriggerId = 7,
+            Revision = 2,
+            Name = "Git Trigger",
+            TriggerType = ProjectTriggerTypes.GitRepository,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            Changes = [new ProjectTriggerPreviewChangeDto("Git repositories", longBefore, afterValue)]
+        };
+
+        var details = ProjectTriggerPreviewerBase<UpdateProjectTriggerCommand>.DetailsOf(preview).ToList();
+
+        details.ShouldContain(d => d.Contains("Git repositories (before)") && d.Contains(longBefore));
+        details.ShouldContain(d => d.Contains("Git repositories (after)") && d.Contains(afterValue));
     }
 
     [Fact]

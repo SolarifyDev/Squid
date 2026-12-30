@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Net.Http;
 using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence;
 using Squid.Core.Persistence.Db;
@@ -227,7 +228,7 @@ public class TriggerReleasePackageResolverTests
     public async Task PreparePropagatesAnIncompleteVersionListing()
     {
         using var db = await SeedAsync();
-        _versions.Setup(s => s.ReadAllVersionsAsync(6, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        _versions.Setup(s => s.ReadCompleteVersionsAsync(6, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(FeedVersionListing.Failed([], "Registry unavailable"));
 
         var error = await Should.ThrowAsync<TriggerActionRejectedException>(() =>
@@ -236,6 +237,19 @@ public class TriggerReleasePackageResolverTests
         error.Message.ShouldContain("Registry unavailable");
         _versions.Verify(s => s.ListVersionsAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(),
             It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PrepareThrowsRetryableExceptionOnTransientFeedFailure()
+    {
+        using var db = await SeedAsync();
+        _versions.Setup(s => s.ReadCompleteVersionsAsync(6, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FeedVersionListing.Failed([], "HTTP 503 Service Unavailable", isTransient: true));
+
+        var error = await Should.ThrowAsync<HttpRequestException>(() =>
+            Resolver(db).PrepareAsync(ExternalFeedDefinition, new() { ChannelId = 2 }, default));
+
+        error.Message.ShouldContain("HTTP 503");
     }
 
     private TriggerReleasePackageResolver Resolver(SquidDbContext db, ICurrentUser user = null)
@@ -256,7 +270,7 @@ public class TriggerReleasePackageResolverTests
     private System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<FeedVersionListing>>> ReturnVersions(string package, params string[] versions)
     {
         System.Linq.Expressions.Expression<Func<IExternalFeedPackageVersionService, Task<FeedVersionListing>>> lookup =
-            s => s.ReadAllVersionsAsync(6, package, It.IsAny<CancellationToken>());
+            s => s.ReadCompleteVersionsAsync(6, package, It.IsAny<CancellationToken>());
         _versions.Setup(lookup).ReturnsAsync(FeedVersionListing.Of(versions.ToList()));
         return lookup;
     }

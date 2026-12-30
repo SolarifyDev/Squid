@@ -114,7 +114,7 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
         if (task != null)
         {
             if (TaskState.IsTerminal(task.State)) return;
-            if (task.State == TaskState.Paused && !resume && !task.ResumeOnRedelivery) return;
+            if (task.IsTriggerTask && task.State == TaskState.Paused && !resume && !task.ResumeOnRedelivery) return;
             if (await serverTaskDataProvider.IsImportedAsync(taskId, ct).ConfigureAwait(false)) return;
 
             if (task.IsTriggerTask && task.State == TaskState.Cancelling)
@@ -151,8 +151,11 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
     {
         Log.Information("[Deploy] Task {TaskId} waiting for concurrency slot; re-enqueuing in {Delay}s", taskId, ConcurrencyRequeueDelay.TotalSeconds);
 
-        var jobId = backgroundJobClient.Schedule<IDeploymentTaskExecutor>(
-            executor => executor.ProcessAsync(taskId, CancellationToken.None, resume), ConcurrencyRequeueDelay);
+        var jobId = resume
+            ? backgroundJobClient.Schedule<IDeploymentTaskExecutor>(
+                executor => executor.ProcessAsync(taskId, CancellationToken.None, true), ConcurrencyRequeueDelay)
+            : backgroundJobClient.Schedule<IDeploymentTaskExecutor>(
+                executor => executor.ProcessAsync(taskId, CancellationToken.None), ConcurrencyRequeueDelay);
 
         if (requireJob && string.IsNullOrWhiteSpace(jobId))
             throw new DeploymentRequeueUnavailableException($"The background job client did not schedule deployment task {taskId} for its concurrency slot.");

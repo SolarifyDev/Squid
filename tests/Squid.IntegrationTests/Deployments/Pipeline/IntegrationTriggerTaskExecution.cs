@@ -66,17 +66,12 @@ public class IntegrationTriggerTaskExecution : TriggerDeploymentFixtureBase
             (await db.Set<DeploymentCompletion>().CountAsync(c => c.DeploymentId == created.Deployment.Id)).ShouldBe(1));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InitialRedelivery_WhilePaused_WaitsForExplicitResume(bool isTriggerTask)
+    [Fact]
+    public async Task InitialRedelivery_WhilePaused_WaitsForExplicitResumeForTriggerTasks()
     {
         var created = await CreateTriggerDeploymentAsync();
         var id = created.TaskId;
         var script = new ScriptProbe();
-        if (!isTriggerTask)
-            await Run<SquidDbContext>(db => db.Set<ServerTask>().Where(task => task.Id == id)
-                .ExecuteUpdateAsync(update => update.SetProperty(task => task.IsTriggerTask, false)));
         await Run<IServerTaskDataProvider>(async tasks =>
         {
             await tasks.TransitionStateAsync(id, TaskState.Pending, TaskState.Executing);
@@ -92,6 +87,28 @@ public class IntegrationTriggerTaskExecution : TriggerDeploymentFixtureBase
             b => b.RegisterInstance(jobs).As<ISquidBackgroundJobClient>());
         var resume = (Expression<Func<IDeploymentTaskExecutor, Task>>)jobs.EnqueuedJobs.Single();
         await Run<IDeploymentTaskExecutor>(resume.Compile(), b => b.RegisterInstance(script).As<ILocalProcessRunner>());
+
+        (await ReadStateAsync(id)).ShouldBe(TaskState.Success);
+        script.Starts.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task PreUpgradePausedTask_ResumesAutomaticallyOnDefaultTwoArgRedelivery()
+    {
+        var created = await CreateTriggerDeploymentAsync();
+        var id = created.TaskId;
+        var script = new ScriptProbe();
+        await Run<SquidDbContext>(db => db.Set<ServerTask>().Where(task => task.Id == id)
+            .ExecuteUpdateAsync(update => update.SetProperty(task => task.IsTriggerTask, false)));
+        await Run<IServerTaskDataProvider>(async tasks =>
+        {
+            await tasks.TransitionStateAsync(id, TaskState.Pending, TaskState.Executing);
+            await tasks.TransitionStateAsync(id, TaskState.Executing, TaskState.Paused);
+        });
+
+        // Pre-upgrade pods paused without setting ResumeOnRedelivery and redelivered the 2-arg job signature.
+        await Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(id, CancellationToken.None),
+            b => b.RegisterInstance(script).As<ILocalProcessRunner>());
 
         (await ReadStateAsync(id)).ShouldBe(TaskState.Success);
         script.Starts.ShouldBe(1);

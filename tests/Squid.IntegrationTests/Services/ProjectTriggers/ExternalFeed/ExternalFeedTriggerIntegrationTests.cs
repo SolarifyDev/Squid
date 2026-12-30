@@ -66,7 +66,7 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         (await ExecuteAsync()).ShouldBe(1);
 
         await AssertReleaseAsync(seed, "1.1.0");
-        _versions.Verify(v => v.ReadAllVersionsAsync(seed.FeedId, "web", It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _versions.Verify(v => v.ReadCompleteVersionsAsync(seed.FeedId, "web", It.IsAny<CancellationToken>()), Times.Exactly(2));
         _versions.VerifyNoOtherCalls();
     }
 
@@ -86,7 +86,7 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
             containers.PropertyValue = JsonSerializer.Serialize(new[] { new { Name = seed.Reference, PackageId = "replacement", FeedId = seed.FeedId } });
             await db.SaveChangesAsync();
         });
-        _versions.Setup(v => v.ReadAllVersionsAsync(seed.FeedId, "replacement", It.IsAny<CancellationToken>()))
+        _versions.Setup(v => v.ReadCompleteVersionsAsync(seed.FeedId, "replacement", It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromResult(FeedVersionListing.Of(_available.ToList())));
         _available = ["1.0.0"];
         _clock.Advance();
@@ -398,7 +398,7 @@ public class ExternalFeedTriggerIntegrationTests() : IntegrationTestBase<Externa
         var definition = new ProjectTriggerDefinition(project.Id, 1, trigger.TriggerType, trigger.ActionType, configuration);
         _access.Setup(x => x.EnsureActionAsync(Owner, It.IsAny<ProjectTriggerDefinition>(), It.IsAny<TriggerResourceScope>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _access.Setup(x => x.EnsureProjectAsync(Owner, project.Id, 1, Permission.FeedView, It.IsAny<CancellationToken>())).ReturnsAsync(project);
-        _versions.Setup(x => x.ReadAllVersionsAsync(feed.Id, "web", It.IsAny<CancellationToken>()))
+        _versions.Setup(x => x.ReadCompleteVersionsAsync(feed.Id, "web", It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromResult(_queryFails
                 ? FeedVersionListing.Failed(_available.ToList(), "injected package query failure")
                 : FeedVersionListing.Of(_available.ToList())));

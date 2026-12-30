@@ -3,9 +3,12 @@ using Squid.Core.Persistence.Entities.Deployments;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
 
-/// <summary>The default trigger policy starts at 1.0.0 and increments the highest stable major.minor.patch in the Channel.</summary>
+/// <summary>The default trigger policy starts at 1.0.0 and increments the highest numeric version in the Channel, matching manual release numbering.</summary>
 internal static class TriggerReleaseVersion
 {
+    private const string DefaultOctopusNextPatchTemplate =
+        "#{Octopus.Version.LastMajor}.#{Octopus.Version.LastMinor}.#{Octopus.Version.NextPatch}";
+
     internal static async Task<string> AllocateAsync(
         ITriggerActionDataProvider dataProvider, Project project, int channelId, string supplied, CancellationToken ct)
     {
@@ -34,21 +37,33 @@ internal static class TriggerReleaseVersion
     {
         if (versions.Count == 0) return "1.0.0";
 
-        var highest = default(Version);
+        ParsedVersion highest = null;
 
         foreach (var value in versions)
         {
-            if (!Version.TryParse(value, out var version)
-                || version.Build < 0 || version.Revision >= 0 || version.ToString(3) != value)
-                throw new TriggerActionRejectedException("Automatic release versioning requires stable major.minor.patch versions in the selected Channel.");
+            if (!TryParseNumeric(value, out var parsed)) continue;
 
-            if (highest == null || version > highest) highest = version;
+            if (highest == null || CompareVersions(parsed, highest) > 0)
+                highest = parsed;
         }
 
-        if (highest.Build == int.MaxValue)
-            throw new TriggerActionRejectedException("Automatic release versioning cannot increment the patch component of this major.minor.patch version.");
+        if (highest == null)
+            throw new TriggerActionRejectedException("Automatic release versioning requires at least one numeric release version (such as 1.0.0) in the selected Channel.");
 
-        return new Version(highest.Major, highest.Minor, highest.Build + 1).ToString(3);
+        var existing = new HashSet<string>(versions, StringComparer.OrdinalIgnoreCase);
+        var numbers = (long[])highest.Numbers.Clone();
+
+        while (true)
+        {
+            if (numbers[^1] == long.MaxValue)
+                throw new TriggerActionRejectedException("Automatic release versioning cannot increment the last numeric component of this version.");
+
+            numbers[^1]++;
+            var candidate = string.Join('.', numbers);
+
+            if (!existing.Contains(candidate))
+                return candidate;
+        }
     }
 
     internal static void EnsureDefaultPolicy(string json)
@@ -80,12 +95,86 @@ internal static class TriggerReleaseVersion
 
         foreach (var property in settings.EnumerateObject())
         {
-            // OctopusImportProjectMapper retains the presence of a strategy, but loses its template and donor.
-            if ((property.Name.Equals("hasVersioningStrategy", StringComparison.OrdinalIgnoreCase)
-                 && property.Value.ValueKind != JsonValueKind.False)
-                || (property.Name.Equals("versioningStrategy", StringComparison.OrdinalIgnoreCase)
-                    && property.Value.ValueKind != JsonValueKind.Null))
-                throw new TriggerActionRejectedException("Only default release versioning is supported. This project declares a versioning strategy that cannot be evaluated.");
+            if (property.Name.Equals("versioningStrategy", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind != JsonValueKind.Null
+                && !IsDefaultVersioningStrategy(property.Value))
+                throw new TriggerActionRejectedException("Only default release versioning is supported. This project declares a custom versioning strategy that cannot be evaluated.");
         }
     }
+
+    private static bool IsDefaultVersioningStrategy(JsonElement strategy)
+    {
+        if (strategy.ValueKind != JsonValueKind.Object) return false;
+
+        foreach (var property in strategy.EnumerateObject())
+        {
+            if ((property.Name.Equals("donorPackage", StringComparison.OrdinalIgnoreCase)
+                 || property.Name.Equals("donorPackageStepId", StringComparison.OrdinalIgnoreCase))
+                && !IsEmptyJsonValue(property.Value))
+                return false;
+
+            if (property.Name.Equals("template", StringComparison.OrdinalIgnoreCase)
+                && !IsEmptyJsonValue(property.Value))
+            {
+                if (property.Value.ValueKind != JsonValueKind.String) return false;
+
+                var template = property.Value.GetString()?.Trim();
+                if (!string.Equals(template, DefaultOctopusNextPatchTemplate, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsEmptyJsonValue(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Null => true,
+        JsonValueKind.String => string.IsNullOrWhiteSpace(element.GetString()),
+        _ => false
+    };
+
+    private static bool TryParseNumeric(string value, out ParsedVersion parsed)
+    {
+        parsed = null;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+
+        var dash = value.IndexOf('-');
+        var core = dash >= 0 ? value[..dash] : value;
+        var isPreRelease = dash >= 0;
+
+        var parts = core.Split('.');
+        if (parts.Length < 2 || !parts.All(IsPlainNumber)) return false;
+
+        var numbers = new long[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!long.TryParse(parts[i], out numbers[i])) return false;
+        }
+
+        parsed = new ParsedVersion(numbers, isPreRelease);
+        return true;
+    }
+
+    private static int CompareVersions(ParsedVersion left, ParsedVersion right)
+    {
+        var max = Math.Max(left.Numbers.Length, right.Numbers.Length);
+
+        for (var i = 0; i < max; i++)
+        {
+            var l = i < left.Numbers.Length ? left.Numbers[i] : 0;
+            var r = i < right.Numbers.Length ? right.Numbers[i] : 0;
+            var cmp = l.CompareTo(r);
+            if (cmp != 0) return cmp;
+        }
+
+        if (left.IsPreRelease != right.IsPreRelease)
+            return left.IsPreRelease ? -1 : 1;
+
+        return left.Numbers.Length.CompareTo(right.Numbers.Length);
+    }
+
+    private static bool IsPlainNumber(string part) => part.Length > 0 && part.Length <= 18 && part.All(char.IsAsciiDigit);
+
+    private sealed record ParsedVersion(long[] Numbers, bool IsPreRelease);
 }

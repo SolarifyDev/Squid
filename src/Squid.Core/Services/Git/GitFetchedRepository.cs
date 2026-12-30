@@ -16,7 +16,7 @@ public sealed class GitFetchedRepository : IDisposable
     {
         Directory = directory;
         Revision = revision;
-        _options = new GitProcessOptions(commandTimeout);
+        _options = new GitProcessOptions(commandTimeout) { AllowNetwork = false };
     }
 
     public GitRevision Revision { get; }

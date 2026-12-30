@@ -113,7 +113,7 @@ public sealed class ExternalFeedTriggerHandler(
             try
             {
                 listings[(reference.FeedId, reference.PackageId)] =
-                    await versions.ReadAllVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false);
+                    await versions.ReadCompleteVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false);
             }
             finally
             {

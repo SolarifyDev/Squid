@@ -200,7 +200,7 @@ public partial class ProjectService
 
         if (releaseIds.Count == 0) return new();
 
-        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => releaseIds.Contains(d.ReleaseId)), ct).ConfigureAwait(false);
+        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => releaseIds.Contains(d.ReleaseId) && d.MachineId == 0), ct).ConfigureAwait(false);
 
         return await query.OrderByDescending(d => d.CreatedDate).ToListAsync(ct).ConfigureAwait(false);
     }

@@ -119,12 +119,17 @@ public sealed class TriggerReleasePackageResolver : ITriggerReleasePackageResolv
 
         if (!available.TryGetValue(key, out var listing))
         {
-            listing = await _versions.ReadAllVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false);
+            listing = await _versions.ReadCompleteVersionsAsync(reference.FeedId, reference.PackageId, ct).ConfigureAwait(false);
             available.Add(key, listing);
         }
 
         if (!listing.Completed)
+        {
+            if (listing.IsTransient)
+                throw new HttpRequestException($"The bound feed could not list its versions: {listing.Failure}");
+
             throw new TriggerActionRejectedException($"The bound feed could not list its versions: {listing.Failure}");
+        }
 
         return listing.Versions;
     }

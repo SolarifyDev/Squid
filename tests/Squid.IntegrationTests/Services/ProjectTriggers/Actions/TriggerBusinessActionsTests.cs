@@ -13,6 +13,8 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Message.Constants;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
+using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
+using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.Snapshots;
@@ -72,7 +74,7 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             b.RegisterInstance(versions.Object);
         });
         var db = scope.Resolve<SquidDbContext>();
-        versions.Setup(x => x.ReadAllVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()))
+        versions.Setup(x => x.ReadCompleteVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
                 db.Database.CurrentTransaction.ShouldBeNull();
@@ -93,7 +95,7 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
         var selected = await db.Set<ReleaseSelectedPackage>().AsNoTracking().SingleAsync();
         (selected.ReleaseId, selected.ActionName, selected.PackageReferenceName, selected.FeedId, selected.Version)
             .ShouldBe((release.Id, "Deploy", "web", feedId, "2.3.4"));
-        versions.Verify(x => x.ReadAllVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()), Times.Once);
+        versions.Verify(x => x.ReadCompleteVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()), Times.Once);
         versions.VerifyNoOtherCalls();
     }
 
@@ -127,7 +129,7 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
 
         (await db.Set<DeploymentAction>().SingleAsync()).Name = "DEPLOY";
         await db.SaveChangesAsync();
-        versions.Setup(x => x.ReadAllVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()))
+        versions.Setup(x => x.ReadCompleteVersionsAsync(feedId, "web", It.IsAny<CancellationToken>()))
             .ReturnsAsync(FeedVersionListing.Of(["2.3.4", "2.2.0"]));
 
         var definition = new ProjectTriggerDefinition(
@@ -471,6 +473,117 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
         (await data.FindReleasesMatchingPackagesAsync(1, seed.ProjectId, seed.ChannelId,
             [new CreateReleaseSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "web", FeedId = feedId, Version = "9.9" }], default)).ShouldBeEmpty();
         (await data.FindReleasesMatchingPackagesAsync(2, seed.ProjectId, seed.ChannelId, existing, default)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AutoDeploy_AfterPartialCanaryDeployment_DoesNotDowngradeNewerMachine()
+    {
+        var seed = await SeedProjectAsync();
+        var (m2Id, v1Id, v2Id) = await Run<SquidDbContext, (int, int, int)>(async db =>
+        {
+            var builder = new TestDataBuilder(new EfRepository(db), db);
+            var m2 = await builder.CreateMachineAsync(seed.EnvironmentId, "web-2", "web", """{"CommunicationStyle":"KubernetesApi"}""");
+            m2.HealthStatus = MachineHealthStatus.Healthy;
+            var v1 = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0.0");
+            var v2 = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "2.0.0");
+            var project = await db.Set<Project>().SingleAsync(p => p.Id == seed.ProjectId);
+            var snapshots = CurrentScope.Resolve<IDeploymentSnapshotService>();
+            var processSnapshot = await snapshots.SnapshotProcessFromIdAsync(project.DeploymentProcessId);
+            var varSnapshot = await snapshots.SnapshotVariableSetFromIdsAsync([project.VariableSetId]);
+
+            var t1 = await builder.CreateServerTaskAsync();
+            t1.ProjectId = seed.ProjectId;
+            t1.EnvironmentId = seed.EnvironmentId;
+            t1.CompletedTime = DateTimeOffset.UtcNow.AddMinutes(-20);
+            var d1 = await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, v1.Id, t1.Id, seed.ChannelId);
+            d1.ProcessSnapshotId = processSnapshot.Id;
+            d1.VariableSetSnapshotId = varSnapshot.Id;
+            d1.DeployedToMachineIds = $"[{seed.MachineId}]";
+            d1.Json = System.Text.Json.JsonSerializer.Serialize(new { ReleaseId = v1.Id, EnvironmentId = seed.EnvironmentId });
+            await builder.CreateDeploymentCompletionAsync(d1.Id, completedTime: t1.CompletedTime);
+
+            // Partial/canary deployment of v2.0.0 to seed.MachineId only (SpecificMachineIds set -> does not cover whole environment).
+            var t2 = await builder.CreateServerTaskAsync();
+            t2.ProjectId = seed.ProjectId;
+            t2.EnvironmentId = seed.EnvironmentId;
+            t2.CompletedTime = DateTimeOffset.UtcNow.AddMinutes(-5);
+            var d2 = await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, v2.Id, t2.Id, seed.ChannelId);
+            d2.ProcessSnapshotId = processSnapshot.Id;
+            d2.VariableSetSnapshotId = varSnapshot.Id;
+            d2.DeployedToMachineIds = $"[{seed.MachineId}]";
+            d2.Json = System.Text.Json.JsonSerializer.Serialize(new { ReleaseId = v2.Id, EnvironmentId = seed.EnvironmentId, SpecificMachineIds = new[] { seed.MachineId.ToString() } });
+            await builder.CreateDeploymentCompletionAsync(d2.Id, completedTime: t2.CompletedTime);
+            await db.SaveChangesAsync();
+            return (m2.Id, v1.Id, v2.Id);
+        });
+
+        var definition = new ProjectTriggerDefinition(seed.ProjectId, 1, ProjectTriggerTypes.DeploymentTarget,
+            ProjectTriggerActions.AutoDeploy, $$"""{"schemaVersion":1,"environmentIds":[{{seed.EnvironmentId}}],"shouldRedeploy":false}""");
+        var run = new ProjectTriggerRun { ObservedAt = DateTimeOffset.UtcNow };
+
+        await Run<SquidDbContext, IDeploymentTargetAutoDeploy>(async (db, autoDeploy) =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+
+            // Canary machine already has v2.0.0 (completed after v1.0.0 baseline) -> must NOT be downgraded to v1.0.0.
+            var canaryPlan = new TriggerActionPlan
+            {
+                EnvironmentId = seed.EnvironmentId,
+                MachineAvailabilityEventId = 100,
+                SpecificMachineIds = [seed.MachineId]
+            };
+            var canaryResult = await autoDeploy.PrepareAsync(definition, run, canaryPlan, default);
+            canaryResult.ShouldNotBeNull();
+            canaryResult.Wait.ShouldBeFalse();
+            canaryResult.Reason.ShouldContain("more recent successful deployment");
+
+            // Second machine never got v1 or v2 -> still catches up to v1.0.0 baseline.
+            var freshPlan = new TriggerActionPlan
+            {
+                EnvironmentId = seed.EnvironmentId,
+                MachineAvailabilityEventId = 101,
+                SpecificMachineIds = [m2Id]
+            };
+            var freshResult = await autoDeploy.PrepareAsync(definition, run, freshPlan, default);
+            freshResult.ShouldBeNull();
+            freshPlan.ReleaseId.ShouldBe(v1Id);
+            freshPlan.ReleaseId.ShouldNotBe(v2Id);
+
+            await tx.CommitAsync();
+        });
+    }
+
+    [Fact]
+    public async Task ScheduledDeployment_WithPausedDeploymentOfSameRelease_SkipsDuplicateQueueing()
+    {
+        var seed = await SeedProjectAsync();
+        var releaseId = await Run<SquidDbContext, int>(async db =>
+        {
+            var builder = new TestDataBuilder(new EfRepository(db), db);
+            var release = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0.0");
+            var task = await builder.CreateServerTaskAsync(state: TaskState.Paused);
+            task.ProjectId = seed.ProjectId;
+            task.EnvironmentId = seed.EnvironmentId;
+            await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, release.Id, task.Id, seed.ChannelId);
+            await db.SaveChangesAsync();
+            return release.Id;
+        });
+
+        await Run<ITriggerActionDataProvider, ScheduledDeploymentTriggerHandler>(async (data, handler) =>
+        {
+            (await data.HasActiveDeploymentAsync(1, seed.ProjectId, seed.EnvironmentId, releaseId, default)).ShouldBeTrue();
+
+            var definition = new ProjectTriggerDefinition(seed.ProjectId, 1, ProjectTriggerTypes.Scheduled,
+                ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+                $$"""{"schemaVersion":1,"channelId":{{seed.ChannelId}},"destinationEnvironmentId":{{seed.EnvironmentId}},"shouldRedeploy":true,"timeZoneId":"UTC","schedule":{"type":"CronExpression","expression":"0 * * * * *"} }""");
+            var due = DateTimeOffset.Parse("2026-12-07T08:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+
+            var eval = await handler.EvaluateAsync(definition, new TriggerObservation("schedule", "{}", due) { WindowStart = due.AddSeconds(-1) }, null, default);
+
+            var occurrence = eval.Occurrences.Single();
+            occurrence.Action.ShouldBeNull();
+            occurrence.SkipReason.ShouldContain("already active");
+        });
     }
 
     private Task<(int ActorId, int FeedId)> SeedFeedPackageAsync() => Run<SquidDbContext, (int, int)>(async db =>

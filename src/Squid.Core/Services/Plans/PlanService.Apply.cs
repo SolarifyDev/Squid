@@ -333,20 +333,56 @@ public partial class PlanService
     }
 
     // An operation that referred to an earlier result was previewed with a placeholder there, so an environment it reaches through that result
-    // (a protected one included) was not in the plan's risk. Once resolved, an AI agent's operation that touches a protected environment runs only
-    // in a plan a person confirmed as High; otherwise it stops here with ConfirmationRequired, and the plan with it.
+    // (a protected one included) may not have been shown in the plan's preview. Once resolved, an AI agent's operation that touches a protected
+    // environment requires confirmation if the plan was not confirmed as High, OR if resolving references revealed a protected environment that was
+    // not already shown when previewed.
     private async Task EnsureResolvedRiskConfirmedAsync(int index, BoundOperation bound, CancellationToken ct)
     {
         if (!origin.IsAiAgent || _ctx.Previewed[index].References.Count == 0) return;
-
-        if (_ctx.Risk == ChangeRisk.High && origin.Current != CallerOrigin.Assistant) return;
 
         var reasons = await protectedEnvironments.OfMessageAsync([_ctx.SpaceId], bound.Message, ct).ConfigureAwait(false);
 
         if (origin.Current == CallerOrigin.Assistant) assistantWrites.EnsureMayApply(_ctx.Operations[index].OperationId, reasons);
 
-        if (reasons.Count > 0 && _ctx.Risk != ChangeRisk.High)
+        if (reasons.Count == 0) return;
+
+        if (_ctx.Risk != ChangeRisk.High)
             throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {reasons[0].EnvironmentName}; preview the plan again and have a person confirm it");
+
+        var previewedEnvIds = await PreviewedProtectedEnvironmentIdsAsync(_ctx.Previewed[index], ct).ConfigureAwait(false);
+        var newlyDiscovered = reasons.FirstOrDefault(r => !r.EnvironmentId.HasValue || !previewedEnvIds.Contains(r.EnvironmentId.Value));
+
+        if (newlyDiscovered != null)
+            throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {newlyDiscovered.EnvironmentName}; preview the plan again and have a person confirm it");
+    }
+
+    private async Task<HashSet<int>> PreviewedProtectedEnvironmentIdsAsync(BoundOperation previewed, CancellationToken ct)
+    {
+        var targets = await PlanTargets.ResolveAsync(scopeResolvers, previewed.Message, ct).ConfigureAwait(false);
+        IReadOnlyCollection<int> envIds = [];
+
+        if (PreviewerOf(previewed.Message.GetType()) is { } previewer)
+        {
+            var previewDto = new PlanOperationPreviewDto();
+            previewDto.Deferred.AddRange(previewed.References.Select(r => new PlanIssueDto
+            {
+                Code = PlanIssueCodes.UnresolvedReference,
+                Field = r.Field
+            }));
+
+            try
+            {
+                envIds = await previewer.PreviewAsync(previewed.Message, previewDto, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                envIds = [];
+            }
+        }
+
+        var previewedReasons = await protectedEnvironments.OfOperationAsync([_ctx.SpaceId], previewed.Message, targets, envIds, ct).ConfigureAwait(false);
+
+        return previewedReasons.Where(r => r.EnvironmentId.HasValue).Select(r => r.EnvironmentId.Value).ToHashSet();
     }
 
     // The secrets go in last, into this operation's own copy, so nothing kept for the plan (results, the event) ever holds one.

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization;
@@ -17,6 +18,7 @@ using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
 using Squid.Message.Models.Authorization;
+using Squid.Message.Models.Plans;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Management;
@@ -34,7 +36,11 @@ public interface IProjectTriggerPreviewService : IScopedDependency
     Task<ProjectTriggerPreviewResult> PreviewDisableAsync(DisableProjectTriggerCommand command, CancellationToken ct);
 
     Task<ProjectTriggerPreviewResult> PreviewDeleteAsync(DeleteProjectTriggerCommand command, CancellationToken ct);
+
+    Task<ProjectTriggerDeferredPreviewResult> PreviewDeferredAsync(object command, IReadOnlyList<PlanReferenceSite> references, CancellationToken ct);
 }
+
+public sealed record ProjectTriggerDeferredPreviewResult(IReadOnlyList<string> Details, IReadOnlyList<int> TouchedEnvironmentIds);
 
 public sealed class ProjectTriggerPreviewService(
     IProjectTriggerDataProvider data,
@@ -171,6 +177,321 @@ public sealed class ProjectTriggerPreviewService(
             storedTouchedEnvironments: [],
             proposedConfiguration: null,
             ct: ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProjectTriggerDeferredPreviewResult> PreviewDeferredAsync(
+        object command, IReadOnlyList<PlanReferenceSite> references, CancellationToken ct)
+    {
+        var operation = command switch
+        {
+            CreateProjectTriggerCommand => "Create",
+            UpdateProjectTriggerCommand => "Update",
+            EnableProjectTriggerCommand => "Enable",
+            DisableProjectTriggerCommand => "Disable",
+            DeleteProjectTriggerCommand => "Delete",
+            _ => "Modify"
+        };
+
+        var scope = command as ProjectTriggerProjectScope;
+        var spaceId = scope?.SpaceId ?? 0;
+        var projectDeferred = PlanReferences.IsAbout(references, nameof(ProjectTriggerProjectScope.ProjectId));
+        var triggerDeferred = PlanReferences.IsAbout(references, "TriggerId");
+        var details = new List<string>();
+        var touched = new HashSet<int>();
+
+        if (command is not ProjectTriggerWriteCommand write)
+        {
+            details.Add($"{operation} project trigger (references an earlier operation; validated when the plan is applied)");
+            return new ProjectTriggerDeferredPreviewResult(details, []);
+        }
+
+        Project project = null;
+        if (!projectDeferred && scope.ProjectId > 0)
+        {
+            try
+            {
+                project = await access.EnsureProjectAsync(UserId, scope.ProjectId, scope.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
+                if (spaceId <= 0) spaceId = project.SpaceId;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Best-effort project lookup for partial preview; full authorization runs when applied.
+            }
+        }
+
+        if (command is UpdateProjectTriggerCommand update && project != null && !triggerDeferred && update.TriggerId > 0)
+        {
+            try
+            {
+                var existing = await data.GetNoTrackingAsync(project, update.TriggerId, ct).ConfigureAwait(false);
+                var storedDef = new ProjectTriggerDefinition(existing.ProjectId, existing.SpaceId, existing.TriggerType, existing.ActionType, existing.ConfigurationJson);
+                var storedScope = await TryValidateScopeAsync(storedDef, ct).ConfigureAwait(false);
+                foreach (var envId in await TouchedEnvironmentsAsync(project, storedScope, requireExecutionPermissions: false, ct).ConfigureAwait(false))
+                    touched.Add(envId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Best-effort stored trigger lookup.
+            }
+        }
+
+        var concrete = ExtractConcreteConfiguration(write, references);
+
+        if (concrete.SourceEnvironmentId is int srcId) touched.Add(srcId);
+        foreach (var destId in concrete.DestinationEnvironmentIds) touched.Add(destId);
+
+        if (concrete.AllDestinationEnvironments && spaceId > 0)
+        {
+            var spaceEnvs = await data.GetSpaceEnvironmentIdsAsync(spaceId, ct).ConfigureAwait(false);
+            var envSet = project != null
+                ? await FilterAuthorizedEnvironmentsAsync(project, spaceEnvs, requireExecutionPermissions: true, ct).ConfigureAwait(false)
+                : spaceEnvs;
+
+            foreach (var envId in envSet) touched.Add(envId);
+        }
+
+        var envIdsToName = new List<int>();
+        if (concrete.SourceEnvironmentId is int sId) envIdsToName.Add(sId);
+        envIdsToName.AddRange(concrete.DestinationEnvironmentIds);
+        var envNames = spaceId > 0 && envIdsToName.Count > 0
+            ? await data.GetEnvironmentNamesAsync(envIdsToName, spaceId, ct).ConfigureAwait(false)
+            : new Dictionary<int, string>();
+
+        var channelName = project != null && concrete.ChannelId is int chId
+            ? await data.GetChannelNameAsync(chId, project.Id, project.SpaceId, ct).ConfigureAwait(false)
+            : null;
+
+        var kind = string.IsNullOrWhiteSpace(write.TriggerType) ? "project trigger" : DescribeTriggerKind(write.TriggerType);
+        var namePart = !string.IsNullOrWhiteSpace(write.Name) ? $" \"{V(write.Name.Trim())}\"" : string.Empty;
+        var projectPart = project != null
+            ? $" in project \"{V(project.Name)}\" (#{project.Id})"
+            : " in project (from earlier operation)";
+        var disabledPart = command is CreateProjectTriggerCommand { IsDisabled: true } ? " (disabled)" : string.Empty;
+        details.Add($"{operation} {kind}{namePart}{projectPart}{disabledPart}");
+
+        var actionLine = DescribeDeferredAction(write, concrete, channelName, envNames);
+        if (actionLine != null)
+            details.Add($"What it will do: {actionLine}");
+
+        if (concrete.ScheduleSummary != null)
+            details.Add($"Schedule: {V(concrete.ScheduleSummary)} ({V(concrete.TimeZoneId ?? "from earlier operation")})");
+
+        if (string.Equals(write.TriggerType, ProjectTriggerTypes.DeploymentTarget, StringComparison.OrdinalIgnoreCase))
+            details.Add($"Target tags: {(concrete.TagsDeferred ? "(from earlier operation)" : FormatTags(concrete.Tags))}");
+
+        if (concrete.ShouldRedeploy is bool shouldRedeploy)
+            details.Add($"Redeploy if already deployed: {(shouldRedeploy ? "Yes" : "No")}");
+
+        if (concrete.ExtraDetails != null)
+            details.AddRange(concrete.ExtraDetails);
+
+        details.Add("Some fields reference an earlier operation and will be validated when the plan is applied.");
+
+        return new ProjectTriggerDeferredPreviewResult(details, touched.Order().ToList());
+    }
+
+    private sealed record ConcreteDeferredConfig(
+        int? ChannelId,
+        bool ChannelDeferred,
+        int? SourceEnvironmentId,
+        bool SourceEnvironmentDeferred,
+        List<int> DestinationEnvironmentIds,
+        bool DestinationEnvironmentDeferred,
+        bool AllDestinationEnvironments,
+        string TimeZoneId,
+        string ScheduleSummary,
+        List<string> EventCategories,
+        bool EventCategoriesDeferred,
+        List<string> Tags,
+        bool TagsDeferred,
+        bool? ShouldRedeploy,
+        List<string> ExtraDetails);
+
+    private static ConcreteDeferredConfig ExtractConcreteConfiguration(
+        ProjectTriggerWriteCommand write, IReadOnlyList<PlanReferenceSite> references)
+    {
+        var configWholeDeferred = references.Any(r => string.Equals(r.Field, "/configuration", StringComparison.OrdinalIgnoreCase));
+
+        if (configWholeDeferred || write.Configuration.ValueKind != JsonValueKind.Object)
+        {
+            return new ConcreteDeferredConfig(
+                null, true, null, true, [], true, false, null, null, null, true, null, true, null, null);
+        }
+
+        var root = write.Configuration;
+        var channelDeferred = PlanReferences.IsAbout(references, "Configuration.ChannelId");
+        var sourceDeferred = PlanReferences.IsAbout(references, "Configuration.SourceEnvironmentId");
+        var destSingleDeferred = PlanReferences.IsAbout(references, "Configuration.DestinationEnvironmentId");
+        var envIdsDeferred = PlanReferences.IsAbout(references, "Configuration.EnvironmentIds");
+        var eventCategoriesDeferred = PlanReferences.IsAbout(references, "Configuration.EventCategories");
+        var tagsDeferred = PlanReferences.IsAbout(references, "Configuration.Tags");
+
+        var channelId = !channelDeferred ? TryReadPositiveInt(root, "channelId") : null;
+        var sourceEnvId = !sourceDeferred ? TryReadPositiveInt(root, "sourceEnvironmentId") : null;
+        var destEnvIds = new List<int>();
+        var destDeferred = false;
+        var allDestinations = false;
+
+        if (string.Equals(write.TriggerType, ProjectTriggerTypes.DeploymentTarget, StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryGetPropertyIgnoreCase(root, "environmentIds", out var envIdsElement))
+            {
+                if (envIdsDeferred)
+                {
+                    destDeferred = true;
+                }
+                else if (envIdsElement.ValueKind == JsonValueKind.Array)
+                {
+                    var index = 0;
+                    var count = 0;
+
+                    foreach (var item in envIdsElement.EnumerateArray())
+                    {
+                        count++;
+                        if (PlanReferences.IsAbout(references, $"Configuration.EnvironmentIds[{index}]"))
+                            destDeferred = true;
+                        else if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var id) && id > 0)
+                            destEnvIds.Add(id);
+
+                        index++;
+                    }
+
+                    if (count == 0 && !destDeferred)
+                        allDestinations = true;
+                }
+            }
+            else if (!envIdsDeferred)
+            {
+                allDestinations = true;
+            }
+        }
+        else
+        {
+            if (destSingleDeferred)
+                destDeferred = true;
+            else if (TryReadPositiveInt(root, "destinationEnvironmentId") is int destId)
+                destEnvIds.Add(destId);
+        }
+
+        string timeZoneId = null;
+        string scheduleSummary = null;
+        if (string.Equals(write.TriggerType, ProjectTriggerTypes.Scheduled, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!PlanReferences.IsAbout(references, "Configuration.TimeZoneId")
+                && TryGetPropertyIgnoreCase(root, "timeZoneId", out var tz) && tz.ValueKind == JsonValueKind.String)
+                timeZoneId = tz.GetString();
+
+            if (!PlanReferences.IsAbout(references, "Configuration.Schedule")
+                && TryGetPropertyIgnoreCase(root, "schedule", out var scheduleEl) && scheduleEl.ValueKind == JsonValueKind.Object)
+            {
+                try
+                {
+                    var schedule = JsonSerializer.Deserialize<DeploymentTriggerSchedule>(scheduleEl.GetRawText(), new JsonSerializerOptions
+                    {
+                        PropertyNameCaseInsensitive = true,
+                        AllowOutOfOrderMetadataProperties = true,
+                        Converters = { new JsonStringEnumConverter<DayOfWeek>() }
+                    });
+                    scheduleSummary = FormatSchedule(schedule);
+                }
+                catch (Exception ex) when (ex is JsonException or NotSupportedException)
+                {
+                    // Schedule contains an unresolved $ref or partial data.
+                }
+            }
+        }
+
+        List<string> eventCategories = null;
+        if (!eventCategoriesDeferred && TryGetPropertyIgnoreCase(root, "eventCategories", out var cats) && cats.ValueKind == JsonValueKind.Array)
+            eventCategories = cats.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()).ToList();
+
+        List<string> tags = null;
+        if (!tagsDeferred && TryGetPropertyIgnoreCase(root, "tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+            tags = tagsEl.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()).ToList();
+
+        bool? shouldRedeploy = null;
+        if (!PlanReferences.IsAbout(references, "Configuration.ShouldRedeploy")
+            && TryGetPropertyIgnoreCase(root, "shouldRedeploy", out var redeploy)
+            && redeploy.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            shouldRedeploy = redeploy.GetBoolean();
+
+        List<string> extraDetails = null;
+        if (!references.Any(r => r.Field != null && r.Field.StartsWith("/configuration/", StringComparison.OrdinalIgnoreCase)))
+        {
+            var rawJson = root.GetRawText();
+            var def = new ProjectTriggerDefinition(write.ProjectId, write.SpaceId ?? 0, write.TriggerType, write.ActionType, rawJson);
+            extraDetails = DescribeExtraDetails(def, strict: false, includePollingNote: false);
+        }
+
+        return new ConcreteDeferredConfig(
+            channelId, channelDeferred, sourceEnvId, sourceDeferred, destEnvIds.Distinct().ToList(), destDeferred, allDestinations,
+            timeZoneId, scheduleSummary, eventCategories, eventCategoriesDeferred, tags, tagsDeferred, shouldRedeploy, extraDetails);
+    }
+
+    private static string DescribeDeferredAction(
+        ProjectTriggerWriteCommand write,
+        ConcreteDeferredConfig concrete,
+        string channelName,
+        IReadOnlyDictionary<int, string> envNames)
+    {
+        if (string.IsNullOrWhiteSpace(write.ActionType)) return null;
+
+        var destDtos = concrete.DestinationEnvironmentIds
+            .Select(id => new ProjectTriggerPreviewEnvironmentDto(id, envNames.GetValueOrDefault(id, $"#{id}")))
+            .ToList();
+
+        var destText = concrete.AllDestinationEnvironments
+            ? "all authorized environments in space"
+            : concrete.DestinationEnvironmentDeferred && destDtos.Count == 0
+                ? "(environment from earlier operation)"
+                : concrete.DestinationEnvironmentDeferred
+                    ? $"{FormatDestinations(destDtos, false)} and (environment from earlier operation)"
+                    : FormatDestinations(destDtos, false);
+
+        var channelText = concrete.ChannelDeferred
+            ? "channel (from earlier operation)"
+            : concrete.ChannelId is int chId
+                ? $"channel \"{V(channelName ?? $"#{chId}")}\" (#{chId})"
+                : "any channel";
+
+        var sourceText = concrete.SourceEnvironmentDeferred
+            ? "(source environment from earlier operation)"
+            : FormatEnv(concrete.SourceEnvironmentId, concrete.SourceEnvironmentId is int sId ? envNames.GetValueOrDefault(sId) : null);
+
+        return write.ActionType switch
+        {
+            ProjectTriggerActions.DeployLatestRelease =>
+                $"Promote the latest successful release from {sourceText} to {destText} ({channelText})",
+            ProjectTriggerActions.DeployNewRelease =>
+                $"Create and deploy a new release in {channelText} to {destText}",
+            ProjectTriggerActions.DeployLatestReleaseToEnvironment =>
+                $"Deploy the latest release in {channelText} to {destText}",
+            ProjectTriggerActions.AutoDeploy =>
+                $"Automatically deploy to targets in {destText} when a target becomes available ({(concrete.EventCategoriesDeferred ? "events from earlier operation" : DescribeEventCategories(concrete.EventCategories))})",
+            ProjectTriggerActions.CreateRelease =>
+                $"Create a new release in {channelText}",
+            _ => V(write.ActionType)
+        };
+    }
+
+    private static int? TryReadPositiveInt(JsonElement obj, string propertyName) =>
+        TryGetPropertyIgnoreCase(obj, propertyName, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var value) && value > 0
+            ? value
+            : null;
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
     }
 
     private async Task<ProjectTrigger> LoadRevisionAsync(Project project, int triggerId, int expectedRevision, CancellationToken ct)

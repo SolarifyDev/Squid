@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentValidation;
+using Squid.Core.Services.Plans;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Requests.ProjectTriggers;
 
@@ -9,18 +10,25 @@ public sealed class ProjectTriggerWriteCommandValidator : FluentMessageValidator
 {
     public ProjectTriggerWriteCommandValidator()
     {
-        RuleFor(c => c.ProjectId).GreaterThan(0).WithMessage("A project ID is required.");
+        RuleFor(c => c.ProjectId)
+            .GreaterThan(0)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.ProjectId)))
+            .WithMessage("A project ID is required.");
         RuleFor(c => c.Name)
             .Must(name => !string.IsNullOrWhiteSpace(name) && name.Trim().Length <= 200)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.Name)))
             .WithMessage("A trigger name of at most 200 characters is required.");
         RuleFor(c => c.TriggerType)
             .Must(type => !string.IsNullOrWhiteSpace(type) && type.Length <= 64)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.TriggerType)))
             .WithMessage("Trigger and action types of at most 64 characters are required.");
         RuleFor(c => c.ActionType)
             .Must(type => !string.IsNullOrWhiteSpace(type) && type.Length <= 64)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.ActionType)))
             .WithMessage("Trigger and action types of at most 64 characters are required.");
         RuleFor(c => c.Configuration)
             .Must(config => config.ValueKind == JsonValueKind.Object)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.Configuration)))
             .WithMessage("A configuration object with schemaVersion 1 is required.");
     }
 }
@@ -29,8 +37,14 @@ public sealed class UpdateProjectTriggerCommandValidator : FluentMessageValidato
 {
     public UpdateProjectTriggerCommandValidator()
     {
-        RuleFor(c => c.TriggerId).GreaterThan(0).WithMessage("A trigger ID is required.");
-        RuleFor(c => c.ExpectedRevision).GreaterThanOrEqualTo(1).WithMessage("A positive expected revision is required.");
+        RuleFor(c => c.TriggerId)
+            .GreaterThan(0)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.TriggerId)))
+            .WithMessage("A trigger ID is required.");
+        RuleFor(c => c.ExpectedRevision)
+            .GreaterThanOrEqualTo(1)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.ExpectedRevision)))
+            .WithMessage("A positive expected revision is required.");
     }
 }
 
@@ -38,9 +52,18 @@ public sealed class ProjectTriggerRevisionCommandValidator : FluentMessageValida
 {
     public ProjectTriggerRevisionCommandValidator()
     {
-        RuleFor(c => c.ProjectId).GreaterThan(0).WithMessage("A project ID is required.");
-        RuleFor(c => c.TriggerId).GreaterThan(0).WithMessage("A trigger ID is required.");
-        RuleFor(c => c.ExpectedRevision).GreaterThanOrEqualTo(1).WithMessage("A positive expected revision is required.");
+        RuleFor(c => c.ProjectId)
+            .GreaterThan(0)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.ProjectId)))
+            .WithMessage("A project ID is required.");
+        RuleFor(c => c.TriggerId)
+            .GreaterThan(0)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.TriggerId)))
+            .WithMessage("A trigger ID is required.");
+        RuleFor(c => c.ExpectedRevision)
+            .GreaterThanOrEqualTo(1)
+            .When(c => !PlanReferences.IsDeferred(c, nameof(c.ExpectedRevision)))
+            .WithMessage("A positive expected revision is required.");
     }
 }
 

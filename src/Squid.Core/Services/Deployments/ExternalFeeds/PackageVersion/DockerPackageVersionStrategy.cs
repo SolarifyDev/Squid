@@ -10,7 +10,6 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     internal static readonly Uri DockerHubRegistryBaseUri = new("https://registry-1.docker.io/v2/");
-    internal static readonly Uri GitLabRegistryBaseUri = new("https://registry.gitlab.com/v2/");
     private const int MaxTagPageBytes = 16 * 1024 * 1024;
     private const int MaxTokenResponseBytes = 64 * 1024;
 
@@ -36,18 +35,21 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     public bool CanHandle(string feedType) => DockerRegistryAuthHelper.IsContainerRegistryFeed(new ExternalFeed { FeedType = feedType });
 
     public async Task<List<string>> ListVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) =>
-        (await ReadVersionsAsync(feed, packageId, strict: false, ct).ConfigureAwait(false)).Versions;
+        (await ReadVersionsCoreAsync(feed, packageId, strict: false, failOnHttpError: false, ct).ConfigureAwait(false)).Versions;
 
     public Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) =>
-        ReadVersionsAsync(feed, packageId, strict: true, ct);
+        ReadVersionsCoreAsync(feed, packageId, strict: false, failOnHttpError: true, ct);
 
-    private async Task<FeedVersionListing> ReadVersionsAsync(
-        ExternalFeed feed, string packageId, bool strict, CancellationToken ct)
+    public Task<FeedVersionListing> ReadCompleteVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) =>
+        ReadVersionsCoreAsync(feed, packageId, strict: true, failOnHttpError: true, ct);
+
+    private async Task<FeedVersionListing> ReadVersionsCoreAsync(
+        ExternalFeed feed, string packageId, bool strict, bool failOnHttpError, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(packageId)) return FeedVersionListing.Of([]);
 
         if (!ExternalFeedProbeUri.TryNormalize(feed.FeedUri, out var baseUri))
-            return strict
+            return failOnHttpError
                 ? FeedVersionListing.Failed([], $"the feed address '{ExternalFeedProbeUri.Redact(feed.FeedUri)}' is not a valid URL")
                 : FeedVersionListing.Of([]);
 
@@ -55,11 +57,11 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         var repo = IsDockerHub(baseUri) && !packageId.Contains('/') ? $"library/{packageId}" : packageId;
 
         if (!IsValidRepositoryName(repo))
-            return strict
+            return failOnHttpError
                 ? FeedVersionListing.Failed([], "Docker package name contains unsupported path segments.")
                 : FeedVersionListing.Of([]);
 
-        return await ListRegistryTagsAsync(feed, v2Base, repo, strict, ct).ConfigureAwait(false);
+        return await ListRegistryTagsAsync(feed, v2Base, repo, strict, failOnHttpError, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -68,7 +70,7 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
     /// first challenge and allow one refresh during pagination.
     /// </summary>
     private async Task<FeedVersionListing> ListRegistryTagsAsync(
-        ExternalFeed feed, Uri v2Base, string repo, bool strict, CancellationToken ct)
+        ExternalFeed feed, Uri v2Base, string repo, bool strict, bool failOnHttpError, CancellationToken ct)
     {
         var firstPageUrl = new Uri($"{v2Base.ToString().TrimEnd('/')}/{repo}/tags/list?n={MaxTagsPerPage}");
         var cap = PackageVersionEnumerationCap.Resolve();
@@ -77,6 +79,7 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         var accumulated = new List<string>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var currentUri = firstPageUrl;
+        var authOrigin = v2Base;
         string bearerToken = null;
         var tokenRefreshed = false;
 
@@ -86,24 +89,36 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
                 return strict ? FeedVersionListing.Failed(accumulated, DockerEnumerationLimit) : FeedVersionListing.Of(accumulated);
 
             var headers = BuildAuthHeaders(feed, bearerToken);
-            var client = CreateClient(headers);
 
-            using var response = await client.GetAsync(currentUri.ToString(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var response = await ExternalFeedHttpClient.GetFollowingRedirectsAsync(
+                httpClientFactory, currentUri, Timeout, headers, publicOnly: false, ct, credentialOrigin: authOrigin).ConfigureAwait(false);
+
+            var effectiveUri = response.RequestMessage?.RequestUri ?? currentUri;
 
             if (response.StatusCode == HttpStatusCode.Unauthorized && !tokenRefreshed)
             {
                 tokenRefreshed = bearerToken != null;
-                bearerToken = await TryUpgradeToBearerAsync(feed, v2Base, response, repo, ct).ConfigureAwait(false);
+                var upgrade = await TryUpgradeToBearerAsync(feed, effectiveUri, response, repo, ct).ConfigureAwait(false);
 
-                if (bearerToken == null)
-                    return strict ? FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response)) : FeedVersionListing.Of(accumulated);
+                if (!upgrade.Success)
+                {
+                    if (!failOnHttpError) return FeedVersionListing.Of(accumulated);
 
+                    return upgrade.IsTransient
+                        ? FeedVersionListing.Failed(accumulated, upgrade.Failure, isTransient: true)
+                        : FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response));
+                }
+
+                bearerToken = upgrade.Token;
+                authOrigin = effectiveUri;
                 visited.Remove(currentUri.AbsoluteUri);
                 continue;
             }
 
             if (!response.IsSuccessStatusCode)
-                return strict ? FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response)) : FeedVersionListing.Of(accumulated);
+                return failOnHttpError
+                    ? FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response), FeedVersionListing.IsTransientStatus(response.StatusCode))
+                    : FeedVersionListing.Of(accumulated);
 
             var (bodyOk, json) = await TryReadBoundedStringAsync(response.Content, MaxTagPageBytes, ct).ConfigureAwait(false);
 
@@ -127,7 +142,7 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
             var overCap = accumulated.Count + page.Count > cap;
             AppendTags(accumulated, page, cap);
 
-            var nextLink = LinkHeaderParser.ReadNextLink(response, currentUri, out var nextUri);
+            var nextLink = LinkHeaderParser.ReadNextLink(response, effectiveUri, out var nextUri);
 
             if (nextLink == LinkHeaderParser.NextLinkStatus.Invalid)
                 return strict
@@ -143,7 +158,7 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
             if (nextLink == LinkHeaderParser.NextLinkStatus.Missing)
                 return FeedVersionListing.Of(accumulated);
 
-            if (!IsSameOrigin(currentUri, nextUri) || !string.IsNullOrEmpty(nextUri.UserInfo))
+            if (!IsSameOrigin(effectiveUri, nextUri) || !string.IsNullOrEmpty(nextUri.UserInfo))
                 return strict
                     ? FeedVersionListing.Failed(accumulated, "Docker registry returned a cross-origin next-page link.")
                     : FeedVersionListing.Of(accumulated);
@@ -176,59 +191,46 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         }
     }
 
-    private async Task<string> TryUpgradeToBearerAsync(
+    private async Task<(bool Success, string Token, string Failure, bool IsTransient)> TryUpgradeToBearerAsync(
         ExternalFeed feed, Uri registry, HttpResponseMessage challengeResponse, string repo, CancellationToken ct)
     {
         var scope = $"repository:{repo}:pull";
 
         if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, registry, scope, out var tokenEndpoint)
             || !string.IsNullOrEmpty(tokenEndpoint.UserInfo))
-            return null;
+            return (false, null, null, false);
 
         var sameOrigin = IsSameOrigin(registry, tokenEndpoint);
-        if (!(sameOrigin || IsDockerHubTokenEndpoint(registry, tokenEndpoint) || IsGitLabTokenEndpoint(registry, tokenEndpoint)))
-            return null;
 
-        var (success, token) = await RequestBearerTokenAsync(feed, tokenEndpoint, publicOnly: !sameOrigin, ct).ConfigureAwait(false);
-
-        return success ? token : null;
+        return await RequestBearerTokenAsync(feed, tokenEndpoint, publicOnly: !sameOrigin, ct).ConfigureAwait(false);
     }
 
-    private static bool IsDockerHubTokenEndpoint(Uri registry, Uri tokenEndpoint) =>
-        IsSameOrigin(registry, DockerHubRegistryBaseUri) && tokenEndpoint.IsDefaultPort
-        && string.Equals(tokenEndpoint.IdnHost, "auth.docker.io", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsGitLabTokenEndpoint(Uri registry, Uri tokenEndpoint) =>
-        IsSameOrigin(registry, GitLabRegistryBaseUri) && tokenEndpoint.IsDefaultPort
-        && string.Equals(tokenEndpoint.IdnHost, "gitlab.com", StringComparison.OrdinalIgnoreCase);
-
-    private async Task<(bool Success, string Token)> RequestBearerTokenAsync(ExternalFeed feed, Uri tokenEndpoint, bool publicOnly, CancellationToken ct)
+    private async Task<(bool Success, string Token, string Failure, bool IsTransient)> RequestBearerTokenAsync(
+        ExternalFeed feed, Uri tokenEndpoint, bool publicOnly, CancellationToken ct)
     {
-        var client = CreateClient(headers: null, publicOnly: publicOnly);
-        using var tokenRequest = new HttpRequestMessage(HttpMethod.Get, tokenEndpoint);
+        Dictionary<string, string> headers = null;
 
         if (DockerRegistryAuthHelper.HasCredentials(feed))
         {
-            tokenRequest.Headers.Authorization = new AuthenticationHeaderValue(
-                "Basic", DockerRegistryAuthHelper.ToBasicAuthValue(feed.Username, feed.Password));
+            headers = new Dictionary<string, string>
+            {
+                ["Authorization"] = $"Basic {DockerRegistryAuthHelper.ToBasicAuthValue(feed.Username, feed.Password)}"
+            };
         }
 
-        using var tokenResponse = await client.SendAsync(tokenRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        using var tokenResponse = await ExternalFeedHttpClient.GetFollowingRedirectsAsync(
+            httpClientFactory, tokenEndpoint, Timeout, headers, publicOnly: publicOnly, ct).ConfigureAwait(false);
 
-        if (!tokenResponse.IsSuccessStatusCode) return (false, null);
+        if (!tokenResponse.IsSuccessStatusCode)
+            return (false, null, FeedVersionListing.HttpFailure(tokenResponse), FeedVersionListing.IsTransientStatus(tokenResponse.StatusCode));
 
         var (ok, tokenJson) = await TryReadBoundedStringAsync(tokenResponse.Content, MaxTokenResponseBytes, ct).ConfigureAwait(false);
-        if (!ok) return (false, null);
+        if (!ok) return (false, null, null, false);
 
         var token = DockerRegistryAuthHelper.ExtractBearerToken(tokenJson);
 
-        return string.IsNullOrWhiteSpace(token) ? (false, null) : (true, token);
+        return string.IsNullOrWhiteSpace(token) ? (false, null, null, false) : (true, token, null, false);
     }
-
-    private HttpClient CreateClient(Dictionary<string, string> headers = null, bool publicOnly = false) =>
-        httpClientFactory is IExternalFeedHttpClientFactory safe
-            ? safe.CreateExternalFeedClient(timeout: Timeout, headers: headers, publicOnly: publicOnly)
-            : httpClientFactory.CreateClient(timeout: Timeout, headers: headers);
 
     private static async Task<(bool Ok, string Content)> TryReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
     {

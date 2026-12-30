@@ -103,14 +103,14 @@ public sealed class DeploymentTargetAutoDeploy(
 
         var request = DeploymentTargetFinder.ParseRequestPayload(baseline.RequestJson);
         var needBaselineCoverage = request.ReleaseId == baseline.ReleaseId && request.EnvironmentId == environmentId;
-        (int ReleaseId, DateTimeOffset CompletedTime, bool IsCatchup)? lastOnMachine = null;
+        (int DeploymentId, int ReleaseId, DateTimeOffset CompletedTime, bool IsCatchup)? lastOnMachine = null;
         List<int> baselineCoverage = null;
         var foundBaselineRow = !needBaselineCoverage;
 
         await foreach (var item in successfulQuery.AsAsyncEnumerable().WithCancellation(ct).ConfigureAwait(false))
         {
             if (lastOnMachine == null && ReadMachineCoverage(item.DeployedToMachineIds)?.Contains(machineId) == true)
-                lastOnMachine = (item.ReleaseId, item.CompletedTime, item.IsCatchup);
+                lastOnMachine = (item.Id, item.ReleaseId, item.CompletedTime, item.IsCatchup);
 
             if (!foundBaselineRow && item.Id == baseline.DeploymentId)
             {
@@ -124,6 +124,11 @@ public sealed class DeploymentTargetAutoDeploy(
         if (lastOnMachine?.ReleaseId == baseline.ReleaseId
             && (!configuration.ShouldRedeploy || (lastOnMachine.Value.IsCatchup && lastOnMachine.Value.CompletedTime >= run.ObservedAt)))
             return new("The machine has already received the current release.");
+
+        if (lastOnMachine != null && lastOnMachine.Value.ReleaseId != baseline.ReleaseId
+            && (lastOnMachine.Value.CompletedTime > baseline.CompletedTime
+                || (lastOnMachine.Value.CompletedTime == baseline.CompletedTime && lastOnMachine.Value.DeploymentId > baseline.DeploymentId)))
+            return new("The machine has a more recent successful deployment than the environment baseline.");
 
         if (!configuration.ShouldRedeploy && baselineCoverage == null && machine.CreatedDate <= baseline.CompletedTime
             && (lastOnMachine == null || lastOnMachine.Value.CompletedTime < baseline.CompletedTime))

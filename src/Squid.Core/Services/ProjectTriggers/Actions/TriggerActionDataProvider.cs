@@ -1,8 +1,10 @@
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.LifeCycle;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Enums;
+using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
 
@@ -23,6 +25,8 @@ public interface ITriggerActionDataProvider : IScopedDependency
     Task<int?> GetLatestReleaseIdAsync(int spaceId, int projectId, int channelId, CancellationToken ct);
 
     Task<bool> IsFirstPhaseEnvironmentAsync(int spaceId, int projectId, int channelId, int environmentId, CancellationToken ct);
+
+    Task<bool> HasActiveDeploymentAsync(int spaceId, int projectId, int environmentId, int releaseId, CancellationToken ct);
 
     Task<int> CountEnvironmentsAsync(int spaceId, int[] environmentIds, CancellationToken ct);
 
@@ -119,6 +123,26 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
         var progression = LifecycleProgressionEvaluator.EvaluatePhases(phases, phaseEnvironments, []);
 
         return progression.AllowedEnvironmentIds.Contains(environmentId);
+    }
+
+    public Task<bool> HasActiveDeploymentAsync(int spaceId, int projectId, int environmentId, int releaseId, CancellationToken ct)
+    {
+        var triggerRuns = _repository.QueryNoTracking<ProjectTriggerRun>();
+
+        var query = from deployment in _repository.QueryNoTracking<Deployment>(
+                        d => d.SpaceId == spaceId && d.ProjectId == projectId && d.EnvironmentId == environmentId
+                             && d.ReleaseId == releaseId && d.MachineId == 0)
+                    join task in _repository.QueryNoTracking<ServerTask>(
+                        t => t.SpaceId == spaceId && t.ProjectId == projectId && t.EnvironmentId == environmentId)
+                        on deployment.TaskId equals (int?)task.Id
+                    where (task.State == TaskState.Pending || task.State == TaskState.Executing
+                           || task.State == TaskState.Paused || task.State == TaskState.Cancelling)
+                          && !(task.State == TaskState.Pending && string.IsNullOrEmpty(task.JobId)
+                               && triggerRuns.Any(r => r.DeploymentId == deployment.Id && r.TaskId == task.Id
+                                   && r.Status == ProjectTriggerRunStatuses.Failed))
+                    select deployment.Id;
+
+        return query.AnyAsync(ct);
     }
 
     public async Task<int> CountEnvironmentsAsync(int spaceId, int[] environmentIds, CancellationToken ct)

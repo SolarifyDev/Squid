@@ -121,12 +121,10 @@ public sealed partial class ProjectTriggerWorker
                 var now = _time.GetUtcNow();
                 run.Reason = preExecution.Reason;
 
-                if (preExecution.Defer && now - run.ObservedAt < TimeSpan.FromHours(1))
+                if (preExecution.Defer)
                     run.NextAttemptAt = now.AddMinutes(1);
                 else
                 {
-                    if (preExecution.Defer)
-                        run.Reason = "Timed out waiting for the active environment deployment to finish.";
                     run.Status = ProjectTriggerRunStatuses.Skipped;
                     run.CompletedAt = now;
                 }

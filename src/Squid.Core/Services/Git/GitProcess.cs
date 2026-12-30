@@ -14,6 +14,9 @@ internal sealed record GitProcessOptions(TimeSpan Timeout)
 
     public bool UseProxy { get; init; }
 
+    /// <summary>False for local-only commands against an already fetched bare repository: disables network protocols and promisor lazy fetches.</summary>
+    public bool AllowNetwork { get; init; } = true;
+
     /// <summary>curl's host:port:address entry: the connection goes to the addresses that were checked, not to what the name resolves to a moment later.</summary>
     public string Resolve { get; init; }
 
@@ -143,8 +146,9 @@ internal static class GitProcess
         environment["GIT_CONFIG_GLOBAL"] = nothing;
         environment["GIT_TERMINAL_PROMPT"] = "0";
         environment["GCM_INTERACTIVE"] = "Never";
-        environment["GIT_ALLOW_PROTOCOL"] = "https";
+        environment["GIT_ALLOW_PROTOCOL"] = options.AllowNetwork ? "https" : "";
         environment["GIT_NO_REPLACE_OBJECTS"] = "1";
+        if (!options.AllowNetwork) environment["GIT_NO_LAZY_FETCH"] = "1";
         environment["LC_ALL"] = "C";
         environment["TZ"] = "UTC";   // a zip holds local times, and the same commit must give the same zip on every server
 
@@ -157,12 +161,13 @@ internal static class GitProcess
         {
             ("credential.helper", ""),
             ("protocol.allow", "never"),
-            ("protocol.https.allow", "always"),
             ("http.followRedirects", "false"),
             ("core.hooksPath", OperatingSystem.IsWindows() ? "NUL" : "/dev/null"),
             ("maintenance.auto", "false"),
             ("gc.auto", "0")
         };
+
+        if (options.AllowNetwork) configuration.Add(("protocol.https.allow", "always"));
 
         if (options.AuthorizationHeader != null) configuration.Add(("http.extraHeader", options.AuthorizationHeader));
         if (!options.UseProxy) configuration.Add(("http.proxy", ""));

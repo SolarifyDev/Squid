@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Linq;
+using System.Net.Http;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
@@ -116,6 +117,54 @@ public class ScheduledDeploymentTriggerTests
         var recovered = await handler.EvaluateAsync(definition, poll with { ObservedAt = now.AddDays(3).AddSeconds(5) },
             result.NextCursor, default);
         recovered.Occurrences.Single().OccurrenceKey.ShouldBe(FormattableString.Invariant($"schedule:{now.AddDays(3):O}"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScheduledDeployment_SkipsWhenSameReleaseIsAlreadyActiveInDestination(bool shouldRedeploy)
+    {
+        var source = new SuccessfulTriggerDeployment(7, 10, "1.0", 5, DateTimeOffset.UnixEpoch, 1, 1, "{}");
+        _history.Setup(h => h.FindLatestSuccessfulAsync(2, 3, 4, null, default)).ReturnsAsync(source);
+        _data.Setup(d => d.HasActiveDeploymentAsync(2, 3, 6, 10, default)).ReturnsAsync(true);
+        var definition = Definition(ProjectTriggerActions.DeployLatestRelease,
+            $$""" "sourceEnvironmentId":4,"shouldRedeploy":{{(shouldRedeploy ? "true" : "false")}} """);
+
+        var result = await DueAsync(definition);
+        var item = result.Occurrences.Single();
+
+        item.Action.ShouldBeNull();
+        item.SkipReason.ShouldContain("already active");
+    }
+
+    [Fact]
+    public async Task DeployNewRelease_PropagatesTransientFeedFailureSoObserverRetriesInsteadOfSkipping()
+    {
+        var definition = Definition(ProjectTriggerActions.DeployNewRelease, """ "channelId":5 """);
+        _packages.Setup(p => p.PrepareAsync(definition, It.IsAny<TriggerActionPlan>(), default, null))
+            .ThrowsAsync(new HttpRequestException("The bound feed could not list its versions: HTTP 503 Service Unavailable"));
+
+        await Should.ThrowAsync<HttpRequestException>(() => DueAsync(definition));
+    }
+
+    [Fact]
+    public async Task DeployNewRelease_ValidatesFirstPhaseAndPackagesAtWriteTime()
+    {
+        var definition = Definition(ProjectTriggerActions.DeployNewRelease, """ "channelId":5 """);
+        var handler = new ScheduledDeploymentTriggerHandler(_data.Object, _history.Object, _packages.Object);
+
+        await Should.ThrowAsync<ArgumentException>(() => handler.ValidateAsync(definition, default));
+
+        _data.Setup(d => d.IsFirstPhaseEnvironmentAsync(2, 3, 5, 6, default)).ReturnsAsync(true);
+        (await handler.ValidateAsync(definition, default)).DestinationEnvironmentId.ShouldBe(6);
+
+        _packages.Setup(p => p.LoadInputsAsync(definition, It.Is<TriggerActionPlan>(a => a.ChannelId == 5), default))
+            .ThrowsAsync(new TriggerActionRejectedException("Feed outside space"));
+        await Should.ThrowAsync<ArgumentException>(() => handler.ValidateForWriteAsync(definition, default));
+
+        _packages.Setup(p => p.LoadInputsAsync(definition, It.Is<TriggerActionPlan>(a => a.ChannelId == 5), default))
+            .ReturnsAsync(new TriggerReleaseInputs([], []));
+        await Should.NotThrowAsync(() => handler.ValidateForWriteAsync(definition, default));
     }
 
     private Task<TriggerEvaluation> DueAsync(ProjectTriggerDefinition definition)

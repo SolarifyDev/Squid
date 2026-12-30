@@ -198,6 +198,10 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
 
                 await RunRemoteAsync(remote, ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--", remote.Url, found.Name], ct).ConfigureAwait(false);
             }
+            else
+            {
+                await StripPromisorConfigurationAsync(remote, ct).ConfigureAwait(false);
+            }
         }
         else
         {
@@ -205,6 +209,16 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
         }
 
         return (await RunRemoteAsync(remote, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], ct).ConfigureAwait(false)).Trim();
+    }
+
+    // A partial fetch writes remote.<url>.promisor = true into the bare repo's config, which would let later local commands
+    // (such as git cat-file -e on a missing commit) silently contact the remote without our pinned address. Remove it immediately.
+    private static async Task StripPromisorConfigurationAsync(Remote remote, CancellationToken ct)
+    {
+        var localOptions = new GitProcessOptions(remote.Options.Timeout) { AllowNetwork = false };
+
+        await GitProcess.RunAsync(remote.Directory, ["config", "--remove-section", $"remote.{remote.Url}"], localOptions, ct).ConfigureAwait(false);
+        await GitProcess.RunAsync(remote.Directory, ["config", "--unset-all", "extensions.partialclone"], localOptions, ct).ConfigureAwait(false);
     }
 
     private static async Task<string> RunRemoteAsync(Remote remote, string[] arguments, CancellationToken ct)

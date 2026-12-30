@@ -8,6 +8,7 @@ using System.Text;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
 using Squid.Core.Services.Http;
+using Squid.Core.Settings.ExternalFeeds;
 using Squid.UnitTests.Support;
 
 namespace Squid.UnitTests.Services.Deployments.ExternalFeeds;
@@ -73,7 +74,7 @@ public class FeedVersionListingTests
     public async Task Docker_AnUnreadableAnswer_IsAFailure_NotAnEmptyListing()
     {
         var listing = await new DockerPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "not json")])))
-            .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
 
         listing.Completed.ShouldBeFalse();
         listing.Failure.ShouldBe("Docker registry returned an invalid response.");
@@ -107,7 +108,7 @@ public class FeedVersionListingTests
     public async Task Helm_AnUnreadableIndex_IsAFailure_NotAnEmptyListing()
     {
         var listing = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "entries: [unclosed")])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
 
         listing.Completed.ShouldBeFalse();
         listing.Failure.ShouldBe("Helm repository returned an invalid index.");
@@ -120,7 +121,7 @@ public class FeedVersionListingTests
         first.Headers.Add("Link", "<https://registry.example.com/v2/web/tags/list?n=100>; rel=\"next\"");
 
         var listing = await new DockerPackageVersionStrategy(Factory(new Stub([first])))
-            .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
 
         listing.Completed.ShouldBeFalse();
         listing.Versions.ShouldBe(["1.0.0"]);
@@ -133,7 +134,7 @@ public class FeedVersionListingTests
         first.Headers.Add("Link", "<https://attacker.example.net/v2/web/tags/list?n=100>; rel=\"next\"");
 
         var listing = await new DockerPackageVersionStrategy(Factory(new Stub([first])))
-            .ReadVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", CancellationToken.None);
 
         listing.Completed.ShouldBeFalse();
         listing.Failure.ShouldContain("cross-origin");
@@ -161,21 +162,71 @@ public class FeedVersionListingTests
     }
 
     [Theory]
-    [InlineData("https://registry.example.com", "https://token.example.net/token", false)]
+    [InlineData("https://docker.elastic.co", "https://docker-auth.elastic.co/auth", true)]
+    [InlineData("https://registry.cn-hangzhou.aliyuncs.com", "https://dockerauth.cn-hangzhou.aliyuncs.com/auth", true)]
     [InlineData("https://registry.example.com", "https://registry.example.com/token", true)]
     [InlineData("https://hub.docker.com", "https://auth.docker.io/token", true)]
-    public async Task Docker_AuthenticatesOnlyWithTheRegistryOrDockerHubTokenService(string registryUri, string realm, bool allowed)
+    [InlineData("http://10.0.0.5:5000", "http://10.0.0.5:5000/token", true)]
+    [InlineData("https://registry.example.com", "http://token.example.net/token", false)]
+    [InlineData("https://registry.example.com", "https://10.0.0.5/token", false)]
+    [InlineData("https://registry.example.com", "https://127.0.0.1/token", false)]
+    public async Task Docker_AllowsSameOriginAndPublicHttpsTokenEndpointsOnly(string registryUri, string realm, bool allowed)
     {
         var responses = new Stub(allowed
             ? [BearerChallenge(realm), Answer(HttpStatusCode.OK, """{"token":"registry-token"}"""), Answer(HttpStatusCode.OK, """{"tags":["1.0.0"]}""")]
             : [BearerChallenge(realm)]);
         var feed = new ExternalFeed { FeedType = "Docker", FeedUri = registryUri, Username = "user", Password = "secret" };
 
-        var listing = await new DockerPackageVersionStrategy(Factory(responses)).ReadVersionsAsync(feed, "web", default);
+        var listing = await new DockerPackageVersionStrategy(Factory(responses)).ReadCompleteVersionsAsync(feed, "web", default);
 
         listing.Completed.ShouldBe(allowed);
         if (allowed)
             responses.Requests[1].ShouldBe((new Uri(realm).Host, "Basic"));
+    }
+
+    [Fact]
+    public async Task Docker_FollowsSafeRedirectsAndStripsAuthorizationCrossOrigin()
+    {
+        var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+        redirect.Headers.Location = new Uri("https://cdn.example.net/v2/web/tags/list");
+        var responses = new Stub([redirect, Answer(HttpStatusCode.OK, """{"tags":["1.0.0"]}""")]);
+        var feed = new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.k8s.io", Username = "user", Password = "secret" };
+
+        var listing = await new DockerPackageVersionStrategy(Factory(responses)).ReadCompleteVersionsAsync(feed, "web", default);
+
+        listing.Completed.ShouldBeTrue();
+        listing.Versions.ShouldBe(["1.0.0"]);
+        responses.Requests[0].ShouldBe(("registry.k8s.io", "Basic"));
+        responses.Requests[1].ShouldBe(("cdn.example.net", null));
+    }
+
+    [Fact]
+    public async Task Helm_FollowsSafeRedirectsAndStripsAuthorizationCrossOrigin()
+    {
+        var redirect = new HttpResponseMessage(HttpStatusCode.MovedPermanently);
+        redirect.Headers.Location = new Uri("https://cdn.bitnami.com/bitnami/index.yaml");
+        var responses = new Stub([redirect, Answer(HttpStatusCode.OK, "entries:\n  web:\n    - version: 1.0.0\n")]);
+        var feed = new ExternalFeed { FeedType = "Helm", FeedUri = "https://charts.bitnami.com/bitnami", Username = "user", Password = "secret" };
+
+        var listing = await new HelmPackageVersionStrategy(Factory(responses)).ReadCompleteVersionsAsync(feed, "web", default);
+
+        listing.Completed.ShouldBeTrue();
+        listing.Versions.ShouldBe(["1.0.0"]);
+        responses.Requests[0].ShouldBe(("charts.bitnami.com", "Basic"));
+        responses.Requests[1].ShouldBe(("cdn.bitnami.com", null));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    public async Task Docker_MarksTransientHttpFailures(HttpStatusCode status, bool expectedTransient)
+    {
+        var listing = await new DockerPackageVersionStrategy(Factory(new Stub([Answer(status)])))
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" }, "web", default);
+
+        listing.Completed.ShouldBeFalse();
+        listing.IsTransient.ShouldBe(expectedTransient);
     }
 
     [Theory]
@@ -191,7 +242,7 @@ public class FeedVersionListingTests
         }
 
         var feed = new ExternalFeed { FeedType = "Docker", FeedUri = "https://registry.example.com" };
-        var listing = await new DockerPackageVersionStrategy(Factory(new Stub([Page()]))).ReadVersionsAsync(feed, "web", default);
+        var listing = await new DockerPackageVersionStrategy(Factory(new Stub([Page()]))).ReadCompleteVersionsAsync(feed, "web", default);
         var picker = await new DockerPackageVersionStrategy(Factory(new Stub([Page()]))).ListVersionsAsync(feed, "web", default);
 
         listing.Completed.ShouldBeFalse();
@@ -259,6 +310,8 @@ public class FeedVersionListingTests
         try
         {
             var strict = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
+                .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+            var manual = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
                 .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
             var picker = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, index)])))
                 .ListVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
@@ -266,6 +319,8 @@ public class FeedVersionListingTests
             strict.Completed.ShouldBeFalse();
             strict.Failure.ShouldContain("enumeration limit");
             strict.Failure.ShouldContain(PackageVersionEnumerationCap.MaxItemsEnvVar);
+            manual.Completed.ShouldBeTrue();
+            manual.Versions.ShouldBe(["3.0.0", "2.0.0"]);
             picker.ShouldBe(["3.0.0", "2.0.0"]);
         }
         finally
@@ -305,11 +360,11 @@ public class FeedVersionListingTests
     public async Task Helm_NonEmptyEntriesSequence_IsStructurallyInvalid()
     {
         var strict = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "entries: [1, 2]")])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
         var picker = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "entries: [1, 2]")])))
             .ListVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
         var empty = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "entries: []")])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
 
         strict.Completed.ShouldBeFalse();
         strict.Failure.ShouldBe("Helm repository returned an invalid index.");
@@ -321,28 +376,20 @@ public class FeedVersionListingTests
     [Fact]
     public void Helm_MaxIndexBytes_RejectsInvalidAndOutOfRangeValues()
     {
-        var previous = System.Environment.GetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar);
+        var setting = new ExternalFeedSetting();
+        setting.HelmMaxIndexBytes.ShouldBe(ExternalFeedSetting.DefaultHelmMaxIndexBytes);
 
-        try
-        {
-            foreach (var invalid in new[] { "0", "-1", "abc", "" })
-            {
-                System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, invalid);
-                HelmPackageVersionStrategy.ResolveMaxIndexBytes().ShouldBe(HelmPackageVersionStrategy.DefaultMaxIndexBytes);
-            }
+        setting.HelmMaxIndexBytes = 0;
+        setting.HelmMaxIndexBytes.ShouldBe(ExternalFeedSetting.DefaultHelmMaxIndexBytes);
 
-            System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, "1");
-            HelmPackageVersionStrategy.ResolveMaxIndexBytes().ShouldBe(HelmPackageVersionStrategy.MinIndexBytes);
+        setting.HelmMaxIndexBytes = -1;
+        setting.HelmMaxIndexBytes.ShouldBe(ExternalFeedSetting.DefaultHelmMaxIndexBytes);
 
-            System.Environment.SetEnvironmentVariable(
-                HelmPackageVersionStrategy.MaxIndexBytesEnvVar,
-                (HelmPackageVersionStrategy.MaxIndexBytesHardLimit + 1).ToString());
-            HelmPackageVersionStrategy.ResolveMaxIndexBytes().ShouldBe(HelmPackageVersionStrategy.MaxIndexBytesHardLimit);
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, previous);
-        }
+        setting.HelmMaxIndexBytes = 1;
+        setting.HelmMaxIndexBytes.ShouldBe(ExternalFeedSetting.MinHelmIndexBytes);
+
+        setting.HelmMaxIndexBytes = ExternalFeedSetting.MaxHelmIndexBytesHardLimit + 1;
+        setting.HelmMaxIndexBytes.ShouldBe(ExternalFeedSetting.MaxHelmIndexBytesHardLimit);
     }
 
     // The strict reader walks the event stream: a chart it does not watch is never interpreted, so a broken one elsewhere cannot fail the
@@ -379,13 +426,13 @@ public class FeedVersionListingTests
     public async Task Helm_StrictModeStillRejectsAnUnreadableIndex()
     {
         var notAnIndex = await new HelmPackageVersionStrategy(Factory(new Stub([Answer(HttpStatusCode.OK, "charts: []")])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
         var brokenEntry = await new HelmPackageVersionStrategy(Factory(new Stub(
                 [Answer(HttpStatusCode.OK, "entries:\n  web:\n    - created: 2024-01-01\n")])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
         var twoDocuments = await new HelmPackageVersionStrategy(Factory(new Stub(
                 [Answer(HttpStatusCode.OK, "entries:\n  web:\n    - version: 1.0.0\n---\nentries:\n  web:\n    - version: 2.0.0\n")])))
-            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
 
         notAnIndex.Completed.ShouldBeFalse();
         brokenEntry.Completed.ShouldBeFalse();
@@ -408,7 +455,7 @@ public class FeedVersionListingTests
         picker.ShouldBeEmpty();
     }
 
-    // The byte cap is enforced on the bytes the parser actually reads, and an operator can raise it per deployment.
+    // The byte cap is enforced on the bytes the parser actually reads for triggers, while manual picker and manual release keep reading.
     [Fact]
     public async Task Helm_IndexWithoutContentLength_StillEnforcesTheByteCap()
     {
@@ -419,24 +466,20 @@ public class FeedVersionListingTests
             content.Headers.ContentLength.ShouldBeNull();
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }
-        var previous = System.Environment.GetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar);
-        System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, "1024");
+        var smallCap = new ExternalFeedSetting { HelmMaxIndexBytes = 1024 };
 
-        try
-        {
-            var strict = await new HelmPackageVersionStrategy(Factory(new Stub([Response()])))
-                .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
-            var picker = await new HelmPackageVersionStrategy(Factory(new Stub([Response()])))
-                .ListVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+        var strict = await new HelmPackageVersionStrategy(Factory(new Stub([Response()])), smallCap)
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+        var manual = await new HelmPackageVersionStrategy(Factory(new Stub([Response()])), smallCap)
+            .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+        var picker = await new HelmPackageVersionStrategy(Factory(new Stub([Response()])), smallCap)
+            .ListVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
 
-            strict.Completed.ShouldBeFalse();
-            strict.Failure.ShouldContain("too large");
-            picker.ShouldBeEmpty();
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, previous);
-        }
+        strict.Completed.ShouldBeFalse();
+        strict.Failure.ShouldContain("too large");
+        manual.Completed.ShouldBeTrue();
+        manual.Versions.ShouldBe(["1.0.0"]);
+        picker.ShouldBe(["1.0.0"]);
     }
 
     [Fact]
@@ -492,6 +535,8 @@ public class FeedVersionListingTests
         try
         {
             var strict = await new DockerPackageVersionStrategy(Factory(new Stub([Page()])))
+                .ReadCompleteVersionsAsync(feed, "web", CancellationToken.None);
+            var manual = await new DockerPackageVersionStrategy(Factory(new Stub([Page()])))
                 .ReadVersionsAsync(feed, "web", CancellationToken.None);
             var picker = await new DockerPackageVersionStrategy(Factory(new Stub([Page()])))
                 .ListVersionsAsync(feed, "web", CancellationToken.None);
@@ -499,6 +544,8 @@ public class FeedVersionListingTests
             strict.Completed.ShouldBeFalse();
             strict.Failure.ShouldContain(PackageVersionEnumerationCap.MaxItemsEnvVar);
             strict.Versions.ShouldBe(["3.0.0", "2.0.0"]);
+            manual.Completed.ShouldBeTrue();
+            manual.Versions.ShouldBe(strict.Versions);
             picker.ShouldBe(strict.Versions);
         }
         finally
@@ -512,27 +559,17 @@ public class FeedVersionListingTests
     public async Task Helm_GzipIndex_IsDecompressedBeforeTheByteCap()
     {
         var index = "entries:\n  web:\n    - version: 1.0.0\n" + new string(' ', 4096);
-        var previous = System.Environment.GetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar);
 
-        try
-        {
-            System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, "8192");
-            var allowed = await new HelmPackageVersionStrategy(Factory(new Stub([Gzip(index)])))
-                .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+        var allowed = await new HelmPackageVersionStrategy(Factory(new Stub([Gzip(index)])), new ExternalFeedSetting { HelmMaxIndexBytes = 8192 })
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
 
-            System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, "1024");
-            var refused = await new HelmPackageVersionStrategy(Factory(new Stub([Gzip(index)])))
-                .ReadVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
+        var refused = await new HelmPackageVersionStrategy(Factory(new Stub([Gzip(index)])), new ExternalFeedSetting { HelmMaxIndexBytes = 1024 })
+            .ReadCompleteVersionsAsync(new ExternalFeed { FeedUri = "https://charts.example.com" }, "web", CancellationToken.None);
 
-            allowed.Completed.ShouldBeTrue();
-            allowed.Versions.ShouldBe(["1.0.0"]);
-            refused.Completed.ShouldBeFalse();
-            refused.Failure.ShouldContain("too large");
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable(HelmPackageVersionStrategy.MaxIndexBytesEnvVar, previous);
-        }
+        allowed.Completed.ShouldBeTrue();
+        allowed.Versions.ShouldBe(["1.0.0"]);
+        refused.Completed.ShouldBeFalse();
+        refused.Failure.ShouldContain("too large");
     }
 
     private static HttpResponseMessage Gzip(string body)

@@ -28,9 +28,11 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
 
         if (HasDeferredTriggerReference(references))
         {
-            preview.Details.Add(DeferredDetail(command));
+            var deferred = await previewService.PreviewDeferredAsync(command, references, ct).ConfigureAwait(false);
 
-            return [];
+            preview.Details.AddRange(deferred.Details);
+
+            return deferred.TouchedEnvironmentIds;
         }
 
         try
@@ -86,7 +88,19 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
             else
             {
                 foreach (var change in preview.Changes)
-                    yield return PersonText.Line($"Change — {change.Field}: {change.Before} -> {change.After}");
+                {
+                    var combined = $"Change — {change.Field}: {change.Before} -> {change.After}";
+
+                    if (combined.Length <= PersonText.MaxLineLength)
+                    {
+                        yield return PersonText.Line(combined);
+                    }
+                    else
+                    {
+                        yield return PersonText.Detail($"Change — {change.Field} (before): {change.Before}");
+                        yield return PersonText.Detail($"Change — {change.Field} (after): {change.After}");
+                    }
+                }
             }
 
             if (preview.NextDueAt is { } updateDue)
@@ -143,24 +157,6 @@ public abstract class ProjectTriggerPreviewerBase<TCommand>(IProjectTriggerPrevi
         site.Field != null
         && (site.Field.Equals("/configuration", StringComparison.OrdinalIgnoreCase)
             || site.Field.StartsWith("/configuration/", StringComparison.OrdinalIgnoreCase));
-
-    private static string DeferredDetail(TCommand command)
-    {
-        var operation = command switch
-        {
-            CreateProjectTriggerCommand => "Create",
-            UpdateProjectTriggerCommand => "Update",
-            EnableProjectTriggerCommand => "Enable",
-            DisableProjectTriggerCommand => "Disable",
-            DeleteProjectTriggerCommand => "Delete",
-            _ => "Modify"
-        };
-
-        if (command is ProjectTriggerWriteCommand write && !string.IsNullOrWhiteSpace(write.Name))
-            return $"{operation} project trigger \"{V(write.Name.Trim())}\" (references an earlier operation; validated when the plan is applied)";
-
-        return $"{operation} project trigger (references an earlier operation; validated when the plan is applied)";
-    }
 
     private static string HeaderLine(ProjectTriggerPreviewDto preview)
     {

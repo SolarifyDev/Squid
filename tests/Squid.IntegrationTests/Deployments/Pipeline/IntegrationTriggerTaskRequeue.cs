@@ -97,8 +97,7 @@ public class IntegrationTriggerTaskRequeue : TriggerDeploymentFixtureBase
         var call = (MethodCallExpression)scheduled.Body;
 
         call.Method.Name.ShouldBe(nameof(IDeploymentTaskExecutor.ProcessAsync));
-        call.Arguments.Count.ShouldBe(3);
-        Expression.Lambda<Func<bool>>(call.Arguments[2]).Compile()().ShouldBeFalse();
+        call.Arguments.Count.ShouldBe(2);
         await Run<SquidDbContext>(async db =>
         {
             var task = await db.Set<ServerTask>().AsNoTracking().SingleAsync(t => t.Id == id);
