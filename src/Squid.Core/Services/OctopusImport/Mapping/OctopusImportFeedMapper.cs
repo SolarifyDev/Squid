@@ -150,7 +150,7 @@ public class OctopusImportFeedMapper : IOctopusImportFeedMapper
     {
         var feedType = feed?.FeedType ?? string.Empty;
 
-        if (OctopusBuiltInFeeds.IsBuiltInType(feedType)) return null;
+        if (OctopusBuiltInFeeds.IsBuiltInType(feedType) || OctopusBuiltInFeeds.IsBuiltInId(feed?.Id)) return null;
         if (ContainsAny(feedType, "Docker", "Container Registry", "OCI Registry", "ECR", "ACR", "GCR")) return "Docker Registry";
         if (ContainsAny(feedType, "NuGet")) return "NuGet";
         if (ContainsAny(feedType, "Helm")) return "Helm";

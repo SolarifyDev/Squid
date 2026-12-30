@@ -192,6 +192,42 @@ public class OctopusImportFeedMapperTests
         result.ManualConfigurationMarkers.Single().ReasonCode.ShouldBe(OctopusImportRedactionDiagnosticCodes.FeedCredentialsOmitted);
     }
 
+    [Theory]
+    [InlineData("feeds-builtin")]
+    [InlineData("feeds-builtin-0123456789ABCDEF0123456789ABCDEF")]
+    [InlineData("feeds-builtin-releases")]
+    public void MapToCreateCommand_ReservedBuiltInFeedIdWithExternalType_BlocksCreation(string reservedId)
+    {
+        var feed = Feed("NuGet");
+        feed.Id = reservedId;
+
+        var result = _mapper.MapToCreateCommand(Resource(feed), 7);
+
+        result.Diagnostics.ShouldContain(d =>
+            d.Severity == OctopusImportCompatibilitySeverity.Blocker
+            && d.Code == OctopusImportFeedMappingDiagnosticCodes.UnsupportedFeedType);
+    }
+
+    [Fact]
+    public void PackageMapperSupport_TryResolveFeedId_MatchesExportSuffixWithoutConfusingProjectReleaseFeed()
+    {
+        const string suffixedBuiltIn = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var builtInMap = new OctopusImportIdMap();
+        builtInMap.AddReused(Resource(new OctopusFeedDto { Id = suffixedBuiltIn, Name = "Octopus Server (built-in)", FeedType = "BuiltIn" }), 99);
+
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportPackageMapperSupport
+            .TryResolveFeedId("feeds-builtin", builtInMap, out var resolved)
+            .ShouldBeTrue();
+        resolved.ShouldBe(99);
+
+        var projectReleaseMap = new OctopusImportIdMap();
+        projectReleaseMap.AddReused(Resource(new OctopusFeedDto { Id = "feeds-builtin-releases", Name = "Octopus Releases", FeedType = "OctopusProject" }), 88);
+
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportPackageMapperSupport
+            .TryResolveFeedId("feeds-builtin", projectReleaseMap, out _)
+            .ShouldBeFalse();
+    }
+
     private static OctopusFeedDto Feed(string feedType)
         => new()
         {

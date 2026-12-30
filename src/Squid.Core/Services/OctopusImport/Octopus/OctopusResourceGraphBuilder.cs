@@ -346,7 +346,7 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
         if (action.Packages.Count == 0)
         {
             var legacyFeedId = GetProperty(action.Properties, OctopusPropertyNames.ActionPackageFeedId)
-                               ?? GetProperty(action.Properties, "Octopus.Action.Package.NuGetFeedId");
+                               ?? GetProperty(action.Properties, Mapping.Actions.OctopusImportPackageMapperSupport.LegacyNuGetFeedIdProperty);
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Feed, legacyFeedId, OctopusResourceKind.Feed, process.OwnerId, true);
         }
 

@@ -178,10 +178,7 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                             result,
                             releaseResource,
                             OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced,
-                            OctopusBuiltInFeeds.IsBuiltInPackageRepositoryType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType)
-                            || (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(feedNode?.SourceId) && !OctopusBuiltInFeeds.IsBuiltInType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType))
-                                ? OctopusBuiltInFeeds.NonStandardBuiltInMessage
-                                : OctopusBuiltInFeeds.ReferencedMessage);
+                            OctopusBuiltInFeeds.BlockedMessage(feedNode?.SourceId ?? sourceFeedId, feedNode?.GetSource<OctopusFeedDto>()?.FeedType));
                 }
                 else
                     AddReferenceDiagnostic(
@@ -433,7 +430,7 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 continue;
             }
 
-            if (reference.IsRequired && !selectedResources.ContainsKey(reference.ToSourceId) && !plan.IsPriorMapped(reference))
+            if (reference.IsRequired && !selectedResources.ContainsKey(reference.ToSourceId) && !HasActiveMatchingFeed(reference, plan) && !plan.IsPriorMapped(reference))
             {
                 AddReferenceDiagnostic(
                     result,
@@ -446,7 +443,17 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
 
     // The REST source never carries Octopus's built-in repository, so a step that uses it is named for what it is.
     private static bool IsMissingBuiltInFeed(OctopusResourceReference reference, ValidationPlan plan)
-        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed && OctopusBuiltInFeeds.IsBuiltInId(reference.ToSourceId) && !plan.Selected.ContainsKey(reference.ToSourceId) && !plan.IsPriorMapped(reference);
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && OctopusBuiltInFeeds.IsBuiltInId(reference.ToSourceId)
+           && !plan.Selected.ContainsKey(reference.ToSourceId)
+           && !HasActiveMatchingFeed(reference, plan)
+           && !plan.IsPriorMapped(reference);
+
+    private static bool HasActiveMatchingFeed(OctopusResourceReference reference, ValidationPlan plan)
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && plan.FindFeedNode(reference.ToSourceId) is { } feedNode
+           && plan.Selected.ContainsKey(feedNode.SourceId)
+           && plan.PreviewAction(feedNode.SourceId) != OctopusImportPreviewAction.Skip;
 
     private static void ValidateReuse(
         IReadOnlyDictionary<string, OctopusImportResourceConflict> conflictsBySourceId,
@@ -553,11 +560,14 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
             if (Current.TryGetValue(trimmed, out var exact) && exact.Kind == OctopusResourceKind.Feed)
                 return exact;
 
-            var prefixMatches = Current.Values
-                .Where(r => r.Kind == OctopusResourceKind.Feed && r.SourceId != null && r.SourceId.StartsWith($"{trimmed}-", StringComparison.OrdinalIgnoreCase))
+            var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
+            var suffixMatches = Current.Values
+                .Where(r => r.Kind == OctopusResourceKind.Feed
+                            && r.SourceId != null
+                            && string.Equals(OctopusImportSourceIds.StripExportSuffix(r.SourceId.Trim()), canonical, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            return prefixMatches.Count == 1 ? prefixMatches[0] : null;
+            return suffixMatches.Count == 1 ? suffixMatches[0] : null;
         }
 
         public OctopusImportPreviewAction? PreviewAction(string sourceId)

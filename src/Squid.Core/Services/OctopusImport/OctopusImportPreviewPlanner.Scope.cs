@@ -10,7 +10,8 @@ namespace Squid.Core.Services.OctopusImport;
 /// uses (<see cref="OctopusImportReferenceScope"/>) that Squid cannot write — an unsupported feed or account type, a
 /// library whose variables Squid cannot hold — is skipped with a reason instead of blocking every project, and so is
 /// an unused resource whose name matches several Squid resources. The same resource used by a project blocks in the
-/// preview, with the rule confirmation would apply. Octopus's built-in package repository is never imported.
+/// preview, with the rule confirmation would apply. Octopus's built-in package repository maps onto Squid's space built-in
+/// feed when referenced and is excluded when unused; its project-release feed has no Squid equivalent.
 /// Decided after "already imported" (which always wins) and before the create/reuse decision.
 /// </summary>
 public partial class OctopusImportPreviewPlanner
@@ -33,10 +34,7 @@ public partial class OctopusImportPreviewPlanner
             if (!referenced) return BuiltInFeedExcluded(resource);
 
             var feedType = resource.GetSource<OctopusFeedDto>()?.FeedType;
-            var message = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryType(feedType)
-                          || (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(resource.SourceId) && !OctopusBuiltInFeeds.IsBuiltInType(feedType))
-                ? OctopusBuiltInFeeds.NonStandardBuiltInMessage
-                : OctopusBuiltInFeeds.ReferencedMessage;
+            var message = OctopusBuiltInFeeds.BlockedMessage(resource.SourceId, feedType);
 
             return Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, message));
         }

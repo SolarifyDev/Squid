@@ -22,7 +22,8 @@ public sealed record OctopusRestNormalizedDocument(OctopusResourceKind Kind, str
 /// <c>null</c>. When the server had a value, the member name is listed in <see cref="WithheldSecretsProperty"/> on the object that
 /// owns it — for a <c>Properties</c> bag, on the bag's owner (the step or action).</item>
 /// </list>
-/// Built-in feeds (<c>BuiltIn</c>, <c>OctopusProject</c>) are not importable and normalise to <c>null</c>. Ids stay verbatim.
+/// Built-in feeds (<c>BuiltIn</c>, <c>OctopusProject</c>) normalise to <c>null</c> (<c>feeds-builtin</c> is synthesized
+/// when referenced to reuse Squid's built-in feed; <c>feeds-builtin-releases</c> stays blocked when referenced). Ids stay verbatim.
 /// </summary>
 public static partial class OctopusRestDocumentNormalizer
 {

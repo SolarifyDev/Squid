@@ -17,10 +17,14 @@ public static class OctopusBuiltInFeeds
 
     public const string BuiltInFeedName = "Octopus Server (built-in)";
 
-    public static IReadOnlyList<string> FeedTypes { get; } = [BuiltInFeedType, "OctopusProject"];
+    public const string ProjectReleaseFeedId = "feeds-builtin-releases";
+
+    public const string ProjectReleaseFeedType = "OctopusProject";
+
+    public static IReadOnlyList<string> FeedTypes { get; } = [BuiltInFeedType, ProjectReleaseFeedType];
 
     // The fixed ids Octopus gives them in every space (REST and export alike, before the export suffix).
-    public static IReadOnlyList<string> FeedIds { get; } = [BuiltInFeedId, "feeds-builtin-releases"];
+    public static IReadOnlyList<string> FeedIds { get; } = [BuiltInFeedId, ProjectReleaseFeedId];
 
     public const string ReferencedMessage = "This uses Octopus's built-in project-release feed, which Squid cannot import (Squid has no equivalent). Push the packages to an external feed (NuGet, Docker, Helm or GitHub) or Squid's built-in feed, point the step at that feed, and import again.";
 
@@ -47,11 +51,16 @@ public static class OctopusBuiltInFeeds
            && string.Equals(feedType.Trim(), BuiltInFeedType, StringComparison.OrdinalIgnoreCase);
 
     public static bool HasSquidEquivalent(string feedId, string feedType = null)
-        => (string.IsNullOrWhiteSpace(feedType) || IsBuiltInPackageRepositoryType(feedType))
-           && (IsBuiltInPackageRepositoryId(feedId)
-               || (string.IsNullOrWhiteSpace(feedId) && IsBuiltInPackageRepositoryType(feedType)));
+        => IsBuiltInPackageRepositoryId(feedId)
+           && (string.IsNullOrWhiteSpace(feedType) || IsBuiltInPackageRepositoryType(feedType));
 
     public static bool HasSquidEquivalent(OctopusResourceNode resource)
         => resource?.Kind == OctopusResourceKind.Feed
            && HasSquidEquivalent(resource.SourceId, resource.GetSource<OctopusFeedDto>()?.FeedType);
+
+    public static string BlockedMessage(string feedId, string feedType)
+        => IsBuiltInPackageRepositoryType(feedType)
+           || (IsBuiltInPackageRepositoryId(feedId) && !IsBuiltInType(feedType))
+            ? NonStandardBuiltInMessage
+            : ReferencedMessage;
 }

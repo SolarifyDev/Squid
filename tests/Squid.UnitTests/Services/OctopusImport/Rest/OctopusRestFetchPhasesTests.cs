@@ -12,6 +12,7 @@ using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Core.Services.OctopusImport.Secrets;
 using Squid.Core.Services.OctopusImport.SourceMap;
+using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
 
@@ -560,7 +561,7 @@ public sealed class OctopusRestFetchPhasesTests : IDisposable
 
     private static OctopusImportDestinationResource SquidBuiltInTeam(int id, string name) => new(id, 0, OctopusResourceKind.Team, name, null, DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true, MemberCount = 0 };
 
-    private static OctopusImportDestinationResource SquidBuiltInFeed(int id) => new(id, SpaceId, OctopusResourceKind.Feed, "Built-in feed", "builtin", DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true };
+    private static OctopusImportDestinationResource SquidBuiltInFeed(int id) => new(id, SpaceId, OctopusResourceKind.Feed, BuiltInFeedService.FeedName, BuiltInFeedService.FeedSlug, DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true };
 
     private static IOctopusImportSourceMapDataProvider EmptySourceMap()
     {

@@ -60,7 +60,17 @@ public class OctopusBuiltInFeedsTests
     [InlineData("feeds-builtin-releases", "OctopusProject", false)]
     [InlineData("feeds-builtin-releases", null, false)]
     [InlineData("Feeds-99", "BuiltIn", false)]
+    [InlineData("", "BuiltIn", false)]
+    [InlineData(null, "BuiltIn", false)]
     [InlineData("Feeds-1", "NuGet", false)]
     public void HasSquidEquivalent(string feedId, string feedType, bool expected)
         => OctopusBuiltInFeeds.HasSquidEquivalent(feedId, feedType).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("feeds-builtin-releases", "OctopusProject", OctopusBuiltInFeeds.ReferencedMessage)]
+    [InlineData("feeds-builtin", "OctopusProject", OctopusBuiltInFeeds.ReferencedMessage)]
+    [InlineData("feeds-builtin", "NuGet", OctopusBuiltInFeeds.NonStandardBuiltInMessage)]
+    [InlineData("Feeds-99", "BuiltIn", OctopusBuiltInFeeds.NonStandardBuiltInMessage)]
+    public void BlockedMessage_SelectsExpectedReason(string feedId, string feedType, string expected)
+        => OctopusBuiltInFeeds.BlockedMessage(feedId, feedType).ShouldBe(expected);
 }
