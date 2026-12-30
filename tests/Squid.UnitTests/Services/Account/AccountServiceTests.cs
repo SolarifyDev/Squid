@@ -4,6 +4,8 @@ using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
@@ -16,6 +18,7 @@ using Squid.Message.Constants;
 using Squid.Message.Enums.Account;
 using Squid.Message.Models.Account;
 using Squid.Core.Services.Authentication;
+using Squid.Core.Services.Authentication.TwoFactor;
 using Squid.Core.Services.Caching;
 using Squid.Core.Services.Teams;
 using Squid.Message.Commands.Account;
@@ -31,12 +34,29 @@ public class AccountServiceTests
     private readonly Mock<IUserTokenService> _tokenService = new();
     private readonly Mock<ITeamDataProvider> _teamDataProvider = new();
     private readonly Mock<ICacheManager> _cacheManager = new();
+    private readonly Mock<IMfaLoginChallengeService> _mfaService = new();
+    private readonly Mock<IMfaChallengeStore> _challengeStore = new();
+    private readonly Mock<IMfaRateLimiter> _mfaRateLimiter = new();
     private readonly AccountService _sut;
     private readonly PasswordHasher<UserAccount> _passwordHasher = new();
 
     public AccountServiceTests()
     {
-        _sut = new AccountService(_repository.Object, _unitOfWork.Object, _tokenService.Object, _teamDataProvider.Object, _cacheManager.Object);
+        _mfaService.Setup(m => m.EvaluatePostPasswordLoginAsync(It.IsAny<UserAccount>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((UserAccount user, CancellationToken _) =>
+            {
+                var token = _tokenService.Object.GenerateToken(user);
+                return new LoginResponseData
+                {
+                    Stage = LoginStages.Authenticated,
+                    AccessToken = token.AccessToken,
+                    ExpiresAtUtc = token.ExpiresAtUtc,
+                    MustChangePassword = user.MustChangePassword
+                };
+            });
+
+        _sut = new AccountService(_repository.Object, _unitOfWork.Object, _tokenService.Object, _teamDataProvider.Object,
+            _cacheManager.Object, _mfaService.Object, _challengeStore.Object, _mfaRateLimiter.Object);
     }
 
     #region CreateUser
@@ -157,6 +177,20 @@ public class AccountServiceTests
         _repository.Verify(r => r.UpdateAsync(It.Is<UserAccount>(u => u.Id == user.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task Login_SystemUser_ThrowsUnauthorized()
+    {
+        var systemUser = CreateUserWithPassword("SystemPass123");
+        systemUser.IsSystem = true;
+        SetupFindUser(systemUser);
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => _sut.LoginAsync(new LoginRequest
+        {
+            UserName = systemUser.UserName,
+            Password = "SystemPass123"
+        }));
+    }
+
     [Theory]
     [InlineData(true)]     // their own change
     [InlineData(false)]    // an administrator's reset
@@ -169,6 +203,10 @@ public class AccountServiceTests
         await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf);
 
         user.SignInVersion.ShouldBe(5);
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(user.Id, It.IsAny<CancellationToken>()), Times.Once);
+        _mfaRateLimiter.Verify(
+            r => r.ResetAccountAsync(MfaServiceSupport.AccountSubject(user.Id), It.IsAny<CancellationToken>()),
+            isSelf ? Times.Never() : Times.Once());
     }
 
     [Fact]
@@ -184,6 +222,63 @@ public class AccountServiceTests
 
         signIn.AccessToken.ShouldBe("renewed");
         signIn.ExpiresAtUtc.ShouldBe(expiresAtUtc);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangePassword_SelfWithVerifiedMfa_PreservesMfaClaimsOnlyWhenFactorIsActive(bool hasActiveMfa)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        var expiresAtUtc = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+        user.SignInVersion = 4;
+        SetupFindUser(user);
+        _repository.Setup(r => r.AnyAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(hasActiveMfa);
+        _tokenService.Setup(t => t.GenerateToken(It.Is<UserAccount>(u => u.Id == user.Id && u.SignInVersion == 5)))
+            .Returns(("plain-renewed", expiresAtUtc));
+        _tokenService.Setup(t => t.GenerateMfaToken(It.Is<UserAccount>(u => u.Id == user.Id && u.SignInVersion == 5), verifiedMfa))
+            .Returns(("mfa-renewed", expiresAtUtc));
+
+        var signIn = await _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true, verifiedMfa);
+
+        signIn.AccessToken.ShouldBe(hasActiveMfa ? "mfa-renewed" : "plain-renewed");
+        _tokenService.Verify(t => t.GenerateMfaToken(It.IsAny<UserAccount>(), verifiedMfa), hasActiveMfa ? Times.Once() : Times.Never());
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), hasActiveMfa ? Times.Never() : Times.Once());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangePassword_ReplacementSignInFails_DoesNotCommitAndDetachesAccount(bool failMfaLookup)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        SetupFindUser(user);
+        using var context = new DbContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var transaction = new Mock<IDbContextTransaction>();
+        var database = new Mock<DatabaseFacade>(context);
+        database.Setup(d => d.BeginTransactionAsync(It.IsAny<CancellationToken>())).ReturnsAsync(transaction.Object);
+        _repository.SetupGet(r => r.Database).Returns(database.Object);
+
+        var verifiedMfa = new VerifiedMfaSession(MfaFactorTypes.Totp, DateTimeOffset.UtcNow);
+        var failure = new InvalidOperationException("Could not prepare the replacement sign-in");
+        var lookup = _repository.Setup(r => r.AnyAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()));
+        if (failMfaLookup)
+            lookup.ThrowsAsync(failure);
+        else
+        {
+            lookup.ReturnsAsync(true);
+            _tokenService.Setup(t => t.GenerateMfaToken(user, verifiedMfa)).Throws(failure);
+        }
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() =>
+            _sut.ChangePasswordAsync(user.Id, "OldPass123", "NewPass123", isSelf: true, verifiedMfa));
+
+        error.ShouldBeSameAs(failure);
+        transaction.Verify(t => t.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
+        transaction.Verify(t => t.DisposeAsync(), Times.Once);
+        _repository.Verify(r => r.Detach(user), Times.Once);
     }
 
     [Fact]
@@ -218,6 +313,25 @@ public class AccountServiceTests
         ex.InnerException.ShouldBeNull("the error answer appends the inner message, which would be the database's");
         PlanIssues.Single(ex).Code.ShouldBe(PlanIssueCodes.Conflict, "an agent that disables a user through a plan is told what kind of refusal it is");
         _repository.Verify(r => r.Detach(user), Times.Once);
+        _challengeStore.Verify(s => s.RevokeUserChallengesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(Saving.ANewPassword)]
+    [InlineData(Saving.ANewStatus)]
+    public async Task ChallengeRevocationFails_DetachesAccountAndSkipsSignInAndCacheInvalidation(Saving saving)
+    {
+        var user = CreateUserWithPassword("OldPass123");
+        SetupFindUser(user);
+        var failure = new InvalidOperationException("Challenge revocation failed");
+        _challengeStore.Setup(s => s.RevokeUserChallengesAsync(user.Id, It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => SaveAsync(saving, user));
+
+        error.ShouldBeSameAs(failure);
+        _repository.Verify(r => r.Detach(user), Times.Once);
+        _tokenService.Verify(t => t.GenerateToken(It.IsAny<UserAccount>()), Times.Never);
+        _repository.Verify(r => r.Query<UserAccountApiKey>(It.IsAny<Expression<Func<UserAccountApiKey, bool>>>()), Times.Never);
     }
 
     #endregion
@@ -602,6 +716,58 @@ public class AccountServiceTests
         _repository.Setup(r => r.AnyAsync<UserAccount>(It.IsAny<Expression<Func<UserAccount, bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         await Should.ThrowAsync<ArgumentException>(() => _sut.CreateUserAsync(new CreateUserCommand { UserName = "alice", Password = password }));
+    }
+
+    #endregion
+
+    #region User Queries — TwoFactorEnabled
+
+    [Fact]
+    public async Task GetAllAndList_PopulateTwoFactorEnabledOnlyForActiveEnrollments()
+    {
+        var users = new List<UserAccount>
+        {
+            new() { Id = 1, UserName = "alice", DisplayName = "Alice", IsSystem = false },
+            new() { Id = 2, UserName = "bob", DisplayName = "Bob", IsSystem = false },
+            new() { Id = 3, UserName = "carol", DisplayName = "Carol", IsSystem = false }
+        };
+        var mfaRows = new List<UserAccountMfa>
+        {
+            new() { UserAccountId = 1, EnabledAt = DateTimeOffset.UtcNow },
+            new() { UserAccountId = 2, EnabledAt = null, PendingSecretCiphertext = "pending-only" }
+        };
+
+        _repository.Setup(r => r.Query(It.IsAny<Expression<Func<UserAccount, bool>>>()))
+            .Returns((Expression<Func<UserAccount, bool>> predicate) => users.AsQueryable().Where(predicate).BuildMock());
+        _repository.Setup(r => r.QueryNoTracking(It.IsAny<Expression<Func<UserAccountMfa, bool>>>()))
+            .Returns((Expression<Func<UserAccountMfa, bool>> predicate) => mfaRows.AsQueryable().Where(predicate).BuildMock());
+
+        var all = await _sut.GetAllAsync();
+        var paged = await _sut.ListAsync(new ListUsersRequest { Skip = 0, Take = 10 });
+
+        all.Single(u => u.Id == 1).TwoFactorEnabled.ShouldBeTrue();
+        all.Single(u => u.Id == 2).TwoFactorEnabled.ShouldBeFalse();
+        all.Single(u => u.Id == 3).TwoFactorEnabled.ShouldBeFalse();
+
+        paged.TotalCount.ShouldBe(3);
+        paged.Items.Single(u => u.Id == 1).TwoFactorEnabled.ShouldBeTrue();
+        paged.Items.Single(u => u.Id == 2).TwoFactorEnabled.ShouldBeFalse();
+        paged.Items.Single(u => u.Id == 3).TwoFactorEnabled.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetById_PopulatesTwoFactorEnabled(bool hasActiveMfa)
+    {
+        SetupFindUser(new UserAccount { Id = 7, UserName = "alice", DisplayName = "Alice" });
+        _repository.Setup(r => r.AnyAsync(It.IsAny<Expression<Func<UserAccountMfa, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(hasActiveMfa);
+
+        var dto = await _sut.GetByIdAsync(7);
+
+        dto.ShouldNotBeNull();
+        dto.TwoFactorEnabled.ShouldBe(hasActiveMfa);
     }
 
     #endregion

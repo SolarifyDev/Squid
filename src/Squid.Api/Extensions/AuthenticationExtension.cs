@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.IdentityModel.Tokens;
 using Squid.Api.Authentication.ApiKey;
 using Squid.Api.Authentication.AssistantRunner;
@@ -35,7 +36,12 @@ public static class AuthenticationExtension
                     IssuerSigningKey = new SymmetricSecurityKey(
                         Encoding.UTF8.GetBytes(jwtKey.PadRight(256 / 8, '\0')))
                 };
-                options.Events = new JwtBearerEvents { OnMessageReceived = BearerApiKey.LeaveApiKeysToTheApiKeyScheme, OnTokenValidated = UserSessionEvents.RejectEndedSignInAsync };
+                options.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = BearerApiKey.LeaveApiKeysToTheApiKeyScheme,
+                    OnTokenValidated = UserSessionEvents.RejectEndedSignInAsync,
+                    OnChallenge = UserSessionEvents.WriteSessionFailureChallengeAsync
+                };
             })
             .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(
                 AuthenticationSchemeConstants.ApiKeyAuthenticationScheme, _ => { })
@@ -51,5 +57,42 @@ public static class AuthenticationExtension
             options.DefaultPolicy = authenticatedUser;
             options.FallbackPolicy = authenticatedUser;
         });
+
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, ChallengeOnceAuthorizationResultHandler>();
+    }
+
+    /// <summary>
+    /// Stops multi-scheme authorization challenge iteration once an earlier scheme (such as JwtBearer's structured
+    /// 2FA/session-revoked JSON challenge) has already started the HTTP response, preventing later schemes from
+    /// throwing when setting <c>Response.StatusCode</c> on a started Kestrel response.
+    /// </summary>
+    private sealed class ChallengeOnceAuthorizationResultHandler : IAuthorizationMiddlewareResultHandler
+    {
+        private readonly AuthorizationMiddlewareResultHandler _fallback = new();
+
+        public async Task HandleAsync(
+            RequestDelegate next,
+            HttpContext context,
+            AuthorizationPolicy policy,
+            PolicyAuthorizationResult authorizeResult)
+        {
+            if (authorizeResult.Challenged && policy.AuthenticationSchemes.Count > 1)
+            {
+                foreach (var scheme in policy.AuthenticationSchemes)
+                {
+                    if (context.Response.HasStarted
+                        || context.Items.ContainsKey(UserSessionEvents.JwtSessionChallengeHandledItemKey))
+                    {
+                        break;
+                    }
+
+                    await context.ChallengeAsync(scheme).ConfigureAwait(false);
+                }
+
+                return;
+            }
+
+            await _fallback.HandleAsync(next, context, policy, authorizeResult).ConfigureAwait(false);
+        }
     }
 }

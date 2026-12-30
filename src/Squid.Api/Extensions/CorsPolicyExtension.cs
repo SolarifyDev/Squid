@@ -20,6 +20,7 @@ public static class CorsPolicyExtension
                         .AllowAnyHeader()
                         .AllowAnyMethod()
                         .AllowCredentials()
+                        .WithExposedHeaders("Retry-After")
                         .SetPreflightMaxAge(PreflightLifetime);
                 });
         });

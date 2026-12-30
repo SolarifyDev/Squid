@@ -15,6 +15,13 @@ public interface IAtRestRewrapTarget : IScopedDependency
     Task<AtRestRewrapTargetResult> RewrapAsync(int maxBatches, TimeSpan batchDelay, CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// Marks targets whose writers always use V3. They can rotate keys while the rest of the deployment still writes V2.
+/// </summary>
+public interface IV3OnlyAtRestRewrapTarget : IAtRestRewrapTarget
+{
+}
+
 public interface IAtRestRewrapService : IScopedDependency
 {
     Task<AtRestRewrapSummary> ExecuteAsync(CancellationToken cancellationToken = default);

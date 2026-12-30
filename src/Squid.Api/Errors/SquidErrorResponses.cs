@@ -12,6 +12,7 @@ using Squid.Core.Services.Assistant.Writes.Exceptions;
 using Squid.Api.LiveEvents.Exceptions;
 using Squid.Api.Mcp.Exceptions;
 using Squid.Core.Services.AiAgents.Exceptions;
+using Squid.Core.Services.Authentication.TwoFactor.Exceptions;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
@@ -85,12 +86,15 @@ public static class SquidErrorResponses
         IdempotentRequestInFlightException => IdempotentRequestInFlightException.RetryAfterSeconds,
         PlanApplyInProgressException => PlanApplyInProgressException.RetryAfterSeconds,
         LiveStreamLimitReachedException => LiveStreamLimitReachedException.RetryAfterSeconds,
+        MfaRateLimitedException rateLimited => rateLimited.RetryAfterSeconds,
         _ => null
     };
 
     public static HttpStatusCode StatusFor(Exception exception) => exception switch
     {
         ValidationException => HttpStatusCode.BadRequest,
+        MfaChallengeInvalidException => HttpStatusCode.Unauthorized,
+        MfaVerificationFailedException => HttpStatusCode.Unauthorized,
         RunbookNameConflictException => HttpStatusCode.Conflict,
         RunbookConflictException => HttpStatusCode.Conflict,
         RunbookValidationException => HttpStatusCode.BadRequest,
@@ -265,6 +269,17 @@ public static class SquidErrorResponses
         RunnerLimitReachedException => HttpStatusCode.Conflict,
         AssistantLocalEnginesDisabledException => HttpStatusCode.Conflict,
         AssistantEngineInvalidException => HttpStatusCode.BadRequest,
+        MfaChallengeExpiredException => HttpStatusCode.Gone,
+        MfaChallengeLockedException => HttpStatusCode.TooManyRequests,
+        MfaRateLimitedException => HttpStatusCode.TooManyRequests,
+        MfaMasterKeyRequiredException => HttpStatusCode.Conflict,
+        MfaNotEnrolledException => HttpStatusCode.Conflict,
+        MfaAlreadyEnrolledException => HttpStatusCode.Conflict,
+        MfaDisableForbiddenByPolicyException => HttpStatusCode.Conflict,
+        MfaUnsupportedFactorException => HttpStatusCode.BadRequest,
+        MfaNotSupportedForAccountException => HttpStatusCode.BadRequest,
+        MfaSelfResetNotAllowedException => HttpStatusCode.Conflict,
+        AuthenticationSettingsConcurrentChangeException => HttpStatusCode.Conflict,
         _ => HttpStatusCode.InternalServerError
     };
 
@@ -277,7 +292,7 @@ public static class SquidErrorResponses
         _ => exception.InnerException != null ? $"{exception.Message} → {exception.InnerException.Message}" : exception.Message
     };
 
-    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception) ?? PublishErrorKind(exception);
+    private static string ErrorKindFor(Exception exception) => RunbookErrorKind(exception) ?? OctopusImportErrorKinds.Of(exception) ?? IdempotencyErrorKind(exception) ?? AgentGateErrorKind(exception) ?? PlanErrorKind(exception) ?? UploadTicketErrorKind(exception) ?? EnrollmentTicketErrorKind(exception) ?? AssistantErrorKind(exception) ?? LiveStreamErrorKind(exception) ?? PublishErrorKind(exception) ?? TwoFactorErrorKind(exception);
 
     private static string PublishErrorKind(Exception exception) => exception switch
     {
@@ -392,6 +407,24 @@ public static class SquidErrorResponses
     };
 
     private static string LiveStreamErrorKind(Exception exception) => exception is LiveStreamLimitReachedException ? LiveStreamLimitReachedException.ErrorKind : null;
+
+    private static string TwoFactorErrorKind(Exception exception) => exception switch
+    {
+        MfaChallengeInvalidException => MfaChallengeInvalidException.ErrorKind,
+        MfaChallengeExpiredException => MfaChallengeExpiredException.ErrorKind,
+        MfaChallengeLockedException => MfaChallengeLockedException.ErrorKind,
+        MfaVerificationFailedException => MfaVerificationFailedException.ErrorKind,
+        MfaRateLimitedException => MfaRateLimitedException.ErrorKind,
+        MfaMasterKeyRequiredException => MfaMasterKeyRequiredException.ErrorKind,
+        MfaNotEnrolledException => MfaNotEnrolledException.ErrorKind,
+        MfaAlreadyEnrolledException => MfaAlreadyEnrolledException.ErrorKind,
+        MfaDisableForbiddenByPolicyException => MfaDisableForbiddenByPolicyException.ErrorKind,
+        MfaUnsupportedFactorException => MfaUnsupportedFactorException.ErrorKind,
+        MfaNotSupportedForAccountException => MfaNotSupportedForAccountException.ErrorKind,
+        MfaSelfResetNotAllowedException => MfaSelfResetNotAllowedException.ErrorKind,
+        AuthenticationSettingsConcurrentChangeException => AuthenticationSettingsConcurrentChangeException.ErrorKind,
+        _ => null
+    };
 
     private static List<SquidFieldError> FieldErrorsOf(ValidationException exception) => exception.Errors.Select(e => new SquidFieldError(e.PropertyName, e.ErrorMessage)).ToList();
 

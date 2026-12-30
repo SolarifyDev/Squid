@@ -8,6 +8,7 @@ using MockQueryable;
 using Moq;
 using Shouldly;
 using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.Account;
 using Squid.Core.Services.Deployments.Variables;
@@ -34,6 +35,48 @@ public sealed class AtRestRewrapServiceTests
         summary.Skipped.ShouldBeTrue();
         summary.Targets.ShouldBeEmpty();
         target.Verify(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("V2", false)]
+    [InlineData("V3", true)]
+    public async Task ExecuteAsync_MfaRotatesInAllFormats_OrdinaryTargetsFollowGlobalFormat(string writeFormat, bool rotateOrdinary)
+    {
+        var setting = BuildSetting(writeFormat);
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.QueryNoTracking<UserAccountMfa>(null))
+            .Returns(Array.Empty<UserAccountMfa>().AsQueryable().BuildMock());
+        var mfa = new UserAccountMfaRewrapTarget(repository.Object, new VariableEncryptionService(setting));
+        var ordinary = new Mock<IAtRestRewrapTarget>();
+        ordinary.SetupGet(t => t.Name).Returns("ordinary");
+        ordinary.Setup(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AtRestRewrapTargetResult("ordinary", 0, 0));
+        var service = new AtRestRewrapService(setting, new Lazy<IEnumerable<IAtRestRewrapTarget>>(() => [ordinary.Object, mfa]));
+
+        var summary = await service.ExecuteAsync();
+
+        summary.Skipped.ShouldBeFalse();
+        summary.Targets.Count.ShouldBe(rotateOrdinary ? 2 : 1);
+        summary.Targets.Single(t => t.TargetName == mfa.Name).FailedCount.ShouldBe(0);
+        ordinary.Verify(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            rotateOrdinary ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DefaultFormatWithoutMasterKey_LeavesProviderAndTargetsUnresolved()
+    {
+        var setting = new SecuritySetting(new ConfigurationBuilder().Build());
+        var provider = new Lazy<IMasterKeyProvider>(() => new ConfigurationMasterKeyProvider(setting));
+        var targets = new Lazy<IEnumerable<IAtRestRewrapTarget>>(() => []);
+        var rewrapLock = new Mock<IAtRestRewrapLock>(MockBehavior.Strict);
+
+        var summary = await new AtRestRewrapService(setting, targets, rewrapLock.Object, provider).ExecuteAsync();
+
+        summary.Skipped.ShouldBeTrue();
+        summary.Targets.ShouldBeEmpty();
+        provider.IsValueCreated.ShouldBeFalse();
+        targets.IsValueCreated.ShouldBeFalse();
     }
 
     [Fact]
@@ -71,10 +114,12 @@ public sealed class AtRestRewrapServiceTests
         }
     }
 
-    [Fact]
-    public async Task ExecuteAsync_WhenClusterLockAlreadyHeld_SkipsWithoutTouchingTargets()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("V3")]
+    public async Task ExecuteAsync_WhenClusterLockAlreadyHeld_SkipsWithoutTouchingTargets(string writeFormat)
     {
-        var setting = BuildSetting(writeFormat: "V3");
+        var setting = BuildSetting(writeFormat);
         var target = new Mock<IAtRestRewrapTarget>();
         var rewrapLock = new Mock<IAtRestRewrapLock>();
         rewrapLock.Setup(l => l.TryAcquireAsync(It.IsAny<CancellationToken>())).ReturnsAsync((IAsyncDisposable)null);
@@ -85,6 +130,7 @@ public sealed class AtRestRewrapServiceTests
 
         summary.Skipped.ShouldBeTrue();
         summary.Targets.ShouldBeEmpty();
+        rewrapLock.Verify(l => l.TryAcquireAsync(It.IsAny<CancellationToken>()), Times.Once);
         target.Verify(t => t.RewrapAsync(It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

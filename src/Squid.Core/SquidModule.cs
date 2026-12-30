@@ -216,6 +216,11 @@ public class SquidModule : Module
         builder.RegisterType<Squid.Core.Services.Security.VariableEncryptionStartupCheck>()
             .As<IStartable>()
             .SingleInstance();
+
+        // Fails fast at boot on invalid Authentication:TwoFactor:* configuration (issuer, bounds, or TrustedProxies).
+        builder.RegisterType<Squid.Core.Services.Authentication.TwoFactor.TwoFactorAuthenticationStartupCheck>()
+            .As<IStartable>()
+            .SingleInstance();
     }
 
     private void RegisterDependency(ContainerBuilder builder)

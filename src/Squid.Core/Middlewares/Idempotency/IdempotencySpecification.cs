@@ -4,6 +4,7 @@ using Squid.Core.Services.AiAgents;
 using Squid.Core.Services.Idempotency;
 using Squid.Core.Services.Idempotency.Exceptions;
 using Squid.Core.Services.Plans;
+using Squid.Message.Attributes;
 using Squid.Message.Models.Idempotency;
 
 namespace Squid.Core.Middlewares.Idempotency;
@@ -21,7 +22,13 @@ public class IdempotencySpecification<TContext>(IAgentCallContext callContext, I
 
     public async Task BeforeExecute(TContext context, CancellationToken cancellationToken)
     {
-        if (!callContext.Enter(context.Message) || context.Message is not ICommand || dryRun?.IsMarked(context.Message) == true) return;
+        if (!callContext.Enter(context.Message)
+            || context.Message is not ICommand
+            || context.Message.GetType().IsDefined(typeof(NoIdempotencyAttribute), inherit: false)
+            || dryRun?.IsMarked(context.Message) == true)
+        {
+            return;
+        }
 
         var ticket = await idempotency.BeginAsync(context.Message, cancellationToken).ConfigureAwait(false);
 

@@ -60,6 +60,8 @@ Kubernetes（[chart 參數](deploy/helm/squid-server/README.md)）：
 helm install squid oci://registry-1.docker.io/squidcd/squid-server
 ```
 
+在反向代理／Ingress 後啟用雙因素驗證（設定 `TrustedProxies`）與緊急救援步驟，請參閱 [Two-Factor Authentication Operations & Recovery](deploy/two-factor-authentication.md)。
+
 <img src="branding/readme/setup-wizard.png" alt="Squid 首次啟動引導頁：選擇內建或自己的 PostgreSQL、建立管理員、確認伺服器網址，然後安裝" width="100%">
 
 ## 升級注意事項：執行指令碼（Run a Script）

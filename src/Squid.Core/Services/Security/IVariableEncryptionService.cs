@@ -9,6 +9,13 @@ public interface IVariableEncryptionService : IScopedDependency
     /// <summary>Encrypts <paramref name="plainText"/> bound to the given <paramref name="context"/> (purpose + scope).</summary>
     string Encrypt(string plainText, EncryptionContext context);
 
+    /// <summary>
+    /// Encrypts <paramref name="plainText"/> using the V3 authenticated format (HKDF-SHA256 + AES-256-GCM with
+    /// <paramref name="context"/> bound in KDF info and AAD) regardless of the global legacy <c>WriteFormat</c> toggle.
+    /// Requires a strong active master key.
+    /// </summary>
+    string EncryptV3(string plainText, EncryptionContext context);
+
     Task<string> DecryptAsync(string encryptedText, int variableSetId);
 
     Task<string> DecryptAsync(string encryptedText, EncryptionContext context);
@@ -40,9 +47,18 @@ public interface IVariableEncryptionService : IScopedDependency
     /// <summary>Returns true when <paramref name="encryptedText"/> already uses the active write format and active master key id.</summary>
     bool IsCurrentFormatAndKey(string encryptedText);
 
+    /// <summary>Returns true when <paramref name="encryptedText"/> uses the V3 format under the active strong master key id.</summary>
+    bool IsCurrentV3Key(string encryptedText);
+
     /// <summary>
     /// Exact SQL-pushable string prefixes matching every envelope produced under the active write format and active master key id.
     /// Allows background rewrap queries to exclude already-current rows in SQL without hydrating them into memory.
     /// </summary>
     IReadOnlyList<string> GetCurrentEnvelopeSqlPrefixes();
+
+    /// <summary>
+    /// Exact SQL-pushable string prefixes matching V3 envelopes stamped with the active strong master key id,
+    /// or empty when the active master key is not strong enough for V3.
+    /// </summary>
+    IReadOnlyList<string> GetCurrentV3EnvelopeSqlPrefixes();
 }
