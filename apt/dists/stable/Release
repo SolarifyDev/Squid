@@ -2,28 +2,28 @@ Origin: Squid Tentacle
 Label: Squid Tentacle APT repository
 Suite: stable
 Codename: stable
-Date: Sat, 26 Dec 2026 05:38:39 UTC
+Date: Wed, 30 Dec 2026 04:52:16 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Squid Tentacle Linux deployment agent
 MD5Sum:
- 4090efae7d72fb26a94b6a3f74fb3a3e 635 main/binary-amd64/Packages
- 8fec9d124858e0d15212d9f5d57964e4 438 main/binary-amd64/Packages.gz
+ ec4c952674f50ee609012e58709c70e8 635 main/binary-amd64/Packages
+ f7aa26a79b17bcfcc366f73adaadb24a 437 main/binary-amd64/Packages.gz
  77c9fb903e2d2d0341524664761d840d 163 main/binary-amd64/Release
- b663eeeab21822b3e680ff9fd5ec7200 635 main/binary-arm64/Packages
- cb3fd0d52f6cbd6eaf8c9e9e058c16b2 439 main/binary-arm64/Packages.gz
+ b973237ef5ef6d233bcaf17350062471 635 main/binary-arm64/Packages
+ bf68fec417dccd5e24e8ad287fcd7b9e 438 main/binary-arm64/Packages.gz
  07ab0e95f799fed75362392c39787fa0 163 main/binary-arm64/Release
 SHA1:
- 905d0e96f344d55d7063e8e7f91b68ce22e853e2 635 main/binary-amd64/Packages
- c213e7dcd81510e77c5093e3fa91832989e42c48 438 main/binary-amd64/Packages.gz
+ 2bca43f27f9f0c68b5a4e723c900abeb81b7641c 635 main/binary-amd64/Packages
+ 7b34f72da0fdc54c2fa733cdf01cae034e5945c0 437 main/binary-amd64/Packages.gz
  af55fdfe8138ba277651884a53adfcd10ef32c01 163 main/binary-amd64/Release
- 31efee6e6f5918f823c6fb8cb7437f4ded847c05 635 main/binary-arm64/Packages
- c757b4e244943f61fc849c7af6a98b27c570efe6 439 main/binary-arm64/Packages.gz
+ b8e0509ac7d3b506be44e5b56d9a94e6edd5abec 635 main/binary-arm64/Packages
+ fa9f345df29dfc88e18d52c286ec2d6564be9dbc 438 main/binary-arm64/Packages.gz
  ccefe191de5438e8b467928c0c739e8b49e89aa8 163 main/binary-arm64/Release
 SHA256:
- 3992e2f92e620d5feb5e9d8d8c4f1ec6d9ebf1fae07f75a0c28672ecd92f15c8 635 main/binary-amd64/Packages
- 93fe924157d82017c46dc5c5a47267486249f02139bfa3f8c301ba42c5da6fea 438 main/binary-amd64/Packages.gz
+ 88e9879b55e43f84ec60b2fc58572350f67915c26cee793f122ac27e79757f75 635 main/binary-amd64/Packages
+ 09c5bdcf12b9e64fec56fdeb55eb6444f5ea6abc3966f3fa6a34919c6c28b566 437 main/binary-amd64/Packages.gz
  fb59e748f95ae5bdcb3811a2e265a4f215fe36a550d4acb06982d79199075fbb 163 main/binary-amd64/Release
- c8325ea9b1e62c2a44d4fdae9a8b370ace953f6415da1a05400f0c5ef9dd955f 635 main/binary-arm64/Packages
- cef552a88b81b9427635a1f75124a5af0fe98338ee6d228953dad4107e50330d 439 main/binary-arm64/Packages.gz
+ 417c7e872e9f6e6d078ad19010b404799b61bedbbade7635c039cea341b90cdb 635 main/binary-arm64/Packages
+ 3ab9ff4b5436beaa84d9bec831361feae2dcaa74c34e5f3df7de5fef2a330734 438 main/binary-arm64/Packages.gz
  ec4ebc3d8d2a43d4e694840fdf19235fbd093456c3371869def82fcf7434d316 163 main/binary-arm64/Release

@@ -1,18 +1,18 @@
 Package: squid-tentacle
-Version: 1.9.17
+Version: 1.9.18
 License: Proprietary
 Vendor: Solarify AI
 Architecture: arm64
 Maintainer: Solarify AI <noreply@solarifyai.com>
-Installed-Size: 180115
+Installed-Size: 180253
 Depends: libicu70 | libicu72 | libicu74 | libicu-dev
 Homepage: https://squid.solarifyai.com
 Priority: optional
 Section: default
-Filename: pool/main/s/squid-tentacle/squid-tentacle_1.9.17_arm64.deb
-Size: 69043616
-SHA256: b9f4e5932751a3920e2eefc2b20ce7c910a0793942e6198bb8b0421d23fafdc7
-SHA1: 67b925b24b45e7603ccfacdc3533d6926d1e03d4
-MD5sum: 2a41496676b85152347fbb5ab391fd0f
+Filename: pool/main/s/squid-tentacle/squid-tentacle_1.9.18_arm64.deb
+Size: 69083694
+SHA256: 9cd0c74a36392ce8d06296ab70776c7e86968e8ed2d825122849f8bea94435b2
+SHA1: 7a78c3b36bb2739c316f0c57de8e067aadd67fd2
+MD5sum: 283022a819e0eeebaf40c1d793a1a8d6
 Description: Squid Tentacle — Linux deployment agent for the Squid automation server.
 
