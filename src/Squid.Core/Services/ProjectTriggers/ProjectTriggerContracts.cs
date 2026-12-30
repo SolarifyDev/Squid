@@ -75,6 +75,9 @@ public interface IProjectTriggerHandler : IScopedDependency
     IReadOnlyList<string> ActionTypes { get; }
 
     Task<TriggerResourceScope> ValidateAsync(ProjectTriggerDefinition definition, CancellationToken ct);
+
+    TriggerResourceScope TryExtractScope(ProjectTriggerDefinition definition) => null;
+
     Task<TriggerEvaluation> EvaluateAsync(
         ProjectTriggerDefinition definition, TriggerObservation observation, string cursor, CancellationToken ct);
 

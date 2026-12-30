@@ -7,6 +7,7 @@ namespace Squid.Message.Requests.ProjectTriggers;
 
 [RequiresPermission(Permission.ProjectView)]
 [MessageSummary("List the deployment trigger types and actions available for a project.")]
+[SeeAlso(Commands.ProjectTriggers.ProjectTriggerHints.DescribeTriggerConfiguration)]
 public sealed class GetProjectTriggerTypesRequest : ProjectTriggerPageRequest
 {
 }

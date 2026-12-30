@@ -1,0 +1,776 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentValidation;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.Authorization.Scopes;
+using Squid.Core.Services.Identity;
+using Squid.Core.Services.Plans;
+using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
+using Squid.Core.Services.ProjectTriggers.GitRepositories;
+using Squid.Core.Services.ProjectTriggers.Scheduled;
+using Squid.Message.Commands.ProjectTriggers;
+using Squid.Message.Enums;
+using Squid.Message.Models.Authorization;
+using Squid.Message.Models.ProjectTriggers;
+
+namespace Squid.Core.Services.ProjectTriggers.Management;
+
+public sealed record ProjectTriggerPreviewResult(ProjectTriggerPreviewDto Preview, IReadOnlyList<int> TouchedEnvironmentIds);
+
+public interface IProjectTriggerPreviewService : IScopedDependency
+{
+    Task<ProjectTriggerPreviewResult> PreviewCreateAsync(CreateProjectTriggerCommand command, CancellationToken ct);
+
+    Task<ProjectTriggerPreviewResult> PreviewUpdateAsync(UpdateProjectTriggerCommand command, CancellationToken ct);
+
+    Task<ProjectTriggerPreviewResult> PreviewEnableAsync(EnableProjectTriggerCommand command, CancellationToken ct);
+
+    Task<ProjectTriggerPreviewResult> PreviewDisableAsync(DisableProjectTriggerCommand command, CancellationToken ct);
+
+    Task<ProjectTriggerPreviewResult> PreviewDeleteAsync(DeleteProjectTriggerCommand command, CancellationToken ct);
+}
+
+public sealed class ProjectTriggerPreviewService(
+    IProjectTriggerDataProvider data,
+    IProjectTriggerAccess access,
+    IProjectTriggerRegistry registry,
+    IAuthorizationService authorization,
+    IProjectAccessReader projectAccess,
+    ICurrentUser currentUser) : IProjectTriggerPreviewService
+{
+    private int UserId => currentUser.IsInternal ? 0 : currentUser.Id.GetValueOrDefault();
+
+    public async Task<ProjectTriggerPreviewResult> PreviewCreateAsync(CreateProjectTriggerCommand command, CancellationToken ct)
+    {
+        var project = await access.EnsureProjectAsync(UserId, command.ProjectId, command.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var definition = ProjectTriggerDefinitionValidator.BuildDefinition(project, command);
+        var scope = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+
+        return await BuildPreviewAsync(
+            operation: "Create",
+            project: project,
+            trigger: null,
+            name: command.Name.Trim(),
+            description: command.Description,
+            isDisabled: command.IsDisabled,
+            alreadyInTargetState: false,
+            requireExecutionPermissions: true,
+            definition: definition,
+            scope: scope,
+            storedScope: null,
+            storedTouchedEnvironments: [],
+            proposedConfiguration: null,
+            ct: ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProjectTriggerPreviewResult> PreviewUpdateAsync(UpdateProjectTriggerCommand command, CancellationToken ct)
+    {
+        var project = await access.EnsureProjectAsync(UserId, command.ProjectId, command.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var trigger = await LoadRevisionAsync(project, command.TriggerId, command.ExpectedRevision, ct).ConfigureAwait(false);
+
+        if (!ProjectTriggerDefinitionValidator.IsAvailable(registry, trigger.TriggerType, trigger.ActionType))
+            throw new ValidationException("The stored trigger type and action are not available for editing.");
+
+        var definition = ProjectTriggerDefinitionValidator.BuildDefinition(project, command);
+        var scope = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+
+        var storedDefinition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
+        var storedScope = await TryValidateScopeAsync(storedDefinition, ct).ConfigureAwait(false);
+        var storedTouched = await TouchedEnvironmentsAsync(project, storedScope, requireExecutionPermissions: false, ct).ConfigureAwait(false);
+
+        return await BuildPreviewAsync(
+            operation: "Update",
+            project: project,
+            trigger: trigger,
+            name: command.Name.Trim(),
+            description: command.Description,
+            isDisabled: trigger.IsDisabled,
+            alreadyInTargetState: false,
+            requireExecutionPermissions: true,
+            definition: definition,
+            scope: scope,
+            storedScope: storedScope,
+            storedTouchedEnvironments: storedTouched,
+            proposedConfiguration: command.Configuration,
+            ct: ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProjectTriggerPreviewResult> PreviewEnableAsync(EnableProjectTriggerCommand command, CancellationToken ct)
+    {
+        var project = await access.EnsureProjectAsync(UserId, command.ProjectId, command.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var trigger = await LoadRevisionAsync(project, command.TriggerId, command.ExpectedRevision, ct).ConfigureAwait(false);
+        var definition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
+        var scope = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+
+        return await BuildPreviewAsync(
+            operation: "Enable",
+            project: project,
+            trigger: trigger,
+            name: trigger.Name,
+            description: trigger.Description,
+            isDisabled: false,
+            alreadyInTargetState: !trigger.IsDisabled,
+            requireExecutionPermissions: true,
+            definition: definition,
+            scope: scope,
+            storedScope: null,
+            storedTouchedEnvironments: [],
+            proposedConfiguration: null,
+            ct: ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProjectTriggerPreviewResult> PreviewDisableAsync(DisableProjectTriggerCommand command, CancellationToken ct)
+    {
+        var project = await access.EnsureProjectAsync(UserId, command.ProjectId, command.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var trigger = await LoadRevisionAsync(project, command.TriggerId, command.ExpectedRevision, ct).ConfigureAwait(false);
+        var definition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
+        var scope = await TryValidateScopeAsync(definition, ct).ConfigureAwait(false);
+
+        return await BuildPreviewAsync(
+            operation: "Disable",
+            project: project,
+            trigger: trigger,
+            name: trigger.Name,
+            description: trigger.Description,
+            isDisabled: true,
+            alreadyInTargetState: trigger.IsDisabled,
+            requireExecutionPermissions: false,
+            definition: definition,
+            scope: scope,
+            storedScope: null,
+            storedTouchedEnvironments: [],
+            proposedConfiguration: null,
+            ct: ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProjectTriggerPreviewResult> PreviewDeleteAsync(DeleteProjectTriggerCommand command, CancellationToken ct)
+    {
+        var project = await access.EnsureProjectAsync(UserId, command.ProjectId, command.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var trigger = await LoadRevisionAsync(project, command.TriggerId, command.ExpectedRevision, ct).ConfigureAwait(false);
+        var definition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
+        var scope = await TryValidateScopeAsync(definition, ct).ConfigureAwait(false);
+
+        return await BuildPreviewAsync(
+            operation: "Delete",
+            project: project,
+            trigger: trigger,
+            name: trigger.Name,
+            description: trigger.Description,
+            isDisabled: true,
+            alreadyInTargetState: false,
+            requireExecutionPermissions: false,
+            definition: definition,
+            scope: scope,
+            storedScope: null,
+            storedTouchedEnvironments: [],
+            proposedConfiguration: null,
+            ct: ct).ConfigureAwait(false);
+    }
+
+    private async Task<ProjectTrigger> LoadRevisionAsync(Project project, int triggerId, int expectedRevision, CancellationToken ct)
+    {
+        if (expectedRevision < 1)
+            throw new ValidationException("A positive expected revision is required.");
+
+        var trigger = await data.GetNoTrackingAsync(project, triggerId, ct).ConfigureAwait(false);
+
+        if (trigger.Revision != expectedRevision)
+            throw new ProjectTriggerRevisionConflictException();
+
+        return trigger;
+    }
+
+    private async Task<TriggerResourceScope> EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    {
+        var scope = await ProjectTriggerDefinitionValidator.ValidateScopeAsync(registry, definition, ct).ConfigureAwait(false);
+
+        await access.EnsureActionAsync(UserId, definition, scope, ct).ConfigureAwait(false);
+
+        if (registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator)
+        {
+            try
+            {
+                await validator.ValidateForWriteAsync(definition, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not PermissionDeniedException
+                && ex is ArgumentException or InvalidOperationException or JsonException or KeyNotFoundException or FormatException)
+            {
+                throw new ValidationException(string.IsNullOrWhiteSpace(ex.Message)
+                    ? "The configuration references resources that are unavailable for this trigger."
+                    : ex.Message);
+            }
+        }
+
+        return scope;
+    }
+
+    private async Task<TriggerResourceScope> TryValidateScopeAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    {
+        if (!ProjectTriggerDefinitionValidator.IsAvailable(registry, definition.TriggerType, definition.ActionType))
+            return null;
+
+        try
+        {
+            return await ProjectTriggerDefinitionValidator.ValidateScopeAsync(registry, definition, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ArgumentException or ValidationException or JsonException or KeyNotFoundException or FormatException)
+        {
+            // Fall back to pure config parsing so Disable/Delete/Update still surface protected environments even if live rules (e.g. lifecycle phases) changed.
+            return registry.TryResolve(definition.TriggerType, definition.ActionType, out var handler)
+                ? handler.TryExtractScope(definition)
+                : null;
+        }
+    }
+
+    private async Task<ProjectTriggerPreviewResult> BuildPreviewAsync(
+        string operation,
+        Project project,
+        ProjectTrigger trigger,
+        string name,
+        string description,
+        bool isDisabled,
+        bool alreadyInTargetState,
+        bool requireExecutionPermissions,
+        ProjectTriggerDefinition definition,
+        TriggerResourceScope scope,
+        TriggerResourceScope storedScope,
+        IReadOnlyList<int> storedTouchedEnvironments,
+        JsonElement? proposedConfiguration,
+        CancellationToken ct)
+    {
+        var touched = await TouchedEnvironmentsAsync(project, scope, requireExecutionPermissions, ct).ConfigureAwait(false);
+        var allTouched = touched.Concat(storedTouchedEnvironments).Where(id => id > 0).Distinct().Order().ToList();
+
+        var channelName = scope?.ChannelId is int channelId
+            ? await data.GetChannelNameAsync(channelId, project.Id, project.SpaceId, ct).ConfigureAwait(false)
+            : null;
+
+        var envIdsToName = new List<int>();
+        if (scope?.SourceEnvironmentId is int sourceId) envIdsToName.Add(sourceId);
+        if (scope != null) envIdsToName.AddRange(scope.Destinations);
+        var envNames = await data.GetEnvironmentNamesAsync(envIdsToName, project.SpaceId, ct).ConfigureAwait(false);
+
+        var (timeZoneId, scheduleSummary, nextDueAt, eventType, eventCategories, tags, shouldRedeploy) = DescribeConfiguration(definition, includeNextDue: !isDisabled);
+        var extraDetails = DescribeExtraDetails(definition, strict: requireExecutionPermissions);
+
+        var preview = new ProjectTriggerPreviewDto
+        {
+            Operation = operation,
+            ProjectId = project.Id,
+            ProjectName = project.Name,
+            TriggerId = trigger?.Id,
+            Revision = trigger?.Revision,
+            Name = name,
+            TriggerType = definition.TriggerType,
+            ActionType = definition.ActionType,
+            IsDisabled = isDisabled,
+            AlreadyInTargetState = alreadyInTargetState,
+            ChannelId = scope?.ChannelId,
+            ChannelName = channelName,
+            SourceEnvironmentId = scope?.SourceEnvironmentId,
+            SourceEnvironmentName = scope?.SourceEnvironmentId is int srcId ? envNames.GetValueOrDefault(srcId) : null,
+            DestinationEnvironments = scope == null
+                ? []
+                : scope.Destinations.Select(id => new ProjectTriggerPreviewEnvironmentDto(id, envNames.GetValueOrDefault(id, $"#{id}"))).ToList(),
+            AllDestinationEnvironments = scope?.AllDestinationEnvironments ?? false,
+            TimeZoneId = timeZoneId,
+            ScheduleSummary = scheduleSummary,
+            NextDueAt = nextDueAt,
+            EventType = eventType,
+            EventCategories = eventCategories,
+            Tags = tags,
+            ShouldRedeploy = shouldRedeploy,
+            Changes = operation == "Update" && trigger != null
+                ? await BuildUpdateChangesAsync(project, trigger, storedScope, definition, description, channelName, previewChannelId: scope?.ChannelId, envNames, new PreviewSnapshot(name, description, definition.TriggerType, definition.ActionType, scope?.ChannelId, channelName, scope?.SourceEnvironmentId, scope?.SourceEnvironmentId is int sId ? envNames.GetValueOrDefault(sId) : null, scope == null ? [] : scope.Destinations.Select(id => new ProjectTriggerPreviewEnvironmentDto(id, envNames.GetValueOrDefault(id, $"#{id}"))).ToList(), scope?.AllDestinationEnvironments ?? false, timeZoneId, scheduleSummary, eventType, eventCategories, tags, shouldRedeploy), proposedConfiguration, ct).ConfigureAwait(false)
+                : null,
+            ExtraDetails = extraDetails,
+            StateStamp = BuildStateStamp(operation, project, trigger, definition, channelName, envNames, allTouched)
+        };
+
+        return new ProjectTriggerPreviewResult(preview, allTouched);
+    }
+
+    private sealed record PreviewSnapshot(
+        string Name,
+        string Description,
+        string TriggerType,
+        string ActionType,
+        int? ChannelId,
+        string ChannelName,
+        int? SourceEnvironmentId,
+        string SourceEnvironmentName,
+        List<ProjectTriggerPreviewEnvironmentDto> DestinationEnvironments,
+        bool AllDestinationEnvironments,
+        string TimeZoneId,
+        string ScheduleSummary,
+        string EventType,
+        List<string> EventCategories,
+        List<string> Tags,
+        bool? ShouldRedeploy);
+
+    private async Task<List<ProjectTriggerPreviewChangeDto>> BuildUpdateChangesAsync(
+        Project project,
+        ProjectTrigger trigger,
+        TriggerResourceScope storedScope,
+        ProjectTriggerDefinition proposedDefinition,
+        string proposedDescription,
+        string proposedChannelName,
+        int? previewChannelId,
+        IReadOnlyDictionary<int, string> proposedEnvNames,
+        PreviewSnapshot after,
+        JsonElement? proposedConfiguration,
+        CancellationToken ct)
+    {
+        var storedDefinition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
+        var storedChannelName = storedScope?.ChannelId is int storedChannelId
+            ? storedChannelId == previewChannelId
+                ? proposedChannelName
+                : await data.GetChannelNameAsync(storedChannelId, project.Id, project.SpaceId, ct).ConfigureAwait(false)
+            : null;
+
+        var missingEnvIds = new List<int>();
+        if (storedScope?.SourceEnvironmentId is int srcId && !proposedEnvNames.ContainsKey(srcId)) missingEnvIds.Add(srcId);
+        if (storedScope != null) missingEnvIds.AddRange(storedScope.Destinations.Where(id => !proposedEnvNames.ContainsKey(id)));
+
+        var allEnvNames = new Dictionary<int, string>(proposedEnvNames);
+        if (missingEnvIds.Count > 0)
+        {
+            foreach (var (id, envName) in await data.GetEnvironmentNamesAsync(missingEnvIds, project.SpaceId, ct).ConfigureAwait(false))
+                allEnvNames[id] = envName;
+        }
+
+        var (timeZoneId, scheduleSummary, _, eventType, eventCategories, tags, shouldRedeploy) = DescribeConfiguration(storedDefinition, includeNextDue: false);
+        var before = new PreviewSnapshot(
+            trigger.Name?.Trim() ?? string.Empty,
+            trigger.Description,
+            trigger.TriggerType,
+            trigger.ActionType,
+            storedScope?.ChannelId,
+            storedChannelName,
+            storedScope?.SourceEnvironmentId,
+            storedScope?.SourceEnvironmentId is int sId ? allEnvNames.GetValueOrDefault(sId) : null,
+            storedScope == null ? [] : storedScope.Destinations.Select(id => new ProjectTriggerPreviewEnvironmentDto(id, allEnvNames.GetValueOrDefault(id, $"#{id}"))).ToList(),
+            storedScope?.AllDestinationEnvironments ?? false,
+            timeZoneId,
+            scheduleSummary,
+            eventType,
+            eventCategories,
+            tags,
+            shouldRedeploy);
+
+        var changes = new List<ProjectTriggerPreviewChangeDto>();
+        AddRawChange(changes, "Name", before.Name, after.Name);
+        AddRawChange(changes, "Description", TextOrNone(before.Description), TextOrNone(proposedDescription));
+        AddChange(changes, "Trigger & action", DescribeTriggerAction(before.TriggerType, before.ActionType), DescribeTriggerAction(after.TriggerType, after.ActionType));
+
+        if (before.ChannelId != after.ChannelId)
+            AddChange(changes, "Channel", FormatChannel(before.ChannelId, before.ChannelName), FormatChannel(after.ChannelId, after.ChannelName));
+
+        if (before.SourceEnvironmentId != after.SourceEnvironmentId)
+            AddChange(changes, "Source environment", FormatEnv(before.SourceEnvironmentId, before.SourceEnvironmentName), FormatEnv(after.SourceEnvironmentId, after.SourceEnvironmentName));
+
+        if (before.AllDestinationEnvironments != after.AllDestinationEnvironments
+            || !before.DestinationEnvironments.Select(e => e.Id).SequenceEqual(after.DestinationEnvironments.Select(e => e.Id)))
+            AddChange(changes, "Destination environments", FormatDestinations(before.DestinationEnvironments, before.AllDestinationEnvironments), FormatDestinations(after.DestinationEnvironments, after.AllDestinationEnvironments));
+
+        if (before.ScheduleSummary != null || after.ScheduleSummary != null)
+            AddChange(changes, "Schedule", FormatScheduleWithZone(before.ScheduleSummary, before.TimeZoneId), FormatScheduleWithZone(after.ScheduleSummary, after.TimeZoneId));
+
+        if (before.EventType != null || after.EventType != null)
+        {
+            AddChange(changes, "Availability events", DescribeEventCategories(before.EventCategories), DescribeEventCategories(after.EventCategories));
+            AddChange(changes, "Target tags", FormatTags(before.Tags), FormatTags(after.Tags));
+        }
+
+        if (before.ShouldRedeploy != after.ShouldRedeploy)
+            AddChange(changes, "Redeploy if already deployed", FormatOptionalBool(before.ShouldRedeploy), FormatOptionalBool(after.ShouldRedeploy));
+
+        if (changes.Count == 0
+            && proposedConfiguration.HasValue
+            && !SameConfiguration(trigger.ConfigurationJson, proposedConfiguration.Value, proposedDefinition))
+            changes.Add(new ProjectTriggerPreviewChangeDto("Configuration", "existing JSON", "updated JSON (resets trigger state and rebinds execution user)"));
+
+        return changes;
+    }
+
+    private bool SameConfiguration(string stored, JsonElement proposed, ProjectTriggerDefinition definition)
+    {
+        if (ProjectTriggerDefinitionValidator.SameConfiguration(stored, proposed)) return true;
+
+        return registry.TryResolve(definition.TriggerType, definition.ActionType, out var handler)
+            && handler is IProjectTriggerWriteValidator validator
+            && validator.HasEquivalentConfiguration(definition, stored);
+    }
+
+    private static void AddRawChange(List<ProjectTriggerPreviewChangeDto> changes, string field, string rawBefore, string rawAfter)
+    {
+        if (!string.Equals(rawBefore, rawAfter, StringComparison.Ordinal))
+            changes.Add(new ProjectTriggerPreviewChangeDto(field, V(rawBefore), V(rawAfter)));
+    }
+
+    private static void AddChange(List<ProjectTriggerPreviewChangeDto> changes, string field, string before, string after)
+    {
+        if (!string.Equals(before, after, StringComparison.Ordinal))
+            changes.Add(new ProjectTriggerPreviewChangeDto(field, before, after));
+    }
+
+    private async Task<IReadOnlyList<int>> TouchedEnvironmentsAsync(Project project, TriggerResourceScope scope, bool requireExecutionPermissions, CancellationToken ct)
+    {
+        if (scope == null) return [];
+
+        var ids = new HashSet<int>();
+
+        if (scope.SourceEnvironmentId is int sourceId && sourceId > 0) ids.Add(sourceId);
+
+        foreach (var destId in scope.Destinations.Where(id => id > 0)) ids.Add(destId);
+
+        if (scope.AllDestinationEnvironments)
+        {
+            var spaceEnvs = await data.GetSpaceEnvironmentIdsAsync(project.SpaceId, ct).ConfigureAwait(false);
+            var allowedEnvs = await FilterAuthorizedEnvironmentsAsync(project, spaceEnvs, requireExecutionPermissions, ct).ConfigureAwait(false);
+
+            foreach (var envId in allowedEnvs)
+                ids.Add(envId);
+        }
+
+        return ids.Order().ToList();
+    }
+
+    private async Task<IEnumerable<int>> FilterAuthorizedEnvironmentsAsync(
+        Project project, IReadOnlyList<int> spaceEnvironmentIds, bool requireExecutionPermissions, CancellationToken ct)
+    {
+        if (spaceEnvironmentIds.Count == 0) return [];
+
+        Permission[] required = requireExecutionPermissions
+            ? [Permission.EnvironmentView, Permission.DeploymentView, Permission.DeploymentCreate]
+            : [Permission.EnvironmentView];
+
+        var grantSets = new List<PermissionGrants>(required.Length);
+
+        foreach (var permission in required)
+        {
+            var grants = await authorization.GetScopeGrantsAsync(new ResourceScopeRequest
+            {
+                UserId = UserId,
+                SpaceId = project.SpaceId,
+                Permission = permission
+            }, ct).ConfigureAwait(false);
+
+            if (grants.Count == 0) return [];
+
+            grantSets.Add(new PermissionGrants(permission, grants));
+        }
+
+        var targets = spaceEnvironmentIds
+            .Select(envId => new ResourceScopeTarget(project.Id, project.ProjectGroupId, envId))
+            .ToList();
+        var accessLevels = await projectAccess.GetLevelsAsync(grantSets, targets, ct).ConfigureAwait(false);
+
+        return spaceEnvironmentIds.Where(envId =>
+        {
+            var target = new ResourceScopeTarget(project.Id, project.ProjectGroupId, envId);
+
+            return grantSets.All(set => ResourceScopeRules.Covers(set.Grants, [target], accessLevels));
+        });
+    }
+
+    private static (string TimeZoneId, string ScheduleSummary, DateTimeOffset? NextDueAt, string EventType, List<string> EventCategories, List<string> Tags, bool? ShouldRedeploy) DescribeConfiguration(
+        ProjectTriggerDefinition definition, bool includeNextDue)
+    {
+        try
+        {
+            if (string.Equals(definition.TriggerType, ProjectTriggerTypes.Scheduled, StringComparison.OrdinalIgnoreCase))
+            {
+                var config = ScheduledDeploymentTriggerHandler.ReadConfiguration(definition.ConfigurationJson);
+                var nextDue = includeNextDue ? new ScheduledDeploymentClock(config).Next(DateTimeOffset.UtcNow) : null;
+                bool? shouldRedeploy = definition.ActionType == ProjectTriggerActions.DeployNewRelease
+                    ? null
+                    : config.ShouldRedeploy ?? false;
+
+                return (config.TimeZoneId, FormatSchedule(config.Schedule), nextDue, null, null, null, shouldRedeploy);
+            }
+
+            if (string.Equals(definition.TriggerType, ProjectTriggerTypes.DeploymentTarget, StringComparison.OrdinalIgnoreCase))
+            {
+                var config = DeploymentTargetTriggerHandler.ReadConfiguration(definition.ConfigurationJson);
+                var categories = config.EventCategories.Length > 0
+                    ? config.EventCategories.ToList()
+                    : DeploymentTargetTriggerConfiguration.DefaultEventCategories.ToList();
+
+                return (null, null, null, config.EventType, categories, config.Tags.ToList(), config.ShouldRedeploy);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or NotSupportedException)
+        {
+            // Best-effort enrichment for legacy or invalid configs on Disable/Delete.
+        }
+
+        return (null, null, null, null, null, null, null);
+    }
+
+    private static string FormatSchedule(DeploymentTriggerSchedule schedule) => schedule switch
+    {
+        DailyDeploymentSchedule daily when daily.Interval == "Once" =>
+            $"Every {FormatDays(daily.DaysOfWeek)} at {daily.StartTime}",
+        DailyDeploymentSchedule daily =>
+            $"Every {FormatDays(daily.DaysOfWeek)}, every {daily.Every ?? 1} {FormatIntervalUnit(daily.Interval, daily.Every ?? 1)} between {daily.RunAfter} and {daily.RunUntil}",
+        MonthlyDeploymentSchedule monthly when monthly.On == "SpecificDate" && monthly.Date == "Last" =>
+            $"On the last day of every month at {monthly.StartTime}",
+        MonthlyDeploymentSchedule monthly when monthly.On == "SpecificDate" =>
+            $"On day {monthly.Date} of every month at {monthly.StartTime}",
+        MonthlyDeploymentSchedule monthly =>
+            $"On the {monthly.DayOfWeekOrdinal?.ToLowerInvariant()} {monthly.DayOfWeek} of every month at {monthly.StartTime}",
+        CronDeploymentSchedule cron =>
+            $"Custom cron \"{cron.Expression}\"",
+        _ => null
+    };
+
+    private static List<string> DescribeExtraDetails(ProjectTriggerDefinition definition, bool strict)
+    {
+        try
+        {
+            if (string.Equals(definition.TriggerType, ProjectTriggerTypes.GitRepository, StringComparison.OrdinalIgnoreCase))
+                return DescribeGitRepositories(definition.ConfigurationJson);
+
+            if (string.Equals(definition.TriggerType, ProjectTriggerTypes.ExternalFeed, StringComparison.OrdinalIgnoreCase))
+                return DescribeExternalFeed(definition.ConfigurationJson);
+        }
+        catch (ValidationException) when (strict)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or KeyNotFoundException or InvalidOperationException or ValidationException)
+        {
+            // Best-effort enrichment for legacy or invalid configs on Disable/Delete.
+        }
+
+        return null;
+    }
+
+    private static List<string> DescribeGitRepositories(string configurationJson)
+    {
+        var details = new List<string>();
+
+        foreach (var repository in GitRepositoryTriggerConfiguration.Read(configurationJson).Repositories)
+        {
+            var url = PersonText.Clean(GitRepositoryTriggerConfiguration.NormalizeUrl(repository.Url), int.MaxValue);
+            var branch = PersonText.LongValue(repository.Branch);
+            var account = repository.AccountId is int id ? $"account #{id}" : "anonymous access";
+            var detail = $"Watch branch \"{branch}\" of \"{url}\" using {account}.";
+
+            if (detail.Length > PersonText.MaxDetailLength)
+                throw new ValidationException("The escaped Git URL is too long to show in the confirmation.");
+
+            details.Add(detail);
+
+            foreach (var path in repository.IncludePaths) details.Add($"Include Git path \"{PersonText.LongValue(path)}\".");
+            foreach (var path in repository.ExcludePaths) details.Add($"Exclude Git path \"{PersonText.LongValue(path)}\".");
+        }
+
+        details.Add("The first poll establishes the Git baseline. Later commits that match the path filters can create a release in the selected channel.");
+
+        return details;
+    }
+
+    private static List<string> DescribeExternalFeed(string configurationJson)
+    {
+        var details = new List<string>();
+        using var document = JsonDocument.Parse(configurationJson);
+        var root = document.RootElement;
+        IEnumerable<JsonElement> sources = root.TryGetProperty("sources", out var entries) && entries.ValueKind == JsonValueKind.Array
+            ? entries.EnumerateArray()
+            : [root];
+
+        foreach (var source in sources)
+        {
+            var action = PersonText.Value(source.TryGetProperty("actionName", out var a) ? a.GetString() : string.Empty);
+            var reference = PersonText.Value(source.TryGetProperty("packageReferenceName", out var r) ? r.GetString() : string.Empty);
+
+            details.Add(reference.Length == 0
+                ? $"Watch primary package on action \"{action}\"."
+                : $"Watch package reference \"{reference}\" on action \"{action}\".");
+        }
+
+        details.Add("The first poll establishes a baseline. Later versions matching the channel rules can create a release automatically.");
+
+        return details;
+    }
+
+    internal static string DescribeTriggerKind(string triggerType) => triggerType switch
+    {
+        ProjectTriggerTypes.Scheduled => "scheduled deployment",
+        ProjectTriggerTypes.DeploymentTarget => "auto-deploy trigger",
+        ProjectTriggerTypes.GitRepository => "Git repository trigger",
+        ProjectTriggerTypes.ExternalFeed => "external feed trigger",
+        _ => $"{V(triggerType)} trigger"
+    };
+
+    private static string DescribeTriggerAction(string triggerType, string actionType) => (triggerType, actionType) switch
+    {
+        (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployLatestRelease) => "Scheduled: Deploy latest release from source environment",
+        (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployNewRelease) => "Scheduled: Create and deploy new release",
+        (ProjectTriggerTypes.Scheduled, ProjectTriggerActions.DeployLatestReleaseToEnvironment) => "Scheduled: Deploy latest release in channel",
+        (ProjectTriggerTypes.DeploymentTarget, ProjectTriggerActions.AutoDeploy) => "Deployment target: Auto-deploy",
+        (ProjectTriggerTypes.GitRepository, ProjectTriggerActions.CreateRelease) => "Git repository: Create release",
+        (ProjectTriggerTypes.ExternalFeed, ProjectTriggerActions.CreateRelease) => "External feed: Create release",
+        _ => $"{V(triggerType)} / {V(actionType)}"
+    };
+
+    internal static string DescribeAction(ProjectTriggerPreviewDto preview) => DescribeAction(
+        preview.ActionType,
+        preview.ChannelId,
+        preview.ChannelName,
+        preview.SourceEnvironmentId,
+        preview.SourceEnvironmentName,
+        preview.DestinationEnvironments,
+        preview.AllDestinationEnvironments,
+        preview.EventCategories);
+
+    private static string DescribeAction(
+        string actionType,
+        int? channelId,
+        string channelName,
+        int? sourceEnvironmentId,
+        string sourceEnvironmentName,
+        IReadOnlyCollection<ProjectTriggerPreviewEnvironmentDto> destinations,
+        bool allDestinations,
+        IReadOnlyCollection<string> eventCategories)
+    {
+        var destText = FormatDestinations(destinations, allDestinations);
+        var channelText = channelId is int chId ? $"channel \"{V(channelName ?? $"#{chId}")}\" (#{chId})" : "any channel";
+
+        return actionType switch
+        {
+            ProjectTriggerActions.DeployLatestRelease =>
+                $"Promote the latest successful release from {FormatEnv(sourceEnvironmentId, sourceEnvironmentName)} to {destText} ({channelText})",
+            ProjectTriggerActions.DeployNewRelease =>
+                $"Create and deploy a new release in {channelText} to {destText}",
+            ProjectTriggerActions.DeployLatestReleaseToEnvironment =>
+                $"Deploy the latest release in {channelText} to {destText}",
+            ProjectTriggerActions.AutoDeploy =>
+                $"Automatically deploy to targets in {destText} when a target becomes available ({DescribeEventCategories(eventCategories)})",
+            ProjectTriggerActions.CreateRelease =>
+                $"Create a new release in {channelText}",
+            _ => V(actionType)
+        };
+    }
+
+    private static string FormatChannel(int? channelId, string channelName) =>
+        channelId is int chId ? $"\"{V(channelName ?? $"#{chId}")}\" (#{chId})" : "(any)";
+
+    private static string FormatScheduleWithZone(string scheduleSummary, string timeZoneId) =>
+        scheduleSummary == null ? "(none)" : $"{V(scheduleSummary)} ({V(timeZoneId)})";
+
+    internal static string DescribeEventCategories(IReadOnlyCollection<string> categories)
+    {
+        if (categories == null || categories.Count == 0) return "default availability events";
+
+        var labels = categories.Select(c => c switch
+        {
+            DeploymentTargetTriggerConfiguration.MachineEnabled => "target enabled",
+            DeploymentTargetTriggerConfiguration.MachineFoundHealthy => "target healthy",
+            DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings => "target healthy with warnings",
+            DeploymentTargetTriggerConfiguration.MachineCreated => "target created",
+            DeploymentTargetTriggerConfiguration.MachineDeploymentRelatedPropertyModified => "target properties changed",
+            DeploymentTargetTriggerConfiguration.MachineDisabled => "target disabled",
+            DeploymentTargetTriggerConfiguration.MachineFoundUnavailable => "target unavailable",
+            _ => V(c)
+        });
+
+        return string.Join(", ", labels);
+    }
+
+    internal static string FormatTags(IReadOnlyCollection<string> tags) =>
+        tags is { Count: > 0 } ? string.Join(", ", tags.Select(V)) : "any target tag";
+
+    private static string FormatDays(DayOfWeek[] days)
+    {
+        if (days == null || days.Length == 0) return "day";
+
+        var distinct = days.Distinct().ToHashSet();
+
+        if (distinct.Count == 7) return "day";
+
+        if (distinct.Count == 5
+            && distinct.Contains(DayOfWeek.Monday)
+            && distinct.Contains(DayOfWeek.Tuesday)
+            && distinct.Contains(DayOfWeek.Wednesday)
+            && distinct.Contains(DayOfWeek.Thursday)
+            && distinct.Contains(DayOfWeek.Friday))
+            return "weekday (Mon–Fri)";
+
+        return string.Join(", ", days);
+    }
+
+    private static string FormatIntervalUnit(string interval, int every) =>
+        string.Equals(interval, "Hours", StringComparison.OrdinalIgnoreCase)
+            ? every == 1 ? "hour" : "hours"
+            : every == 1 ? "minute" : "minutes";
+
+    private static string FormatDestinations(IReadOnlyCollection<ProjectTriggerPreviewEnvironmentDto> destinations, bool allDestinations)
+    {
+        if (allDestinations) return "all authorized environments in space";
+
+        if (destinations == null || destinations.Count == 0) return "(none)";
+
+        return string.Join(", ", destinations.Select(e => $"\"{V(e.Name)}\" (#{e.Id})"));
+    }
+
+    private static string FormatEnv(int? environmentId, string environmentName) =>
+        environmentId is int id ? $"\"{V(environmentName ?? $"#{id}")}\" (#{id})" : "(none)";
+
+    private static string TextOrNone(string value) =>
+        string.IsNullOrWhiteSpace(value) ? "(none)" : value.Trim();
+
+    private static string FormatOptionalBool(bool? value) => value switch
+    {
+        true => "Yes",
+        false => "No",
+        null => "(not applicable)"
+    };
+
+    private static string V(string value) => PersonText.Value(value);
+
+    private static string BuildStateStamp(
+        string operation,
+        Project project,
+        ProjectTrigger trigger,
+        ProjectTriggerDefinition definition,
+        string channelName,
+        IReadOnlyDictionary<int, string> envNames,
+        IReadOnlyCollection<int> touchedEnvironments)
+    {
+        var envs = string.Join(",", envNames.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}:{kv.Value}"));
+        var touched = string.Join(",", touchedEnvironments.OrderBy(id => id));
+        var configHash = HashJson(definition.ConfigurationJson);
+
+        if (trigger == null)
+            return $"{operation}:project={project.Id}:{project.IsDisabled};channel={channelName ?? "-"};envs={envs};touched={touched};cfg={configHash}";
+
+        var storedHash = HashJson(trigger.ConfigurationJson);
+
+        return $"{operation}:project={project.Id}:{project.IsDisabled};trigger={trigger.Id}:rev={trigger.Revision}:disabled={trigger.IsDisabled}:deleted={trigger.IsDeleted};stored={storedHash};channel={channelName ?? "-"};envs={envs};touched={touched};cfg={configHash}";
+    }
+
+    private static string HashJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return "-";
+
+        try
+        {
+            var canonical = CanonicalJson.Of(JsonNode.Parse(json));
+
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        }
+        catch (JsonException)
+        {
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+        }
+    }
+}

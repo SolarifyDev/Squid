@@ -164,38 +164,15 @@ public sealed partial class ProjectTriggerManagementService
         return resources;
     }
 
-    private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command)
-    {
-        if (string.IsNullOrWhiteSpace(command.Name) || command.Name.Trim().Length > 200)
-            throw new ValidationException("A trigger name of at most 200 characters is required.");
-
-        if (string.IsNullOrWhiteSpace(command.TriggerType) || command.TriggerType.Length > 64
-            || string.IsNullOrWhiteSpace(command.ActionType) || command.ActionType.Length > 64)
-            throw new ValidationException("Trigger and action types of at most 64 characters are required.");
-
-        if (command.Configuration.ValueKind != JsonValueKind.Object)
-            throw new ValidationException("A configuration object with schemaVersion 1 is required.");
-
-        return new ProjectTriggerDefinition(
-            project.Id, project.SpaceId, command.TriggerType, command.ActionType, command.Configuration.GetRawText());
-    }
+    private static ProjectTriggerDefinition Definition(Project project, ProjectTriggerWriteCommand command) =>
+        ProjectTriggerDefinitionValidator.BuildDefinition(project, command);
 
     private bool SameConfiguration(string stored, JsonElement proposed, ProjectTriggerDefinition definition)
     {
-        try
-        {
-            using var document = JsonDocument.Parse(stored);
+        if (ProjectTriggerDefinitionValidator.SameConfiguration(stored, proposed)) return true;
 
-            if (JsonElement.DeepEquals(document.RootElement, proposed)) return true;
-
-            return _registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator
-                && validator.HasEquivalentConfiguration(definition, stored);
-        }
-        catch (JsonException)
-        {
-            // Older jsonb payloads may exceed the current parser depth. A validated replacement repairs them.
-            return false;
-        }
+        return _registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator
+            && validator.HasEquivalentConfiguration(definition, stored);
     }
 
     private async Task<ProjectTriggerChangeDto> SaveRevisionAsync(

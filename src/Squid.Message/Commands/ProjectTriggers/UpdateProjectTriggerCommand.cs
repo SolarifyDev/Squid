@@ -8,6 +8,7 @@ namespace Squid.Message.Commands.ProjectTriggers;
 [RequiresPermission(Permission.ProjectEdit)]
 [MessageSummary("Update the configuration of a project deployment trigger.")]
 [ChangeRisk(ChangeRisk.High)]
+[SeeAlso(ProjectTriggerHints.DescribeTriggerConfiguration)]
 public sealed class UpdateProjectTriggerCommand : ProjectTriggerWriteCommand
 {
     [FromRouteValue("id")]

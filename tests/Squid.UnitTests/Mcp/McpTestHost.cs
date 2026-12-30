@@ -129,7 +129,9 @@ public sealed class McpTestHost
         (typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageResponse)),
         (typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketResponse)),
         (typeof(CreateProjectTriggerCommand), typeof(CreateProjectTriggerResponse)),
-        (typeof(GetProjectTriggersRequest), typeof(GetProjectTriggersResponse))
+        (typeof(GetProjectTriggersRequest), typeof(GetProjectTriggersResponse)),
+        (typeof(ListProjectTriggerTypesRequest), typeof(ListProjectTriggerTypesResponse)),
+        (typeof(GetProjectTriggerTypeRequest), typeof(GetProjectTriggerTypeResponse))
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription[] Routes() =>
@@ -163,7 +165,9 @@ public sealed class McpTestHost
         Canonical("POST", "api/v2/packages/{packageId}/versions/{version}/publications", typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), "BuiltInPackage_PublishPackage"),
         Canonical("POST", "api/v2/machines/enrollment-tickets", typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), "Machine_CreateTargetEnrollmentTicket"),
         Canonical("POST", "api/v2/project-triggers", typeof(CreateProjectTriggerCommand), "ProjectTrigger_CreateProjectTrigger"),
-        Canonical("GET", "api/v2/project-triggers", typeof(GetProjectTriggersRequest), "ProjectTrigger_GetProjectTriggers")
+        Canonical("GET", "api/v2/project-triggers", typeof(GetProjectTriggersRequest), "ProjectTrigger_GetProjectTriggers"),
+        Canonical("GET", "api/v2/project-trigger-types", typeof(ListProjectTriggerTypesRequest), "ProjectTriggerType_ListProjectTriggerTypes"),
+        Canonical("GET", "api/v2/project-trigger-types/{triggerType}/{actionType}", typeof(GetProjectTriggerTypeRequest), "ProjectTriggerType_GetProjectTriggerType")
     ];
 
     private static Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription Canonical(string method, string path, Type message, string operationId) => FakeApiDescriptions.Of(method, path, message, "List", new CanonicalRouteMetadata(operationId));

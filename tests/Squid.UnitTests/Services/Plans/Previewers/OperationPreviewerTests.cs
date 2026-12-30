@@ -2,12 +2,15 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Squid.Core.Persistence.Db;
+using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Deployments.Deployments;
+using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Previewers;
 using Squid.Core.Services.Plans.Previewers.Deployments;
-using Squid.Core.Services.Plans.Previewers.Projects;
+using Squid.Core.Services.Plans.Previewers.ProjectTriggers;
 using Squid.Core.Services.Plans.Previewers.Variables;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Management;
@@ -22,7 +25,6 @@ using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.Deployments.Variable;
 using Squid.Message.Models.Plans;
 using Squid.Message.Models.ProjectTriggers;
-using DeploymentEnvironment = Squid.Core.Persistence.Entities.Deployments.Environment;
 
 namespace Squid.UnitTests.Services.Plans.Previewers;
 
@@ -74,17 +76,26 @@ public class OperationPreviewerTests
     public async Task GitTriggerPreviewShowsTheCompleteRepositoryEvenAtTheUrlLimit()
     {
         var url = "https://example.com/".PadRight(2044, 'a') + ".git";
-        var config = System.Text.Json.JsonSerializer.Serialize(new
+        var config = System.Text.Json.JsonSerializer.SerializeToElement(new
         {
             schemaVersion = 1, channelId = 2, repositories = new[] { new { url, branch = "release" } }
         });
-        var definition = new ProjectTriggerDefinition(7, 3, ProjectTriggerTypes.GitRepository, ProjectTriggerActions.CreateRelease, config);
-        var command = new CreateProjectTriggerCommand { ProjectId = 7, Name = "Git" };
-        var triggers = new Mock<IProjectTriggerManagementService>();
-        triggers.Setup(t => t.ValidateCreateAsync(command, default)).ReturnsAsync((definition, new TriggerResourceScope(ChannelId: 2)));
+        var command = new CreateProjectTriggerCommand
+        {
+            ProjectId = 7,
+            Name = "Git",
+            TriggerType = ProjectTriggerTypes.GitRepository,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            Configuration = config
+        };
+        var handler = new Mock<IProjectTriggerHandler>();
+        handler.SetupGet(h => h.TriggerType).Returns(ProjectTriggerTypes.GitRepository);
+        handler.SetupGet(h => h.ActionTypes).Returns([ProjectTriggerActions.CreateRelease]);
+        handler.Setup(h => h.ValidateAsync(It.IsAny<ProjectTriggerDefinition>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TriggerResourceScope(ChannelId: 2));
         var preview = new PlanOperationPreviewDto();
 
-        await new CreateProjectTriggerPreviewer(triggers.Object, Mock.Of<IRepository>()).PreviewAsync(command, preview, default);
+        await new CreateProjectTriggerPreviewer(BuildTriggerPreviewService(handler.Object)).PreviewAsync(command, preview, default);
 
         preview.Details.Select(PersonText.Detail).ShouldContain(line => line.Contains(url));
     }
@@ -96,26 +107,52 @@ public class OperationPreviewerTests
     [InlineData(false)]
     public async Task AutoDeploy_WildcardReachesProtectedEnvironmentsOnlyInTheProjectSpace(bool wildcard)
     {
-        var command = new CreateProjectTriggerCommand { ProjectId = 7, Name = "Auto deploy" };
-        var definition = new ProjectTriggerDefinition(7, 3, ProjectTriggerTypes.DeploymentTarget, ProjectTriggerActions.AutoDeploy, "{}");
+        var command = new CreateProjectTriggerCommand
+        {
+            ProjectId = 7,
+            Name = "Auto deploy",
+            TriggerType = ProjectTriggerTypes.DeploymentTarget,
+            ActionType = ProjectTriggerActions.AutoDeploy,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1 })
+        };
         var resources = new TriggerResourceScope(DestinationEnvironmentIds: wildcard ? [] : [1], AllDestinationEnvironments: wildcard);
-        var triggers = new Mock<IProjectTriggerManagementService>();
-        triggers.Setup(t => t.ValidateCreateAsync(command, CancellationToken.None)).ReturnsAsync((definition, resources));
+        var handler = new Mock<IProjectTriggerHandler>();
+        handler.SetupGet(h => h.TriggerType).Returns(ProjectTriggerTypes.DeploymentTarget);
+        handler.SetupGet(h => h.ActionTypes).Returns([ProjectTriggerActions.AutoDeploy]);
+        handler.Setup(h => h.ValidateAsync(It.IsAny<ProjectTriggerDefinition>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(resources);
 
-        DeploymentEnvironment[] environments =
-        [
-            new() { Id = 1, SpaceId = 3 },
-            new() { Id = 2, SpaceId = 3, IsProtected = true },
-            new() { Id = 3, SpaceId = 4, IsProtected = true }
-        ];
-        var repository = new Mock<IRepository>(MockBehavior.Strict);
-        repository.Setup(r => r.QueryNoTracking<DeploymentEnvironment>(It.IsAny<Expression<Func<DeploymentEnvironment, bool>>>()))
-            .Returns((Expression<Func<DeploymentEnvironment, bool>> predicate) => environments.AsQueryable().Where(predicate).BuildMock());
-
-        var previewer = new CreateProjectTriggerPreviewer(triggers.Object, repository.Object);
+        var previewer = new CreateProjectTriggerPreviewer(BuildTriggerPreviewService(handler.Object, spaceEnvironmentIds: [1, 2]));
         var touched = await previewer.PreviewAsync(command, new PlanOperationPreviewDto(), CancellationToken.None);
 
         touched.ShouldBe(wildcard ? new[] { 1, 2 } : new[] { 1 }, ignoreOrder: true);
+    }
+
+    private static ProjectTriggerPreviewService BuildTriggerPreviewService(IProjectTriggerHandler handler, IReadOnlyList<int> spaceEnvironmentIds = null)
+    {
+        var project = new Project { Id = 7, SpaceId = 3, Name = "App" };
+        var data = new Mock<IProjectTriggerDataProvider>();
+        data.Setup(d => d.GetEnvironmentNamesAsync(It.IsAny<IReadOnlyCollection<int>>(), 3, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<int, string>());
+        data.Setup(d => d.GetSpaceEnvironmentIdsAsync(3, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(spaceEnvironmentIds?.ToList() ?? []);
+
+        var access = new Mock<IProjectTriggerAccess>();
+        access.Setup(a => a.EnsureProjectAsync(1, 7, null, Permission.ProjectEdit, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(project);
+
+        var authorization = new Mock<IAuthorizationService>();
+        authorization.Setup(a => a.GetScopeGrantsAsync(It.IsAny<ResourceScopeRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([RoleScopeGrant.Unrestricted]);
+
+        var projectAccess = new Mock<IProjectAccessReader>();
+        projectAccess.Setup(a => a.GetLevelsAsync(It.IsAny<IReadOnlyList<PermissionGrants>>(), It.IsAny<IReadOnlyCollection<ResourceScopeTarget>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ProjectAccessLevels.AllFollowSpace);
+
+        var user = new Mock<ICurrentUser>();
+        user.SetupGet(u => u.Id).Returns(1);
+
+        return new ProjectTriggerPreviewService(data.Object, access.Object, new ProjectTriggerRegistry([handler]), authorization.Object, projectAccess.Object, user.Object);
     }
 
     [Fact]
@@ -166,7 +203,26 @@ public class OperationPreviewerTests
     {
         var messageTypes = PreviewerMessageTypes().ToList();
 
-        messageTypes.ShouldBe([typeof(CreateDeploymentCommand), typeof(CreateVariableSetCommand), typeof(UpdateVariableSetCommand), typeof(DeleteVariableSetCommand), typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand), typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand), typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand), typeof(Squid.Message.Commands.Deployments.Project.CreateProjectCommand), typeof(Squid.Message.Commands.Deployments.Project.UpdateProjectCommand), typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand), typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand), typeof(CreateProjectTriggerCommand)], ignoreOrder: true);
+        messageTypes.ShouldBe(
+        [
+            typeof(CreateDeploymentCommand),
+            typeof(CreateVariableSetCommand),
+            typeof(UpdateVariableSetCommand),
+            typeof(DeleteVariableSetCommand),
+            typeof(Squid.Message.Commands.Deployments.Process.Step.UpdateDeploymentStepCommand),
+            typeof(Squid.Message.Commands.Publishing.PublishPackageCommand),
+            typeof(Squid.Message.Commands.Deployments.Release.CreateReleaseCommand),
+            typeof(Squid.Message.Commands.Deployments.ExternalFeed.UpdateExternalFeedCommand),
+            typeof(Squid.Message.Commands.Deployments.Project.CreateProjectCommand),
+            typeof(Squid.Message.Commands.Deployments.Project.UpdateProjectCommand),
+            typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand),
+            typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand),
+            typeof(Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand)
+        ], ignoreOrder: true);
         messageTypes.Distinct().Count().ShouldBe(messageTypes.Count, "a command has one previewer; the plan service looks it up by message type");
     }
 

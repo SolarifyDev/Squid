@@ -618,8 +618,162 @@ public class PlanPreviewIntegrationTests : IntegrationTestBase<PlanPreviewIntegr
             }, TriggerConfigurationJson)
         },
         [typeof(Squid.Message.Commands.Deployments.Channel.CreateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.CreateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } },
-        [typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } }
+        [typeof(Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand)] = world => new Squid.Message.Commands.Deployments.Channel.UpdateChannelCommand { Channel = new() { Name = "guard", ProjectId = world.Project, LifecycleId = world.Lifecycle } },
+        [typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "guard-trigger",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1, environmentIds = new[] { world.Environment } })
+        },
+        [typeof(Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.UpdateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            TriggerId = 1,
+            ExpectedRevision = 1,
+            Name = "guard-trigger",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1, environmentIds = new[] { world.Environment } })
+        },
+        [typeof(Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.EnableProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 },
+        [typeof(Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 },
+        [typeof(Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand)] = world => new Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand { ProjectId = world.Project, TriggerId = 1, ExpectedRevision = 1 }
     };
+
+    [Fact]
+    public async Task AProjectTrigger_ReportsProtectedEnvironmentsInItsConfiguration()
+    {
+        var world = await SeedAsync();
+        await Run<SquidDbContext>(async db =>
+        {
+            if (!await db.Set<UserAccount>().AnyAsync(u => u.Id == Allowed))
+            {
+                db.Set<UserAccount>().Add(new UserAccount
+                {
+                    Id = Allowed,
+                    UserName = $"plan-caller-{Allowed}",
+                    NormalizedUserName = $"PLAN-CALLER-{Allowed}",
+                    DisplayName = "Plan Caller",
+                    PasswordHash = "x"
+                });
+                await db.SaveChangesAsync();
+            }
+        });
+        await ExecuteSqlAsync($"UPDATE environment SET is_protected = true WHERE id = {world.Doomed}");
+
+        var scheduled = new Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "scheduled-protected",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.Scheduled,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.DeployLatestRelease,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                sourceEnvironmentId = world.Environment,
+                destinationEnvironmentId = world.Doomed,
+                timeZoneId = "UTC",
+                schedule = new { type = "CronExpression", expression = "0 0 12 * * *" }
+            })
+        };
+
+        var autoDeployAll = new Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand
+        {
+            ProjectId = world.Project,
+            Name = "autodeploy-all",
+            TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.DeploymentTarget,
+            ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.AutoDeploy,
+            Configuration = System.Text.Json.JsonSerializer.SerializeToElement(new { schemaVersion = 1 })
+        };
+
+        var binder = new FixtureBinder(new()
+        {
+            ["sched"] = () => new BoundOperation(scheduled, "POST", null, [], []),
+            ["auto"] = () => new BoundOperation(autoDeployAll, "POST", null, [], [])
+        });
+
+        var plan = await PreviewAsync(Allowed, binder, null, "sched", "auto");
+
+        plan.Operations[0].Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        plan.Operations[0].RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed);
+        plan.Operations[1].Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        plan.Operations[1].RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed);
+
+        // An environment-restricted caller creating an unscoped auto-deploy trigger must not see unauthorized protected environments.
+        var restrictedUserId = 0;
+        await Run<SquidDbContext>(async db =>
+        {
+            var user = new UserAccount { UserName = $"restricted-{Guid.NewGuid():N}", NormalizedUserName = $"RESTRICTED-{Guid.NewGuid():N}", DisplayName = "Restricted", PasswordHash = "x" };
+            var role = new UserRole { Name = $"RestrictedTriggerRole-{Guid.NewGuid():N}" };
+            var team = new Team { Name = $"RestrictedTriggerTeam-{Guid.NewGuid():N}", SpaceId = 1 };
+            db.AddRange(user, role, team);
+            await db.SaveChangesAsync();
+
+            foreach (var permission in new[] { Permission.ProjectView, Permission.ProjectEdit, Permission.EnvironmentView, Permission.DeploymentView, Permission.DeploymentCreate })
+                db.Add(new UserRolePermission { UserRoleId = role.Id, Permission = permission.ToString() });
+
+            var scopedRole = new ScopedUserRole { TeamId = team.Id, UserRoleId = role.Id, SpaceId = 1 };
+            db.AddRange(new TeamMember { TeamId = team.Id, UserId = user.Id }, scopedRole);
+            await db.SaveChangesAsync();
+
+            db.Add(new ScopedUserRoleEnvironment { ScopedUserRoleId = scopedRole.Id, EnvironmentId = world.Environment });
+            await db.SaveChangesAsync();
+            restrictedUserId = user.Id;
+        });
+
+        var restrictedPlan = await PreviewAsync(restrictedUserId, new FixtureBinder(new()
+        {
+            ["auto"] = () => new BoundOperation(autoDeployAll, "POST", null, [], [])
+        }), null, "auto");
+
+        restrictedPlan.Operations[0].Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        restrictedPlan.Operations[0].RiskReasons.Select(r => r.EnvironmentId).ShouldNotContain(world.Doomed);
+
+        // Disable/Delete on a stored DeployLatestReleaseToEnvironment trigger whose destination is no longer first-phase still reports the protected environment.
+        var storedTriggerId = 0;
+        await Run<SquidDbContext>(async db =>
+        {
+            var channel = await db.Set<Channel>().FirstAsync(c => c.ProjectId == world.Project);
+            var trigger = new ProjectTrigger
+            {
+                SpaceId = 1,
+                ProjectId = world.Project,
+                Name = "moved-phase",
+                TriggerType = Squid.Message.Models.ProjectTriggers.ProjectTriggerTypes.Scheduled,
+                ActionType = Squid.Message.Models.ProjectTriggers.ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+                ConfigurationJson = JsonSerializer.Serialize(new
+                {
+                    schemaVersion = 1,
+                    channelId = channel.Id,
+                    destinationEnvironmentId = world.Doomed,
+                    timeZoneId = "UTC",
+                    schedule = new { type = "CronExpression", expression = "0 0 12 * * *" }
+                }),
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = Allowed
+            };
+            db.Add(trigger);
+            await db.SaveChangesAsync();
+            storedTriggerId = trigger.Id;
+        });
+
+        var disableMoved = new Squid.Message.Commands.ProjectTriggers.DisableProjectTriggerCommand { ProjectId = world.Project, TriggerId = storedTriggerId, ExpectedRevision = 1 };
+        var deleteMoved = new Squid.Message.Commands.ProjectTriggers.DeleteProjectTriggerCommand { ProjectId = world.Project, TriggerId = storedTriggerId, ExpectedRevision = 1 };
+
+        var movedPlan = await PreviewAsync(Allowed, new FixtureBinder(new()
+        {
+            ["dis"] = () => new BoundOperation(disableMoved, "POST", null, [], []),
+            ["del"] = () => new BoundOperation(deleteMoved, "DELETE", null, [], [])
+        }), null, "dis", "del");
+
+        movedPlan.Operations[0].Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        movedPlan.Operations[0].RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed);
+        movedPlan.Operations[1].Outcome.ShouldBe(PlanOperationOutcome.Ready);
+        movedPlan.Operations[1].RiskReasons.Select(r => r.EnvironmentId).ShouldContain(world.Doomed);
+    }
 
     private static string MethodOf(Type commandType) => commandType.Name.StartsWith("Create") ? "POST" : commandType.Name.StartsWith("Delete") ? "DELETE" : "PUT";
 

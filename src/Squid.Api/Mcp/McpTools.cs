@@ -73,6 +73,10 @@ public static class McpTools
 
     public const string DescribeResourceType = "squid_describe_resource_type";
 
+    public const string ListProjectTriggerTypes = "squid_list_project_trigger_types";
+
+    public const string DescribeProjectTriggerType = "squid_describe_project_trigger_type";
+
     public const string PlanCreateProject = "squid_plan_create_project";
 
     public const string PlanCreateRelease = "squid_plan_create_release";
@@ -96,6 +100,8 @@ public static class McpTools
     public const string PlanCreateTrigger = "squid_plan_create_trigger";
 
     private const string StepFlow = "To add or change a step: squid_list_step_types, then squid_describe_step_type for the chosen type; put the type in the action's actionType and its required properties in properties (requiredWhen: required when that other key has that value; a key left out takes its default); commonProperties are the settings every step has, each written where its location says (the step's properties, a step field or an action field); then preview the create or update step operation with squid_preview_plan.";
+
+    private const string TriggerFlow = "To add or change a project trigger: squid_list_project_trigger_types, then squid_describe_project_trigger_type for the chosen triggerType and actionType; fill triggerType, actionType and configuration per its fields and constraints, preview ProjectTrigger_CreateProjectTrigger or ProjectTrigger_UpdateProjectTrigger with squid_preview_plan, present the preview's details clearly to the user, and call squid_apply_plan to confirm and apply.";
 
     private const string PublishFlow = "To publish an app: squid_prepare_package_upload and its curl, squid_recommend_recipes, squid_plan_publish (show its details to the user), squid_apply_plan once they confirm, then follow the taskId with squid_wait_task. Without a shell, prepare the upload with mode \"page\": the person uploads on its pageUrl and squid_wait_upload says which version was stored.";
 
@@ -140,7 +146,9 @@ public static class McpTools
         McpToolDefinition.Plans<CreateTargetEnrollmentTicketCommand>(PlanEnrollTarget, "Plan a target enrollment", $"{PreviewsOnly} Connects a new deployment target: give kind (TentaclePolling, TentacleListening or KubernetesAgent), the environmentIds and roles it joins, and optionally its name. It is High risk: a person confirms it. Once they confirm and you apply it, the result holds install commands carrying a one-time ticket that registers only that target there, once, before it expires (30 minutes by default, expiresInMinutes up to 60). Run the command from your shell if you can reach the host or cluster, otherwise hand it to the user; then confirm with {ListTargets}."),
         McpToolDefinition.Plans<PublishPackageCommand>(PlanPublish, "Plan a publish", $"{PreviewsOnly} Give the packageId and version, the environmentId, the targetRoles to run on and the recipe's inputs (recipeKind picks a recipe other than the best). variables are the app's own environment variables: a secret value as {{\"$secret\": \"new\", \"label\": \"<its label>\"}}, generate true for a random one, isSensitive false for a value that is no secret; the app keeps those you leave out. When it says that values look private and would become public, name them to the user first; only if they agree give the names in confirmedPublicNames with the packageSha256 of the version, and they approve the plan in Squid. The preview's details say what it creates: the project, its steps, the release and the deployment. A publish is High risk: a person confirms it before it runs. {PublishFlow}"),
         McpToolDefinition.Sends<GetProjectTriggersRequest>(ListTriggers, "List project triggers", "Give projectId. Read a trigger or its run history with squid_call_read: ProjectTrigger_GetProjectTrigger or ProjectTrigger_GetProjectTriggerHistory, with its id in routeValues and projectId in query. For changes to an existing trigger, get its revision from the detail and pass it as expectedRevision to the corresponding operation in squid_preview_plan."),
-        McpToolDefinition.Plans<CreateProjectTriggerCommand>(PlanCreateTrigger, "Plan a project trigger", $"{PreviewsOnly} This is High risk and requires a person's confirmation. Give projectId, name, triggerType, actionType and configuration. Use squid_call_read with ProjectTrigger_GetProjectTriggerTypes to find valid trigger/action pairs. {ExternalFeedTriggerFlow} {GitRepositoryTriggerFlow}")
+        McpToolDefinition.Plans<CreateProjectTriggerCommand>(PlanCreateTrigger, "Plan a project trigger", $"{PreviewsOnly} This is High risk and requires a person's confirmation. Give projectId, name, triggerType, actionType and configuration. Use squid_call_read with ProjectTrigger_GetProjectTriggerTypes to find valid trigger/action pairs. {ExternalFeedTriggerFlow} {GitRepositoryTriggerFlow}"),
+        McpToolDefinition.Sends<ListProjectTriggerTypesRequest>(ListProjectTriggerTypes, "List project trigger types", $"One line per supported triggerType and actionType; triggerType narrows it. {TriggerFlow}"),
+        McpToolDefinition.Sends<GetProjectTriggerTypeRequest>(DescribeProjectTriggerType, "Describe a project trigger type", $"Takes triggerType and actionType as squid_list_project_trigger_types answers them. {TriggerFlow}")
     ];
 
     public static McpToolDefinition Find(string name) => All.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal));

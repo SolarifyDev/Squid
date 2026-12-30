@@ -4,6 +4,7 @@ using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Enums;
 using Squid.Message.Json;
@@ -23,12 +24,27 @@ public sealed class DeploymentTargetTriggerHandler(
     {
         var configuration = ReadConfiguration(definition.ConfigurationJson);
 
-        return Task.FromResult(new TriggerResourceScope(
+        return Task.FromResult(BuildScope(configuration));
+    }
+
+    public TriggerResourceScope TryExtractScope(ProjectTriggerDefinition definition)
+    {
+        try
+        {
+            return BuildScope(ReadConfiguration(definition.ConfigurationJson));
+        }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static TriggerResourceScope BuildScope(DeploymentTargetTriggerConfiguration configuration) =>
+        new(
             DestinationEnvironmentIds: configuration.EnvironmentIds,
             AllDestinationEnvironments: configuration.EnvironmentIds.Length == 0,
             RequiresDestinationHistoryRead: true,
-            RequiresUntenantedProject: true));
-    }
+            RequiresUntenantedProject: true);
 
     public void EnrichHistoryItem(ProjectTriggerRunDto model, string evidenceJson, string actionPlanJson)
     {
@@ -128,13 +144,13 @@ public sealed class DeploymentTargetTriggerHandler(
                 || configuration.EventCategories == null || configuration.EventCategories.Any(category => !SupportedCategories.Contains(category))
                 || configuration.Tags == null || configuration.Tags.Any(string.IsNullOrWhiteSpace)
                 || input.EnumerateObject().Any(property => !ConfigurationFields.Contains(property.Name)))
-                throw new ArgumentException("Auto-deploy requires valid machine event categories, environment IDs, and target tags.");
+                throw new ProjectTriggerConfigurationException("Auto-deploy requires valid machine event categories, environment IDs, and target tags.");
 
             return configuration;
         }
         catch (JsonException)
         {
-            throw new ArgumentException("Invalid deployment target auto-deploy configuration.");
+            throw new ProjectTriggerConfigurationException("Invalid deployment target auto-deploy configuration.");
         }
     }
 
@@ -167,20 +183,10 @@ public sealed class DeploymentTargetTriggerHandler(
         => healthStatus is MachineHealthStatus.Healthy or MachineHealthStatus.HasWarnings;
 
     private static readonly string[] AvailabilityCategories =
-    [
-        DeploymentTargetTriggerConfiguration.MachineEnabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundHealthy,
-        DeploymentTargetTriggerConfiguration.MachineFoundWithWarnings
-    ];
+        DeploymentTargetTriggerConfiguration.DefaultEventCategories.ToArray();
 
     private static readonly HashSet<string> SupportedCategories =
-    [
-        ..AvailabilityCategories,
-        DeploymentTargetTriggerConfiguration.MachineCreated,
-        DeploymentTargetTriggerConfiguration.MachineDeploymentRelatedPropertyModified,
-        DeploymentTargetTriggerConfiguration.MachineDisabled,
-        DeploymentTargetTriggerConfiguration.MachineFoundUnavailable
-    ];
+        new(DeploymentTargetTriggerConfiguration.AllEventCategories, StringComparer.Ordinal);
 
     private static readonly HashSet<string> ConfigurationFields = new(StringComparer.OrdinalIgnoreCase)
     {
