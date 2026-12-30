@@ -977,13 +977,20 @@ public sealed partial class OctopusImportConfirmationOrchestrator : IOctopusImpo
                 return new CreateReleaseSelectedPackageDto
                 {
                     ActionName = package.ActionName,
-                    PackageReferenceName = package.PackageReferenceName ?? string.Empty,
+                    PackageReferenceName = ResolveReleaseSelectedPackageReferenceName(execution, release, package),
                     Version = package.Version,
                     FeedId = feedId
                 };
             })
             .ToList();
     }
+
+    private static string ResolveReleaseSelectedPackageReferenceName(
+        ConfirmationExecutionContext execution,
+        OctopusReleaseDto release,
+        OctopusSelectedPackageDto selectedPackage)
+        => execution.ReleasePackageFeeds.GetPackageReferenceName(release, selectedPackage)
+           ?? selectedPackage.ActionName.Trim();
 
     private static bool TryResolveReleaseSelectedPackageFeedId(
         ConfirmationExecutionContext execution,

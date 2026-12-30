@@ -9,6 +9,7 @@ namespace Squid.Core.Services.OctopusImport.Rest;
 public sealed partial class OctopusRestHistoryFetcher
 {
     public const string FeedIdProperty = "FeedId";
+    public const string PackageIdProperty = "PackageId";
     public const string DeployedToMachineNamesProperty = "DeployedToMachineNames";
 
     // ── Releases ───────────────────────────────────────────────────────────
@@ -36,17 +37,18 @@ public sealed partial class OctopusRestHistoryFetcher
         return new OctopusRestPage<OctopusReleaseDto>();
     }
 
-    // The process snapshot is read only for a release with a package whose feed the export does not carry.
+    // The process snapshot is read only for a release with a package missing its feed or primary package reference name.
     private async Task<ReleaseRead> ReadReleaseAsync(OctopusReleaseDto release, CancellationToken ct)
     {
-        var process = PackagesWithoutFeed(release).Any() ? await ProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, ct).ConfigureAwait(false) : null;
+        var needsSnapshot = PackagesWithoutFeed(release).Any() || PackagesWithoutReferenceName(release).Any();
+        var process = needsSnapshot ? await ProcessSnapshotAsync(release.ProjectDeploymentProcessSnapshotId, ct).ConfigureAwait(false) : null;
 
         return new ReleaseRead(release, process);
     }
 
     private async Task WriteReleaseAsync(ReleaseRead read, CancellationToken ct)
     {
-        await EnrichFeedIdsAsync(read.Release, read.Process, ct).ConfigureAwait(false);
+        await EnrichSelectedPackagesAsync(read.Release, read.Process, ct).ConfigureAwait(false);
 
         await WriteAsync(OctopusResourceKind.Release, read.Release, ct).ConfigureAwait(false);
         await RecordReferenceAsync(OctopusResourceKind.Channel, read.Release.ChannelId, ct).ConfigureAwait(false);
@@ -54,8 +56,9 @@ public sealed partial class OctopusRestHistoryFetcher
         _ctx.Pending.Releases++;
     }
 
-    // The export's release documents carry no feed per package; the importer needs it to create the release.
-    private async Task EnrichFeedIdsAsync(OctopusReleaseDto release, OctopusDeploymentProcessDto process, CancellationToken ct)
+    // The export's release documents carry no feed per package and leave PackageReferenceName empty for primary packages;
+    // the importer needs both to create the release cleanly.
+    private async Task EnrichSelectedPackagesAsync(OctopusReleaseDto release, OctopusDeploymentProcessDto process, CancellationToken ct)
     {
         foreach (var package in PackagesWithoutFeed(release))
         {
@@ -68,9 +71,21 @@ public sealed partial class OctopusRestHistoryFetcher
             package.ExtensionData ??= [];
             package.ExtensionData[FeedIdProperty] = JsonSerializer.SerializeToElement(feedId);
         }
+
+        foreach (var package in PackagesWithoutReferenceName(release))
+        {
+            var packageId = OctopusImportReleasePackageFeedResolver.GetPackageReferenceNameFromProcess(process, package);
+
+            if (string.IsNullOrWhiteSpace(packageId)) continue;
+
+            package.ExtensionData ??= [];
+            package.ExtensionData[PackageIdProperty] = JsonSerializer.SerializeToElement(packageId);
+        }
     }
 
     private static IEnumerable<OctopusSelectedPackageDto> PackagesWithoutFeed(OctopusReleaseDto release) => (release.SelectedPackages ?? []).Where(p => !(p.ExtensionData ?? []).ContainsKey(FeedIdProperty));
+
+    private static IEnumerable<OctopusSelectedPackageDto> PackagesWithoutReferenceName(OctopusReleaseDto release) => (release.SelectedPackages ?? []).Where(p => string.IsNullOrWhiteSpace(p.PackageReferenceName) && !(p.ExtensionData ?? []).ContainsKey(PackageIdProperty));
 
     private Task<OctopusDeploymentProcessDto> ProcessSnapshotAsync(string snapshotId, CancellationToken ct)
     {

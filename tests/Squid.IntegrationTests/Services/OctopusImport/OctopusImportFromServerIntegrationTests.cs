@@ -493,6 +493,23 @@ public partial class OctopusImportFromServerIntegrationTests : IntegrationTestBa
 
         await using var octopus = StubOctopusServer.Start(ApiKey).WithUnusedResourcesSquidCannotImport();
         octopus.Resources["projects/Projects-1/deploymentprocesses"] = ProcessUsingFeed("feeds-builtin");
+        octopus.Resources["deploymentprocesses/deploymentprocess-Projects-1-s-1"] = ProcessUsingFeed("feeds-builtin");
+        octopus.Releases["Projects-1"] =
+        [
+            new Dictionary<string, object>
+            {
+                ["Id"] = "Releases-1",
+                ["ProjectId"] = "Projects-1",
+                ["ChannelId"] = "Channels-1",
+                ["Version"] = "2026.3.0-mixture-no-merge-v2-0.1-224",
+                ["ReleaseNotes"] = "Built-in feed release",
+                ["ProjectDeploymentProcessSnapshotId"] = "deploymentprocess-Projects-1-s-1",
+                ["SelectedPackages"] = new[]
+                {
+                    new { ActionName = "Deploy", PackageReferenceName = "", Version = "1.2.3" }
+                }
+            }
+        ];
 
         var imported = await ImportFromServerAsync(octopus);
 
@@ -503,6 +520,11 @@ public partial class OctopusImportFromServerIntegrationTests : IntegrationTestBa
         feed.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated && d.Severity == OctopusImportCompatibilitySeverity.Warning);
         (await Run<SquidDbContext, List<int>>(db => db.Set<ExternalFeed>().Where(f => f.FeedType == BuiltInFeed.FeedType).Select(f => f.Id).ToListAsync())).ShouldBe([builtInFeed.Id]);
         (await Run<SquidDbContext, bool>(db => db.Set<ExternalFeed>().AnyAsync(f => f.Name == OctopusBuiltInFeeds.BuiltInFeedName))).ShouldBeFalse();
+        var selectedPackage = await SingleAsync<ReleaseSelectedPackage>();
+        selectedPackage.ActionName.ShouldBe("Deploy");
+        selectedPackage.PackageReferenceName.ShouldBe("App");
+        selectedPackage.Version.ShouldBe("1.2.3");
+        selectedPackage.FeedId.ShouldBe(builtInFeed.Id);
     }
 
     // ── Full flow ──────────────────────────────────────────────────────────

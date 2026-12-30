@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Squid.Core.Services.OctopusImport.Mapping;
 using Squid.Core.Services.OctopusImport.Octopus;
+using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
 
@@ -11,7 +12,16 @@ internal static class OctopusImportReleasePackageFeedResolver
     // A release package carries its feed (REST bundles stamp it); otherwise it is read from the release's process snapshot,
     // then from the project's current actions.
     internal static string GetSourceFeedId(OctopusSelectedPackageDto selectedPackage, Func<string, OctopusDeploymentProcessDto> snapshotOf, Func<string, IEnumerable<OctopusDeploymentActionDto>> currentActionsOf, OctopusReleaseDto release)
-        => GetExtensionString(selectedPackage.ExtensionData, "FeedId") ?? GetSourceFeedIdFromAction(snapshotOf(release.ProjectDeploymentProcessSnapshotId), currentActionsOf(release.ProjectId), selectedPackage);
+        => GetExtensionString(selectedPackage.ExtensionData, OctopusRestHistoryFetcher.FeedIdProperty) ?? GetSourceFeedIdFromAction(snapshotOf(release.ProjectDeploymentProcessSnapshotId), currentActionsOf(release.ProjectId), selectedPackage);
+
+    // Octopus leaves PackageReferenceName empty for a step's primary package, while Squid identifies a release's selected
+    // package by its reference name or PackageId. Keeps an explicit name; otherwise reads a REST-stamped PackageId, then the
+    // release's process snapshot, then the project's current actions.
+    internal static string GetPackageReferenceName(OctopusSelectedPackageDto selectedPackage, Func<string, OctopusDeploymentProcessDto> snapshotOf, Func<string, IEnumerable<OctopusDeploymentActionDto>> currentActionsOf, OctopusReleaseDto release)
+        => FirstNonWhiteSpace(
+            selectedPackage.PackageReferenceName,
+            GetExtensionString(selectedPackage.ExtensionData, OctopusRestHistoryFetcher.PackageIdProperty),
+            GetPackageReferenceNameFromAction(snapshotOf(release.ProjectDeploymentProcessSnapshotId), currentActionsOf(release.ProjectId), selectedPackage));
 
     internal static bool IsActionableFeed(OctopusImportResourceResultDto resource)
     {
@@ -24,7 +34,7 @@ internal static class OctopusImportReleasePackageFeedResolver
 
     private static string GetSourceFeedIdFromAction(OctopusDeploymentProcessDto snapshot, IEnumerable<OctopusDeploymentActionDto> currentActions, OctopusSelectedPackageDto selectedPackage)
     {
-        var action = FindReleaseAction(snapshot?.Steps.SelectMany(step => step.Actions) ?? [], selectedPackage) ?? FindReleaseAction(currentActions, selectedPackage);
+        var action = FindReleaseAction(snapshot?.Steps?.SelectMany(step => step.Actions ?? []) ?? [], selectedPackage) ?? FindReleaseAction(currentActions, selectedPackage);
 
         return action == null ? null : FeedIdOf(action, selectedPackage);
     }
@@ -35,6 +45,55 @@ internal static class OctopusImportReleasePackageFeedResolver
         var action = FindReleaseAction(process?.Steps?.SelectMany(step => step.Actions ?? []) ?? [], selectedPackage);
 
         return action == null ? null : FeedIdOf(action, selectedPackage);
+    }
+
+    /// <summary>The package id or reference name of a release's selected package, read from the release's deployment process snapshot.</summary>
+    public static string GetPackageReferenceNameFromProcess(OctopusDeploymentProcessDto process, OctopusSelectedPackageDto selectedPackage)
+    {
+        if (!string.IsNullOrWhiteSpace(selectedPackage.PackageReferenceName))
+            return selectedPackage.PackageReferenceName.Trim();
+
+        var action = FindReleaseAction(process?.Steps?.SelectMany(step => step.Actions ?? []) ?? [], selectedPackage);
+
+        return action == null ? null : PackageReferenceNameOf(action, selectedPackage);
+    }
+
+    private static string GetPackageReferenceNameFromAction(OctopusDeploymentProcessDto snapshot, IEnumerable<OctopusDeploymentActionDto> currentActions, OctopusSelectedPackageDto selectedPackage)
+    {
+        var snapshotAction = FindReleaseAction(snapshot?.Steps?.SelectMany(step => step.Actions ?? []) ?? [], selectedPackage);
+        var fromSnapshot = snapshotAction == null ? null : PackageReferenceNameOf(snapshotAction, selectedPackage);
+        if (!string.IsNullOrWhiteSpace(fromSnapshot))
+            return fromSnapshot;
+
+        var currentAction = FindReleaseAction(currentActions, selectedPackage);
+
+        return currentAction == null ? null : PackageReferenceNameOf(currentAction, selectedPackage);
+    }
+
+    private static string PackageReferenceNameOf(OctopusDeploymentActionDto action, OctopusSelectedPackageDto selectedPackage)
+    {
+        var package = FindActionPackage(action, selectedPackage.PackageReferenceName);
+        var fromPackage = FirstNonWhiteSpace(package?.PackageId, package?.Name);
+        if (fromPackage != null)
+            return fromPackage;
+
+        if (Mapping.Actions.OctopusImportKubernetesActionMapperSupport.TryGetProperty(
+                action,
+                OctopusPropertyNames.ActionPackageId,
+                out var actionPackageId))
+        {
+            return actionPackageId.Trim();
+        }
+
+        if (Mapping.Actions.OctopusImportKubernetesActionMapperSupport.TryGetProperty(
+                action,
+                Mapping.Actions.OctopusImportPackageMapperSupport.LegacyNuGetPackageIdProperty,
+                out var legacyPackageId))
+        {
+            return legacyPackageId.Trim();
+        }
+
+        return FirstNonWhiteSpace(action.Container?.Image);
     }
 
     private static string FeedIdOf(OctopusDeploymentActionDto action, OctopusSelectedPackageDto selectedPackage)
@@ -49,6 +108,14 @@ internal static class OctopusImportReleasePackageFeedResolver
                 out var actionFeedId))
         {
             return actionFeedId;
+        }
+
+        if (Mapping.Actions.OctopusImportKubernetesActionMapperSupport.TryGetProperty(
+                action,
+                Mapping.Actions.OctopusImportPackageMapperSupport.LegacyNuGetFeedIdProperty,
+                out var legacyFeedId))
+        {
+            return legacyFeedId;
         }
 
         return action.Container?.FeedId;
@@ -78,7 +145,13 @@ internal static class OctopusImportReleasePackageFeedResolver
             return null;
 
         if (string.IsNullOrWhiteSpace(packageReferenceName))
-            return packages.Count == 1 ? packages[0] : null;
+        {
+            if (packages.Count == 1)
+                return packages[0];
+
+            var unnamed = packages.Where(package => string.IsNullOrWhiteSpace(package.Name)).ToList();
+            return unnamed.Count == 1 ? unnamed[0] : null;
+        }
 
         return packages.FirstOrDefault(package =>
             string.Equals(package.Name, packageReferenceName, StringComparison.OrdinalIgnoreCase)
@@ -103,6 +176,17 @@ internal static class OctopusImportReleasePackageFeedResolver
                 JsonValueKind.Number => value.GetRawText(),
                 _ => null
             };
+        }
+
+        return null;
+    }
+
+    private static string FirstNonWhiteSpace(params string[] values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+                return value.Trim();
         }
 
         return null;
@@ -133,6 +217,9 @@ internal sealed class OctopusImportReleasePackageFeedLookup
 
     public string GetSourceFeedId(OctopusReleaseDto release, OctopusSelectedPackageDto selectedPackage)
         => OctopusImportReleasePackageFeedResolver.GetSourceFeedId(selectedPackage, SnapshotOf, CurrentActionsOf, release);
+
+    public string GetPackageReferenceName(OctopusReleaseDto release, OctopusSelectedPackageDto selectedPackage)
+        => OctopusImportReleasePackageFeedResolver.GetPackageReferenceName(selectedPackage, SnapshotOf, CurrentActionsOf, release);
 
     private OctopusDeploymentProcessDto SnapshotOf(string snapshotId)
         => snapshotId != null && _snapshots.TryGetValue(snapshotId, out var snapshot) ? snapshot.GetSource<OctopusDeploymentProcessDto>() : null;

@@ -33,7 +33,9 @@ public sealed class OctopusRestBundleSeamTests : IDisposable
         graph.Diagnostics.ShouldNotContain(d => d.Code == OctopusInputExtractionDiagnosticCodes.GraphDocumentMalformed);
         graph.Diagnostics.Where(d => d.Severity == OctopusImportCompatibilitySeverity.Blocker).ShouldBeEmpty();
         inventory.Items.ShouldAllBe(i => i.Classification.Kind == i.Document.Classification.Kind);
-        graph.Resources.ShouldNotContain(r => r.SourceId == "feeds-builtin" || r.SourceId == "feeds-builtin-releases");
+        inventory.Items.ShouldNotContain(i => i.ManifestEntry.Id == "feeds-builtin" || i.ManifestEntry.Id == "feeds-builtin-releases");
+        graph.Resources.ShouldNotContain(r => r.SourceId == "feeds-builtin-releases");
+        graph.Resources.ShouldContain(r => r.SourceId == "feeds-builtin" && r.SourcePath == "builtin/feeds-builtin");
     }
 
     // REST has no OwnerType: without the injected one a library set is graphed as a project's set.
@@ -170,13 +172,15 @@ public sealed class OctopusRestBundleSeamTests : IDisposable
     private static IOctopusImportDestinationDataProvider EmptyDestination()
     {
         var destination = new Mock<IOctopusImportDestinationDataProvider>();
-        destination.Setup(d => d.GetResourcesAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync([SquidBuiltInTeam(1, BuiltInTeamNames.Everyone), SquidBuiltInTeam(2, BuiltInTeamNames.Administrators)]);
+        destination.Setup(d => d.GetResourcesAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync([SquidBuiltInTeam(1, BuiltInTeamNames.Everyone), SquidBuiltInTeam(2, BuiltInTeamNames.Administrators), SquidBuiltInFeed(3)]);
         destination.Setup(d => d.GetReleaseKeysAsync(SpaceId, It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         return destination.Object;
     }
 
-    // Every Squid space is seeded with these; the import maps Octopus's built-in teams onto them.
+    // Every Squid space is seeded with these; the import maps Octopus's built-in teams and built-in package repository onto them.
     private static Squid.Core.Services.OctopusImport.OctopusImportDestinationResource SquidBuiltInTeam(int id, string name) => new(id, 0, OctopusResourceKind.Team, name, null, DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true, MemberCount = 0 };
+
+    private static Squid.Core.Services.OctopusImport.OctopusImportDestinationResource SquidBuiltInFeed(int id) => new(id, SpaceId, OctopusResourceKind.Feed, "Built-in feed", "builtin", DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true };
 
     private static IOctopusImportSourceMapDataProvider EmptySourceMap()
     {
