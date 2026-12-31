@@ -115,12 +115,13 @@ public sealed class OctopusImportReferenceScope
     private static Dictionary<string, HashSet<string>> ReferenceTargets(OctopusResourceGraph graph)
     {
         var targets = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var feeds = new FeedTargetIndex(graph.Resources);
 
         foreach (var reference in graph.References.Where(r => !string.IsNullOrWhiteSpace(r.ToSourceId)))
-            Add(targets, reference.FromSourceId, reference.ToSourceId);
+            Add(targets, reference.FromSourceId, reference.ReferenceKind == OctopusResourceReferenceKind.Feed ? feeds.ResolveTarget(reference.ToSourceId) : reference.ToSourceId);
 
         foreach (var (releaseId, feedId) in ReleasePackageFeeds(graph))
-            Add(targets, releaseId, feedId);
+            Add(targets, releaseId, feeds.ResolveTarget(feedId));
 
         return targets;
     }
@@ -233,5 +234,43 @@ public sealed class OctopusImportReferenceScope
         public bool Owns(string sourceId) => _projectIds.Count > 0 && _ownership.ProjectOf(sourceId) is { } projectId && _projectIds.Contains(projectId);
 
         public bool MayEnter(string sourceId) => !Owns(sourceId);
+    }
+
+    // Resolves a feed reference to its graph node id using the same export-suffix rule as FindFeedNode: exact match first,
+    // otherwise a unique feed node sharing the canonical id without its export suffix (never matching ambiguously).
+    private sealed class FeedTargetIndex
+    {
+        private readonly HashSet<string> _exact = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>> _byCanonical = new(StringComparer.OrdinalIgnoreCase);
+
+        public FeedTargetIndex(IEnumerable<OctopusResourceNode> resources)
+        {
+            foreach (var feed in resources.Where(r => r.Kind == OctopusResourceKind.Feed && !string.IsNullOrWhiteSpace(r.SourceId)))
+            {
+                var id = feed.SourceId.Trim();
+                if (!_exact.Add(id)) continue;
+
+                var canonical = OctopusImportSourceIds.StripExportSuffix(id);
+                if (!_byCanonical.TryGetValue(canonical, out var list))
+                    _byCanonical[canonical] = list = [];
+
+                list.Add(id);
+            }
+        }
+
+        public string ResolveTarget(string sourceFeedId)
+        {
+            if (string.IsNullOrWhiteSpace(sourceFeedId))
+                return sourceFeedId;
+
+            var trimmed = sourceFeedId.Trim();
+            if (_exact.Contains(trimmed))
+                return trimmed;
+
+            var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
+            return _byCanonical.TryGetValue(canonical, out var matches) && matches.Count == 1
+                ? matches[0]
+                : sourceFeedId;
+        }
     }
 }

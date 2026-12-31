@@ -345,8 +345,7 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
 
         if (action.Packages.Count == 0)
         {
-            var legacyFeedId = GetProperty(action.Properties, OctopusPropertyNames.ActionPackageFeedId)
-                               ?? GetProperty(action.Properties, Mapping.Actions.OctopusImportPackageMapperSupport.LegacyNuGetFeedIdProperty);
+            var legacyFeedId = LegacyPackageFeedId(action);
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Feed, legacyFeedId, OctopusResourceKind.Feed, process.OwnerId, true);
         }
 
@@ -355,6 +354,31 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
 
         foreach (var teamId in OctopusReferenceList.Split(GetProperty(action.Properties, OctopusPropertyNames.ActionManualResponsibleTeamIds)))
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Team, teamId, OctopusResourceKind.Team, process.OwnerId, false);
+    }
+
+    // Only action types whose mappers read action-level legacy feed properties when action.Packages is empty;
+    // leftover feed properties on Manual, inline Script (NuGetFeedId), WindowsService, etc. are ignored by their mappers.
+    private static readonly HashSet<string> LegacyPackageFeedActionTypes = new(
+        [
+            "Octopus.TentaclePackage",
+            "Octopus.Script",
+            "Octopus.KubernetesDeployRawYaml",
+            Mapping.Actions.OctopusHelmChartUpgradeActionMapper.OctopusActionTypeName
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static string LegacyPackageFeedId(OctopusDeploymentActionDto action)
+    {
+        if (string.IsNullOrWhiteSpace(action.ActionType) || !LegacyPackageFeedActionTypes.Contains(action.ActionType.Trim()))
+            return null;
+
+        var feedId = GetProperty(action.Properties, OctopusPropertyNames.ActionPackageFeedId);
+        if (!string.IsNullOrWhiteSpace(feedId))
+            return feedId;
+
+        return string.Equals(action.ActionType.Trim(), "Octopus.TentaclePackage", StringComparison.OrdinalIgnoreCase)
+            ? GetProperty(action.Properties, Mapping.Actions.OctopusImportPackageMapperSupport.LegacyNuGetFeedIdProperty)
+            : null;
     }
 
     private static void AddVariableSet(GraphBuildContext context)

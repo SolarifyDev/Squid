@@ -226,6 +226,38 @@ public class OctopusImportFeedMapperTests
         Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportPackageMapperSupport
             .TryResolveFeedId("feeds-builtin", projectReleaseMap, out _)
             .ShouldBeFalse();
+
+        var ambiguousMap = new OctopusImportIdMap();
+        ambiguousMap.AddReused(Resource(new OctopusFeedDto { Id = "Feeds-1-0123456789ABCDEF0123456789ABCDEF", Name = "Feed A", FeedType = "NuGet" }), 101);
+        ambiguousMap.AddReused(Resource(new OctopusFeedDto { Id = "Feeds-1-FEDCBA9876543210FEDCBA9876543210", Name = "Feed B", FeedType = "NuGet" }), 102);
+
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportPackageMapperSupport
+            .TryResolveFeedId("Feeds-1", ambiguousMap, out _)
+            .ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("feeds-builtin")]
+    [InlineData("feeds-builtin-0123456789ABCDEF0123456789ABCDEF")]
+    public void HelmChartUpgradeMapper_BuiltInFeed_BlocksMapping(string feedId)
+    {
+        var idMap = new OctopusImportIdMap();
+        idMap.AddReused(Resource(new OctopusFeedDto { Id = feedId, Name = "Octopus Server (built-in)", FeedType = "BuiltIn" }), 99);
+        var mapper = new Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusHelmChartUpgradeActionMapper();
+        var action = new OctopusDeploymentActionDto
+        {
+            Id = "Actions-1",
+            Name = "Upgrade chart",
+            ActionType = "Octopus.HelmChartUpgrade",
+            Packages = [new OctopusActionPackageDto { Name = "", PackageId = "my-chart", FeedId = feedId }]
+        };
+
+        var result = mapper.Map(action, new Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingContext(idMap, 7));
+
+        result.Diagnostics.ShouldContain(d =>
+            d.Severity == OctopusImportCompatibilitySeverity.Blocker
+            && d.Code == Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported
+            && d.Message == OctopusBuiltInFeeds.HelmBuiltInFeedMessage);
     }
 
     private static OctopusFeedDto Feed(string feedType)

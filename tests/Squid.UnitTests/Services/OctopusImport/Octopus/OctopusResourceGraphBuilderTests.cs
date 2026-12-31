@@ -544,6 +544,39 @@ public class OctopusResourceGraphBuilderTests
         feed.GetSource<OctopusFeedDto>().FeedType.ShouldBe(OctopusBuiltInFeeds.BuiltInFeedType);
     }
 
+    [Theory]
+    [InlineData("Octopus.Manual", "Octopus.Action.Package.FeedId")]
+    [InlineData("Octopus.Manual", "Octopus.Action.Package.NuGetFeedId")]
+    [InlineData("Octopus.Script", "Octopus.Action.Package.NuGetFeedId")]
+    [InlineData("Octopus.KubernetesDeployRawYaml", "Octopus.Action.Package.NuGetFeedId")]
+    [InlineData("Octopus.HelmChartUpgrade", "Octopus.Action.Package.NuGetFeedId")]
+    [InlineData("Octopus.WindowsService", "Octopus.Action.Package.FeedId")]
+    public async Task LeftoverFeedProperty_UnreadByActionMapper_CreatesNoFeedReference(string actionType, string propertyName)
+    {
+        var processJson = """{"Id":"deploymentprocess-Projects-1","OwnerId":"Projects-1","Steps":[{"Id":"step-1","Name":"Step","Actions":[{"Id":"action-1","Name":"Action","ActionType":"__TYPE__","Packages":[],"Properties":{"__PROP__":"Feeds-404"}}],"Properties":{}}]}"""
+            .Replace("__TYPE__", actionType)
+            .Replace("__PROP__", propertyName);
+
+        var graph = _graphBuilder.Build(await BuildInventoryAsync(("deploymentprocess-Projects-1", "DeploymentProcess", "deploymentprocess-Projects-1.json", processJson)));
+
+        graph.References.ShouldNotContain(r => r.ReferenceKind == OctopusResourceReferenceKind.Feed);
+    }
+
+    [Theory]
+    [InlineData("Octopus.Script")]
+    [InlineData("Octopus.KubernetesDeployRawYaml")]
+    [InlineData("Octopus.HelmChartUpgrade")]
+    public async Task ActionPackageFeedIdProperty_ReadByActionMapper_CreatesFeedReference(string actionType)
+    {
+        var processJson = """{"Id":"deploymentprocess-Projects-1","OwnerId":"Projects-1","Steps":[{"Id":"step-1","Name":"Step","Actions":[{"Id":"action-1","Name":"Action","ActionType":"__TYPE__","Packages":[],"Properties":{"Octopus.Action.Package.FeedId":"feeds-builtin"}}],"Properties":{}}]}"""
+            .Replace("__TYPE__", actionType);
+
+        var graph = _graphBuilder.Build(await BuildInventoryAsync(("deploymentprocess-Projects-1", "DeploymentProcess", "deploymentprocess-Projects-1.json", processJson)));
+
+        graph.References.ShouldContain(r => r.ReferenceKind == OctopusResourceReferenceKind.Feed && r.ToSourceId == "feeds-builtin");
+        graph.Resources.ShouldContain(r => r.Kind == OctopusResourceKind.Feed && r.SourceId == "feeds-builtin");
+    }
+
     [Fact]
     public async Task Deployment_HasRequiredChannelReference()
     {

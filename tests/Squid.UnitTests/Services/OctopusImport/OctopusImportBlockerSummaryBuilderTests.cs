@@ -260,6 +260,21 @@ public class OctopusImportBlockerSummaryBuilderTests
         multiple.BlockingReasons.Single().Message.ShouldBe("The following resources map to this space's Squid built-in package feed, which is missing from the destination: feed 'Octopus Server (built-in)' and release '1.0.0'.");
     }
 
+    [Fact]
+    public void Build_UsesDirectMessageForHelmBuiltInFeedUnsupported()
+    {
+        var action1 = Diagnostic(Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported, Squid.Core.Services.OctopusImport.Octopus.OctopusBuiltInFeeds.HelmBuiltInFeedMessage, "DeploymentAction", "Actions-1");
+        action1.ResourceName = "Install API chart";
+        var action2 = Diagnostic(Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported, Squid.Core.Services.OctopusImport.Octopus.OctopusBuiltInFeeds.HelmBuiltInFeedMessage, "DeploymentAction", "Actions-2");
+        action2.ResourceName = "Install Worker chart";
+
+        var single = OctopusImportBlockerSummaryBuilder.Build([action1]);
+        var multiple = OctopusImportBlockerSummaryBuilder.Build([action1, action2]);
+
+        single.BlockingReasons.Single().Message.ShouldBe("The deployment action 'Install API chart' uses Octopus's built-in feed for a Helm chart, which Squid's Helm step does not support.");
+        multiple.BlockingReasons.Single().Message.ShouldBe("The following resources use Octopus's built-in feed for a Helm chart, which Squid's Helm step does not support: deployment action 'Install API chart' and deployment action 'Install Worker chart'.");
+    }
+
     private static OctopusImportDiagnosticDto Diagnostic(
         string code,
         string message,

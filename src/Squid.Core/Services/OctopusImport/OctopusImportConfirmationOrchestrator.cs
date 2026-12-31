@@ -977,7 +977,7 @@ public sealed partial class OctopusImportConfirmationOrchestrator : IOctopusImpo
                 return new CreateReleaseSelectedPackageDto
                 {
                     ActionName = package.ActionName,
-                    PackageReferenceName = ResolveReleaseSelectedPackageReferenceName(execution, release, package),
+                    PackageReferenceName = ResolveReleaseSelectedPackageReferenceName(execution, releaseResource, release, package),
                     Version = package.Version,
                     FeedId = feedId
                 };
@@ -987,10 +987,25 @@ public sealed partial class OctopusImportConfirmationOrchestrator : IOctopusImpo
 
     private static string ResolveReleaseSelectedPackageReferenceName(
         ConfirmationExecutionContext execution,
+        OctopusResourceNode releaseResource,
         OctopusReleaseDto release,
         OctopusSelectedPackageDto selectedPackage)
-        => execution.ReleasePackageFeeds.GetPackageReferenceName(release, selectedPackage)
-           ?? selectedPackage.ActionName.Trim();
+    {
+        var resolved = execution.ReleasePackageFeeds.GetPackageReferenceName(release, selectedPackage);
+        if (!string.IsNullOrWhiteSpace(resolved))
+            return resolved;
+
+        var fallback = selectedPackage.ActionName.Trim();
+        var releaseName = string.IsNullOrWhiteSpace(release.Version) ? releaseResource.Name : release.Version;
+
+        execution.AddDiagnostic(releaseResource, Diagnostic(
+            OctopusImportCompatibilitySeverity.Warning,
+            OctopusImportConfirmationDiagnosticCodes.ReleasePackageReferenceNameFallback,
+            $"Could not resolve the package id for step '{fallback}' in release '{releaseName}'; saved the step name '{fallback}' as the package reference name so the historical release could be imported. Redeploying this release may fail unless the package id matches or a new release is created.",
+            releaseResource));
+
+        return fallback;
+    }
 
     private static bool TryResolveReleaseSelectedPackageFeedId(
         ConfirmationExecutionContext execution,

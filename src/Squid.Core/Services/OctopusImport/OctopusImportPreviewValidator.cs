@@ -419,6 +419,16 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 continue;
             }
 
+            if (IsHelmUsingBuiltInFeed(source, reference))
+            {
+                AddReferenceDiagnostic(
+                    result,
+                    source,
+                    Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported,
+                    OctopusBuiltInFeeds.HelmBuiltInFeedMessage);
+                continue;
+            }
+
             if (IsMissingBuiltInFeed(reference, plan))
             {
                 var isBuiltInPackageRepository = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId);
@@ -440,6 +450,12 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
             }
         }
     }
+
+    private static bool IsHelmUsingBuiltInFeed(OctopusResourceNode source, OctopusResourceReference reference)
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && source.Kind == OctopusResourceKind.DeploymentAction
+           && OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId)
+           && string.Equals(source.GetSource<OctopusDeploymentActionDto>()?.ActionType?.Trim(), Mapping.Actions.OctopusHelmChartUpgradeActionMapper.OctopusActionTypeName, StringComparison.OrdinalIgnoreCase);
 
     // The REST source never carries Octopus's built-in repository, so a step that uses it is named for what it is.
     private static bool IsMissingBuiltInFeed(OctopusResourceReference reference, ValidationPlan plan)

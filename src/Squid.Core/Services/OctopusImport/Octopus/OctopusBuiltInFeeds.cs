@@ -36,6 +36,8 @@ public static class OctopusBuiltInFeeds
 
     public const string PackagesNotMigratedMessage = "Octopus's built-in package repository maps to this space's Squid built-in feed, but package files are not included in the import. Push the packages to Squid's built-in feed before redeploying.";
 
+    public const string HelmBuiltInFeedMessage = "Octopus Helm steps using Octopus's built-in package repository cannot be imported because Squid's Helm step requires an external chart repository URL (Squid's built-in feed has no repository URI). Push the chart to an external Helm or OCI feed, point the step at that feed, and import again.";
+
     public static bool IsBuiltInType(string feedType)
         => !string.IsNullOrWhiteSpace(feedType) && FeedTypes.Contains(feedType.Trim(), StringComparer.OrdinalIgnoreCase);
 

@@ -23,6 +23,7 @@ public static class OctopusImportActionMappingDiagnosticCodes
     public const string SensitiveConfigMapValue = "OctopusImport.Action.Kubernetes.SensitiveConfigMapValue";
     public const string UnsupportedActionSource = "OctopusImport.Action.UnsupportedSource";
     public const string UnsupportedHelmValueSource = "OctopusImport.Action.Helm.UnsupportedValueSource";
+    public const string HelmBuiltInFeedUnsupported = "OctopusImport.Action.Helm.BuiltInFeedUnsupported";
     public const string DisabledFeaturePropertiesOmitted = "OctopusImport.Action.Kubernetes.DisabledFeaturePropertiesOmitted";
     public const string DeploymentWaitMappedToStatusCheck = "OctopusImport.Action.Kubernetes.DeploymentWaitMappedToStatusCheck";
     public const string CustomResourceUsesOctopusParameters = "OctopusImport.Action.Kubernetes.CustomResourceUsesOctopusParameters";

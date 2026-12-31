@@ -370,6 +370,15 @@ public partial class OctopusImportConfirmationOrchestratorTests
             ("Run", "DaozeskIM.WebApi", 77, "1.2.3"),
             ("DeletedHistoricalStep", "DeletedHistoricalStep", 77, "1.0.0")
         ]);
+        var fallbackWarnings = result.Result.Resources
+            .Single(r => r.SourceId == harness.Nodes.Release.SourceId)
+            .Diagnostics
+            .Where(d => d.Code == OctopusImportConfirmationDiagnosticCodes.ReleasePackageReferenceNameFallback)
+            .ToList();
+        var warning = fallbackWarnings.ShouldHaveSingleItem();
+        warning.Severity.ShouldBe(OctopusImportCompatibilitySeverity.Warning);
+        warning.Message.ShouldContain("1.0.0");
+        warning.Message.ShouldContain("DeletedHistoricalStep");
     }
 
     [Fact]

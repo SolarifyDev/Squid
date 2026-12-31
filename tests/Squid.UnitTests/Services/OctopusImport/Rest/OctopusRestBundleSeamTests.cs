@@ -34,9 +34,7 @@ public sealed class OctopusRestBundleSeamTests : IDisposable
         graph.Diagnostics.ShouldNotContain(d => d.Code == OctopusInputExtractionDiagnosticCodes.GraphDocumentMalformed);
         graph.Diagnostics.Where(d => d.Severity == OctopusImportCompatibilitySeverity.Blocker).ShouldBeEmpty();
         inventory.Items.ShouldAllBe(i => i.Classification.Kind == i.Document.Classification.Kind);
-        inventory.Items.ShouldNotContain(i => i.ManifestEntry.Id == "feeds-builtin" || i.ManifestEntry.Id == "feeds-builtin-releases");
-        graph.Resources.ShouldNotContain(r => r.SourceId == "feeds-builtin-releases");
-        graph.Resources.ShouldContain(r => r.SourceId == "feeds-builtin" && r.SourcePath == "builtin/feeds-builtin");
+        graph.Resources.ShouldNotContain(r => r.SourceId == "feeds-builtin" || r.SourceId == "feeds-builtin-releases");
     }
 
     // REST has no OwnerType: without the injected one a library set is graphed as a project's set.
