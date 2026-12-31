@@ -10,5 +10,8 @@ namespace Squid.Core.Services.Events;
 /// </summary>
 public interface IDocumentChangeAnnotator
 {
+    /// <summary>Include the deletion event in the document save itself. A failed audit must abort the delete.</summary>
+    void RequireDeletionAudit(object document, IReadOnlyList<DocumentFieldChange> changes);
+
     void Annotate(object document, IReadOnlyList<DocumentFieldChange> changes);
 }

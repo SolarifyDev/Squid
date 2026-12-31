@@ -7,7 +7,7 @@ public class DeleteReleaseByIdCommandHandler(IReleaseService releaseService) : I
 {
     public async Task<DeleteReleaseByIdResponse> Handle(IReceiveContext<DeleteReleaseByIdCommand> context, CancellationToken cancellationToken)
     {
-        await releaseService.DeleteReleaseAsync(new DeleteReleaseCommand { SpaceId = context.Message.SpaceId, ReleaseId = context.Message.Id }, cancellationToken).ConfigureAwait(false);
+        await releaseService.DeleteReleaseAsync(new DeleteReleaseCommand { SpaceId = context.Message.SpaceId, ReleaseId = context.Message.Id, DeleteDeployments = context.Message.DeleteDeployments, ExpectedDeploymentCount = context.Message.ExpectedDeploymentCount }, cancellationToken).ConfigureAwait(false);
 
         return new DeleteReleaseByIdResponse();
     }

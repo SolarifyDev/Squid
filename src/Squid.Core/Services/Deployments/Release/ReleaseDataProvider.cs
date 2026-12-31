@@ -7,6 +7,8 @@ namespace Squid.Core.Services.Deployments.Release;
 
 public interface IReleaseDataProvider : IScopedDependency
 {
+    Task PopulateDeploymentSummaryAsync(ReleaseDetailDto detail, CancellationToken ct);
+
     Task CreateReleaseAsync(Persistence.Entities.Deployments.Release release, bool forceSave = false, CancellationToken cancellationToken = default);
 
     Task UpdateReleaseAsync(Persistence.Entities.Deployments.Release release, bool forceSave = false, CancellationToken cancellationToken = default);
@@ -41,6 +43,18 @@ public class ReleaseDataProvider : IReleaseDataProvider
         _scopeFilter = scopeFilter;
         _repository = repository;
         _unitOfWork = unitOfWork;
+    }
+
+    public async Task PopulateDeploymentSummaryAsync(ReleaseDetailDto detail, CancellationToken ct)
+    {
+        // Count the full impact, but never return names outside the caller's environment scope.
+        var counts = await _repository.QueryNoTracking<Persistence.Entities.Deployments.Deployment>(d => d.ReleaseId == detail.Id)
+            .GroupBy(d => d.EnvironmentId).Select(g => new { Id = g.Key, Count = g.Count() }).ToListAsync(ct).ConfigureAwait(false);
+        detail.DeploymentCount = counts.Sum(c => c.Count);
+        var ids = counts.Select(c => c.Id).ToList();
+        var environments = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Persistence.Entities.Deployments.Environment>(e => ids.Contains(e.Id)), ct).ConfigureAwait(false);
+        detail.DeploymentEnvironments = await environments.OrderBy(e => e.Name).Select(e => e.Name).ToListAsync(ct).ConfigureAwait(false);
+        detail.HasHiddenEnvironments = detail.DeploymentEnvironments.Count < ids.Count;
     }
 
     public async Task CreateReleaseAsync(Persistence.Entities.Deployments.Release release, bool forceSave = false, CancellationToken cancellationToken = default)

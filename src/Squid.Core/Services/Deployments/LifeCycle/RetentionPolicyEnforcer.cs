@@ -145,11 +145,7 @@ public class RetentionPolicyEnforcer(
         if (taskIds.Count == 0) return;
 
         await eventService.PruneByServerTaskIdsAsync(taskIds, cancellationToken).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<ServerTaskLog>(l => taskIds.Contains(l.ServerTaskId), cancellationToken).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<DeploymentInterruption>(i => taskIds.Contains(i.ServerTaskId), cancellationToken).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<DeploymentExecutionCheckpoint>(c => taskIds.Contains(c.ServerTaskId), cancellationToken).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<Persistence.Entities.Deployments.ActivityLog>(a => taskIds.Contains(a.ServerTaskId), cancellationToken).ConfigureAwait(false);
-        await repository.ExecuteDeleteAsync<Persistence.Entities.Deployments.ServerTask>(t => taskIds.Contains(t.Id), cancellationToken).ConfigureAwait(false);
+        await DeploymentHistoryCleanup.DeleteTasksAsync(repository, taskIds, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task PruneExpiredReleasesAsync(int projectId, Lifecycle lifecycle, HashSet<int> currentlyDeployedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)

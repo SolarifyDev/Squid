@@ -5,10 +5,16 @@ using Squid.Core.Persistence.Entities.Events;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.Release;
+using Squid.Core.Services.Deployments.Project;
+using Squid.Core.Services.Deployments.Rollback;
+using Squid.Message.Requests.Deployments.Project;
+using Squid.Message.Requests.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.IntegrationTests.Helpers;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Enums.Events;
+using Squid.Message.Enums.Deployments;
+using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 
 namespace Squid.IntegrationTests.Services.Deployments.Releases;
@@ -63,13 +69,205 @@ public class ReleaseDeleteIntegrationTests : IntegrationTestBase<ReleaseDeleteIn
         await builder.CreateDeploymentAsync(seeded.ProjectId, seeded.EnvironmentId, seeded.ReleaseId, task.Id, seeded.ChannelId);
     });
 
-    private Task DeleteAsync(int releaseId) => Run<IReleaseService>(release => release.DeleteReleaseAsync(new DeleteReleaseCommand { SpaceId = SpaceId, ReleaseId = releaseId }, CancellationToken.None));
+    private Task DeleteAsync(int releaseId, bool cascade = false, int? count = null) => Run<IReleaseService>(release => release.DeleteReleaseAsync(new DeleteReleaseCommand { SpaceId = SpaceId, ReleaseId = releaseId, DeleteDeployments = cascade, ExpectedDeploymentCount = count }, CancellationToken.None));
 
     private Task<bool> ReleaseExistsAsync(int releaseId) => Run<IRepository, bool>(repository => repository.QueryNoTracking<ReleaseEntity>(r => r.Id == releaseId).AnyAsync());
 
     private Task<int> SelectedPackageCountAsync(int releaseId) => Run<IRepository, int>(repository => repository.QueryNoTracking<ReleaseSelectedPackage>(p => p.ReleaseId == releaseId).CountAsync());
 
     private Task<List<Event>> DeletionEventsAsync(int releaseId) => Run<IRepository, List<Event>>(repository => repository.QueryNoTracking<Event>(e => e.Category == EventCategory.DocumentDeleted && e.ReleaseId == releaseId).ToListAsync());
+
+    [Fact]
+    public async Task Cascade_FailedDeployment_RemovesChildrenAndOrphans_PreservesAuditAndSharedSnapshot()
+    {
+        var seed = await SeedAsync();
+        var taskId = 0;
+        await Run<IRepository, IUnitOfWork>(async (repo, work) =>
+        {
+            var builder = new TestDataBuilder(repo, work);
+            var other = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "2.0.0");
+            var task = await builder.CreateServerTaskAsync("Failed");
+            taskId = task.Id;
+            var deployment = await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, seed.ReleaseId, taskId, seed.ChannelId);
+            await builder.CreateDeploymentCompletionAsync(deployment.Id, "Failed");
+            var process = new DeploymentProcessSnapshot { SnapshotData = [1], ContentHash = "process" };
+            var variables = new VariableSetSnapshot { SnapshotData = [1], ContentHash = "variables" };
+            await repo.InsertAsync(process);
+            await repo.InsertAsync(variables);
+            await repo.InsertAsync(new Event { Category = EventCategory.DeploymentFailed, ServerTaskId = taskId, ReleaseId = seed.ReleaseId, SpaceId = SpaceId, Occurred = DateTimeOffset.UtcNow });
+            await repo.InsertAsync(new ActivityLog { ServerTaskId = taskId, Name = "root", NodeType = DeploymentActivityLogNodeType.Task, Category = DeploymentActivityLogCategory.Info, Status = DeploymentActivityLogNodeStatus.Success, StartedAt = DateTimeOffset.UtcNow });
+            await repo.InsertAsync(new ServerTaskLog { ServerTaskId = taskId, MessageText = "log", Source = "test", OccurredAt = DateTimeOffset.UtcNow, Category = ServerTaskLogCategory.Info });
+            await repo.InsertAsync(new DeploymentExecutionCheckpoint { ServerTaskId = taskId, DeploymentId = deployment.Id, OutputVariablesJson = "{}" });
+            await repo.InsertAsync(new DeploymentInterruption
+            {
+                ServerTaskId = taskId, DeploymentId = deployment.Id, StepName = "step", ActionName = "action", MachineName = "machine",
+                ErrorMessage = "", FormJson = "{}", SubmittedValuesJson = "{}", ResponsibleUserId = "", ResponsibleTeamIds = "", Resolution = "", SpaceId = SpaceId
+            });
+            await work.SaveChangesAsync();
+            await repo.ExecuteUpdateAsync<Deployment>(d => d.Id == deployment.Id, x => x.SetProperty(d => d.ProcessSnapshotId, process.Id), CancellationToken.None);
+            await repo.ExecuteUpdateAsync<ReleaseEntity>(r => r.Id == seed.ReleaseId || r.Id == other.Id, x => x.SetProperty(r => r.ProjectVariableSetSnapshotId, variables.Id), CancellationToken.None);
+        });
+
+        await DeleteAsync(seed.ReleaseId, true);
+        await Run<IRepository, IUnitOfWork>(async (repo, _) =>
+        {
+            (await repo.QueryNoTracking<Event>(e => e.ServerTaskId == taskId && e.Category == EventCategory.DeploymentFailed).AnyAsync()).ShouldBeTrue();
+            (await repo.QueryNoTracking<Deployment>().AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<DeploymentCompletion>().AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<ServerTask>(t => t.Id == taskId).AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<ActivityLog>().AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<ServerTaskLog>().AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<DeploymentExecutionCheckpoint>().AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<DeploymentInterruption>().AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<DeploymentProcessSnapshot>().AnyAsync()).ShouldBeFalse();
+            (await repo.QueryNoTracking<VariableSetSnapshot>().AnyAsync()).ShouldBeTrue();
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_WhenAuditInsertFails_RollsBackEverything(bool cascade)
+    {
+        var seed = await SeedAsync();
+        if (cascade) await DeployAsync(seed);
+
+        await Run<IRepository, IUnitOfWork>(async (repo, _) =>
+        {
+            // NOT VALID leaves the seed events intact but rejects new inserts for this release.
+            await repo.Database.ExecuteSqlRawAsync("ALTER TABLE event ADD CONSTRAINT reject_delete_audit CHECK (release_id IS NULL) NOT VALID");
+            try
+            {
+                var failure = await Should.ThrowAsync<DbUpdateException>(() => DeleteAsync(seed.ReleaseId, cascade));
+                failure.InnerException.Message.ShouldContain("reject_delete_audit");
+                (await ReleaseExistsAsync(seed.ReleaseId)).ShouldBeTrue();
+                (await SelectedPackageCountAsync(seed.ReleaseId)).ShouldBe(SelectedPackages);
+                (await DeletionEventsAsync(seed.ReleaseId)).ShouldBeEmpty();
+                if (cascade)
+                {
+                    var deployment = await repo.QueryNoTracking<Deployment>(d => d.ReleaseId == seed.ReleaseId).SingleAsync();
+                    (await repo.QueryNoTracking<ServerTask>(t => t.Id == deployment.TaskId).AnyAsync()).ShouldBeTrue();
+                }
+            }
+            finally
+            {
+                await repo.Database.ExecuteSqlRawAsync("ALTER TABLE event DROP CONSTRAINT reject_delete_audit");
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Cascade_WhenReleaseDeleteFails_RollsBackChildDeletes()
+    {
+        var seed = await SeedAsync();
+        await DeployAsync(seed);
+        await Run<IRepository, IUnitOfWork>(async (repo, _) =>
+        {
+            await repo.Database.ExecuteSqlRawAsync("CREATE TABLE release_delete_guard (id int REFERENCES release(id))");
+            try
+            {
+                await repo.Database.ExecuteSqlAsync($"INSERT INTO release_delete_guard VALUES ({seed.ReleaseId})");
+                await Should.ThrowAsync<DbUpdateException>(() => DeleteAsync(seed.ReleaseId, true));
+                (await repo.QueryNoTracking<Deployment>(d => d.ReleaseId == seed.ReleaseId).AnyAsync()).ShouldBeTrue();
+                (await SelectedPackageCountAsync(seed.ReleaseId)).ShouldBe(SelectedPackages);
+                (await DeletionEventsAsync(seed.ReleaseId)).ShouldBeEmpty();
+            }
+            finally
+            {
+                await repo.Database.ExecuteSqlRawAsync("DROP TABLE release_delete_guard");
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("Pending")]
+    [InlineData("Executing")]
+    [InlineData("Cancelling")]
+    [InlineData("Paused")]
+    public async Task Cascade_RejectsActiveTask(string state)
+    {
+        var seed = await SeedAsync();
+        await Run<IRepository, IUnitOfWork>(async (repository, work) =>
+        {
+            var builder = new TestDataBuilder(repository, work);
+            var task = await builder.CreateServerTaskAsync(state);
+            await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, seed.ReleaseId, task.Id, seed.ChannelId);
+        });
+        var error = await Should.ThrowAsync<ReleaseHasDeploymentsException>(() => DeleteAsync(seed.ReleaseId, true));
+        error.Message.ShouldContain(state);
+        (await SelectedPackageCountAsync(seed.ReleaseId)).ShouldBe(SelectedPackages);
+    }
+
+    [Fact]
+    public async Task Cascade_ProtectsLatestSuccessInEachEnvironment_ThenRemovesOnlySupersededHistory()
+    {
+        var seed = await SeedAsync();
+        var second = 0;
+        var newer = 0;
+        async Task Complete(int environment, int release, int minutes, string state = "Success")
+        {
+            await Run<IRepository, IUnitOfWork>(async (repository, work) =>
+            {
+                var builder = new TestDataBuilder(repository, work);
+                var task = await builder.CreateServerTaskAsync(state);
+                var deployment = await builder.CreateDeploymentAsync(seed.ProjectId, environment, release, task.Id, seed.ChannelId);
+                await builder.CreateDeploymentCompletionAsync(deployment.Id, state, DateTimeOffset.UtcNow.AddMinutes(minutes));
+            });
+        }
+
+        await Run<IRepository, IUnitOfWork>(async (repository, work) =>
+        {
+            var builder = new TestDataBuilder(repository, work);
+            var lifecycle = await builder.CreateLifecycleAsync();
+            await builder.CreateLifecyclePhaseAsync(lifecycle.Id, seed.EnvironmentId);
+            await repository.ExecuteUpdateAsync<ProjectEntity>(p => p.Id == seed.ProjectId, x => x.SetProperty(p => p.LifecycleId, lifecycle.Id), CancellationToken.None);
+            second = (await builder.CreateEnvironmentAsync("Other")).Id;
+            newer = (await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "2.0.0")).Id;
+        });
+        await Complete(seed.EnvironmentId, seed.ReleaseId, -10);
+        await Complete(second, seed.ReleaseId, -9);
+        await Complete(seed.EnvironmentId, newer, -8);
+        await Complete(second, newer, -7, "Failed");
+        var conflict = await Should.ThrowAsync<ReleaseHasDeploymentsException>(() => DeleteAsync(seed.ReleaseId, true));
+        conflict.Message.ShouldContain("still in use");
+        await Complete(second, newer, -6);
+        await Should.ThrowAsync<ReleaseHasDeploymentsException>(() => DeleteAsync(seed.ReleaseId, true, 1));
+        var deletedIds = await Run<IRepository, List<int>>(repo => repo.QueryNoTracking<Deployment>(d => d.ReleaseId == seed.ReleaseId)
+            .OrderBy(d => d.Id).Select(d => d.Id).ToListAsync());
+        await DeleteAsync(seed.ReleaseId, true, 2);
+        await Run<IProjectService>(async service =>
+        {
+            var summary = await service.GetProjectSummariesAsync(new GetProjectSummariesRequest { SpaceId = SpaceId, ProjectIds = [seed.ProjectId] }, CancellationToken.None);
+            summary.Data.Items.Count.ShouldBe(2);
+            summary.Data.Items.All(item => item.ReleaseVersion == "2.0.0").ShouldBeTrue();
+        });
+        await Run<IRollbackService>(async service =>
+        {
+            (await service.GetRollbackTargetAsync(seed.ProjectId, seed.EnvironmentId, CancellationToken.None)).ShouldBeNull();
+        });
+        await Run<IReleaseService>(async service =>
+        {
+            var progress = await service.GetReleaseProgressionAsync(new GetReleaseProgressionRequest { ReleaseId = newer });
+            progress.Data.Phases.ShouldHaveSingleItem().IsComplete.ShouldBeTrue();
+        });
+        (await ReleaseExistsAsync(seed.ReleaseId)).ShouldBeFalse();
+        (await ReleaseExistsAsync(newer)).ShouldBeTrue();
+        (await SelectedPackageCountAsync(seed.ReleaseId)).ShouldBe(0);
+        var audit = (await DeletionEventsAsync(seed.ReleaseId)).ShouldHaveSingleItem();
+        var changes = System.Text.Json.JsonDocument.Parse(audit.ReferencesJson).RootElement.GetProperty("Changes")
+            .EnumerateArray().ToDictionary(c => c.GetProperty("Field").GetString(), c => c.GetProperty("OldValue").GetString());
+        changes["DeploymentCount"].ShouldBe("2");
+        changes["DeploymentIds"].ShouldBe(string.Join(",", deletedIds));
+        changes["EnvironmentIds"].ShouldBe(string.Join(",", new[] { seed.EnvironmentId, second }.Order()));
+        audit.Username.ShouldNotBeNullOrWhiteSpace();
+        audit.Occurred.ShouldNotBe(default);
+        await Run<IRepository, IUnitOfWork>(async (repository, _) =>
+        {
+            (await repository.QueryNoTracking<Deployment>().CountAsync()).ShouldBe(3);
+            (await repository.QueryNoTracking<DeploymentCompletion>().CountAsync()).ShouldBe(3);
+            (await repository.QueryNoTracking<ServerTask>().CountAsync()).ShouldBe(3);
+        });
+    }
 
     [Fact]
     public async Task DeployedRelease_IsRefused_AndKeepsTheReleaseAndItsSelectedPackages_WithoutAnAuditEvent()

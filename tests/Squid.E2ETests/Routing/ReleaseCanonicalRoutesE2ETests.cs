@@ -183,6 +183,32 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
     }
 
     [Fact]
+    public async Task Delete_ExplicitConfirmation_ProtectsCurrentAndDeletesSupersededHistory()
+    {
+        var id = await CreateAsync();
+        await CompleteSuccessfulDeploymentAsync(id);
+        var detail = await _api.GetAsync(_owner, $"/api/v2/releases/{id}");
+        detail.Data!["deploymentCount"]!.GetValue<int>().ShouldBe(1);
+        detail.Data!["deploymentEnvironments"]!.AsArray().Count.ShouldBe(1);
+
+        var path = $"/api/v2/releases/{id}?deleteDeployments=true&expectedDeploymentCount=1";
+        var conflict = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, path);
+        conflict.Status.ShouldBe(HttpStatusCode.Conflict);
+        conflict.Body!["msg"]!.GetValue<string>().ShouldContain("still in use");
+
+        var next = await CreateAsync();
+        await CompleteSuccessfulDeploymentAsync(next);
+        var deleted = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, path);
+        deleted.Status.ShouldBe(HttpStatusCode.OK);
+        (await _api.GetAsync(_owner, $"/api/v2/releases/{id}")).Status.ShouldBe(HttpStatusCode.NotFound);
+        var audit = (await DocumentDeletedEventsAsync(id)).ShouldHaveSingleItem();
+        audit.UserId.ShouldNotBeNull();
+        audit.Username.ShouldNotBe("system");
+        audit.ReferencesJson.ShouldContain("DeploymentIds");
+        (await _api.GetAsync(_owner, $"/api/v2/releases/{next}")).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Delete_OfADeployedRelease_Answers409_AndKeepsTheReleaseAndItsSelectedPackages()
     {
         var id = await CreateAsync();
@@ -358,6 +384,8 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
 
         await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
         {
+            var row = await repository.GetByIdAsync<Deployment>(completion.DeploymentId);
+            await repository.ExecuteUpdateAsync<ServerTask>(t => t.Id == row.TaskId, update => update.SetProperty(t => t.State, "Success"), CancellationToken.None);
             await repository.InsertAsync(completion).ConfigureAwait(false);
             await unitOfWork.SaveChangesAsync().ConfigureAwait(false);
         });

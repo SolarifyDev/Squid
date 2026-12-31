@@ -28,5 +28,8 @@ public class ReleaseDetailDto
     public int SpaceId { get; set; }
     public DateTimeOffset CreatedDate { get; set; }
     public DateTimeOffset LastModifiedDate { get; set; }
+    public int DeploymentCount { get; set; }
+    public List<string> DeploymentEnvironments { get; set; }
+    public bool HasHiddenEnvironments { get; set; }
     public List<SelectedPackageDto> SelectedPackages { get; set; }
 }

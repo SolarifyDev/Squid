@@ -10,6 +10,11 @@ namespace Squid.Message.Commands.Deployments.Release;
 [ChangeRisk(ChangeRisk.High)]
 public class DeleteReleaseByIdCommand : ICommand, ISpaceScoped
 {
+    /// <summary>Explicitly authorize permanent deletion of inactive, superseded deployment history.</summary>
+    public bool DeleteDeployments { get; set; }
+
+    public int? ExpectedDeploymentCount { get; set; }
+
     public int? SpaceId { get; set; }
 
     [ResourceScope(ResourceKind.Release)]
