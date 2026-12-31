@@ -67,7 +67,10 @@ public class DockerPackageNotesStrategy(ISquidHttpClientFactory httpClientFactor
 
         var scope = $"repository:{repo}:pull";
 
-        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(probeResponse, new Uri($"{baseUrl}/"), scope, out var tokenEndpoint))
+        var registryUri = new Uri($"{baseUrl}/");
+        var intranetFeed = await ExternalFeedHttpClient.IsIntranetHostAsync(registryUri, ct).ConfigureAwait(false);
+
+        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(probeResponse, registryUri, scope, intranetFeed, out var tokenEndpoint))
             return null;
 
         var tokenResult = await DockerRegistryAuthHelper.RequestBearerTokenAsync(httpClientFactory, tokenEndpoint, feed.Username, feed.Password, ct).ConfigureAwait(false);

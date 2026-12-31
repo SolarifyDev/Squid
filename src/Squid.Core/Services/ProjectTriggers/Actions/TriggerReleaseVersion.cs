@@ -93,16 +93,38 @@ internal static class TriggerReleaseVersion
         if (settings.ValueKind != JsonValueKind.Object)
             throw new TriggerActionRejectedException("Cannot determine the project's automatic release versioning policy from its settings.");
 
+        var hasVersioningStrategy = false;
+        bool? hasDefaultVersioningStrategy = null;
+
         foreach (var property in settings.EnumerateObject())
         {
-            if (property.Name.Equals("versioningStrategy", StringComparison.OrdinalIgnoreCase)
+            if (property.Name.Equals("hasVersioningStrategy", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind != JsonValueKind.False)
+            {
+                hasVersioningStrategy = true;
+            }
+            else if (property.Name.Equals("hasDefaultVersioningStrategy", StringComparison.OrdinalIgnoreCase))
+            {
+                hasDefaultVersioningStrategy = property.Value.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    _ => null
+                };
+            }
+            else if (property.Name.Equals("versioningStrategy", StringComparison.OrdinalIgnoreCase)
                 && property.Value.ValueKind != JsonValueKind.Null
                 && !IsDefaultVersioningStrategy(property.Value))
+            {
                 throw new TriggerActionRejectedException("Only default release versioning is supported. This project declares a custom versioning strategy that cannot be evaluated.");
+            }
         }
+
+        if (hasVersioningStrategy && hasDefaultVersioningStrategy != true)
+            throw new TriggerActionRejectedException("Only default release versioning is supported. This imported project declares a custom or unknown versioning strategy that cannot be evaluated.");
     }
 
-    private static bool IsDefaultVersioningStrategy(JsonElement strategy)
+    internal static bool IsDefaultVersioningStrategy(JsonElement strategy)
     {
         if (strategy.ValueKind != JsonValueKind.Object) return false;
 

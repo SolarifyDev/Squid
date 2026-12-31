@@ -52,12 +52,15 @@ public static class DockerRegistryAuthHelper
     }
 
     public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, out Uri tokenEndpoint) =>
-        TryBuildDockerTokenEndpoint(response, registryBaseUri: null, scopeOverride: null, out tokenEndpoint);
+        TryBuildDockerTokenEndpoint(response, registryBaseUri: null, scopeOverride: null, allowIntranet: false, out tokenEndpoint);
 
     public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, string scopeOverride, out Uri tokenEndpoint) =>
-        TryBuildDockerTokenEndpoint(response, registryBaseUri: null, scopeOverride, out tokenEndpoint);
+        TryBuildDockerTokenEndpoint(response, registryBaseUri: null, scopeOverride, allowIntranet: false, out tokenEndpoint);
 
-    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, Uri registryBaseUri, string scopeOverride, out Uri tokenEndpoint)
+    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, Uri registryBaseUri, string scopeOverride, out Uri tokenEndpoint) =>
+        TryBuildDockerTokenEndpoint(response, registryBaseUri, scopeOverride, allowIntranet: false, out tokenEndpoint);
+
+    public static bool TryBuildDockerTokenEndpoint(HttpResponseMessage response, Uri registryBaseUri, string scopeOverride, bool allowIntranet, out Uri tokenEndpoint)
     {
         tokenEndpoint = null;
 
@@ -73,7 +76,7 @@ public static class DockerRegistryAuthHelper
         if (!Uri.TryCreate(realm, UriKind.Absolute, out var realmUri))
             return false;
 
-        if (!IsAllowedTokenEndpoint(realmUri, registryBaseUri)) return false;
+        if (!IsAllowedTokenEndpoint(realmUri, registryBaseUri, allowIntranet)) return false;
 
         var builder = new UriBuilder(realmUri);
         var queryParts = builder.Query.TrimStart('?')
@@ -96,41 +99,48 @@ public static class DockerRegistryAuthHelper
     internal static bool IsSameOrigin(Uri left, Uri right) =>
         left != null && right != null
         && string.Equals(left.Scheme, right.Scheme, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(left.DnsSafeHost.TrimEnd('.'), right.DnsSafeHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)
+        && string.Equals(left.IdnHost.Trim('[', ']').TrimEnd('.'), right.IdnHost.Trim('[', ']').TrimEnd('.'), StringComparison.OrdinalIgnoreCase)
         && left.Port == right.Port;
 
     /// <summary>
     /// Credentials are only sent to an HTTPS token service that is not named as, or addressed as, a loopback, link-local or private endpoint.
     /// A registry pointed at a hostile <c>WWW-Authenticate</c> realm cannot use it to make the server authenticate against itself or its intranet.
     /// </summary>
-    internal static bool IsAllowedTokenEndpoint(Uri uri) => IsAllowedTokenEndpoint(uri, registryBaseUri: null);
+    internal static bool IsAllowedTokenEndpoint(Uri uri) => IsAllowedTokenEndpoint(uri, registryBaseUri: null, allowIntranet: false);
 
     /// <summary>
-    /// When the token realm shares the exact origin of the administrator-configured registry feed, self-hosted private-network
-    /// registries (including intranet IP literals or HTTP) remain usable while loopback, link-local, and cloud metadata stay blocked.
-    /// Cross-origin token realms always require HTTPS and a public address.
+    /// When the token realm shares the exact origin of the administrator-configured registry feed, or when the feed itself lives on the
+    /// intranet (e.g. self-hosted GitLab where the registry and token service use different hosts or ports), private-network token endpoints
+    /// remain usable while loopback, link-local, and cloud metadata stay blocked. Public feeds always require HTTPS and a public address.
     /// </summary>
-    internal static bool IsAllowedTokenEndpoint(Uri uri, Uri registryBaseUri)
+    internal static bool IsAllowedTokenEndpoint(Uri uri, Uri registryBaseUri, bool allowIntranet = false)
     {
         if (uri == null || !uri.IsAbsoluteUri || !string.IsNullOrEmpty(uri.UserInfo))
             return false;
 
-        var host = uri.DnsSafeHost?.TrimEnd('.');
+        var host = uri.IdnHost?.Trim('[', ']').TrimEnd('.');
         if (string.IsNullOrWhiteSpace(host)
             || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
             || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
             return false;
 
         var sameOrigin = registryBaseUri != null && IsSameOrigin(registryBaseUri, uri);
+        var intranetFeed = allowIntranet || (registryBaseUri != null && ExternalFeedHttpClient.IsIntranetLiteral(registryBaseUri));
 
-        if (sameOrigin)
+        if (sameOrigin || intranetFeed)
         {
             if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
                 && !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            return !IPAddress.TryParse(host, out var sameOriginAddress)
-                || (!RestrictedAddresses.IsLoopback(sameOriginAddress) && !RestrictedAddresses.IsRestricted(sameOriginAddress));
+            // Never downgrade an HTTPS registry to a cleartext HTTP token service on a different origin.
+            if (!sameOrigin && registryBaseUri != null
+                && registryBaseUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return !IPAddress.TryParse(host, out var intranetAddress)
+                || (!RestrictedAddresses.IsLoopback(intranetAddress) && !RestrictedAddresses.IsRestricted(intranetAddress));
         }
 
         if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))

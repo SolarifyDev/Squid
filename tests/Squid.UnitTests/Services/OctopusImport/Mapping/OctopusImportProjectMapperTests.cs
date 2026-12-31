@@ -92,6 +92,31 @@ public class OctopusImportProjectMapperTests
         result.Diagnostics.Select(d => d.Code).ShouldContain(OctopusImportProjectMappingDiagnosticCodes.ChannelDefaultsStoredAsMetadata);
     }
 
+    [Theory]
+    [InlineData("""{"Template":"#{Octopus.Version.LastMajor}.#{Octopus.Version.LastMinor}.#{Octopus.Version.NextPatch}"}""", true)]
+    [InlineData("""{"Template":"#{Octopus.Date.Year}.#{Octopus.Date.Month}.i"}""", false)]
+    [InlineData("""{"DonorPackage":{"DeploymentAction":"Deploy","PackageReference":""}}""", false)]
+    public void MapToCreateOrUpdateModel_RecordsWhetherVersioningStrategyIsDefaultTemplate(string strategyJson, bool expectedDefault)
+    {
+        var project = Project();
+        var deploymentSettings = new OctopusDeploymentSettingsDto
+        {
+            Id = "deploymentsettings-Projects-1",
+            VersioningStrategy = JsonDocument.Parse(strategyJson).RootElement.Clone()
+        };
+
+        var result = _mapper.MapToCreateOrUpdateModel(
+            Resource(project.Id, OctopusResourceKind.Project, project.Name, project),
+            MappedGroupAndLifecycle(),
+            7,
+            deploymentSettings);
+
+        using var metadata = JsonDocument.Parse(result.Project.Json);
+        var settings = metadata.RootElement.GetProperty("deploymentSettings");
+        settings.GetProperty("hasVersioningStrategy").GetBoolean().ShouldBeTrue();
+        settings.GetProperty("hasDefaultVersioningStrategy").GetBoolean().ShouldBe(expectedDefault);
+    }
+
     [Fact]
     public void MapToCreateOrUpdateModel_WhenTenantedModeIsSet_AddsWarningOnly()
     {

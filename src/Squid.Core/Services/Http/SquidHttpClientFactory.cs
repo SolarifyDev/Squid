@@ -17,13 +17,66 @@ public static class ExternalFeedHttpClient
     public const string PublicOnlyName = "external-feed-public";
     internal const int MaxRedirects = 5;
 
-    public static SocketsHttpHandler CreateHandler(bool publicOnly = false) => new()
+    public static SocketsHttpHandler CreateHandler(bool publicOnly = false) =>
+        CreateHandler(publicOnly, resolveDns: null);
+
+    internal static SocketsHttpHandler CreateHandler(
+        bool publicOnly, Func<string, CancellationToken, Task<IPAddress[]>> resolveDns) => new()
     {
         AllowAutoRedirect = false,
         UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        ConnectCallback = (context, ct) => ConnectAsync(context, publicOnly, ct)
+        ConnectCallback = (context, ct) => ConnectAsync(context, publicOnly, ct, resolveDns)
     };
+
+    internal static bool IsIntranetAddress(IPAddress address)
+    {
+        if (address == null || RestrictedAddresses.IsRestricted(address) || RestrictedAddresses.IsLoopback(address))
+            return false;
+
+        var candidate = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+        if (candidate.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return candidate.GetAddressBytes() is
+                [10, ..]
+                or [172, >= 16 and <= 31, ..]
+                or [192, 168, ..]
+                or [100, >= 64 and <= 127, ..];
+        }
+
+        // IPv6 Unique Local Addresses (fc00::/7); AWS metadata fd00:ec2::254/23 was already excluded by IsRestricted.
+        return candidate.AddressFamily == AddressFamily.InterNetworkV6 && (candidate.GetAddressBytes()[0] & 0xFE) == 0xFC;
+    }
+
+    internal static bool IsIntranetLiteral(Uri uri) =>
+        uri != null
+        && IPAddress.TryParse(NormalizeHost(uri.IdnHost), out var address)
+        && IsIntranetAddress(address);
+
+    internal static async Task<bool> IsIntranetHostAsync(
+        Uri uri, CancellationToken ct, Func<string, CancellationToken, Task<IPAddress[]>> resolveDns = null)
+    {
+        if (uri == null || !uri.IsAbsoluteUri) return false;
+
+        var host = NormalizeHost(uri.IdnHost);
+        if (string.IsNullOrWhiteSpace(host) || IsLocalhostName(host)) return false;
+
+        if (IPAddress.TryParse(host, out var literal))
+            return IsIntranetAddress(literal);
+
+        try
+        {
+            var addresses = await ResolveAddressesAsync(host, resolveDns, ct).ConfigureAwait(false);
+            return addresses.Length > 0
+                && addresses.Any(IsIntranetAddress)
+                && addresses.All(a => !RestrictedAddresses.IsRestricted(a) && !RestrictedAddresses.IsLoopback(a));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Issues a GET request and follows up to <see cref="MaxRedirects"/> redirects hop-by-hop, re-validating every hop's scheme, host,
@@ -36,11 +89,13 @@ public static class ExternalFeedHttpClient
         Dictionary<string, string> headers,
         bool publicOnly,
         CancellationToken ct,
-        Uri credentialOrigin = null)
+        Uri credentialOrigin = null,
+        bool? allowIntranetRedirects = null)
     {
         var authOrigin = credentialOrigin ?? initialUri;
+        var intranetFeed = !publicOnly && (allowIntranetRedirects ?? await IsIntranetHostAsync(authOrigin, ct).ConfigureAwait(false));
         var currentUri = initialUri;
-        var currentPublicOnly = publicOnly || !DockerRegistryAuthHelper.IsSameOrigin(authOrigin, currentUri);
+        var currentPublicOnly = publicOnly || (!intranetFeed && !IsSameHost(authOrigin, currentUri));
 
         for (var hop = 0; ; hop++)
         {
@@ -64,16 +119,16 @@ public static class ExternalFeedHttpClient
             var location = response.Headers.Location;
             var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
 
-            if (!IsAllowedRedirectTarget(authOrigin, currentUri, nextUri, publicOnly))
+            if (!IsAllowedRedirectTarget(authOrigin, currentUri, nextUri, publicOnly, intranetFeed))
                 return response;
 
             response.Dispose();
             currentUri = nextUri;
-            currentPublicOnly = publicOnly || !IsSameHost(authOrigin, nextUri);
+            currentPublicOnly = publicOnly || (!intranetFeed && !IsSameHost(authOrigin, nextUri));
         }
     }
 
-    internal static bool IsAllowedRedirectTarget(Uri initialUri, Uri currentUri, Uri nextUri, bool publicOnly)
+    internal static bool IsAllowedRedirectTarget(Uri initialUri, Uri currentUri, Uri nextUri, bool publicOnly, bool allowIntranet = false)
     {
         if (nextUri == null || !nextUri.IsAbsoluteUri || !string.IsNullOrEmpty(nextUri.UserInfo))
             return false;
@@ -86,11 +141,12 @@ public static class ExternalFeedHttpClient
             && nextUri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var host = NormalizeHost(nextUri.DnsSafeHost);
+        var host = NormalizeHost(nextUri.IdnHost);
         if (string.IsNullOrWhiteSpace(host))
             return false;
 
-        var requirePublic = publicOnly || !IsSameHost(initialUri, nextUri);
+        var sameHost = IsSameHost(initialUri, nextUri);
+        var requirePublic = publicOnly || (!allowIntranet && !sameHost);
 
         if (requirePublic)
         {
@@ -100,7 +156,16 @@ public static class ExternalFeedHttpClient
             return !IPAddress.TryParse(host, out var publicCandidate) || RestrictedAddresses.IsPublic(publicCandidate);
         }
 
-        return !IPAddress.TryParse(host, out var candidate) || !RestrictedAddresses.IsRestricted(candidate);
+        if (!sameHost && IsLocalhostName(host))
+            return false;
+
+        if (IPAddress.TryParse(host, out var candidate))
+        {
+            if (RestrictedAddresses.IsRestricted(candidate)) return false;
+            if (!sameHost && RestrictedAddresses.IsLoopback(candidate)) return false;
+        }
+
+        return true;
     }
 
     private static HttpClient CreateClient(
@@ -137,7 +202,7 @@ public static class ExternalFeedHttpClient
 
     private static bool IsSameHost(Uri left, Uri right) =>
         left != null && right != null
-        && string.Equals(NormalizeHost(left.DnsSafeHost), NormalizeHost(right.DnsSafeHost), StringComparison.OrdinalIgnoreCase);
+        && string.Equals(NormalizeHost(left.IdnHost), NormalizeHost(right.IdnHost), StringComparison.OrdinalIgnoreCase);
 
     private static bool IsLocalhostName(string host) =>
         string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
@@ -146,21 +211,47 @@ public static class ExternalFeedHttpClient
     private static string NormalizeHost(string host) =>
         host?.Trim().Trim('[', ']').TrimEnd('.');
 
-    private static bool IsProxyConnection(DnsEndPoint endPoint, Uri targetUri)
+    internal static bool TryGetProxiedTargetHost(DnsEndPoint endPoint, HttpRequestMessage initialRequest, out string targetHost)
     {
-        if (targetUri == null)
-            return false;
+        targetHost = null;
+        if (initialRequest == null) return false;
+
+        // For HTTPS via an HTTP proxy, SocketsHttpHandler issues a CONNECT request whose RequestUri is the proxy's own URI
+        // while the real destination host:port is carried in the Host header.
+        if (initialRequest.Method == HttpMethod.Connect)
+        {
+            var hostHeader = initialRequest.Headers.Host;
+            if (!string.IsNullOrWhiteSpace(hostHeader)
+                && Uri.TryCreate($"https://{hostHeader}", UriKind.Absolute, out var connectTarget))
+            {
+                targetHost = NormalizeHost(connectTarget.IdnHost);
+                return true;
+            }
+
+            targetHost = NormalizeHost(initialRequest.RequestUri?.IdnHost);
+            return true;
+        }
+
+        var targetUri = initialRequest.RequestUri;
+        if (targetUri == null) return false;
 
         var endPointHost = NormalizeHost(endPoint.Host);
-        var targetHost = NormalizeHost(targetUri.DnsSafeHost);
+        var uriHost = NormalizeHost(targetUri.IdnHost);
 
-        return !string.Equals(endPointHost, targetHost, StringComparison.OrdinalIgnoreCase)
-            || endPoint.Port != targetUri.Port;
+        if (!string.Equals(endPointHost, uriHost, StringComparison.OrdinalIgnoreCase)
+            || endPoint.Port != targetUri.Port)
+        {
+            targetHost = uriHost;
+            return true;
+        }
+
+        return false;
     }
 
-    private static void ValidateProxiedTarget(Uri targetUri, bool publicOnly)
+    private static void ValidateProxiedTargetHost(string host, bool publicOnly)
     {
-        var host = NormalizeHost(targetUri.DnsSafeHost);
+        if (string.IsNullOrWhiteSpace(host))
+            return;
 
         if (publicOnly && IsLocalhostName(host))
             throw new HttpRequestException($"Blocked connection to restricted address for host '{host}'.");
@@ -176,23 +267,33 @@ public static class ExternalFeedHttpClient
             throw new HttpRequestException($"Blocked connection to restricted address for host '{host}'.");
     }
 
-    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, bool publicOnly, CancellationToken ct)
+    private static async Task<IPAddress[]> ResolveAddressesAsync(
+        string host, Func<string, CancellationToken, Task<IPAddress[]>> resolveDns, CancellationToken ct)
+    {
+        var normalized = NormalizeHost(host);
+
+        if (IPAddress.TryParse(normalized, out var literal))
+            return [literal];
+
+        return resolveDns != null
+            ? await resolveDns(normalized, ct).ConfigureAwait(false)
+            : await Dns.GetHostAddressesAsync(normalized, ct).ConfigureAwait(false);
+    }
+
+    internal static async ValueTask<Stream> ConnectAsync(
+        SocketsHttpConnectionContext context, bool publicOnly, CancellationToken ct,
+        Func<string, CancellationToken, Task<IPAddress[]>> resolveDns = null)
     {
         var endPoint = context.DnsEndPoint;
-        var targetUri = context.InitialRequestMessage?.RequestUri;
 
-        if (IsProxyConnection(endPoint, targetUri))
+        if (TryGetProxiedTargetHost(endPoint, context.InitialRequestMessage, out var proxiedTargetHost))
         {
-            ValidateProxiedTarget(targetUri, publicOnly);
-            var proxyAddresses = IPAddress.TryParse(NormalizeHost(endPoint.Host), out var proxyLiteral)
-                ? [proxyLiteral]
-                : await Dns.GetHostAddressesAsync(endPoint.Host, ct).ConfigureAwait(false);
+            ValidateProxiedTargetHost(proxiedTargetHost, publicOnly);
+            var proxyAddresses = await ResolveAddressesAsync(endPoint.Host, resolveDns, ct).ConfigureAwait(false);
             return await ConnectToAddressesAsync(proxyAddresses, endPoint, ct).ConfigureAwait(false);
         }
 
-        var addresses = IPAddress.TryParse(NormalizeHost(endPoint.Host), out var literal)
-            ? [literal]
-            : await Dns.GetHostAddressesAsync(endPoint.Host, ct).ConfigureAwait(false);
+        var addresses = await ResolveAddressesAsync(endPoint.Host, resolveDns, ct).ConfigureAwait(false);
 
         var allowed = addresses.Where(address => publicOnly
             ? RestrictedAddresses.IsPublic(address)

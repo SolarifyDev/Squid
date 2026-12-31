@@ -27,6 +27,8 @@ public class TriggerReleaseVersionTests
     }
 
     [Theory]
+    [InlineData("{\"deploymentSettings\":{\"hasVersioningStrategy\":true}}")]
+    [InlineData("{\"deploymentSettings\":{\"hasVersioningStrategy\":true,\"hasDefaultVersioningStrategy\":false}}")]
     [InlineData("{\"VersioningStrategy\":{\"DonorPackage\":\"package\"}}")]
     [InlineData("{\"DeploymentSettings\":{\"VersioningStrategy\":{\"Template\":\"#{custom}\"}}}")]
     [InlineData("{bad-json")]
@@ -40,7 +42,7 @@ public class TriggerReleaseVersionTests
     [InlineData("")]
     [InlineData("{}")]
     [InlineData("{\"deploymentSettings\":{\"hasVersioningStrategy\":false}}")]
-    [InlineData("{\"deploymentSettings\":{\"hasVersioningStrategy\":true}}")]
+    [InlineData("{\"deploymentSettings\":{\"hasVersioningStrategy\":true,\"hasDefaultVersioningStrategy\":true}}")]
     [InlineData("{\"DeploymentSettings\":{\"VersioningStrategy\":{\"Template\":\"#{Octopus.Version.LastMajor}.#{Octopus.Version.LastMinor}.#{Octopus.Version.NextPatch}\"}}}")]
     public void ProjectsWithDefaultOrOctopusNextPatchSettings_UseTheDefaultPolicy(string projectJson)
     {

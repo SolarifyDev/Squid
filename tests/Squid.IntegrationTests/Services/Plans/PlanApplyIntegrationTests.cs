@@ -482,7 +482,10 @@ public class PlanApplyIntegrationTests : IntegrationTestBase<PlanApplyIntegratio
 
         applied.Status.ShouldBe(PlanApplyStatus.PartiallyApplied);
         applied.Operations[1].Status.ShouldBe(PlanOperationStatus.Failed);
-        applied.Operations[1].Errors.ShouldHaveSingleItem().Code.ShouldBe(PlanConfirmationRequiredException.ErrorKind);
+        var error = applied.Operations[1].Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe(PlanConfirmationRequiredException.ErrorKind);
+        error.Message.ShouldContain($"id {protectedEnvId}");
+        error.Message.ShouldContain("replace the reference with the concrete environment id");
     }
 
     private async Task EnsureAllowedUserAccountAsync()

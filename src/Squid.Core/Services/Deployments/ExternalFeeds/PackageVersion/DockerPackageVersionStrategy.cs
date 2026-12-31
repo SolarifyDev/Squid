@@ -195,14 +195,15 @@ public class DockerPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         ExternalFeed feed, Uri registry, HttpResponseMessage challengeResponse, string repo, CancellationToken ct)
     {
         var scope = $"repository:{repo}:pull";
+        var intranetFeed = await ExternalFeedHttpClient.IsIntranetHostAsync(registry, ct).ConfigureAwait(false);
 
-        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, registry, scope, out var tokenEndpoint)
+        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, registry, scope, intranetFeed, out var tokenEndpoint)
             || !string.IsNullOrEmpty(tokenEndpoint.UserInfo))
             return (false, null, null, false);
 
         var sameOrigin = IsSameOrigin(registry, tokenEndpoint);
 
-        return await RequestBearerTokenAsync(feed, tokenEndpoint, publicOnly: !sameOrigin, ct).ConfigureAwait(false);
+        return await RequestBearerTokenAsync(feed, tokenEndpoint, publicOnly: !(sameOrigin || intranetFeed), ct).ConfigureAwait(false);
     }
 
     private async Task<(bool Success, string Token, string Failure, bool IsTransient)> RequestBearerTokenAsync(

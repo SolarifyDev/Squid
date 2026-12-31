@@ -40,10 +40,14 @@ public class DockerRegistryAuthHelperTests
     [Theory]
     [InlineData("https://10.0.1.5:5000/v2/", "https://10.0.1.5:5000/service/token", true)]
     [InlineData("http://harbor.internal:5000/v2/", "http://harbor.internal:5000/service/token", true)]
-    [InlineData("https://10.0.1.5:5000/v2/", "https://10.0.1.6:5000/service/token", false)]
+    [InlineData("http://10.0.1.5:5000/v2/", "http://10.0.1.5:5001/service/token", true)]
+    [InlineData("https://10.0.1.5:5000/v2/", "https://10.0.1.6:5000/service/token", true)]
+    [InlineData("https://10.0.1.5:5000/v2/", "http://10.0.1.6:5000/service/token", false)]
+    [InlineData("https://registry.example.com/v2/", "https://10.0.1.6:5000/service/token", false)]
+    [InlineData("https://10.0.1.5:5000/v2/", "https://169.254.169.254/token", false)]
     [InlineData("https://169.254.169.254/v2/", "https://169.254.169.254/token", false)]
     [InlineData("https://127.0.0.1:5000/v2/", "https://127.0.0.1:5000/token", false)]
-    public void SameOriginPrivateRegistryTokenEndpoint_IsAllowedWhileLoopbackAndMetadataStayBlocked(string registry, string realm, bool allowed)
+    public void PrivateRegistryTokenEndpoint_AllowsIntranetAndBlocksLoopbackDowngradeAndMetadata(string registry, string realm, bool allowed)
     {
         DockerRegistryAuthHelper.IsAllowedTokenEndpoint(new Uri(realm), new Uri(registry)).ShouldBe(allowed);
     }

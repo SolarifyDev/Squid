@@ -347,13 +347,20 @@ public partial class PlanService
         if (reasons.Count == 0) return;
 
         if (_ctx.Risk != ChangeRisk.High)
-            throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {reasons[0].EnvironmentName}; preview the plan again and have a person confirm it");
+            throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, ProtectedEnvRefMessage(reasons[0]));
 
         var previewedEnvIds = await PreviewedProtectedEnvironmentIdsAsync(_ctx.Previewed[index], ct).ConfigureAwait(false);
         var newlyDiscovered = reasons.FirstOrDefault(r => !r.EnvironmentId.HasValue || !previewedEnvIds.Contains(r.EnvironmentId.Value));
 
         if (newlyDiscovered != null)
-            throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, $"Once its references resolved, this operation touches protected environment {newlyDiscovered.EnvironmentName}; preview the plan again and have a person confirm it");
+            throw new PlanOperationRejectedException(PlanConfirmationRequiredException.ErrorKind, ProtectedEnvRefMessage(newlyDiscovered));
+    }
+
+    private static string ProtectedEnvRefMessage(PlanRiskReasonDto reason)
+    {
+        var envIdPart = reason.EnvironmentId is int envId ? $" (id {envId})" : string.Empty;
+
+        return $"Once its references resolved, this operation touches protected environment {reason.EnvironmentName}{envIdPart}; replace the reference with the concrete environment id, preview the plan again, and have a person confirm it";
     }
 
     private async Task<HashSet<int>> PreviewedProtectedEnvironmentIdsAsync(BoundOperation previewed, CancellationToken ct)
