@@ -105,14 +105,13 @@ public static class ContainerAppPlan
     /// <summary>The port the app listens on: <c>run.port</c> in <c>squid.yaml</c>, else the Dockerfile's first <c>EXPOSE</c>; null when neither says.</summary>
     public static int? DeclaredPort(PackageFacts facts)
     {
-        var declared = facts.Get(PackageFactKeys.SquidRunPort);
-
-        if (!string.IsNullOrWhiteSpace(declared)) return ParsePort(PackageFactKeys.SquidRunPort, declared.Trim());
-
-        var exposed = facts.Get(PackageFactKeys.DockerfileExposePort);
-
-        return string.IsNullOrWhiteSpace(exposed) ? null : ParsePort(PackageFactKeys.DockerfileExposePort, exposed.Trim());
+        return PortOf(facts, PackageFactKeys.SquidRunPort) ?? PortOf(facts, PackageFactKeys.DockerfileExposePort);
     }
+
+    /// <summary>The port <c>run.port</c> in <c>squid.yaml</c> says; null when it says none.</summary>
+    public static int? RunPort(PackageFacts facts) => PortOf(facts, PackageFactKeys.SquidRunPort);
+
+    private static int? PortOf(PackageFacts facts, string key) => string.IsNullOrWhiteSpace(facts.Get(key)) ? null : ParsePort(key, facts.Get(key).Trim());
 
     public static int ParsePort(string input, string value)
     {

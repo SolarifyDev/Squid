@@ -65,14 +65,15 @@ public class BuildPlanTests
 
     // The part between the settings and what every container app shares, whichever files it is joined from. A change here rebuilds the process of every app Squid builds.
     [Theory]
-    [InlineData("app-npm")]
-    [InlineData("site-bun")]
-    public void TheBuildPartOfTheScript_IsThePinnedOne(string name)
+    [InlineData("app-npm", "48589da1b12380205007d943dcea21d656e36e5d263fd5e8afe2218bb966b095")]
+    [InlineData("site-bun", "6304f67eaec7484726886fc5493a84da6b2c3cec35afc6e1c4f9a5a8368633f5")]
+    public void TheBuildPartOfTheScript_IsThePinnedOne(string name, string pinned)
     {
         var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), Recorded[name]));
-        var part = script[script.IndexOf("prepare_image() {")..script.IndexOf("# ---- Safe replacement")];
+        var afterIt = script.IndexOf("# ---- The port the app is to listen on") is > 0 and var port ? port - 1 : script.IndexOf("# ---- Safe replacement");
+        var part = script[script.IndexOf("prepare_image() {")..afterIt];
 
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(part))).ToLowerInvariant().ShouldBe("6304f67eaec7484726886fc5493a84da6b2c3cec35afc6e1c4f9a5a8368633f5");
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(part))).ToLowerInvariant().ShouldBe(pinned);
     }
 
     [Fact]
@@ -110,7 +111,30 @@ public class BuildPlanTests
         var action = BuildPlan.Render(context, new BuildChoices()).Steps[1].Actions[0];
 
         action.Properties.ContainsKey(Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix).ShouldBe(passes);
-        action.Properties["Squid.Action.Script.ScriptBody"].Contains("docker_run_app -d --name").ShouldBe(passes);
+        action.Properties["Squid.Action.Script.ScriptBody"].Contains("docker_run_app --env \"PORT=$CONTAINER_PORT\"").ShouldBe(passes);
+    }
+
+    [Theory]
+    [InlineData(BuildKind.App, null, null, "3000", true)]
+    [InlineData(BuildKind.App, "5000", null, "5000", true)]
+    [InlineData(BuildKind.App, null, "8080", "3000", true)]
+    [InlineData(BuildKind.Site, null, null, "3000", false)]
+    [InlineData(BuildKind.Site, "5000", null, "3000", false)]
+    public void OnlyAnApp_TakesAnotherPort_AndIsToldIt(BuildKind kind, string ofSquidYaml, string ofItsOwnDockerfile, string port, bool takesOne)
+    {
+        var facts = RecipeFacts.Of();
+
+        if (ofSquidYaml != null) facts.Values[PackageFactKeys.SquidRunPort] = ofSquidYaml;
+        if (ofItsOwnDockerfile != null) facts.Values[PackageFactKeys.DockerfileExposePort] = ofItsOwnDockerfile;
+
+        var plan = BuildPlan.Render(RecipeFacts.Context(facts), new BuildChoices { Kind = kind });
+        var script = RecipeFacts.ScriptOf(plan);
+
+        script.ShouldContain($"\nCONTAINER_PORT={port}\n");
+        plan.Inputs.Any(i => i.Name == PlanInputNames.ContainerPort).ShouldBe(takesOne);
+        script.Contains("#{Squid.Publish.Input.containerPort").ShouldBe(takesOne);
+        script.Contains("\nIMAGE_SETS_PORT=0\n").ShouldBe(takesOne, "the PORT in the image is Squid's own and must not win");
+        script.ShouldNotMatch(@"\{\{\w+\}\}");
     }
 
     private static IEnumerable<BuildChoices> AllChoices() =>

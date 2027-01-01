@@ -2,7 +2,9 @@ using Microsoft.EntityFrameworkCore;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Commands.Apps;
 using Squid.Message.Enums.Apps;
+using Squid.Message.Models.Publishing;
 
 namespace Squid.IntegrationTests.Services.Apps;
 
@@ -70,5 +72,33 @@ public partial class AppSetupIntegrationTests
         await PublishSiteAsync(world, version: "1.0.1", projectId: app.ProjectId);
 
         (await RecipeOfAsync(app.ProjectId)).ShouldBe("build");
+    }
+
+    // A site of Squid's own web server has no port to choose, so what is sent for it is not kept either.
+    [Theory]
+    [InlineData("""{"name":"shop","scripts":{"start":"node server.js"}}""", "5000", "5000")]
+    [InlineData("""{"name":"shop","scripts":{"build":"vite build"},"devDependencies":{"vite":"^7.0.0"}}""", null, null)]
+    public async Task ThePortOfAnAppSquidBuilds_IsKeptForItsNextVersion(string packageJson, string first, string next)
+    {
+        var world = await SetUpAsync();
+        foreach (var version in new[] { "1.0.0", "1.0.1" }) await PushAsync(world.SpaceId, SitePackage, version, Zip(("package.json", packageJson), ("server.js", version)));
+
+        var app = await PublishAsync("1.0.0", null, 5000);
+        (await RecipeOfAsync(app.ProjectId)).ShouldBe("build");
+        (await PortAsync()).ShouldBe(first);
+
+        await PublishAsync("1.0.1", app.ProjectId, null);
+        (await PortAsync()).ShouldBe(next);
+
+        Task<PublishAppResponseData> PublishAsync(string version, int? projectId, int? port) => AsAsync(world.Owner, async mediator =>
+            (await mediator.SendAsync<PublishAppCommand, PublishAppResponse>(new PublishAppCommand { SpaceId = world.SpaceId, ProjectId = projectId, Name = "Shop", MachineId = world.MachineId, PackageId = SitePackage, Version = version, ContainerPort = port })).Data);
+
+        async Task<string> PortAsync()
+        {
+            var project = await ReadAsync(r => r.QueryNoTracking<Project>(p => p.Id == app.ProjectId).SingleAsync());
+            var environment = await ReadAsync(r => r.QueryNoTracking<Deployment>(d => d.ProjectId == app.ProjectId).Select(d => d.EnvironmentId).FirstAsync());
+
+            return await Run<IPublishedProjectDataProvider, string>(p => p.FindEnvironmentVariableValueAsync(project.VariableSetId, PlanInputVariables.Name(PlanInputNames.ContainerPort), environment, CancellationToken.None));
+        }
     }
 }

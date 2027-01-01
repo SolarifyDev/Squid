@@ -27,6 +27,7 @@ public static class BuildPlan
         ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
         TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
         Inputs = ContainerAppPlan.Declaration.Inputs,
+        InputsOfSome = [ContainerPortInput()],
         PassesVariables = true,
         ChangesOnlyWhenNamed = true,
         Builds = true
@@ -34,8 +35,12 @@ public static class BuildPlan
 
     public static DeploymentPlan Render(RecipeRenderContext context, BuildChoices choices)
     {
-        var values = ContainerAppPlan.CommonValues(context, ContainerAppPlan.HealthPath(context.Facts), BuildDockerfile.Port);
+        // The web server of a site always listens on the same port, so there is nothing to choose. The EXPOSE of a Dockerfile the project has is not of the one Squid writes.
+        var takesPort = choices.Kind != BuildKind.Site;
+        var port = takesPort ? ContainerAppPlan.RunPort(context.Facts) ?? BuildDockerfile.Port : BuildDockerfile.Port;
+        var values = ContainerAppPlan.CommonValues(context, ContainerAppPlan.HealthPath(context.Facts), port);
 
+        values["ContainerPortInputB64"] = takesPort ? ContainerAppPlan.OptionalInputB64(PlanInputNames.ContainerPort) : "''";
         values["BuildSubPath"] = ShellQuote.Literal("archive.root", ContainerAppPlan.SubPath(context.Facts, null));
         values["ReleaseVersionB64"] = ContainerAppPlan.VariableB64(SpecialVariables.Release.Number);
         values["DockerfileB64"] = $"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildDockerfile.Write(choices)))}'";
@@ -47,10 +52,17 @@ public static class BuildPlan
 
         AppVariables.AddValues(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, [ImageTemplate, .. AppVariables.ScriptParts(context)]));
+        if (takesPort) AppPort.AddValuesForSquidsImage(values);
+
+        string[] portPart = takesPort ? [AppPort.Template] : [];
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, [ImageTemplate, .. AppVariables.ScriptParts(context), .. portPart]));
+
+        if (takesPort) plan.Inputs.AddRange(Declaration.InputsOfSome);
 
         return AppVariables.AskFor(context, plan);
     }
+
+    private static PlanInput ContainerPortInput() => new() { Name = PlanInputNames.ContainerPort, Description = $"Optional: the port the app listens on inside its container, which it is told in PORT; empty uses run.port in squid.yaml, else {BuildDockerfile.Port}. Needed when the app always listens on another one.", Type = PlanInputType.TcpPort, Optional = true };
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 }
