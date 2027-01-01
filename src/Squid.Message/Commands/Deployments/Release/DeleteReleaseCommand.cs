@@ -15,6 +15,9 @@ public class DeleteReleaseCommand : ICommand, ISpaceScoped
 
     public int? ExpectedDeploymentCount { get; set; }
 
+    /// <summary>Required with DeleteDeployments. Use the deployment version from the release detail.</summary>
+    public string ExpectedDeploymentVersion { get; set; }
+
     public int? SpaceId { get; set; }
     [ResourceScope(ResourceKind.Release)]
     public int ReleaseId { get; set; }

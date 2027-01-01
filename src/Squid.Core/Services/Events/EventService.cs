@@ -1,4 +1,9 @@
+using Squid.Core.Services.Authorization;
+using Squid.Core.Services.Authorization.Scopes.Resolvers;
+using Squid.Message.Enums;
+using ProjectEntity = Squid.Core.Persistence.Entities.Deployments.Project;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Events;
@@ -21,8 +26,14 @@ public class EventService : IEventService
     private readonly IRequestProvenanceAccessor _provenance;
     private readonly IResourceScopeFilter _scopeFilter;
 
-    public EventService(IRepository repository, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, IResourceScopeFilter scopeFilter)
+    private readonly IAuthorizationService _authorization;
+    private readonly IProjectAccessReader _projectAccess;
+
+    public EventService(IRepository repository, ICurrentUser currentUser, IRequestProvenanceAccessor provenance, IResourceScopeFilter scopeFilter,
+        IAuthorizationService authorization, IProjectAccessReader projectAccess)
     {
+        _authorization = authorization;
+        _projectAccess = projectAccess;
         _repository = repository;
         _currentUser = currentUser;
         _provenance = provenance;
@@ -51,6 +62,7 @@ public class EventService : IEventService
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        await RestrictReleaseDeletionDetailsAsync(rows, cancellationToken).ConfigureAwait(false);
         var apiKeyHints = await LoadApiKeyHintsAsync(rows, cancellationToken).ConfigureAwait(false);
 
         return BuildPage(rows, take, apiKeyHints);
@@ -63,6 +75,7 @@ public class EventService : IEventService
         var totalCount = await query.CountAsync(cancellationToken).ConfigureAwait(false);
         var rows = await query.OrderByDescending(e => e.Id).Skip(request.Skip).Take(request.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
 
+        await RestrictReleaseDeletionDetailsAsync(rows, cancellationToken).ConfigureAwait(false);
         var apiKeyHints = await LoadApiKeyHintsAsync(rows, cancellationToken).ConfigureAwait(false);
 
         return new PagedResult<EventDto> { Items = rows.Select(e => ToDto(e, apiKeyHints)).ToList(), TotalCount = totalCount };
@@ -93,6 +106,41 @@ public class EventService : IEventService
     }
 
     private static string DocumentTypeFilter(string documentType) => JsonSerializer.Serialize(new { DocumentType = documentType });
+
+    // The release event itself belongs to the project. Its deletion details span several
+    // environments, so the single EnvironmentId filter on the event cannot protect them.
+    private async Task RestrictReleaseDeletionDetailsAsync(List<Event> rows, CancellationToken ct)
+    {
+        if (_currentUser.IsInternal) return;
+        var deletions = rows.Where(e => e.Category == EventCategory.DocumentDeleted && e.ReleaseId.HasValue).ToList();
+        if (deletions.Count == 0) return;
+
+        var spaceId = deletions[0].SpaceId;
+        var projectIds = deletions.Select(e => e.ProjectId).Distinct().ToList();
+        var groups = await _repository.QueryNoTracking<ProjectEntity>(p => p.SpaceId == spaceId && projectIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.ProjectGroupId, ct).ConfigureAwait(false);
+        var caller = _currentUser.Id is int userId ? await _authorization.LoadRoleGrantsAsync(userId, ct).ConfigureAwait(false) : null;
+        var grants = caller?.Holds(spaceId, [Permission.ProjectView, Permission.DeploymentView]) ?? [];
+        var projects = groups.Select(g => ScopePlacement.Of(g.Key, g.Value)).ToList();
+        var access = await _projectAccess.GetLevelsAsync(grants, projects, ct).ConfigureAwait(false);
+
+        foreach (var row in deletions)
+        {
+            // Older events may have no DocumentType. Preserve unknown fields in the feed.
+            if (JsonNode.Parse(row.ReferencesJson) is not JsonObject references || references["Changes"] is not JsonArray changes) continue;
+
+            var ids = changes.OfType<JsonObject>().FirstOrDefault(c => c["Field"]?.ToString() == "EnvironmentIds")?["OldValue"]?.ToString().Split(',') ?? [];
+            if (row.ProjectId is int projectId && groups.TryGetValue(projectId, out var groupId) && ids.Length > 0 && grants.Count > 0)
+            {
+                var targets = ids.Select(s => int.TryParse(s, out var id) && id > 0 ? ScopePlacement.Of(projectId, groupId, id) : null).ToList();
+                if (targets.All(t => t != null) && grants.All(g => g.IsGranted && ResourceScopeRules.Covers(g.Grants, targets, access))) continue;
+            }
+
+            // Both feeds read no-tracking rows. Never rewrite the persisted audit.
+            references.Remove("Changes");
+            row.ReferencesJson = references.ToJsonString();
+        }
+    }
 
     private async Task<Dictionary<int, string>> LoadApiKeyHintsAsync(List<Event> rows, CancellationToken cancellationToken)
     {

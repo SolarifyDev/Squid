@@ -40,7 +40,8 @@ public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProv
             }
         };
 
-        await releaseDataProvider.PopulateDeploymentSummaryAsync(response.Data, cancellationToken).ConfigureAwait(false);
+        if (context.Message.IncludeDeploymentSummary)
+            await releaseDataProvider.PopulateDeploymentSummaryAsync(response.Data, cancellationToken).ConfigureAwait(false);
         return response;
     }
 }

@@ -87,6 +87,38 @@ public class ReleaseRetentionCountTests : IntegrationTestBase<ReleaseRetentionCo
     }
 
     [Fact]
+    public async Task SupersededSuccess_RemainsInRollbackHistory_WhenAutomaticRetentionRuns()
+    {
+        var graph = await SeedGraphAsync(keepCount: 1);
+        var old = await SeedReleaseWithOwnSnapshotsAsync(graph, graph.ChannelId, ageDays: 9);
+        var latest = await SeedReleaseWithOwnSnapshotsAsync(graph, graph.ChannelId, ageDays: 1);
+        var (deployment, _) = await SeedDeploymentAsync(graph, old.ReleaseId, graph.ChannelId, 9, TaskState.Success, TaskState.Success);
+        await SeedDeploymentAsync(graph, latest.ReleaseId, graph.ChannelId, 1, TaskState.Success, TaskState.Success);
+
+        await EnforceAsync(graph.ProjectId);
+
+        (await ReleaseExistsAsync(old.ReleaseId)).ShouldBeTrue();
+        (await DeploymentExistsAsync(deployment)).ShouldBeTrue();
+        (await CompletionCountAsync(deployment)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task NativeReleaseWithImportedDeployment_IsProtectedFromCountCascade()
+    {
+        var graph = await SeedGraphAsync(keepCount: 1);
+        var old = await SeedReleaseWithOwnSnapshotsAsync(graph, graph.ChannelId, ageDays: 9);
+        await SeedReleaseWithOwnSnapshotsAsync(graph, graph.ChannelId, ageDays: 1);
+        var (deployment, task) = await SeedDeploymentAsync(graph, old.ReleaseId, graph.ChannelId, 9, TaskState.Failed, TaskState.Failed);
+        await RecordSourceMapAsync("Deployment", deployment, "Created");
+
+        await EnforceAsync(graph.ProjectId);
+
+        (await ReleaseExistsAsync(old.ReleaseId)).ShouldBeTrue();
+        (await DeploymentExistsAsync(deployment)).ShouldBeTrue();
+        (await TaskExistsAsync(task)).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task CurrentlyDeployedRelease_BeyondKeepCount_Kept()
     {
         var graph = await SeedGraphAsync(keepCount: 1).ConfigureAwait(false);

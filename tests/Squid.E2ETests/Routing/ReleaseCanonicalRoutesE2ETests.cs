@@ -187,17 +187,23 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
     {
         var id = await CreateAsync();
         await CompleteSuccessfulDeploymentAsync(id);
-        var detail = await _api.GetAsync(_owner, $"/api/v2/releases/{id}");
+        var detail = await _api.GetAsync(_owner, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
         detail.Data!["deploymentCount"]!.GetValue<int>().ShouldBe(1);
         detail.Data!["deploymentEnvironments"]!.AsArray().Count.ShouldBe(1);
+        detail.Data["canDelete"]!.GetValue<bool>().ShouldBeFalse();
+        detail.Data["deletionBlockedReason"]!.GetValue<string>().ShouldContain("still in use");
 
-        var path = $"/api/v2/releases/{id}?deleteDeployments=true&expectedDeploymentCount=1";
+        var version = detail.Data["deploymentVersion"]!.GetValue<string>();
+        var path = $"/api/v2/releases/{id}?deleteDeployments=true&expectedDeploymentCount=1&expectedDeploymentVersion={version}";
         var conflict = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, path);
         conflict.Status.ShouldBe(HttpStatusCode.Conflict);
         conflict.Body!["msg"]!.GetValue<string>().ShouldContain("still in use");
 
         var next = await CreateAsync();
         await CompleteSuccessfulDeploymentAsync(next);
+        var refreshed = await _api.GetAsync(_owner, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
+        refreshed.Data!["canDelete"]!.GetValue<bool>().ShouldBeTrue();
+        refreshed.Data["deploymentVersion"]!.GetValue<string>().ShouldBe(version);
         var deleted = await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, path);
         deleted.Status.ShouldBe(HttpStatusCode.OK);
         (await _api.GetAsync(_owner, $"/api/v2/releases/{id}")).Status.ShouldBe(HttpStatusCode.NotFound);
@@ -206,6 +212,132 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
         audit.Username.ShouldNotBe("system");
         audit.ReferencesJson.ShouldContain("DeploymentIds");
         (await _api.GetAsync(_owner, $"/api/v2/releases/{next}")).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ReleaseDeletionAudit_BothFeeds_HideImpactOutsideDeploymentScope()
+    {
+        var id = await CreateAsync();
+        await CompleteSuccessfulDeploymentAsync(id);
+        await CompleteSuccessfulDeploymentAsync(await CreateAsync());
+        var summary = await _api.GetAsync(_owner, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
+        var version = summary.Data!["deploymentVersion"]!.GetValue<string>();
+        var path = $"/api/v2/releases/{id}?deleteDeployments=true&expectedDeploymentCount=1&expectedDeploymentVersion={version}";
+        (await _api.SendAsync(_owner, Credential.ApiKey, 1, HttpMethod.Delete, path)).Status.ShouldBe(HttpStatusCode.OK);
+        var audit = (await DocumentDeletedEventsAsync(id)).ShouldHaveSingleItem();
+        var other = await DeliverySeed.CreateAsync(_fixture, $"audit-{Guid.NewGuid():N}");
+        var scoped = await InfrastructureTestUsers.CreateAsync(_fixture, BuiltInRoles.ProjectViewer, 1, other.EnvironmentId);
+        var projectOnly = await DeliverySeed.CreateCallerAsync(_fixture, new BuiltInRoleDefinition
+        {
+            Name = "Audit without deployments", Permissions = [Permission.ProjectView]
+        }, 1);
+
+        foreach (var (route, key) in new[] { ("/api/v2/events", "items"), ("/api/events/list", "events") })
+        foreach (var caller in new[] { _owner, projectOnly, new DeliveryCaller(scoped.Jwt, scoped.ApiKey) })
+        {
+            var page = await _api.GetAsync(caller, $"{route}?projectId={_world.ProjectId}&documentType=Release&documentId={id}");
+            page.Status.ShouldBe(HttpStatusCode.OK);
+            var entry = page.Data![key]!.AsArray().Single(e => e!["id"]!.GetValue<long>() == audit.Id);
+            var json = entry!["referencesJson"]!.GetValue<string>();
+            json.ShouldContain("Release");
+            foreach (var field in new[] { "DeploymentCount", "EnvironmentIds", "DeploymentIds" })
+                json.Contains(field).ShouldBe(caller == _owner);
+        }
+        (await DocumentDeletedEventsAsync(id)).Single().ReferencesJson.ShouldBe(audit.ReferencesJson);
+    }
+
+    [Fact]
+    public async Task ReleaseDeletionAudit_BothFeeds_ReadLegacyReferencesWithoutDocumentType()
+    {
+        var id = await CreateAsync();
+        var legacy = new Event { Category = EventCategory.DocumentDeleted, SpaceId = 1, ProjectId = _world.ProjectId, ReleaseId = id, ReferencesJson = "{}" };
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, work) =>
+        {
+            await repository.InsertAsync(legacy);
+            await work.SaveChangesAsync();
+        });
+        foreach (var (route, key) in new[] { ("/api/v2/events", "items"), ("/api/events/list", "events") })
+        {
+            var page = await _api.GetAsync(_owner, $"{route}?projectId={_world.ProjectId}&releaseId={id}");
+            page.Status.ShouldBe(HttpStatusCode.OK);
+            var entry = page.Data![key]!.AsArray().Single(e => e!["id"]!.GetValue<long>() == legacy.Id);
+            entry!["referencesJson"]!.GetValue<string>().ShouldBe("{}");
+        }
+    }
+
+    [Fact]
+    public async Task Summary_ReleaseOnlyUser_CanStillDeleteUndeployedRelease()
+    {
+        var caller = await DeliverySeed.CreateCallerAsync(_fixture, new BuiltInRoleDefinition
+        {
+            Name = "Release only delete", Permissions = [Permission.ReleaseView, Permission.ReleaseDelete]
+        }, 1);
+        var id = await CreateAsync();
+        var summary = await _api.GetAsync(caller, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
+        summary.Data!["deploymentCount"]!.GetValue<int>().ShouldBe(0);
+        summary.Data["canDelete"]!.GetValue<bool>().ShouldBeTrue();
+        (await _api.SendAsync(caller, Credential.Jwt, 1, HttpMethod.Delete, $"/api/v2/releases/{id}")).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Cascade_RequiresFullPermissionsAndConfirmation_OnBothRoutes()
+    {
+        var id = await CreateAsync();
+        await CompleteSuccessfulDeploymentAsync(id);
+        await CompleteSuccessfulDeploymentAsync(await CreateAsync());
+        var detail = await _api.GetAsync(_owner, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
+        var version = detail.Data!["deploymentVersion"]!.GetValue<string>();
+        var path = $"/api/v2/releases/{id}?deleteDeployments=true";
+        var confirmed = $"{path}&expectedDeploymentCount=1&expectedDeploymentVersion={version}";
+        var body = new { releaseId = id, deleteDeployments = true, expectedDeploymentCount = 1, expectedDeploymentVersion = version };
+        var releaseOnly = await DeliverySeed.CreateCallerAsync(_fixture, new BuiltInRoleDefinition
+        {
+            Name = "Release only delete", Permissions = [Permission.ReleaseView, Permission.ReleaseDelete]
+        }, 1);
+        var role = new BuiltInRoleDefinition
+        {
+            Name = "Scoped release and deployment", Permissions = [Permission.ReleaseView, Permission.ReleaseDelete, Permission.DeploymentView, Permission.DeploymentDelete]
+        };
+        var other = await DeliverySeed.CreateAsync(_fixture, $"other-{Guid.NewGuid():N}");
+        var scoped = await InfrastructureTestUsers.CreateAsync(_fixture, role, 1, other.EnvironmentId);
+        var wrongProject = await DeliverySeed.CreateCallerAsync(_fixture, role, 1, other.ProjectId);
+
+        foreach (var caller in new[] { releaseOnly, new DeliveryCaller(scoped.Jwt, scoped.ApiKey) })
+        {
+            var hidden = await _api.GetAsync(caller, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
+            hidden.Status.ShouldBe(HttpStatusCode.OK);
+            hidden.Data!["canDelete"]!.GetValue<bool>().ShouldBeFalse();
+            hidden.Data!["deploymentCount"].ShouldBeNull();
+            hidden.Data["deploymentVersion"].ShouldBeNull();
+            hidden.Data["deploymentEnvironments"]!.AsArray().ShouldBeEmpty();
+            hidden.Data["hasHiddenEnvironments"]!.GetValue<bool>().ShouldBeTrue();
+            (await _api.SendAsync(caller, Credential.ApiKey, 1, HttpMethod.Delete, confirmed)).Status.ShouldBe(HttpStatusCode.Forbidden);
+            var legacy = await _api.PostAsync(caller, "/api/releases/delete", body);
+            legacy.Status.ShouldBe(HttpStatusCode.OK);
+            legacy.Code.ShouldBe(403);
+        }
+
+        var viewer = await DeliverySeed.CreateCallerAsync(_fixture, new BuiltInRoleDefinition
+        {
+            Name = "View but cannot delete deployments", Permissions = [Permission.ReleaseView, Permission.ReleaseDelete, Permission.DeploymentView]
+        }, 1);
+        var visible = await _api.GetAsync(viewer, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
+        visible.Data!["deploymentCount"]!.GetValue<int>().ShouldBe(1);
+        visible.Data["canDelete"]!.GetValue<bool>().ShouldBeFalse();
+        visible.Data["deploymentVersion"].ShouldBeNull();
+        (await _api.SendAsync(viewer, Credential.Jwt, 1, HttpMethod.Delete, confirmed)).Status.ShouldBe(HttpStatusCode.Forbidden);
+        (await _api.PostAsync(viewer, "/api/releases/delete", body)).Code.ShouldBe(403);
+        (await _api.SendAsync(wrongProject, Credential.Jwt, 1, HttpMethod.Delete, confirmed)).Status.ShouldBe(HttpStatusCode.Forbidden);
+        var otherSpace = await SpaceIsolation.CreateSpaceAsync(_fixture);
+        var otherOwner = await DeliverySeed.CreateCallerAsync(_fixture, BuiltInRoles.SpaceOwner, otherSpace);
+        (await _api.SendAsync(otherOwner, Credential.Jwt, otherSpace, HttpMethod.Delete, confirmed)).Status.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden);
+        foreach (var suffix in new[] { "", "&expectedDeploymentCount=1", $"&expectedDeploymentVersion={version}", $"&expectedDeploymentCount=-1&expectedDeploymentVersion={version}" })
+            (await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, path + suffix)).Status.ShouldBe(HttpStatusCode.Conflict);
+
+        (await DocumentDeletedEventsAsync(id)).ShouldBeEmpty();
+        (await _api.GetAsync(_owner, $"/api/releases/{id}?includeDeploymentSummary=true")).Data!["deploymentCount"]!.GetValue<int>().ShouldBe(1);
+        (await _api.SendAsync(_owner, Credential.ApiKey, 1, HttpMethod.Post, "/api/releases/delete", body)).Status.ShouldBe(HttpStatusCode.OK);
+        (await DocumentDeletedEventsAsync(id)).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -263,6 +395,7 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
         var deployed = await CreateAsync();
         var notDeployed = await CreateAsync();
 
+        await CompleteSuccessfulDeploymentAsync(notDeployed);
         await CompleteSuccessfulDeploymentAsync(deployed);
 
         var legacy = await _api.GetAsync(_owner, $"/api/releases/list?projectId={_world.ProjectId}");

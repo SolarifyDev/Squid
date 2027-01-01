@@ -28,8 +28,6 @@ public class RetentionPolicyEnforcer(
     IEventService eventService,
     IRepository repository) : IRetentionPolicyEnforcer
 {
-    private static readonly string[] NonTerminalTaskStates = { TaskState.Pending, TaskState.Executing, TaskState.Cancelling, TaskState.Paused };
-
     public async Task<int> EnforceRetentionForAllProjectsAsync(CancellationToken cancellationToken)
     {
         var projectIds = await repository.QueryNoTracking<Persistence.Entities.Deployments.Project>()
@@ -66,7 +64,9 @@ public class RetentionPolicyEnforcer(
         var phaseIds = phases.Select(p => p.Id).ToList();
         var phaseEnvironments = await lifeCycleDataProvider.GetPhaseEnvironmentsByPhaseIdsAsync(phaseIds, cancellationToken).ConfigureAwait(false);
 
-        var currentlyDeployedReleaseIds = await GetCurrentlyDeployedReleaseIdsAsync(projectId, cancellationToken).ConfigureAwait(false);
+        // Automatic retention has always preserved successful rollback history, even after a newer
+        // release supersedes it. Correcting the current marker must not silently expand automatic deletes.
+        var protectedReleaseIds = await GetSuccessfulReleaseIdsAsync(projectId, cancellationToken).ConfigureAwait(false);
         var imported = await LoadImportedHistoryAsync(projectId, cancellationToken).ConfigureAwait(false);
 
         var envsByPhase = phaseEnvironments.GroupBy(pe => pe.PhaseId).ToDictionary(g => g.Key, g => g.Select(e => e.EnvironmentId).ToList());
@@ -84,10 +84,10 @@ public class RetentionPolicyEnforcer(
 
             await EnforceForEnvironmentsAsync(
                 projectId, environmentIds, new RetentionWindow(effectiveUnit, effectiveQuantity),
-                currentlyDeployedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
+                protectedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
         }
 
-        await PruneExpiredReleasesAsync(projectId, lifecycle, currentlyDeployedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
+        await PruneExpiredReleasesAsync(projectId, lifecycle, protectedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record RetentionWindow(RetentionPolicyUnit Unit, int Quantity);
@@ -105,13 +105,14 @@ public class RetentionPolicyEnforcer(
         var releaseIds = await repository.QueryNoTracking<Persistence.Entities.Deployments.Release>(r => r.ProjectId == projectId && importedReleaseIds.Contains(r.Id))
             .Select(r => r.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        var deploymentIds = await repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && importedDeploymentIds.Contains(d.Id))
-            .Select(d => d.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var deployments = await repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && importedDeploymentIds.Contains(d.Id))
+            .Select(d => new { d.Id, d.ReleaseId }).ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        return new ImportedHistory(releaseIds.ToHashSet(), deploymentIds.ToHashSet());
+        // A native release can also own imported deployments. Count pruning must not cascade through them.
+        return new ImportedHistory(releaseIds.Concat(deployments.Select(d => d.ReleaseId)).ToHashSet(), deployments.Select(d => d.Id).ToHashSet());
     }
 
-    private async Task EnforceForEnvironmentsAsync(int projectId, List<int> environmentIds, RetentionWindow window, HashSet<int> currentlyDeployedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
+    private async Task EnforceForEnvironmentsAsync(int projectId, List<int> environmentIds, RetentionWindow window, HashSet<int> protectedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
     {
         foreach (var environmentId in environmentIds)
         {
@@ -122,21 +123,18 @@ public class RetentionPolicyEnforcer(
 
             deployments.RemoveAll(d => imported.DeploymentIds.Contains(d.Id));
 
-            var deploymentsToDelete = GetDeploymentsExceedingRetention(deployments, window.Unit, window.Quantity, currentlyDeployedReleaseIds);
+            var deploymentsToDelete = GetDeploymentsExceedingRetention(deployments, window.Unit, window.Quantity, protectedReleaseIds);
+            if (deploymentsToDelete.Count == 0) continue;
+
+            var active = await GetReleaseIdsWithActiveDeploymentAsync(projectId, cancellationToken).ConfigureAwait(false);
+            var current = await deploymentCompletionDataProvider.GetCurrentlyDeployedReleaseIdsAsync(projectId, cancellationToken).ConfigureAwait(false);
+            deploymentsToDelete.RemoveAll(d => active.Contains(d.ReleaseId) || current.Contains(d.ReleaseId));
 
             if (deploymentsToDelete.Count == 0) continue;
 
             Log.Information("Retention: deleting {Count} deployments for project {ProjectId} environment {EnvironmentId}", deploymentsToDelete.Count, projectId, environmentId);
 
-            var ids = deploymentsToDelete.Select(d => d.Id).ToList();
-            var taskIds = deploymentsToDelete.Where(d => d.TaskId.HasValue).Select(d => d.TaskId!.Value).Distinct().ToList();
-
-            // Delete the deployment LAST. It is the retention anchor: if any child delete
-            // below crashes mid-way, the surviving deployment is re-selected next run and the
-            // whole cleanup retries idempotently, so nothing is left permanently orphaned.
-            await DeleteServerTaskDataAsync(taskIds, cancellationToken).ConfigureAwait(false);
-            await deploymentCompletionDataProvider.DeleteByDeploymentIdsAsync(ids, cancellationToken).ConfigureAwait(false);
-            await deploymentDataProvider.DeleteDeploymentsAsync(ids, cancellationToken).ConfigureAwait(false);
+            await DeleteDeploymentsCascadeAsync(deploymentsToDelete, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -148,14 +146,14 @@ public class RetentionPolicyEnforcer(
         await DeploymentHistoryCleanup.DeleteTasksAsync(repository, taskIds, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task PruneExpiredReleasesAsync(int projectId, Lifecycle lifecycle, HashSet<int> currentlyDeployedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
+    private async Task PruneExpiredReleasesAsync(int projectId, Lifecycle lifecycle, HashSet<int> protectedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
     {
         if (lifecycle.ReleaseRetentionKeepForever) return;
 
         if (lifecycle.ReleaseRetentionUnit == RetentionPolicyUnit.Items)
-            await PruneReleasesByCountAsync(projectId, lifecycle.ReleaseRetentionQuantity, currentlyDeployedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
+            await PruneReleasesByCountAsync(projectId, lifecycle.ReleaseRetentionQuantity, protectedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
         else
-            await PruneReleasesByAgeAsync(projectId, CalculateCutoff(lifecycle.ReleaseRetentionUnit, lifecycle.ReleaseRetentionQuantity), currentlyDeployedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
+            await PruneReleasesByAgeAsync(projectId, CalculateCutoff(lifecycle.ReleaseRetentionUnit, lifecycle.ReleaseRetentionQuantity), protectedReleaseIds, imported, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<List<Persistence.Entities.Deployments.Release>> LoadNativeReleasesAsync(int projectId, ImportedHistory imported, CancellationToken cancellationToken)
@@ -171,39 +169,35 @@ public class RetentionPolicyEnforcer(
     // Age-based pruning is conservative: it only removes releases that were NEVER deployed and are
     // past the window. A release that has ever had a deployment is kept (its deployment history is
     // untouched). Currently-deployed releases are always preserved.
-    private async Task PruneReleasesByAgeAsync(int projectId, DateTimeOffset cutoff, HashSet<int> currentlyDeployedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
+    private async Task PruneReleasesByAgeAsync(int projectId, DateTimeOffset cutoff, HashSet<int> protectedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
     {
         var releases = await LoadNativeReleasesAsync(projectId, imported, cancellationToken).ConfigureAwait(false);
 
         var releaseIdsWithDeployments = (await repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId)
             .Select(d => d.ReleaseId).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
 
-        var releasesToDelete = GetReleasesExceedingRetention(releases, cutoff, currentlyDeployedReleaseIds, releaseIdsWithDeployments);
+        var releasesToDelete = GetReleasesExceedingRetention(releases, cutoff, protectedReleaseIds, releaseIdsWithDeployments);
 
         if (releasesToDelete.Count == 0) return;
 
         Log.Information("Retention: deleting {Count} releases for project {ProjectId}", releasesToDelete.Count, projectId);
 
         var releaseIds = releasesToDelete.Select(r => r.Id).ToList();
-        var processSnapshotIds = releasesToDelete.Select(r => r.ProjectDeploymentProcessSnapshotId).Where(id => id != 0).Distinct().ToList();
-        var variableSnapshotIds = releasesToDelete.Select(r => r.ProjectVariableSetSnapshotId).Where(id => id != 0).Distinct().ToList();
-
         await DeleteReleasesWithPackagesAsync(releaseIds, cancellationToken).ConfigureAwait(false);
-
-        await DeleteOrphanedSnapshotsAsync(processSnapshotIds, variableSnapshotIds, cancellationToken).ConfigureAwait(false);
+        await DeploymentHistoryCleanup.DeleteOrphanedSnapshotsAsync(repository, releasesToDelete, [], cancellationToken).ConfigureAwait(false);
     }
 
     // Count-based pruning keeps the newest N releases per channel and cascade-deletes the rest —
     // including each pruned release's deployments + task data + completions + packages, then
     // ref-count-GCs its snapshots. Currently-deployed releases and releases with an in-progress
     // deployment are always preserved, never counting against (or consuming) the keep window.
-    private async Task PruneReleasesByCountAsync(int projectId, int keepCount, HashSet<int> currentlyDeployedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
+    private async Task PruneReleasesByCountAsync(int projectId, int keepCount, HashSet<int> protectedReleaseIds, ImportedHistory imported, CancellationToken cancellationToken)
     {
         if (keepCount <= 0) return;
 
         var releases = await LoadNativeReleasesAsync(projectId, imported, cancellationToken).ConfigureAwait(false);
 
-        var preservedReleaseIds = await GetPreservedReleaseIdsAsync(projectId, currentlyDeployedReleaseIds, cancellationToken).ConfigureAwait(false);
+        var preservedReleaseIds = await GetPreservedReleaseIdsAsync(projectId, protectedReleaseIds, cancellationToken).ConfigureAwait(false);
 
         var releasesToDelete = GetReleasesExceedingCount(releases, keepCount, preservedReleaseIds);
 
@@ -214,11 +208,11 @@ public class RetentionPolicyEnforcer(
         await CascadeDeleteReleasesAsync(projectId, releasesToDelete, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<HashSet<int>> GetPreservedReleaseIdsAsync(int projectId, HashSet<int> currentlyDeployedReleaseIds, CancellationToken cancellationToken)
+    private async Task<HashSet<int>> GetPreservedReleaseIdsAsync(int projectId, HashSet<int> protectedReleaseIds, CancellationToken cancellationToken)
     {
         var activeReleaseIds = await GetReleaseIdsWithActiveDeploymentAsync(projectId, cancellationToken).ConfigureAwait(false);
 
-        var preserved = new HashSet<int>(currentlyDeployedReleaseIds);
+        var preserved = new HashSet<int>(protectedReleaseIds);
         preserved.UnionWith(activeReleaseIds);
 
         return preserved;
@@ -228,7 +222,7 @@ public class RetentionPolicyEnforcer(
     // mid-flight — pruning it would yank the release out from under a running deployment. Preserve.
     private async Task<HashSet<int>> GetReleaseIdsWithActiveDeploymentAsync(int projectId, CancellationToken cancellationToken)
     {
-        var activeTaskIds = repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(t => NonTerminalTaskStates.Contains(t.State))
+        var activeTaskIds = repository.QueryNoTracking<Persistence.Entities.Deployments.ServerTask>(t => TaskState.NonTerminalStates.Contains(t.State))
             .Select(t => t.Id);
 
         var releaseIds = await repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.TaskId != null && activeTaskIds.Contains(d.TaskId.Value))
@@ -250,7 +244,8 @@ public class RetentionPolicyEnforcer(
         // never delete an in-flight deployment. The release-delete guard below covers the residual
         // window for any deployment created after this re-check.
         var activeReleaseIds = await GetReleaseIdsWithActiveDeploymentAsync(projectId, cancellationToken).ConfigureAwait(false);
-        var releasesToDelete = candidates.Where(r => !activeReleaseIds.Contains(r.Id)).ToList();
+        var current = await deploymentCompletionDataProvider.GetCurrentlyDeployedReleaseIdsAsync(projectId, cancellationToken).ConfigureAwait(false);
+        var releasesToDelete = candidates.Where(r => !activeReleaseIds.Contains(r.Id) && !current.Contains(r.Id)).ToList();
 
         if (releasesToDelete.Count == 0) return;
 
@@ -266,10 +261,7 @@ public class RetentionPolicyEnforcer(
 
         await DeleteReleasesWithPackagesAsync(releaseIds, cancellationToken).ConfigureAwait(false);
 
-        var processSnapshotIds = CollectProcessSnapshotIds(releasesToDelete, deploymentsToDelete);
-        var variableSnapshotIds = CollectVariableSnapshotIds(releasesToDelete, deploymentsToDelete);
-
-        await DeleteOrphanedSnapshotsAsync(processSnapshotIds, variableSnapshotIds, cancellationToken).ConfigureAwait(false);
+        await DeploymentHistoryCleanup.DeleteOrphanedSnapshotsAsync(repository, releasesToDelete, deploymentsToDelete, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task DeleteDeploymentsCascadeAsync(List<Deployment> deployments, CancellationToken cancellationToken)
@@ -302,22 +294,6 @@ public class RetentionPolicyEnforcer(
         // so a mid-sequence crash leaves the release for the next run to retry idempotently.
         await repository.ExecuteDeleteAsync<ReleaseSelectedPackage>(p => releaseIds.Contains(p.ReleaseId) && !releaseIdsReferencedByDeployment.Contains(p.ReleaseId), cancellationToken).ConfigureAwait(false);
         await repository.ExecuteDeleteAsync<Persistence.Entities.Deployments.Release>(r => releaseIds.Contains(r.Id) && !releaseIdsReferencedByDeployment.Contains(r.Id), cancellationToken).ConfigureAwait(false);
-    }
-
-    private static List<int> CollectProcessSnapshotIds(List<Persistence.Entities.Deployments.Release> releases, List<Deployment> deployments)
-    {
-        var fromReleases = releases.Select(r => r.ProjectDeploymentProcessSnapshotId);
-        var fromDeployments = deployments.Where(d => d.ProcessSnapshotId.HasValue).Select(d => d.ProcessSnapshotId!.Value);
-
-        return fromReleases.Concat(fromDeployments).Where(id => id != 0).Distinct().ToList();
-    }
-
-    private static List<int> CollectVariableSnapshotIds(List<Persistence.Entities.Deployments.Release> releases, List<Deployment> deployments)
-    {
-        var fromReleases = releases.Select(r => r.ProjectVariableSetSnapshotId);
-        var fromDeployments = deployments.Where(d => d.VariableSetSnapshotId.HasValue).Select(d => d.VariableSetSnapshotId!.Value);
-
-        return fromReleases.Concat(fromDeployments).Where(id => id != 0).Distinct().ToList();
     }
 
     public static List<Persistence.Entities.Deployments.Release> GetReleasesExceedingRetention(List<Persistence.Entities.Deployments.Release> releases, DateTimeOffset cutoff, HashSet<int> currentlyDeployedReleaseIds, HashSet<int> releaseIdsWithDeployments)
@@ -360,39 +336,6 @@ public class RetentionPolicyEnforcer(
         return result;
     }
 
-    private async Task DeleteOrphanedSnapshotsAsync(List<int> processSnapshotIds, List<int> variableSnapshotIds, CancellationToken cancellationToken)
-    {
-        if (processSnapshotIds.Count > 0)
-        {
-            var referencedByRelease = await repository.QueryNoTracking<Persistence.Entities.Deployments.Release>(r => processSnapshotIds.Contains(r.ProjectDeploymentProcessSnapshotId))
-                .Select(r => r.ProjectDeploymentProcessSnapshotId).ToListAsync(cancellationToken).ConfigureAwait(false);
-
-            var referencedByDeployment = await repository.QueryNoTracking<Deployment>(d => d.ProcessSnapshotId != null && processSnapshotIds.Contains(d.ProcessSnapshotId.Value))
-                .Select(d => d.ProcessSnapshotId!.Value).ToListAsync(cancellationToken).ConfigureAwait(false);
-
-            var stillReferenced = referencedByRelease.Concat(referencedByDeployment).ToHashSet();
-            var orphaned = processSnapshotIds.Where(id => !stillReferenced.Contains(id)).ToList();
-
-            if (orphaned.Count > 0)
-                await repository.ExecuteDeleteAsync<DeploymentProcessSnapshot>(s => orphaned.Contains(s.Id), cancellationToken).ConfigureAwait(false);
-        }
-
-        if (variableSnapshotIds.Count > 0)
-        {
-            var referencedByRelease = await repository.QueryNoTracking<Persistence.Entities.Deployments.Release>(r => variableSnapshotIds.Contains(r.ProjectVariableSetSnapshotId))
-                .Select(r => r.ProjectVariableSetSnapshotId).ToListAsync(cancellationToken).ConfigureAwait(false);
-
-            var referencedByDeployment = await repository.QueryNoTracking<Deployment>(d => d.VariableSetSnapshotId != null && variableSnapshotIds.Contains(d.VariableSetSnapshotId.Value))
-                .Select(d => d.VariableSetSnapshotId!.Value).ToListAsync(cancellationToken).ConfigureAwait(false);
-
-            var stillReferenced = referencedByRelease.Concat(referencedByDeployment).ToHashSet();
-            var orphaned = variableSnapshotIds.Where(id => !stillReferenced.Contains(id)).ToList();
-
-            if (orphaned.Count > 0)
-                await repository.ExecuteDeleteAsync<VariableSetSnapshot>(s => orphaned.Contains(s.Id), cancellationToken).ConfigureAwait(false);
-        }
-    }
-
     public static List<Deployment> GetDeploymentsExceedingRetention(List<Deployment> deployments, RetentionPolicyUnit unit, int quantity, HashSet<int> currentlyDeployedReleaseIds)
     {
         var result = new List<Deployment>();
@@ -429,7 +372,7 @@ public class RetentionPolicyEnforcer(
         };
     }
 
-    private async Task<HashSet<int>> GetCurrentlyDeployedReleaseIdsAsync(int projectId, CancellationToken cancellationToken)
+    private async Task<HashSet<int>> GetSuccessfulReleaseIdsAsync(int projectId, CancellationToken cancellationToken)
     {
         var completions = await deploymentCompletionDataProvider
             .GetLatestSuccessfulCompletionsAsync(projectId, cancellationToken).ConfigureAwait(false);
