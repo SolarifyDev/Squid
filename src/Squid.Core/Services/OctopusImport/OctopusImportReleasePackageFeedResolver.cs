@@ -235,6 +235,7 @@ internal sealed class OctopusImportReleasePackageFeedLookup
 internal sealed class OctopusImportPlannedFeedIndex
 {
     private readonly HashSet<string> _exact = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _canonicalCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _prefixCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly OctopusImportPriorMappings _prior;
 
@@ -258,15 +259,28 @@ internal sealed class OctopusImportPlannedFeedIndex
         if (_prior != null && _prior.TryGet(OctopusResourceKind.Feed.ToString(), sourceFeedId, out _))
             return true;
 
-        return _exact.Contains(sourceFeedId) || _prefixCounts.GetValueOrDefault(sourceFeedId.Trim()) == 1;
+        var trimmed = sourceFeedId.Trim();
+        if (_exact.Contains(trimmed))
+            return true;
+
+        var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
+        if (_canonicalCounts.GetValueOrDefault(canonical) == 1)
+            return true;
+
+        return _prefixCounts.GetValueOrDefault(trimmed) == 1;
     }
 
     // Every "{prefix}-" the id starts with counts once for that prefix.
     private void Add(string sourceId)
     {
-        _exact.Add(sourceId);
+        var trimmed = sourceId.Trim();
+        if (!_exact.Add(trimmed))
+            return;
 
-        for (var dash = sourceId.IndexOf('-'); dash >= 0; dash = sourceId.IndexOf('-', dash + 1))
-            _prefixCounts[sourceId[..dash]] = _prefixCounts.GetValueOrDefault(sourceId[..dash]) + 1;
+        var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
+        _canonicalCounts[canonical] = _canonicalCounts.GetValueOrDefault(canonical) + 1;
+
+        for (var dash = trimmed.IndexOf('-'); dash >= 0; dash = trimmed.IndexOf('-', dash + 1))
+            _prefixCounts[trimmed[..dash]] = _prefixCounts.GetValueOrDefault(trimmed[..dash]) + 1;
     }
 }

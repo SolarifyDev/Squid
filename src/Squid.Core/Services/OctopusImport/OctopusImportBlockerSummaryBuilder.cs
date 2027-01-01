@@ -199,6 +199,8 @@ public static class OctopusImportBlockerSummaryBuilder
                 BuildResourceMessage(resources, "references an Octopus built-in feed that Squid cannot import."),
             OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported =>
                 BuildResourceMessage(resources, "uses Octopus's built-in feed for a Helm chart, which Squid's Helm step does not support."),
+            OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported =>
+                BuildResourceMessage(resources, "uses Octopus's built-in feed for a container image, which Squid's built-in feed does not support."),
             OctopusImportActionMappingDiagnosticCodes.MissingResponsibleTeamMapping =>
                 BuildResourceMessage(resources, "references a team that is not available in the destination."),
             OctopusImportActionMappingDiagnosticCodes.MissingFeedMapping or

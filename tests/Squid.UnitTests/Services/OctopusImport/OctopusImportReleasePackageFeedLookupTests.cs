@@ -28,6 +28,7 @@ public class OctopusImportReleasePackageFeedLookupTests
     [Theory]
     [InlineData("Feeds-1", true)]                // exact
     [InlineData("feeds-1", true)]                // case-insensitive
+    [InlineData("Feeds-1-0123456789ABCDEF0123456789ABCDEF", true)] // suffixed reference against bare feed
     [InlineData("Feeds-2", true)]                // unique export-suffixed feed
     [InlineData(" Feeds-2 ", true)]              // prefix trimmed
     [InlineData("Feeds-3", false)]               // two suffixed feeds: ambiguous
@@ -152,6 +153,27 @@ public class OctopusImportReleasePackageFeedLookupTests
             .ShouldBe("feeds-builtin");
         lookup.GetPackageReferenceName(withoutSnapshot, new OctopusSelectedPackageDto { ActionName = "DeletedStep", PackageReferenceName = "", Version = "1.0.0" })
             .ShouldBeNull();
+    }
+
+    [Fact]
+    public void FindActionPackage_MultipleUnnamedPackages_ReturnsNullWithoutAmbiguousPick()
+    {
+        var action = new OctopusDeploymentActionDto
+        {
+            Id = "Actions-1",
+            Name = "Deploy",
+            Packages =
+            [
+                new OctopusActionPackageDto { Name = "", PackageId = "MyApp.A", FeedId = "Feeds-1" },
+                new OctopusActionPackageDto { Name = "", PackageId = "MyApp.B", FeedId = "Feeds-2" }
+            ]
+        };
+        var lookup = new OctopusImportReleasePackageFeedLookup(Graph(), [Node("Actions-1", OctopusResourceKind.DeploymentAction, action)]);
+        var release = new OctopusReleaseDto { Id = "Releases-1", ProjectId = "Projects-1" };
+        var selected = new OctopusSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "", Version = "1.0.0" };
+
+        lookup.GetPackageReferenceName(release, selected).ShouldBeNull();
+        lookup.GetSourceFeedId(release, selected).ShouldBeNull();
     }
 
     private static int GraphReadsToValidate(int releaseCount)

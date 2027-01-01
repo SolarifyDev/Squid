@@ -429,6 +429,16 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 continue;
             }
 
+            if (IsKubernetesContainerUsingBuiltInFeed(source, reference))
+            {
+                AddReferenceDiagnostic(
+                    result,
+                    source,
+                    Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported,
+                    OctopusBuiltInFeeds.ContainerBuiltInFeedMessage);
+                continue;
+            }
+
             if (IsMissingBuiltInFeed(reference, plan))
             {
                 var isBuiltInPackageRepository = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId);
@@ -456,6 +466,12 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
            && source.Kind == OctopusResourceKind.DeploymentAction
            && OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId)
            && string.Equals(source.GetSource<OctopusDeploymentActionDto>()?.ActionType?.Trim(), Mapping.Actions.OctopusHelmChartUpgradeActionMapper.OctopusActionTypeName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsKubernetesContainerUsingBuiltInFeed(OctopusResourceNode source, OctopusResourceReference reference)
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && source.Kind == OctopusResourceKind.DeploymentAction
+           && OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId)
+           && string.Equals(source.GetSource<OctopusDeploymentActionDto>()?.ActionType?.Trim(), Mapping.Actions.OctopusKubernetesDeployContainersActionMapper.OctopusActionTypeName, StringComparison.OrdinalIgnoreCase);
 
     // The REST source never carries Octopus's built-in repository, so a step that uses it is named for what it is.
     private static bool IsMissingBuiltInFeed(OctopusResourceReference reference, ValidationPlan plan)

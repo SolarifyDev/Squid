@@ -578,6 +578,16 @@ public class OctopusResourceGraphBuilderTests
     }
 
     [Fact]
+    public async Task TentaclePackage_EmptyActionPackageFeedId_DoesNotFallBackToLeftoverNuGetFeedId()
+    {
+        var processJson = """{"Id":"deploymentprocess-Projects-1","OwnerId":"Projects-1","Steps":[{"Id":"step-1","Name":"Deploy","Actions":[{"Id":"action-1","Name":"Deploy","ActionType":"Octopus.TentaclePackage","Packages":[],"Properties":{"Octopus.Action.Package.FeedId":"","Octopus.Action.Package.NuGetFeedId":"Feeds-404"}}],"Properties":{}}]}""";
+
+        var graph = _graphBuilder.Build(await BuildInventoryAsync(("deploymentprocess-Projects-1", "DeploymentProcess", "deploymentprocess-Projects-1.json", processJson)));
+
+        graph.References.ShouldNotContain(r => r.ReferenceKind == OctopusResourceReferenceKind.Feed);
+    }
+
+    [Fact]
     public async Task Deployment_HasRequiredChannelReference()
     {
         var deploymentJson = """{"Id":"Deployments-1","ProjectId":"Projects-1","ChannelId":"Channels-1","EnvironmentId":"Environments-1","ReleaseId":"Releases-1","TaskId":"ServerTasks-1","DeployedToMachineIds":["Machines-1"]}""";

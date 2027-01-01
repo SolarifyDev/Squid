@@ -260,6 +260,62 @@ public class OctopusImportFeedMapperTests
             && d.Message == OctopusBuiltInFeeds.HelmBuiltInFeedMessage);
     }
 
+    [Fact]
+    public void KubernetesActionMapperSupport_TryResolveFeedId_MatchesBothDirectionsWithoutAmbiguityOrBuiltInPrefixCollision()
+    {
+        const string suffixedBuiltIn = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var bareMap = new OctopusImportIdMap();
+        bareMap.AddReused(Resource(new OctopusFeedDto { Id = "feeds-builtin", Name = "Octopus Server (built-in)", FeedType = "BuiltIn" }), 99);
+
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportKubernetesActionMapperSupport
+            .TryResolveFeedId(suffixedBuiltIn, bareMap, out var resolvedBare)
+            .ShouldBeTrue();
+        resolvedBare.ShouldBe(99);
+
+        var projectReleaseMap = new OctopusImportIdMap();
+        projectReleaseMap.AddReused(Resource(new OctopusFeedDto { Id = "feeds-builtin-releases", Name = "Octopus Releases", FeedType = "OctopusProject" }), 88);
+
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportKubernetesActionMapperSupport
+            .TryResolveFeedId("feeds-builtin", projectReleaseMap, out _)
+            .ShouldBeFalse();
+
+        var ambiguousMap = new OctopusImportIdMap();
+        ambiguousMap.AddReused(Resource(new OctopusFeedDto { Id = "Feeds-1-0123456789ABCDEF0123456789ABCDEF", Name = "Feed A", FeedType = "Docker" }), 101);
+        ambiguousMap.AddReused(Resource(new OctopusFeedDto { Id = "Feeds-1-FEDCBA9876543210FEDCBA9876543210", Name = "Feed B", FeedType = "Docker" }), 102);
+
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportKubernetesActionMapperSupport
+            .TryResolveFeedId("Feeds-1", ambiguousMap, out _)
+            .ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("feeds-builtin")]
+    [InlineData("feeds-builtin-0123456789ABCDEF0123456789ABCDEF")]
+    public void KubernetesDeployContainersMapper_BuiltInFeed_BlocksMapping(string feedId)
+    {
+        var idMap = new OctopusImportIdMap();
+        idMap.AddReused(Resource(new OctopusFeedDto { Id = feedId, Name = "Octopus Server (built-in)", FeedType = "BuiltIn" }), 99);
+        var mapper = new Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusKubernetesDeployContainersActionMapper();
+        var action = new OctopusDeploymentActionDto
+        {
+            Id = "Actions-1",
+            Name = "Deploy web",
+            ActionType = "Octopus.KubernetesDeployContainers",
+            Packages = [new OctopusActionPackageDto { Name = "web", PackageId = "my-org/web", FeedId = feedId }],
+            Properties = new Dictionary<string, string>
+            {
+                ["Octopus.Action.KubernetesContainers.Containers"] = $"[{{\"Name\":\"web\",\"PackageId\":\"my-org/web\",\"FeedId\":\"{feedId}\"}}]"
+            }
+        };
+
+        var result = mapper.Map(action, new Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingContext(idMap, 7));
+
+        result.Diagnostics.ShouldContain(d =>
+            d.Severity == OctopusImportCompatibilitySeverity.Blocker
+            && d.Code == Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported
+            && d.Message == OctopusBuiltInFeeds.ContainerBuiltInFeedMessage);
+    }
+
     private static OctopusFeedDto Feed(string feedType)
         => new()
         {

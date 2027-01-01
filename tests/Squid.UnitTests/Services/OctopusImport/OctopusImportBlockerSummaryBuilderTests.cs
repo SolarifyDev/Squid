@@ -275,6 +275,21 @@ public class OctopusImportBlockerSummaryBuilderTests
         multiple.BlockingReasons.Single().Message.ShouldBe("The following resources use Octopus's built-in feed for a Helm chart, which Squid's Helm step does not support: deployment action 'Install API chart' and deployment action 'Install Worker chart'.");
     }
 
+    [Fact]
+    public void Build_UsesDirectMessageForContainerBuiltInFeedUnsupported()
+    {
+        var action1 = Diagnostic(Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported, Squid.Core.Services.OctopusImport.Octopus.OctopusBuiltInFeeds.ContainerBuiltInFeedMessage, "DeploymentAction", "Actions-1");
+        action1.ResourceName = "Deploy Web";
+        var action2 = Diagnostic(Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported, Squid.Core.Services.OctopusImport.Octopus.OctopusBuiltInFeeds.ContainerBuiltInFeedMessage, "DeploymentAction", "Actions-2");
+        action2.ResourceName = "Deploy Worker";
+
+        var single = OctopusImportBlockerSummaryBuilder.Build([action1]);
+        var multiple = OctopusImportBlockerSummaryBuilder.Build([action1, action2]);
+
+        single.BlockingReasons.Single().Message.ShouldBe("The deployment action 'Deploy Web' uses Octopus's built-in feed for a container image, which Squid's built-in feed does not support.");
+        multiple.BlockingReasons.Single().Message.ShouldBe("The following resources use Octopus's built-in feed for a container image, which Squid's built-in feed does not support: deployment action 'Deploy Web' and deployment action 'Deploy Worker'.");
+    }
+
     private static OctopusImportDiagnosticDto Diagnostic(
         string code,
         string message,

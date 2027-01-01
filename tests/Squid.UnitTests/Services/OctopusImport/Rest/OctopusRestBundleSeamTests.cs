@@ -6,7 +6,6 @@ using Squid.Core.Services.OctopusImport.Octopus;
 using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Core.Services.OctopusImport.Secrets;
 using Squid.Core.Services.OctopusImport.SourceMap;
-using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
 
@@ -171,15 +170,13 @@ public sealed class OctopusRestBundleSeamTests : IDisposable
     private static IOctopusImportDestinationDataProvider EmptyDestination()
     {
         var destination = new Mock<IOctopusImportDestinationDataProvider>();
-        destination.Setup(d => d.GetResourcesAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync([SquidBuiltInTeam(1, BuiltInTeamNames.Everyone), SquidBuiltInTeam(2, BuiltInTeamNames.Administrators), SquidBuiltInFeed(3)]);
+        destination.Setup(d => d.GetResourcesAsync(SpaceId, It.IsAny<CancellationToken>())).ReturnsAsync([SquidBuiltInTeam(1, BuiltInTeamNames.Everyone), SquidBuiltInTeam(2, BuiltInTeamNames.Administrators)]);
         destination.Setup(d => d.GetReleaseKeysAsync(SpaceId, It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         return destination.Object;
     }
 
-    // Every Squid space is seeded with these; the import maps Octopus's built-in teams and built-in package repository onto them.
+    // Every Squid space is seeded with these; the import maps Octopus's built-in teams onto them.
     private static Squid.Core.Services.OctopusImport.OctopusImportDestinationResource SquidBuiltInTeam(int id, string name) => new(id, 0, OctopusResourceKind.Team, name, null, DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true, MemberCount = 0 };
-
-    private static Squid.Core.Services.OctopusImport.OctopusImportDestinationResource SquidBuiltInFeed(int id) => new(id, SpaceId, OctopusResourceKind.Feed, BuiltInFeedService.FeedName, BuiltInFeedService.FeedSlug, DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true };
 
     private static IOctopusImportSourceMapDataProvider EmptySourceMap()
     {

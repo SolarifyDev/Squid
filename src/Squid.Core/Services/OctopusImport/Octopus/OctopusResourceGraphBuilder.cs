@@ -373,7 +373,7 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
             return null;
 
         var feedId = GetProperty(action.Properties, OctopusPropertyNames.ActionPackageFeedId);
-        if (!string.IsNullOrWhiteSpace(feedId))
+        if (feedId != null)
             return feedId;
 
         return string.Equals(action.ActionType.Trim(), "Octopus.TentaclePackage", StringComparison.OrdinalIgnoreCase)
