@@ -110,6 +110,10 @@ public class AppDetailDto : AppDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string UploadRefusal { get; set; }
 
+    /// <summary>The repository it was last published from; left out when there is none, and for a caller who may not change the app.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppSourceDto Source { get; set; }
+
     /// <summary>The task of the last publish, for its progress and log.</summary>
     public int? LastTaskId { get; set; }
 

@@ -1276,6 +1276,13 @@ RegisterTentaclePollingCommand | in Main                                        
 RegisterTentaclePollingCommand | in Other                                        : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- ----YYY- -Y--Y-
 RegisterTentaclePollingCommand | in no space                                     : -------Y -------Y -------- -------- -------- -------Y -------Y -------- -------- -------- -Y--Y-
 RejectPlanCommand | in Main                                                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+RemoveAppAccessTokenCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+RemoveAppAccessTokenCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+RemoveAppAccessTokenCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
+RemoveAppAccessTokenCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RemoveAppAccessTokenCommand | a deleted project                                  : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- Y--Y---Y -------- -----Y-Y --YYY-
+RemoveAppAccessTokenCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RemoveAppAccessTokenCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 RemoveRoleFromTeamCommand | naming nothing                                       : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 RemoveRoleFromTeamCommand | Shop in Test                                         : YYYYYYYY YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 RemoveRoleFromTeamCommand | the other space                                      : xxxxxxxY xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x -YxxY-

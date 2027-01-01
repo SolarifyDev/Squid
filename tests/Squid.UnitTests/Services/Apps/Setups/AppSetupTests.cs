@@ -12,6 +12,7 @@ using Squid.Api.Errors;
 using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Apps.Setups;
+using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.Git;
 using Squid.Core.Services.Git.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn;
@@ -47,7 +48,7 @@ public class AppSetupTests
         var store = new Mock<IAppSetupStore>();
         store.Setup(s => s.WakeByTaskAsync(42, It.IsAny<CancellationToken>())).ThrowsAsync(new NpgsqlException("gone"));
 
-        await new AppSetupMaintenance(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IAppSetupQueue>(), null).ContinueAfterTaskAsync(42, CancellationToken.None);
+        await new AppSetupMaintenance(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IAppSetupQueue>(), Mock.Of<IAppSourceStore>(), null).ContinueAfterTaskAsync(42, CancellationToken.None);
 
         store.VerifyAll();
     }
@@ -58,7 +59,7 @@ public class AppSetupTests
     {
         Permissions(typeof(StartAppSetupCommand)).ShouldBe(Permissions(typeof(PublishAppCommand)), ignoreOrder: true);
         Fields(typeof(PublishAppCommand)).Except(Fields(typeof(StartAppSetupCommand))).ShouldBe([$"{nameof(PublishAppCommand.SeenDeploymentId)} {typeof(int?)} "], "a run looks itself, at the moment it is started");
-        Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).ShouldHaveSingleItem().ShouldStartWith(nameof(StartAppSetupCommand.SourceAddress));
+        Fields(typeof(StartAppSetupCommand)).Except(Fields(typeof(PublishAppCommand))).Select(f => f.Split(' ')[0]).ShouldBe([nameof(StartAppSetupCommand.SourceAddress), nameof(StartAppSetupCommand.AccessToken), nameof(StartAppSetupCommand.AccessTokenUser)], ignoreOrder: true);
     }
 
     // Every list and the live stream load the whole run: what it keeps for the app must not come along. Only whether there were some is told, which is a yes or no.
@@ -230,6 +231,76 @@ public class AppSetupTests
         AppSetupSources.Of(null).ShouldBeNull();
     }
 
+    // The mark is what keeps a value out of the log, the audit, the API description and a plan.
+    [Theory]
+    [InlineData(nameof(StartAppSetupCommand.AccessToken))]
+    [InlineData(nameof(StartAppSetupCommand.AccessTokenUser))]
+    public void TheAccessToken_IsMarkedAsASecret(string field) => typeof(StartAppSetupCommand).GetProperty(field)!.GetCustomAttribute<SecretFieldAttribute>().ShouldNotBeNull();
+
+    // Whatever loads a run or an app may show it.
+    [Theory]
+    [InlineData(typeof(AppSetupRun))]
+    [InlineData(typeof(AppSetupDto))]
+    [InlineData(typeof(AppSetupSourceDto))]
+    public void ARun_HasNoPropertyForItsAccessToken(Type run) => run.GetProperties().ShouldAllBe(p => !p.Name.Contains("Token"));
+
+    [Fact]
+    public void AnApp_SaysOnlyThatThereIsAToken() => typeof(AppSourceDto).GetProperties().Where(p => p.Name.Contains("Token")).Select(p => (p.Name, p.PropertyType))
+        .ShouldBe([("HasAccessToken", typeof(bool)), ("AccessTokenDate", typeof(DateTimeOffset?)), ("AccessTokenRefusedDate", typeof(DateTimeOffset?))]);
+
+    [Theory]
+    [InlineData("ghp_abc", null, true)]
+    [InlineData(" ghp_abc\n", null, true)]
+    [InlineData("ghp_abc", "gitlab+deploy-token-1", true)]
+    [InlineData("", null, false)]
+    [InlineData("  ", null, false)]
+    [InlineData("hunter2 hunter2", null, false)]
+    [InlineData("hunter2\r\nX-Other: 1", null, false)]
+    [InlineData("hünter2", null, false)]
+    [InlineData("long", null, false)]
+    [InlineData("hunter2", "amy:x", false)]
+    [InlineData("hunter2", "", false)]
+    [InlineData(null, "amy", false)]
+    public async Task AnAccessToken_IsOneWord_AndNoRefusalRepeatsIt(string token, string user, bool isValid)
+    {
+        if (token == "long") token = new string('x', 4097);
+
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { SourceAddress = "https://github.com/acme/shop", AccessToken = token, AccessTokenUser = user });
+
+        start.IsValid.ShouldBe(isValid);
+        start.Errors.ShouldAllBe(e => !e.ErrorMessage.Contains("hunter2") && !e.ErrorMessage.Contains("xxx") && !e.ErrorMessage.Contains("amy"));
+    }
+
+    [Fact]
+    public async Task AnAccessToken_GoesOnlyWithAnAddress()
+    {
+        var start = await new StartAppSetupCommandValidator().ValidateAsync(new StartAppSetupCommand { PackageId = "Acme", Version = "1.0", AccessToken = "abc" });
+
+        start.Errors.ShouldHaveSingleItem().PropertyName.ShouldBe(nameof(StartAppSetupCommand.AccessToken));
+    }
+
+    // What a token is for: the page does not matter, the host, its port and the repository do.
+    [Theory]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b.git", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b/-/tree/next/web", true)]
+    [InlineData("https://gitlab.com/a/b", "https://GitLab.com./a/b/", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com:443/a/b", true)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com:8443/a/b", false)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/c", false)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/B", false)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com/a/b/c", false)]
+    [InlineData("https://gitlab.com/a/b", "https://gitlab.com.evil.test/a/b", false)]
+    [InlineData("https://github.com/a/b", "https://github.com/a/b/tree/main/web", true)]
+    public void AToken_IsForOneRepository(string one, string other, bool isSame) => (AppSourcePlace.Of(one).Repository == AppSourcePlace.Of(other).Repository).ShouldBe(isSame);
+
+    [Theory]
+    [InlineData("https://github.com/a/b", "oauth2")]
+    [InlineData("https://gitlab.example.com/a/b", "oauth2")]
+    [InlineData("https://gitee.com/a/b", "oauth2")]
+    [InlineData("https://bitbucket.org/a/b", "x-token-auth")]
+    public void AToken_GoesWithTheNameItsHostTakes(string repository, string expected) => GitTokenUsers.For(repository).ShouldBe(expected);
+
     [Theory]
     [InlineData("https://github.com/acme/shop", "shop")]
     [InlineData("https://github.com/acme/Shop.js.git", "Shop.js")]
@@ -285,7 +356,7 @@ public class AppSetupTests
         var people = new Mock<IActingPersonRunner>(MockBehavior.Strict);
         store.Setup(s => s.BeginPublishAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         store.Setup(s => s.ReadVariablesAsync(7, 3, It.IsAny<CancellationToken>())).ReturnsAsync((false, null));
-        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), Mock.Of<IServerTaskDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<IAppSetupRepairer>(), Mock.Of<ISquidBackgroundJobClient>(), new AppSetupSetting());
+        var publisher = new AppSetupPublisher(store.Object, Mock.Of<IAppSetupDataProvider>(), Mock.Of<IPublishedProjectDataProvider>(), Mock.Of<IServerTaskDataProvider>(), people.Object, Mock.Of<IAppSetupVariables>(), Mock.Of<IAppSetupRepairer>(), Mock.Of<IAppSourceService>(), Mock.Of<ISquidBackgroundJobClient>(), new AppSetupSetting());
 
         (await publisher.PublishAsync(new AppSetupState(new AppSetupRun { Id = 7, SpaceId = 1, PackageId = "Acme", CreatedDate = DateTimeOffset.UtcNow }, null), 3, CancellationToken.None)).ShouldBeNull();
 

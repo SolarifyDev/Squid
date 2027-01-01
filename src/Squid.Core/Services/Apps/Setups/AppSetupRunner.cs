@@ -94,6 +94,13 @@ public sealed class AppSetupRunner(IAppSetupStore store, IAppSetupDataProvider d
         if (ex is ReleaseWithoutSettingsException without) return AppSetupOutcome.Failed(AppSetupResultCodes.ReleaseWithoutSettings, without.Missing);
         if (ex is PackageScriptsNotRunException scripts) return AppSetupOutcome.Failed(AppSetupResultCodes.PackageScriptsNotRun, scripts.FileNames);
 
+        if (ex is AppSourceAccessException access)
+        {
+            Log.Information("App setup: run {RunId} could not read its repository ({Code})", runId, access.Code);
+
+            return AppSetupOutcome.Failed(access.Code, access.Message);
+        }
+
         if (ex is GitSourceException or AppSetupSourceEmptyException)
         {
             Log.Information("App setup: run {RunId} found nothing to publish at its address ({Reason})", runId, (ex as GitSourceException)?.Kind.ToString() ?? "Empty");

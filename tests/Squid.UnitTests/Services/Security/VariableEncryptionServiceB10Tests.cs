@@ -103,7 +103,8 @@ public sealed class VariableEncryptionServiceB10Tests
             EncryptionPurposes.PackageStore,
             EncryptionPurposes.SecretSlot,
             EncryptionPurposes.ServerSecret,
-            EncryptionPurposes.AssistantModel
+            EncryptionPurposes.AssistantModel,
+            EncryptionPurposes.AppSourceToken
         })
         {
             var ctx = new EncryptionContext(purpose, 0);

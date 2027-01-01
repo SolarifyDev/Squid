@@ -1,5 +1,6 @@
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Services.Apps.Exceptions;
+using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.Identity.Acting;
@@ -26,7 +27,7 @@ public interface IAppSetupPublisher : IScopedDependency
     Task<AppSetupOutcome> PublishAsync(AppSetupState state, int claim, CancellationToken ct);
 }
 
-public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, IAppSetupVariables variables, IAppSetupRepairer repairer, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
+public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvider data, IPublishedProjectDataProvider projects, IServerTaskDataProvider tasks, IActingPersonRunner people, IAppSetupVariables variables, IAppSetupRepairer repairer, IAppSourceService appSources, ISquidBackgroundJobClient jobs, AppSetupSetting setting) : IAppSetupPublisher
 {
     private const int MaxNames = 5;
 
@@ -116,7 +117,11 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
     private async Task WaitAsync(AppSetupState state, int claim, AppSetupDeployment deployment, CancellationToken ct)
     {
         await repairer.KeepTraceAsync(state, deployment.ProjectId, ct).ConfigureAwait(false);
-        await store.WaitForDeploymentAsync(state.Run.Id, claim, deployment, ct).ConfigureAwait(false);
+
+        var change = await store.WaitForDeploymentAsync(state.Run.Id, claim, deployment with { Place = AppSourcePlace.Of(AppSetupSources.Read(state.Run.Source)?.Address) }, ct).ConfigureAwait(false);
+
+        // Not on the holder's token, which may end now that nobody holds the run.
+        await appSources.KeepTraceAsync(state.Run.SpaceId, deployment.ProjectId, change, state.Run.UserId, CancellationToken.None).ConfigureAwait(false);
     }
 
     // A new app this run was making when it was interrupted: made after the run was started, by the same person. Any other one is left to publishing, which refuses a package that is an app already.

@@ -1,3 +1,4 @@
+using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Settings.Apps;
 using Squid.Message.Models.Deployments.Runbook;
 
@@ -14,7 +15,7 @@ public interface IAppSetupMaintenance : IScopedDependency
     Task DeleteFinishedAsync(CancellationToken ct);
 }
 
-public sealed class AppSetupMaintenance(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, AppSetupSetting setting) : IAppSetupMaintenance
+public sealed class AppSetupMaintenance(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSourceStore sources, AppSetupSetting setting) : IAppSetupMaintenance
 {
     private const int DuePerSweep = 200;
 
@@ -25,6 +26,8 @@ public sealed class AppSetupMaintenance(IAppSetupStore store, IAppSetupDataProvi
     {
         await store.EndInterruptedAsync(setting.MaxFailures, ct).ConfigureAwait(false);
         await store.WakeAllAsync(ct).ConfigureAwait(false);
+        await sources.EmptyFinishedAsync(ct).ConfigureAwait(false);
+        await sources.DeleteUnusedAsync(setting.KeepUnusedSource, ct).ConfigureAwait(false);
 
         foreach (var runId in await store.FindDueAsync(DuePerSweep, ct).ConfigureAwait(false)) queue.Continue(runId);
     }

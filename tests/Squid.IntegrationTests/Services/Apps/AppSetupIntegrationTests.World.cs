@@ -10,6 +10,7 @@ using Squid.Core.Persistence.Entities.Account;
 using Squid.Core.Persistence.Entities.Apps;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Apps.Setups;
+using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.Errors;
 using Squid.Core.Services.Events;
 using Squid.Core.Services.Authorization;
@@ -452,7 +453,7 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             return inner.ReleaseAsync(runId, claim, failed);
         }
 
-        public async Task<bool> KeepFetchedAsync(int runId, int claim, AppSetupFetched fetched, CancellationToken ct)
+        public async Task<AppSourceTokenChange?> KeepFetchedAsync(int runId, int claim, AppSetupFetched fetched, CancellationToken ct)
         {
             await server.ReachAsync("source stored", ct);
 
@@ -485,11 +486,15 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
             return begun;
         }
 
-        public async Task WaitForDeploymentAsync(int runId, int claim, AppSetupDeployment deployment, CancellationToken ct)
+        public async Task<AppSourceTokenChange> WaitForDeploymentAsync(int runId, int claim, AppSetupDeployment deployment, CancellationToken ct)
         {
             await server.ReachAsync("deployment made", ct);
-            await inner.WaitForDeploymentAsync(runId, claim, deployment, ct);
+
+            var change = await inner.WaitForDeploymentAsync(runId, claim, deployment, ct);
+
             await server.ReachAsync("waiting", ct);
+
+            return change;
         }
 
         public async Task<bool> RepairAsync(int runId, int claim, AppSetupRepair repair, CancellationToken ct)

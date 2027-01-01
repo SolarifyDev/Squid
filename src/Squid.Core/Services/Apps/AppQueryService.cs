@@ -1,5 +1,6 @@
 using System.Globalization;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
+using Squid.Core.Services.Apps.Sources;
 using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity;
@@ -26,7 +27,7 @@ public interface IAppQueryService : IScopedDependency
     Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct);
 }
 
-public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement, IAppPackageGuard packages, IAuthorizationService authorization, ICurrentUser currentUser) : IAppQueryService
+public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement, IAppPackageGuard packages, IAppSourceService sources, IAuthorizationService authorization, ICurrentUser currentUser) : IAppQueryService
 {
     public const int MaxVersions = 30;
 
@@ -66,6 +67,7 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
 
         app.UploadRefusal = await packages.FindRefusalAsync(project, ct).ConfigureAwait(false);
         app.CanUpload = app.UploadRefusal == null;
+        app.Source = await sources.FindAsync(project.Id, ct).ConfigureAwait(false);
     }
 
     // As the upload itself is authorized.

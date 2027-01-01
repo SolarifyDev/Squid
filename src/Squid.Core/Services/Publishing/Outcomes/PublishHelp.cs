@@ -43,6 +43,8 @@ public static class PublishHelp
         [AppSetupResultCodes.PublicValuesNotConfirmed] = new(Publisher, Answer, NewVersion) { Fields = ["confirmedPublicNames"] },
         [AppSetupResultCodes.ReleaseWithoutSettings] = new(Publisher, NewVersion),
         [AppSetupResultCodes.SourceUnusable] = new(Publisher, ChangeField, Retry) { Fields = ["sourceAddress"] },
+        [AppSetupResultCodes.SourceNeedsToken] = new(Publisher, ChangeField) { Fields = ["accessToken", "sourceAddress"] },
+        [AppSetupResultCodes.SourceTokenRefused] = new(Publisher, ChangeField, Retry) { Fields = ["accessToken", "sourceAddress"] },
         [AppSetupResultCodes.UnexpectedError] = new(Administrator, Retry, AskAdmin),
         [AppSetupResultCodes.AccessLost] = new(Administrator, AskAdmin),
         // Not shown for an app that exists: the publish that overtook the run is newer, and only the newest has help. The app's page shows what is there now.

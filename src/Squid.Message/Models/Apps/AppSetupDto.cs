@@ -111,6 +111,12 @@ public static class AppSetupResultCodes
     /// <summary>What it was to publish could not be fetched, or there is nothing in it; the detail says why, in words for the person.</summary>
     public const string SourceUnusable = "source_unusable";
 
+    /// <summary>The repository does not exist or is private, which hosts do not tell apart, and Squid has no access token for it.</summary>
+    public const string SourceNeedsToken = "source_needs_token";
+
+    /// <summary>The host did not accept the access token for this repository, or Squid can no longer read the one it kept.</summary>
+    public const string SourceTokenRefused = "source_token_refused";
+
     /// <summary>Squid itself failed in a way that trying again does not help; what happened is in its log.</summary>
     public const string UnexpectedError = "unexpected_error";
 

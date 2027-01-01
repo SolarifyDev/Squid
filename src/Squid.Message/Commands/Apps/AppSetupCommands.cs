@@ -41,11 +41,22 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     public string Version { get; set; }
 
     /// <summary>
-    /// Instead of a version: the https address of a public repository, or of the page of a folder in it, as copied from the browser. What it holds now is stored as a new version and published. For a new app this
+    /// Instead of a version: the https address of a repository, or of the page of a folder in it, as copied from the browser. What it holds now is stored as a new version and published. For a new app this
     /// needs the permission to edit the space's packages. Marked as a secret because people paste addresses with a password in them; that part is dropped and never stored.
     /// </summary>
     [SecretField]
     public string SourceAddress { get; set; }
+
+    /// <summary>
+    /// Optional, for a private repository: an access token that may read it. Give it once: when the host accepts it, it is kept encrypted for this app and this repository, and used again when it is left out. It is never shown
+    /// again, and <c>DELETE apps/{projectId}/source/access-token</c> removes it. One that works is replaced only by another one that works.
+    /// </summary>
+    [SecretField]
+    public string AccessToken { get; set; }
+
+    /// <summary>Optional, with <see cref="AccessToken"/>: its user name, for a token that belongs to one, such as a GitLab deploy token.</summary>
+    [SecretField]
+    public string AccessTokenUser { get; set; }
 
     /// <summary>Optional: the port the app listens on, when it is not the one its package declares.</summary>
     public int? ContainerPort { get; set; }

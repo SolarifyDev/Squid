@@ -40,6 +40,7 @@ public class HumanOnlyMessagesGuardTests
         "ListAssistantConversationsRequest",
         "ListAssistantRunnersRequest",
         "RejectPlanCommand",
+        "RemoveAppAccessTokenCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
         "RequestPackageAdviceCommand",
