@@ -58,6 +58,55 @@ public partial class AppSetupIntegrationTests
         (await AppOfAsync(world, first.Run.ProjectId.Value)).Parts[0].Port.ShouldBe(expected);
     }
 
+    private async Task<(World World, AppSetupState Second)> ChangePartsAsync(List<AppPart> before, Action<StartAppSetupCommand> change)
+    {
+        var (world, first) = await PublishedAppRunAsync(c => (c.Parts, c.ContainerPort, c.HealthPath) = (before, before == null ? 8080 : null, before == null ? "/up" : null));
+
+        await FinishAsync(first);
+        await GoOnAsync();
+
+        return (world, await RunAgainAsync(world, first.Run.ProjectId.Value, "1.0.1", change: change));
+    }
+
+    [Fact]
+    public async Task WhatTheListNoLongerSays_IsTakenAway()
+    {
+        var (world, second) = await ChangePartsAsync([Api(healthPath: "/up"), Worker], c => c.Parts = [Api(), Worker]);
+
+        (await InputAsync(second, PlanInputNames.HealthPath)).ShouldBeNullOrEmpty();
+        (await AppOfAsync(world, second.Run.ProjectId.Value)).Parts[0].HealthPath.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AnotherPublicPartWithoutAPort_IsRefused_AndDoesNotGetThePortOfTheOneBefore()
+    {
+        var (world, second) = await ChangePartsAsync([Api(), Worker], c => c.Parts = [Api() with { Public = false }, Worker with { Public = true }]);
+
+        second.Run.Status.ShouldBe(AppSetupStatus.Failed);
+        second.Run.ResultDetail.ShouldContain("worker");
+        (await AppOfAsync(world, second.Run.ProjectId.Value)).ContainerPort.ShouldBe(8080, "a refused publish changes nothing");
+    }
+
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData(9100, "9100")]
+    public async Task OneProgramAgain_DoesNotKeepThePortOfAPart(int? named, string expected)
+    {
+        var (_, second) = await ChangePartsAsync([Api(), Worker], c => (c.Parts, c.ContainerPort) = ([], named));
+
+        (await InputAsync(second, PlanInputNames.ContainerPort) ?? string.Empty).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAppThatNeverHadParts_KeepsItsPortAndPage(bool saysOneProgram)
+    {
+        var (_, second) = await ChangePartsAsync(null, c => c.Parts = saysOneProgram ? [] : null);
+
+        (await InputAsync(second, PlanInputNames.ContainerPort), await InputAsync(second, PlanInputNames.HealthPath)).ShouldBe(("8080", "/up"));
+    }
+
     [Fact]
     public async Task ARepairedPort_WinsOverTheListOfTheRun()
     {
