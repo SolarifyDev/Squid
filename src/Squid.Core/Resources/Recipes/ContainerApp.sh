@@ -493,7 +493,7 @@ swap_in() {
     SWAP_ACTIVE=0
     remove_container "$PREVIOUS_NAME"
     cleanup_images
-    report publishResult port "$HOST_PORT" host "$(machine_address)"
+    report publishResult port "$HOST_PORT" host "$(machine_address)"{{AlsoReported}}
     log "Deployed ${APP_NAME}: container '$CONTAINER_NAME' answers on port ${HOST_PORT}."
     return 0
   fi

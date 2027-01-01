@@ -127,7 +127,10 @@ public class RecipeCatalogGuardTests
         var declaration = Recipe(kind).Declaration;
 
         Actions(plan).Select(a => a.ActionType).Distinct().ShouldBe(declaration.ActionTypes, ignoreOrder: true);
-        plan.Inputs.Select(Shape).ShouldBe(declaration.Inputs.Select(Shape));
+
+        var ofThisOne = declaration.InputsOfSome.Where(i => plan.Inputs.Any(p => p.Name == i.Name));
+
+        plan.Inputs.Select(Shape).ShouldBe(declaration.Inputs.Concat(ofThisOne).Select(Shape));
     }
 
     [Theory]

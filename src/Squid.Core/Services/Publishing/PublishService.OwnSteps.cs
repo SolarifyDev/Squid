@@ -33,6 +33,8 @@ public sealed partial class PublishService
         if (!PartsOfApp.AreSame(_ctx.PartsBefore, _ctx.Parts))
             throw AppPartRules.Refused("the app's steps were changed by hand, so Squid cannot change the parts in them. Leave the parts out to publish it with the ones it has, or let Squid make the steps again");
 
+        EnsureKeptStepsHaveDockerfile();
+
         if (_ctx.Variables.PrefixesInEnvironment.Any(prefix => !_ctx.OwnSteps.Mention(prefix)))
             throw new RecipeInputInvalidException(AppVariableService.Field, $"the app's steps were changed by hand and do not give the app all of its variables. {AddItToTheSteps}");
 

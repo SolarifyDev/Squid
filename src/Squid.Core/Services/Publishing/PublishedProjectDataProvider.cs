@@ -43,7 +43,7 @@ public interface IPublishedProjectDataProvider : IScopedDependency
     /// <summary>The value of the project variable <see cref="UpsertEnvironmentVariableAsync"/> keeps for the environment; null when there is none.</summary>
     Task<string> FindEnvironmentVariableValueAsync(int variableSetId, string name, int environmentId, CancellationToken ct);
 
-    /// <summary>One entry for every action of this type in the process's steps that publishing owns: the value it has for the property, null when it has none.</summary>
+    /// <summary>One entry for every action of this type, or of any type when it is null, in the process's steps that publishing owns: the value it has for the property, null when it has none.</summary>
     Task<List<string>> OwnedActionPropertyValuesAsync(int processId, string actionType, string propertyName, CancellationToken ct);
 
     /// <summary>Has every package action publishing owns that does not say whether it runs the package's scripts say that it does not. Nothing else in the steps is changed.</summary>
@@ -151,7 +151,7 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
 
         return await (from step in repository.QueryNoTracking<DeploymentStep>(s => s.ProcessId == processId)
                       join owned in repository.QueryNoTracking<DeploymentStepProperty>(p => p.PropertyName == PublishedProjectMarker.OwnedStepProperty) on step.Id equals owned.StepId
-                      join action in repository.QueryNoTracking<DeploymentAction>(a => a.ActionType == actionType) on step.Id equals action.StepId
+                      join action in repository.QueryNoTracking<DeploymentAction>(a => actionType == null || a.ActionType == actionType) on step.Id equals action.StepId
                       select values.Where(p => p.ActionId == action.Id).Select(p => p.PropertyValue).FirstOrDefault()).ToListAsync(ct).ConfigureAwait(false);
     }
 

@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Core.Services.Publishing.Inspectors.Compose;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
@@ -76,6 +77,9 @@ public abstract class PublishRecipeDockerTest
 
         /// <summary>The parts it runs as; null for an app that never had any.</summary>
         public List<AppPart> Parts { get; set; }
+
+        /// <summary>The Dockerfile the app was given; null for an app that has none.</summary>
+        public string Dockerfile { get; set; }
 
         /// <summary>The variables of single parts.</summary>
         public Dictionary<(string Part, string Name), string> PartVariables { get; set; }
@@ -204,7 +208,7 @@ public abstract class PublishRecipeDockerTest
             AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts }, CancellationToken.None);
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts, Dockerfile = Dockerfile == null ? null : new AppDockerfileCheck().Check(Dockerfile) }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 

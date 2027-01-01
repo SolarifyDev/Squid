@@ -25,7 +25,10 @@ public sealed class PortInspector : IPackageInspector
         return Task.CompletedTask;
     }
 
-    private static bool IsInACommand(PackageInspectionContext context) => FilesWithCommands.SelectMany(context.TextsOf).Any(f => ManifestReader.Matches(Named, f.Text, Comment).Any());
+    private static bool IsInACommand(PackageInspectionContext context) => FilesWithCommands.SelectMany(context.TextsOf).Any(f => IsNamedIn(f.Text));
+
+    /// <summary>Whether a command in the text, such as a Dockerfile's, reads or sets the variable.</summary>
+    internal static bool IsNamedIn(string text) => ManifestReader.Matches(Named, text, Comment).Any();
 
     private static bool IsAVariable(PackageInspectionContext context) => VariablesInspector.Sources(context).SelectMany(s => s.Entries).Any(e => e.Name == Name);
 }

@@ -2,7 +2,7 @@
 # ---- The port the app is to listen on -----------------------------------------------------------------------------------
 # The project's files name PORT, so the app is told the port that is published. A PORT somebody gave the app is theirs, however it is written, and one the image sets is the
 # project's: it can be that of a second server behind the published one. Of an app of several parts only the public one has a port.
-IMAGE_SETS_PORT=1
+IMAGE_SETS_PORT={{ImageSetsPort}}
 
 # Asked of the image, because the one it starts from can set PORT too, and as soon as it is built: what is said while a container starts is not in the log.
 look_for_port_of_image() {

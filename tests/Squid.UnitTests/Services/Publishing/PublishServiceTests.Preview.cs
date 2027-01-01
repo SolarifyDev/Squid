@@ -49,7 +49,7 @@ public partial class PublishServiceTests
 
         _runningParts.Setup(p => p.FindLeftAloneAsync(It.IsAny<Project>(), It.IsAny<DeploymentProcessSnapshotDataDto>(), It.IsAny<PartsDestination>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => _partsLeftAloneOn);
 
-        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object, _snapshots.Object, _channels.Object, _storedScripts.Object, _runningParts.Object);
+        return new PublishPreviewReaders(new ActionTypeDescriptorRegistry([new DeployPackageActionTypeDescriptor(), new RunScriptActionTypeDescriptor(), new SecretKeyDescriptor()]), _environments.Object, _machines.Object, _lifecycles.Object, _progression.Object, _actions.Object, _actionProperties.Object, _snapshots.Object, _channels.Object, _storedScripts.Object, _runningParts.Object, new Squid.Core.Services.Publishing.AppDockerfiles.AppDockerfileCheck());
     }
 
     private readonly Mock<IRunningParts> _runningParts = new();

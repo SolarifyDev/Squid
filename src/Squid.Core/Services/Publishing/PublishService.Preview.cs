@@ -38,8 +38,10 @@ public sealed partial class PublishService
         await LoadProjectAsync(ct).ConfigureAwait(false);
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
+        await ChooseDockerfileAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
+        EnsureRecipeTakesDockerfile();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.GivenInputs);
@@ -63,7 +65,7 @@ public sealed partial class PublishService
     // The names given count here whoever calls: a preview confirms nothing.
     private async Task ShowPublicValuesAsync(CancellationToken ct)
     {
-        if (_ctx.Plan.Build == null) return;
+        if (!IsBuiltWithoutOwnDockerfile) return;
 
         var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
 
@@ -250,6 +252,8 @@ public sealed partial class PublishService
             Parts = _ctx.Parts == null ? null : PartsOfApp.Changes(_ctx.PartsBefore, _ctx.Parts),
             StoredPartVariables = _ctx.Variables.StoredForParts.Count == 0 ? null : _ctx.Variables.StoredForParts,
             Build = _ctx.Plan.Build,
+            TakesDockerfileAway = _ctx.Command.Dockerfile == "" && !string.IsNullOrEmpty(_ctx.DockerfileShaBefore),
+            LeavesDockerfileUnused = _ctx.Dockerfile != null && !IsDockerfileRecipe(_ctx.Recipe.Kind),
             PackageScripts = _ctx.PackageScripts,
             ChangedSteps = DescribeChangedSteps(),
             Release = DescribeRelease(),
