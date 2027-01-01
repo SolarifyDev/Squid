@@ -91,7 +91,9 @@ public sealed class OctopusKubernetesDeployContainersActionMapper : IOctopusImpo
             ]),
         StringComparer.OrdinalIgnoreCase);
 
-    public string OctopusActionType => "Octopus.KubernetesDeployContainers";
+    internal const string OctopusActionTypeName = "Octopus.KubernetesDeployContainers";
+
+    public string OctopusActionType => OctopusActionTypeName;
 
     public string SquidActionType => SpecialVariables.ActionTypes.KubernetesDeployContainers;
 
@@ -304,6 +306,16 @@ public sealed class OctopusKubernetesDeployContainersActionMapper : IOctopusImpo
 
         if (string.IsNullOrWhiteSpace(sourceFeedId))
             return;
+
+        if (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(sourceFeedId))
+        {
+            diagnostics.Add(OctopusImportKubernetesActionMapperSupport.Diagnostic(
+                OctopusImportCompatibilitySeverity.Blocker,
+                OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported,
+                OctopusBuiltInFeeds.ContainerBuiltInFeedMessage,
+                action));
+            return;
+        }
 
         if (OctopusImportKubernetesActionMapperSupport.TryResolveFeedId(sourceFeedId, context.IdMap, out var destinationFeedId))
         {

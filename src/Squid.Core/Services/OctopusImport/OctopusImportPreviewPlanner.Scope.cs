@@ -10,7 +10,8 @@ namespace Squid.Core.Services.OctopusImport;
 /// uses (<see cref="OctopusImportReferenceScope"/>) that Squid cannot write — an unsupported feed or account type, a
 /// library whose variables Squid cannot hold — is skipped with a reason instead of blocking every project, and so is
 /// an unused resource whose name matches several Squid resources. The same resource used by a project blocks in the
-/// preview, with the rule confirmation would apply. Octopus's built-in package repository is never imported.
+/// preview, with the rule confirmation would apply. Octopus's built-in package repository maps onto Squid's space built-in
+/// feed when referenced and is excluded when unused; its project-release feed has no Squid equivalent.
 /// Decided after "already imported" (which always wins) and before the create/reuse decision.
 /// </summary>
 public partial class OctopusImportPreviewPlanner
@@ -25,7 +26,18 @@ public partial class OctopusImportPreviewPlanner
 
         var referenced = context.IsReferenced(resource.SourceId);
 
-        if (IsBuiltInFeed(resource)) return referenced ? Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage)) : BuiltInFeedExcluded(resource);
+        if (IsBuiltInOrReservedFeed(resource))
+        {
+            if (OctopusBuiltInFeeds.HasSquidEquivalent(resource))
+                return referenced ? null : BuiltInFeedExcluded(resource);
+
+            if (!referenced) return BuiltInFeedExcluded(resource);
+
+            var feedType = resource.GetSource<OctopusFeedDto>()?.FeedType;
+            var message = OctopusBuiltInFeeds.BlockedMessage(resource.SourceId, feedType);
+
+            return Blocked(resource, new ScopeReason(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, message));
+        }
         if (IsReusedByName(resource, context)) return null;
         if (UnsupportedReason(resource) is { } reason) return referenced ? Blocked(resource, reason) : SkippedUnreferenced(resource, reason.Message);
         if (referenced) return null;
@@ -50,8 +62,10 @@ public partial class OctopusImportPreviewPlanner
         return context.IsScopeSkipped(ownerId) ? context.FindNode(ownerId) : null;
     }
 
-    private static bool IsBuiltInFeed(OctopusResourceNode resource)
-        => resource.Kind == OctopusResourceKind.Feed && OctopusBuiltInFeeds.IsBuiltInType(resource.GetSource<OctopusFeedDto>()?.FeedType);
+    private static bool IsBuiltInOrReservedFeed(OctopusResourceNode resource)
+        => resource.Kind == OctopusResourceKind.Feed
+           && (OctopusBuiltInFeeds.IsBuiltInType(resource.GetSource<OctopusFeedDto>()?.FeedType)
+               || OctopusBuiltInFeeds.IsBuiltInId(resource.SourceId));
 
     // One Squid resource with the same name is reused as-is: nothing is written, so nothing can block.
     private static bool IsReusedByName(OctopusResourceNode resource, PreviewPlanningContext context)

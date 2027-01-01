@@ -411,15 +411,31 @@ internal static class OctopusImportKubernetesActionMapperSupport
         if (idMap.TryGetDestinationId(sourceFeedId, OctopusResourceKind.Feed.ToString(), out destinationFeedId))
             return true;
 
-        var sourcePrefix = sourceFeedId.Trim();
-        var matches = idMap.Mappings
+        var trimmed = sourceFeedId.Trim();
+        var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
+        var canonicalMatches = idMap.Mappings
             .Where(m => string.Equals(m.SourceType, OctopusResourceKind.Feed.ToString(), StringComparison.OrdinalIgnoreCase)
-                        && m.SourceId.StartsWith($"{sourcePrefix}-", StringComparison.OrdinalIgnoreCase))
+                        && string.Equals(OctopusImportSourceIds.StripExportSuffix(m.SourceId?.Trim()), canonical, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        if (matches.Count == 1)
+        if (canonicalMatches.Count == 1)
         {
-            destinationFeedId = matches[0].DestinationId;
+            destinationFeedId = canonicalMatches[0].DestinationId;
+            return true;
+        }
+
+        if (canonicalMatches.Count > 1)
+            return false;
+
+        var prefixMatches = idMap.Mappings
+            .Where(m => string.Equals(m.SourceType, OctopusResourceKind.Feed.ToString(), StringComparison.OrdinalIgnoreCase)
+                        && m.SourceId.StartsWith($"{trimmed}-", StringComparison.OrdinalIgnoreCase)
+                        && !OctopusBuiltInFeeds.IsBuiltInId(m.SourceId))
+            .ToList();
+
+        if (prefixMatches.Count == 1)
+        {
+            destinationFeedId = prefixMatches[0].DestinationId;
             return true;
         }
 

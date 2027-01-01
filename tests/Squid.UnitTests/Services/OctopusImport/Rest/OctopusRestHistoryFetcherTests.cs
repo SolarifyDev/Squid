@@ -1099,6 +1099,7 @@ public sealed class OctopusRestHistoryFetcherTests : IDisposable
         details.Artifacts.ShouldHaveSingleItem().Filename.ShouldBe("report.txt");
         var release = graph.Resources.Single(r => r.SourceId == "Releases-1").GetSource<OctopusReleaseDto>();
         release.SelectedPackages.Single().ExtensionData[OctopusRestHistoryFetcher.FeedIdProperty].GetString().ShouldBe("Feeds-7");
+        release.SelectedPackages.Single().ExtensionData[OctopusRestHistoryFetcher.PackageIdProperty].GetString().ShouldBe("web");
         var deployment = graph.Resources.Single(r => r.SourceId == "Deployments-1").GetSource<OctopusDeploymentDto>();
         deployment.ExtensionData[OctopusRestHistoryFetcher.DeployedToMachineNamesProperty].Deserialize<string[]>().ShouldBe(["Machines-1", "Machines-9"], "no machine document was staged, so each machine keeps its id as its name");
     }

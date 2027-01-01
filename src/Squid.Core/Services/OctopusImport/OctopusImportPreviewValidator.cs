@@ -161,8 +161,25 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 if (plannedFeeds.HasPlannedDestination(sourceFeedId))
                     continue;
 
-                if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId))
-                    AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage);
+                var feedNode = plan.FindFeedNode(sourceFeedId);
+                var mapsToSquidBuiltIn = feedNode != null
+                    ? OctopusBuiltInFeeds.HasSquidEquivalent(feedNode)
+                    : OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(sourceFeedId);
+
+                if (mapsToSquidBuiltIn)
+                {
+                    if (!IsAlreadyBlockedWithCode(plan, feedNode, OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing))
+                        AddReferenceDiagnostic(result, releaseResource, OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing, OctopusBuiltInFeeds.EquivalentMissingMessage);
+                }
+                else if (OctopusBuiltInFeeds.IsBuiltInId(sourceFeedId) || OctopusBuiltInFeeds.IsBuiltInType(feedNode?.GetSource<OctopusFeedDto>()?.FeedType))
+                {
+                    if (!IsAlreadyBlockedWithCode(plan, feedNode, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced))
+                        AddReferenceDiagnostic(
+                            result,
+                            releaseResource,
+                            OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced,
+                            OctopusBuiltInFeeds.BlockedMessage(feedNode?.SourceId ?? sourceFeedId, feedNode?.GetSource<OctopusFeedDto>()?.FeedType));
+                }
                 else
                     AddReferenceDiagnostic(
                         result,
@@ -402,13 +419,38 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                 continue;
             }
 
-            if (IsMissingBuiltInFeed(reference, plan))
+            if (IsHelmUsingBuiltInFeed(source, reference))
             {
-                AddReferenceDiagnostic(result, source, OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, OctopusBuiltInFeeds.ReferencedMessage);
+                AddReferenceDiagnostic(
+                    result,
+                    source,
+                    Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported,
+                    OctopusBuiltInFeeds.HelmBuiltInFeedMessage);
                 continue;
             }
 
-            if (reference.IsRequired && !selectedResources.ContainsKey(reference.ToSourceId) && !plan.IsPriorMapped(reference))
+            if (IsKubernetesContainerUsingBuiltInFeed(source, reference))
+            {
+                AddReferenceDiagnostic(
+                    result,
+                    source,
+                    Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported,
+                    OctopusBuiltInFeeds.ContainerBuiltInFeedMessage);
+                continue;
+            }
+
+            if (IsMissingBuiltInFeed(reference, plan))
+            {
+                var isBuiltInPackageRepository = OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId);
+                AddReferenceDiagnostic(
+                    result,
+                    source,
+                    isBuiltInPackageRepository ? OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing : OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced,
+                    isBuiltInPackageRepository ? OctopusBuiltInFeeds.EquivalentMissingMessage : OctopusBuiltInFeeds.ReferencedMessage);
+                continue;
+            }
+
+            if (reference.IsRequired && !selectedResources.ContainsKey(reference.ToSourceId) && !HasActiveMatchingFeed(reference, plan) && !plan.IsPriorMapped(reference))
             {
                 AddReferenceDiagnostic(
                     result,
@@ -419,9 +461,31 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
         }
     }
 
+    private static bool IsHelmUsingBuiltInFeed(OctopusResourceNode source, OctopusResourceReference reference)
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && source.Kind == OctopusResourceKind.DeploymentAction
+           && OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId)
+           && string.Equals(source.GetSource<OctopusDeploymentActionDto>()?.ActionType?.Trim(), Mapping.Actions.OctopusHelmChartUpgradeActionMapper.OctopusActionTypeName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsKubernetesContainerUsingBuiltInFeed(OctopusResourceNode source, OctopusResourceReference reference)
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && source.Kind == OctopusResourceKind.DeploymentAction
+           && OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(reference.ToSourceId)
+           && string.Equals(source.GetSource<OctopusDeploymentActionDto>()?.ActionType?.Trim(), Mapping.Actions.OctopusKubernetesDeployContainersActionMapper.OctopusActionTypeName, StringComparison.OrdinalIgnoreCase);
+
     // The REST source never carries Octopus's built-in repository, so a step that uses it is named for what it is.
     private static bool IsMissingBuiltInFeed(OctopusResourceReference reference, ValidationPlan plan)
-        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed && OctopusBuiltInFeeds.IsBuiltInId(reference.ToSourceId) && !plan.Selected.ContainsKey(reference.ToSourceId) && !plan.IsPriorMapped(reference);
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && OctopusBuiltInFeeds.IsBuiltInId(reference.ToSourceId)
+           && !plan.Selected.ContainsKey(reference.ToSourceId)
+           && !HasActiveMatchingFeed(reference, plan)
+           && !plan.IsPriorMapped(reference);
+
+    private static bool HasActiveMatchingFeed(OctopusResourceReference reference, ValidationPlan plan)
+        => reference.ReferenceKind == OctopusResourceReferenceKind.Feed
+           && plan.FindFeedNode(reference.ToSourceId) is { } feedNode
+           && plan.Selected.ContainsKey(feedNode.SourceId)
+           && plan.PreviewAction(feedNode.SourceId) != OctopusImportPreviewAction.Skip;
 
     private static void ValidateReuse(
         IReadOnlyDictionary<string, OctopusImportResourceConflict> conflictsBySourceId,
@@ -519,6 +583,25 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
         public OctopusResourceNode FindResource(string sourceId)
             => sourceId != null && Current.TryGetValue(sourceId, out var resource) ? resource : null;
 
+        public OctopusResourceNode FindFeedNode(string sourceFeedId)
+        {
+            if (string.IsNullOrWhiteSpace(sourceFeedId))
+                return null;
+
+            var trimmed = sourceFeedId.Trim();
+            if (Current.TryGetValue(trimmed, out var exact) && exact.Kind == OctopusResourceKind.Feed)
+                return exact;
+
+            var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
+            var suffixMatches = Current.Values
+                .Where(r => r.Kind == OctopusResourceKind.Feed
+                            && r.SourceId != null
+                            && string.Equals(OctopusImportSourceIds.StripExportSuffix(r.SourceId.Trim()), canonical, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            return suffixMatches.Count == 1 ? suffixMatches[0] : null;
+        }
+
         public OctopusImportPreviewAction? PreviewAction(string sourceId)
             => sourceId != null && Previews.TryGetValue(sourceId, out var preview) ? preview.PreviewAction : null;
 
@@ -540,6 +623,12 @@ public partial class OctopusImportPreviewValidator : IOctopusImportPreviewValida
                && PreviewAction(sourceId) is { } action
                && OctopusImportPreviewActions.ResolvesToDestination(action);
     }
+
+    private static bool IsAlreadyBlockedWithCode(ValidationPlan plan, OctopusResourceNode feedNode, string code)
+        => feedNode != null
+           && plan.Previews.TryGetValue(feedNode.SourceId, out var preview)
+           && preview.PreviewAction == OctopusImportPreviewAction.Blocked
+           && preview.Diagnostics.Any(d => d.Severity == OctopusImportCompatibilitySeverity.Blocker && string.Equals(d.Code, code, StringComparison.OrdinalIgnoreCase));
 
     private static void AddReferenceDiagnostic(
         OctopusImportValidationResultDto result,

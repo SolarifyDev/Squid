@@ -203,6 +203,12 @@ internal sealed class OctopusImportScenario
         return this;
     }
 
+    public OctopusImportScenario ExistingBuiltInFeed(int id, string name = "Built-in feed")
+    {
+        _destination.Add(new OctopusImportDestinationResource(id, SpaceId, OctopusResourceKind.Feed, name, "builtin", DateTimeOffset.UtcNow.AddDays(-1)) { IsBuiltIn = true });
+        return this;
+    }
+
     /// <summary>A Squid channel of a destination project (one the user made by hand, or one an import made).</summary>
     public OctopusImportScenario ExistingChannel(int id, int projectId, string name)
     {

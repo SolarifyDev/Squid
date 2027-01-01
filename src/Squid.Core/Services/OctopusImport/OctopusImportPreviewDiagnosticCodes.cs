@@ -48,6 +48,8 @@ public static class OctopusImportPreviewDiagnosticCodes
     public const string UnsupportedResourcesDetected = "octopus.preview.unsupported_resources_detected";
     public const string BuiltInFeedExcluded = "octopus.preview.built_in_feed_excluded";
     public const string BuiltInFeedReferenced = "octopus.preview.built_in_feed_referenced";
+    public const string BuiltInFeedEquivalentMissing = "octopus.preview.built_in_feed_equivalent_missing";
+    public const string BuiltInFeedPackagesNotMigrated = "octopus.preview.built_in_feed_packages_not_migrated";
     public const string SecretWithheldByServer = "octopus.preview.secret_withheld_by_server";
     public const string ProjectNotChosen = "octopus.preview.project_not_chosen";
     public const string NotUsedByChosenProjects = "octopus.preview.not_used_by_chosen_projects";

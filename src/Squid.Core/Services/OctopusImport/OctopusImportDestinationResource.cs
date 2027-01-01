@@ -10,7 +10,7 @@ public sealed record OctopusImportDestinationResource(
     string Slug,
     DateTimeOffset LastModifiedDate)
 {
-    /// <summary>True for Squid built-in rows (only teams have them); built-in Octopus teams map onto these by identity, not by name.</summary>
+    /// <summary>True for Squid built-in rows (teams and each space's built-in package feed); Octopus built-ins map onto these by identity, not by name.</summary>
     public bool IsBuiltIn { get; init; }
 
     /// <summary>Current member count of a destination team (null for every other kind). Reusing a team grants approval to these members.</summary>

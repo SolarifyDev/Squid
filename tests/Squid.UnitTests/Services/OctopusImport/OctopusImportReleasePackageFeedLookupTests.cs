@@ -1,7 +1,9 @@
 using System.Collections;
 using System.Linq;
+using System.Text.Json;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Octopus;
+using Squid.Core.Services.OctopusImport.Rest;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.OctopusImport;
 
@@ -26,6 +28,7 @@ public class OctopusImportReleasePackageFeedLookupTests
     [Theory]
     [InlineData("Feeds-1", true)]                // exact
     [InlineData("feeds-1", true)]                // case-insensitive
+    [InlineData("Feeds-1-0123456789ABCDEF0123456789ABCDEF", true)] // suffixed reference against bare feed
     [InlineData("Feeds-2", true)]                // unique export-suffixed feed
     [InlineData(" Feeds-2 ", true)]              // prefix trimmed
     [InlineData("Feeds-3", false)]               // two suffixed feeds: ambiguous
@@ -33,6 +36,8 @@ public class OctopusImportReleasePackageFeedLookupTests
     [InlineData("Feeds-5", true)]                // already imported (destination known)
     [InlineData("Feeds-6", false)]               // reused without a destination id
     [InlineData("Feeds-7", true)]                // in the source map only
+    [InlineData("Feeds-8", false)]               // two 32-hex export-suffixed feeds: canonical collision
+    [InlineData("Feeds-8-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", false)] // suffixed query against canonical collision
     [InlineData("12", true)]                     // a Squid feed id
     [InlineData("Feeds", false)]                 // a prefix of several feeds
     [InlineData("", false)]
@@ -47,10 +52,31 @@ public class OctopusImportReleasePackageFeedLookupTests
             Feed("Feeds-4", OctopusImportPreviewAction.Skip),
             Feed("Feeds-5", OctopusImportPreviewAction.AlreadyImported, 55),
             Feed("Feeds-6", OctopusImportPreviewAction.AlreadyImported),
+            Feed("Feeds-8-0123456789ABCDEF0123456789ABCDEF", OctopusImportPreviewAction.Create),
+            Feed("Feeds-8-FEDCBA9876543210FEDCBA9876543210", OctopusImportPreviewAction.Create),
             new OctopusImportResourceResultDto { SourceId = "Projects-1", SourceType = "Project", PreviewAction = OctopusImportPreviewAction.Create });
         var prior = new OctopusImportPriorMappings(new Dictionary<(string Type, string Id), OctopusImportPriorMapping> { [("Feed", "Feeds-7")] = new(70, "Created", null, null) }, null);
 
         new OctopusImportPlannedFeedIndex(previews, prior).HasPlannedDestination(sourceFeedId).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void PlannedFeedIndex_BuiltInFeed_MatchesCanonicalSuffixWithoutPrefixLeaks()
+    {
+        const string suffixedBuiltIn = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+
+        var bareBuiltIn = new OctopusImportPlannedFeedIndex(Previews(Feed("feeds-builtin", OctopusImportPreviewAction.ReuseExisting, 99)));
+        bareBuiltIn.HasPlannedDestination("feeds-builtin").ShouldBeTrue();
+        bareBuiltIn.HasPlannedDestination(suffixedBuiltIn).ShouldBeTrue();
+        bareBuiltIn.HasPlannedDestination("feeds").ShouldBeFalse();
+
+        var suffixedIndex = new OctopusImportPlannedFeedIndex(Previews(Feed(suffixedBuiltIn, OctopusImportPreviewAction.ReuseExisting, 99)));
+        suffixedIndex.HasPlannedDestination("feeds-builtin").ShouldBeTrue();
+        suffixedIndex.HasPlannedDestination("feeds").ShouldBeFalse();
+
+        var projectReleaseIndex = new OctopusImportPlannedFeedIndex(Previews(Feed("feeds-builtin-releases", OctopusImportPreviewAction.ReuseExisting, 88)));
+        projectReleaseIndex.HasPlannedDestination("feeds-builtin").ShouldBeFalse();
+        projectReleaseIndex.HasPlannedDestination("feeds").ShouldBeFalse();
     }
 
     [Fact]
@@ -77,6 +103,100 @@ public class OctopusImportReleasePackageFeedLookupTests
         var release = new OctopusReleaseDto { Id = "Releases-1", ProjectId = projectId, ProjectDeploymentProcessSnapshotId = snapshotId };
 
         new OctopusImportReleasePackageFeedLookup(graph, current).GetSourceFeedId(release, Package()).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void GetPackageReferenceName_KeepsExplicitName_AndResolvesEmptyPrimaryPackageFromExtensionSnapshotCurrentAndLegacyProperties()
+    {
+        var snapshot = new OctopusDeploymentProcessDto
+        {
+            Id = "snapshot-1",
+            Steps =
+            [
+                new OctopusDeploymentStepDto
+                {
+                    Actions =
+                    [
+                        new OctopusDeploymentActionDto
+                        {
+                            Id = "Actions-1",
+                            Name = "Deploy",
+                            Packages =
+                            [
+                                new OctopusActionPackageDto { Name = "", PackageId = "MyApp.Snapshot", FeedId = "feeds-builtin" },
+                                new OctopusActionPackageDto { Name = "extra", PackageId = "MyApp.Extra", FeedId = "Feeds-1" }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        };
+        var current = new[]
+        {
+            Node("Actions-1", OctopusResourceKind.DeploymentAction, new OctopusDeploymentActionDto
+            {
+                Id = "Actions-1",
+                Name = "Deploy",
+                Packages = [new OctopusActionPackageDto { Name = "", PackageId = "MyApp.Current", FeedId = "feeds-builtin" }]
+            }),
+            Node("Actions-2", OctopusResourceKind.DeploymentAction, new OctopusDeploymentActionDto
+            {
+                Id = "Actions-2",
+                Name = "LegacyDeploy",
+                Properties = new Dictionary<string, string>
+                {
+                    ["Octopus.Action.Package.NuGetPackageId"] = "MyApp.Legacy",
+                    ["Octopus.Action.Package.NuGetFeedId"] = "feeds-builtin"
+                }
+            })
+        };
+        var lookup = new OctopusImportReleasePackageFeedLookup(Graph(Node("snapshot-1", OctopusResourceKind.DeploymentProcessSnapshot, snapshot)), current);
+        var withSnapshot = new OctopusReleaseDto { Id = "Releases-1", ProjectId = "Projects-1", ProjectDeploymentProcessSnapshotId = "snapshot-1" };
+        var withoutSnapshot = new OctopusReleaseDto { Id = "Releases-2", ProjectId = "Projects-1", ProjectDeploymentProcessSnapshotId = "snapshot-missing" };
+
+        lookup.GetPackageReferenceName(withSnapshot, new OctopusSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "extra", Version = "1.0.0" })
+            .ShouldBe("extra");
+        lookup.GetPackageReferenceName(withSnapshot, new OctopusSelectedPackageDto
+            {
+                ActionName = "Deploy",
+                PackageReferenceName = "",
+                Version = "1.0.0",
+                ExtensionData = new Dictionary<string, JsonElement> { [OctopusRestHistoryFetcher.PackageIdProperty] = JsonSerializer.SerializeToElement("MyApp.Stamped") }
+            })
+            .ShouldBe("MyApp.Stamped");
+        lookup.GetPackageReferenceName(withSnapshot, new OctopusSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "", Version = "1.0.0" })
+            .ShouldBe("MyApp.Snapshot");
+        lookup.GetSourceFeedId(withSnapshot, new OctopusSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "", Version = "1.0.0" })
+            .ShouldBe("feeds-builtin");
+        lookup.GetPackageReferenceName(withoutSnapshot, new OctopusSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "", Version = "1.0.0" })
+            .ShouldBe("MyApp.Current");
+        lookup.GetPackageReferenceName(withoutSnapshot, new OctopusSelectedPackageDto { ActionName = "LegacyDeploy", PackageReferenceName = "", Version = "1.0.0" })
+            .ShouldBe("MyApp.Legacy");
+        lookup.GetSourceFeedId(withoutSnapshot, new OctopusSelectedPackageDto { ActionName = "LegacyDeploy", PackageReferenceName = "", Version = "1.0.0" })
+            .ShouldBe("feeds-builtin");
+        lookup.GetPackageReferenceName(withoutSnapshot, new OctopusSelectedPackageDto { ActionName = "DeletedStep", PackageReferenceName = "", Version = "1.0.0" })
+            .ShouldBeNull();
+    }
+
+    [Fact]
+    public void FindActionPackage_MultipleUnnamedPackages_ReturnsNullWithoutAmbiguousPick()
+    {
+        var action = new OctopusDeploymentActionDto
+        {
+            Id = "Actions-1",
+            Name = "Deploy",
+            Packages =
+            [
+                new OctopusActionPackageDto { Name = "", PackageId = "MyApp.A", FeedId = "Feeds-1" },
+                new OctopusActionPackageDto { Name = "", PackageId = "MyApp.B", FeedId = "Feeds-2" }
+            ]
+        };
+        var lookup = new OctopusImportReleasePackageFeedLookup(Graph(), [Node("Actions-1", OctopusResourceKind.DeploymentAction, action)]);
+        var release = new OctopusReleaseDto { Id = "Releases-1", ProjectId = "Projects-1" };
+        var selected = new OctopusSelectedPackageDto { ActionName = "Deploy", PackageReferenceName = "", Version = "1.0.0" };
+
+        lookup.GetPackageReferenceName(release, selected).ShouldBeNull();
+        lookup.GetSourceFeedId(release, selected).ShouldBeNull();
     }
 
     private static int GraphReadsToValidate(int releaseCount)

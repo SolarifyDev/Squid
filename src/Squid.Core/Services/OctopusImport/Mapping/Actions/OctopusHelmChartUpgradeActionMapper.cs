@@ -11,7 +11,7 @@ namespace Squid.Core.Services.OctopusImport.Mapping.Actions;
 
 public sealed class OctopusHelmChartUpgradeActionMapper : IOctopusImportActionMapper
 {
-    private const string OctopusActionTypeName = "Octopus.HelmChartUpgrade";
+    internal const string OctopusActionTypeName = "Octopus.HelmChartUpgrade";
     private const string OctopusReleaseName = "Octopus.Action.Helm.ReleaseName";
     private const string OctopusNamespace = "Octopus.Action.Helm.Namespace";
     private const string OctopusChartDirectory = "Octopus.Action.Helm.ChartDirectory";
@@ -58,15 +58,27 @@ public sealed class OctopusHelmChartUpgradeActionMapper : IOctopusImportActionMa
         var model = OctopusImportKubernetesActionMapperSupport.CreateActionModel(action, SquidActionType);
 
         AddSimpleProperties(action, model.Properties);
-        OctopusImportPackageMapperSupport.AddPackageReferenceProperties(
-            model.Properties,
-            action,
-            context,
-            diagnostics,
-            $"Octopus Helm action '{action.Name}'",
-            missingFeedDiagnosticCode: OctopusImportActionMappingDiagnosticCodes.MissingFeedMapping,
-            diagnoseMultiplePackages: true,
-            multiplePackagesDiagnosticCode: OctopusImportActionMappingDiagnosticCodes.MultiplePackageReferencesUnsupported);
+        var packageReference = OctopusImportPackageMapperSupport.ResolvePackageReference(action);
+        if (OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(packageReference?.FeedId))
+        {
+            diagnostics.Add(OctopusImportPackageMapperSupport.Diagnostic(
+                OctopusImportCompatibilitySeverity.Blocker,
+                OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported,
+                OctopusBuiltInFeeds.HelmBuiltInFeedMessage,
+                action));
+        }
+        else
+        {
+            OctopusImportPackageMapperSupport.AddPackageReferenceProperties(
+                model.Properties,
+                action,
+                context,
+                diagnostics,
+                $"Octopus Helm action '{action.Name}'",
+                missingFeedDiagnosticCode: OctopusImportActionMappingDiagnosticCodes.MissingFeedMapping,
+                diagnoseMultiplePackages: true,
+                multiplePackagesDiagnosticCode: OctopusImportActionMappingDiagnosticCodes.MultiplePackageReferencesUnsupported);
+        }
         AddTemplateValuesSources(action, model.Properties, diagnostics);
         AddUnsupportedSourceDiagnostics(action, diagnostics);
         OctopusImportKubernetesActionMapperSupport.AddUnsupportedPropertyDiagnostics(action, SupportedProperties, diagnostics);

@@ -193,6 +193,14 @@ public static class OctopusImportBlockerSummaryBuilder
                 BuildResourceMessage(resources, "cannot be imported because Squid does not have a handler to run it."),
             OctopusImportPreviewDiagnosticCodes.BuiltInTeamEquivalentMissing =>
                 BuildResourceMessage(resources, "is an Octopus built-in team whose Squid built-in equivalent is missing from the destination."),
+            OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing =>
+                BuildResourceMessage(resources, "maps to this space's Squid built-in package feed, which is missing from the destination."),
+            OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced =>
+                BuildResourceMessage(resources, "references an Octopus built-in feed that Squid cannot import."),
+            OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported =>
+                BuildResourceMessage(resources, "uses Octopus's built-in feed for a Helm chart, which Squid's Helm step does not support."),
+            OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported =>
+                BuildResourceMessage(resources, "uses Octopus's built-in feed for a container image, which Squid's built-in feed does not support."),
             OctopusImportActionMappingDiagnosticCodes.MissingResponsibleTeamMapping =>
                 BuildResourceMessage(resources, "references a team that is not available in the destination."),
             OctopusImportActionMappingDiagnosticCodes.MissingFeedMapping or
@@ -312,6 +320,8 @@ public static class OctopusImportBlockerSummaryBuilder
                 => $"contain {value["contains ".Length..]}",
             var value when value.StartsWith("was ", StringComparison.OrdinalIgnoreCase)
                 => $"were {value["was ".Length..]}",
+            var value when value.StartsWith("maps ", StringComparison.OrdinalIgnoreCase)
+                => $"map {value["maps ".Length..]}",
             _ => suffix
         };
 

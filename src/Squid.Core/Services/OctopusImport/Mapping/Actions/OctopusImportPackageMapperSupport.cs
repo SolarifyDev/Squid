@@ -174,10 +174,27 @@ internal static class OctopusImportPackageMapperSupport
         if (string.IsNullOrWhiteSpace(sourceFeedId))
             return false;
 
-        return idMap.TryGetDestinationId(
-            sourceFeedId,
-            OctopusResourceKind.Feed.ToString(),
-            out destinationFeedId);
+        if (idMap.TryGetDestinationId(
+                sourceFeedId,
+                OctopusResourceKind.Feed.ToString(),
+                out destinationFeedId))
+        {
+            return true;
+        }
+
+        var canonical = OctopusImportSourceIds.StripExportSuffix(sourceFeedId.Trim());
+        var matches = idMap.Mappings
+            .Where(m => string.Equals(m.SourceType, OctopusResourceKind.Feed.ToString(), StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(OctopusImportSourceIds.StripExportSuffix(m.SourceId?.Trim()), canonical, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matches.Count == 1)
+        {
+            destinationFeedId = matches[0].DestinationId;
+            return true;
+        }
+
+        return false;
     }
 
     internal sealed record PackageReference(string PackageId, string FeedId, string Version);

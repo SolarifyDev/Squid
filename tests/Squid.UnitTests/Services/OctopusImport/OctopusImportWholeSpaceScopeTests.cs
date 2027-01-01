@@ -118,38 +118,521 @@ public class OctopusImportWholeSpaceScopeTests
         plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
     }
 
-    // A same-named Squid feed must not stand in for Octopus's built-in repository.
+    // A same-named external Squid feed must not stand in for Octopus's built-in repository.
     [Fact]
-    public async Task UsedBuiltInFeed_InTheSource_BlockedEvenWhenASquidFeedHasItsName()
+    public async Task UsedBuiltInFeed_InTheSource_BlockedWhenOnlyANamesakeExternalFeedExists()
     {
         var plan = await Space(PackageScriptAction("deploy-package", "feeds-builtin")).Feed("feeds-builtin", "Octopus Server (built-in)", "BuiltIn").Existing(OctopusResourceKind.Feed, 5, "Octopus Server (built-in)").PlanAsync();
 
         var feed = plan.Resource("feeds-builtin");
         feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
+        feed.Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing);
+        plan.BlocksConfirmation.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task UsedBuiltInFeed_ReusesSpaceBuiltInFeed_AndWarnsPackagesAreNotMigrated()
+    {
+        var plan = await Space(PackageScriptAction("deploy-package", "feeds-builtin"))
+            .Feed("feeds-builtin", "Octopus Server (built-in)", "BuiltIn")
+            .Existing(OctopusResourceKind.Feed, 5, "Octopus Server (built-in)")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        var feed = plan.Resource("feeds-builtin");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        feed.DestinationId.ShouldBe(99);
+        feed.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated && d.Severity == OctopusImportCompatibilitySeverity.Warning);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task UsedBuiltInProjectReleaseFeed_BlockedEvenWhenSquidBuiltInFeedExists()
+    {
+        var plan = await Space(PackageScriptAction("deploy-package", "feeds-builtin-releases"))
+            .Feed("feeds-builtin-releases", "Octopus Releases", "OctopusProject")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        var feed = plan.Resource("feeds-builtin-releases");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
         feed.Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced);
         plan.BlocksConfirmation.ShouldBeTrue();
     }
 
-    // The API source never carries the built-in repository: the step that uses it is blocked with what it is.
+    // A built-in package repository omitted from the source (e.g., REST) is synthesized and mapped when Squid's built-in feed exists,
+    // or blocked with BuiltInFeedEquivalentMissing when it is missing.
     [Theory]
     [InlineData("feeds-builtin")]
-    [InlineData("feeds-builtin-releases")]
     [InlineData("feeds-builtin-0123456789ABCDEF0123456789ABCDEF")]
-    public async Task UsedBuiltInFeed_AbsentFromTheSource_NamedNotUnresolved(string feedId)
+    public async Task UsedBuiltInFeed_AbsentFromTheSource_SynthesizedAndMappedOrBlocked(string feedId)
     {
-        var plan = await Space(PackageScriptAction("deploy-package", feedId)).PlanAsync();
+        var missing = await Space(PackageScriptAction("deploy-package", feedId)).PlanAsync();
+
+        var missingFeed = missing.Resource(feedId);
+        missingFeed.PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
+        missingFeed.Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing);
+        missingFeed.Diagnostics.Single().Message.ShouldBe(OctopusBuiltInFeeds.EquivalentMissingMessage);
+        missing.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
+
+        var present = await Space(PackageScriptAction("deploy-package", feedId)).ExistingBuiltInFeed(99).PlanAsync();
+
+        var mappedFeed = present.Resource(feedId);
+        mappedFeed.PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        mappedFeed.DestinationId.ShouldBe(99);
+        mappedFeed.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated && d.Severity == OctopusImportCompatibilitySeverity.Warning);
+        present.BlocksConfirmation.ShouldBeFalse(Describe(present));
+    }
+
+    // The project-release feed is omitted from the API source and has no Squid equivalent, so the step that uses it is refused by name.
+    [Fact]
+    public async Task UsedProjectReleaseFeed_AbsentFromTheSource_NamedNotUnresolved()
+    {
+        var plan = await Space(PackageScriptAction("deploy-package", "feeds-builtin-releases")).PlanAsync();
 
         plan.Validation.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced && d.Message == OctopusBuiltInFeeds.ReferencedMessage);
         plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
     }
 
     [Fact]
-    public async Task ReleasePullingFromTheBuiltInFeed_NamedNotUnmapped()
+    public async Task ReleasePullingFromTheBuiltInFeed_ReusesSpaceBuiltInFeed_WhenPresent()
     {
-        var plan = await Space().Channel("Channels-1", ProjectId, "Default").ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", "feeds-builtin").PlanAsync();
+        var plan = await Space()
+            .Channel("Channels-1", ProjectId, "Default")
+            .ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", "feeds-builtin")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        var feed = plan.Resource("feeds-builtin");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        feed.DestinationId.ShouldBe(99);
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced || d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task ReleasePullingFromTheProjectReleaseFeed_NamedNotUnmapped()
+    {
+        var plan = await Space().Channel("Channels-1", ProjectId, "Default").ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", "feeds-builtin-releases").PlanAsync();
 
         plan.Validation.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced && d.SourceId == "Releases-1");
         plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportConfirmationDiagnosticCodes.MissingReleasePackageFeedMapping);
+    }
+
+    [Fact]
+    public async Task BuiltInFeedIdWithOctopusProjectType_BlocksRootFeedWithoutDuplicatingOnReleases()
+    {
+        var plan = await Space()
+            .Feed("feeds-builtin", "Mismatched", "OctopusProject")
+            .Channel("Channels-1", ProjectId, "Default")
+            .ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", "feeds-builtin")
+            .PlanAsync();
+
+        plan.Resource("feeds-builtin").PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
+        plan.Resource("feeds-builtin").Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced);
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing);
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced && d.SourceId == "Releases-1");
+    }
+
+    [Fact]
+    public async Task BuiltInFeedIdWithNuGetType_BlockedNeverCreatesExternalFeed()
+    {
+        var plan = await Space(PackageScriptAction("deploy-package", "feeds-builtin"))
+            .Feed("feeds-builtin", "Tampered", "NuGet")
+            .PlanAsync();
+
+        var feed = plan.Resource("feeds-builtin");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
+        feed.Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced);
+        feed.Diagnostics.Single().Message.ShouldContain(OctopusBuiltInFeeds.NonStandardBuiltInMessage);
+        plan.BlocksConfirmation.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task MissingSquidBuiltInFeed_DoesNotDuplicateBlockerOnEveryRelease()
+    {
+        var plan = await Space()
+            .Channel("Channels-1", ProjectId, "Default")
+            .ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", "feeds-builtin")
+            .PlanAsync();
+
+        plan.Resource("feeds-builtin").PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
+        plan.Resource("feeds-builtin").Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing);
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing && d.SourceId == "Releases-1");
+        plan.BlocksConfirmation.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task SuffixedBuiltInFeedIdWithOctopusProjectType_PrefixMatchedWithoutEquivalentMissing()
+    {
+        const string suffixedId = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var plan = await Space(PackageScriptAction("deploy-package", suffixedId))
+            .Feed(suffixedId, "Mismatched", "OctopusProject")
+            .Channel("Channels-1", ProjectId, "Default")
+            .ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", "feeds-builtin")
+            .PlanAsync();
+
+        plan.Preview.Resources.Count(r => r.SourceType == "Feed").ShouldBe(1);
+        plan.Resource(suffixedId).PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
+        plan.Resource(suffixedId).Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced);
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing);
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced && d.SourceId == "Releases-1");
+    }
+
+    [Fact]
+    public async Task RepeatImport_StillWarnsBuiltInFeedPackagesNotMigrated()
+    {
+        var plan = await Space(PackageScriptAction("deploy-package", "feeds-builtin"))
+            .Feed("feeds-builtin", "Octopus Server (built-in)", "BuiltIn")
+            .ExistingBuiltInFeed(99)
+            .ExistingMapping(OctopusResourceKind.Feed, "feeds-builtin", 99)
+            .PlanAsync();
+
+        var feed = plan.Resource("feeds-builtin");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.AlreadyImported);
+        feed.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated && d.Severity == OctopusImportCompatibilitySeverity.Warning);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task NonStandardIdWithBuiltInType_ReportsNonStandardBuiltInMessage()
+    {
+        var plan = await Space(PackageScriptAction("deploy-package", "Feeds-99"))
+            .Feed("Feeds-99", "Custom built-in", "BuiltIn")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        var feed = plan.Resource("Feeds-99");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.Blocked);
+        feed.Diagnostics.Single().Code.ShouldBe(OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced);
+        feed.Diagnostics.Single().Message.ShouldContain(OctopusBuiltInFeeds.NonStandardBuiltInMessage);
+    }
+
+    [Fact]
+    public async Task RepeatImport_UnreferencedBuiltInFeed_DoesNotWarnPackagesNotMigrated()
+    {
+        var plan = await Space()
+            .Feed("feeds-builtin", "Octopus Server (built-in)", "BuiltIn")
+            .ExistingBuiltInFeed(99)
+            .ExistingMapping(OctopusResourceKind.Feed, "feeds-builtin", 99)
+            .PlanAsync();
+
+        var feed = plan.Resource("feeds-builtin");
+        feed.PreviewAction.ShouldBe(OctopusImportPreviewAction.AlreadyImported);
+        feed.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedPackagesNotMigrated);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task SingleBareReferenceToSuffixedBuiltInFeed_ReusesWithoutMissingFeedBlocker()
+    {
+        const string suffixedId = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var plan = await Space(PackageScriptAction("deploy-bare", "feeds-builtin"))
+            .Feed(suffixedId, "Octopus Server (built-in)", "BuiltIn")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        plan.Resource(suffixedId).PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        plan.Resource(suffixedId).DestinationId.ShouldBe(99);
+        plan.Validation.Diagnostics.ShouldNotContain(d =>
+            d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing
+            || d.Code == OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task SingleSuffixedReferenceToBareBuiltInFeed_ReusesWithoutMissingFeedBlocker()
+    {
+        const string suffixedId = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var plan = await Space(PackageScriptAction("deploy-suffixed", suffixedId))
+            .Feed("feeds-builtin", "Octopus Server (built-in)", "BuiltIn")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        plan.Resource("feeds-builtin").PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        plan.Resource("feeds-builtin").DestinationId.ShouldBe(99);
+        plan.Validation.Diagnostics.ShouldNotContain(d =>
+            d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing
+            || d.Code == OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task SingleBareReleaseReferenceToSuffixedBuiltInFeed_ReusesWithoutMissingFeedBlocker()
+    {
+        const string suffixedId = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var plan = await Space()
+            .Feed(suffixedId, "Octopus Server (built-in)", "BuiltIn")
+            .Channel("Channels-1", ProjectId, "Default")
+            .ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", "feeds-builtin")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        plan.Resource(suffixedId).PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        plan.Resource(suffixedId).DestinationId.ShouldBe(99);
+        plan.Validation.Diagnostics.ShouldNotContain(d =>
+            d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing
+            || d.Code == OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Theory]
+    [InlineData("Octopus.Action.Package.FeedId")]
+    [InlineData("Octopus.Action.Package.NuGetFeedId")]
+    public async Task ManualStepWithLeftoverDeletedFeedProperty_NotBlocked(string propertyName)
+    {
+        var manualAction = new
+        {
+            Id = "approve-1",
+            Name = "Approve",
+            ActionType = "Octopus.Manual",
+            Packages = Array.Empty<object>(),
+            Properties = new Dictionary<string, string>
+            {
+                ["Octopus.Action.Manual.Instructions"] = "Please approve",
+                [propertyName] = "Feeds-404"
+            }
+        };
+
+        var plan = await Space(manualAction).PlanAsync();
+
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task InlineScriptWithLeftoverNuGetFeedId_NotBlocked()
+    {
+        var inlineScript = new
+        {
+            Id = "script-1",
+            Name = "Run inline",
+            ActionType = "Octopus.Script",
+            Packages = Array.Empty<object>(),
+            Properties = new Dictionary<string, string>
+            {
+                ["Octopus.Action.Script.ScriptSource"] = "Inline",
+                ["Octopus.Action.Script.Syntax"] = "Bash",
+                ["Octopus.Action.Script.ScriptBody"] = "echo hi",
+                ["Octopus.Action.Package.NuGetFeedId"] = "Feeds-404"
+            }
+        };
+
+        var plan = await Space(inlineScript).PlanAsync();
+
+        plan.Validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.UnresolvedReference);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HelmStepUsingBuiltInFeed_BlockedEvenWhenSquidBuiltInFeedExists(bool viaLegacyProperty)
+    {
+        object helmAction = viaLegacyProperty
+            ? new
+            {
+                Id = "helm-1",
+                Name = "Upgrade chart",
+                ActionType = "Octopus.HelmChartUpgrade",
+                Packages = Array.Empty<object>(),
+                Properties = new Dictionary<string, string>
+                {
+                    ["Octopus.Action.Package.FeedId"] = "feeds-builtin",
+                    ["Octopus.Action.Package.PackageId"] = "my-chart"
+                }
+            }
+            : new
+            {
+                Id = "helm-1",
+                Name = "Upgrade chart",
+                ActionType = "Octopus.HelmChartUpgrade",
+                Packages = new[] { new { Id = "pkg-1", PackageId = "my-chart", FeedId = "feeds-builtin" } },
+                Properties = new Dictionary<string, string>()
+            };
+
+        var plan = await Space(helmAction, PackageScriptAction("deploy-script", "feeds-builtin"))
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        plan.Resource("feeds-builtin").PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        plan.Validation.Diagnostics.ShouldContain(d =>
+            d.Severity == OctopusImportCompatibilitySeverity.Blocker
+            && d.Code == Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.HelmBuiltInFeedUnsupported
+            && d.Message == OctopusBuiltInFeeds.HelmBuiltInFeedMessage);
+        plan.BlocksConfirmation.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void FindFeedNode_DoesNotMatchProjectReleaseFeedWhenLookingUpBuiltInFeed()
+    {
+        var builtInReleases = new OctopusResourceNode("feeds-builtin-releases", "Octopus Releases", OctopusResourceKind.Feed, OctopusDocumentKind.Feed, "feeds-builtin-releases.json", null, null, false, new OctopusFeedDto { Id = "feeds-builtin-releases", Name = "Octopus Releases", FeedType = "OctopusProject" });
+        var release = new OctopusResourceNode("Releases-1", "1.0.0", OctopusResourceKind.Release, OctopusDocumentKind.Release, "Releases-1.json", ProjectId, null, false, new OctopusReleaseDto
+        {
+            Id = "Releases-1",
+            ProjectId = ProjectId,
+            ChannelId = "Channels-1",
+            Version = "1.0.0",
+            SelectedPackages =
+            [
+                new OctopusSelectedPackageDto
+                {
+                    ActionName = "deploy",
+                    Version = "1.0.0",
+                    ExtensionData = new Dictionary<string, System.Text.Json.JsonElement>
+                    {
+                        ["FeedId"] = System.Text.Json.JsonSerializer.SerializeToElement("feeds-builtin")
+                    }
+                }
+            ]
+        });
+        var graph = new OctopusResourceGraph([builtInReleases, release], [], [], []);
+        var plan = new OctopusImportDependencyPlan([builtInReleases, release], [], [], []);
+        var preview = new OctopusImportPreviewPlanDto
+        {
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Resources =
+            [
+                new OctopusImportResourceResultDto { SourceId = "feeds-builtin-releases", SourceType = "Feed", SourceName = "Octopus Releases", PreviewAction = OctopusImportPreviewAction.Blocked, OutcomeState = OctopusImportResourceOutcomeState.Blocked, Diagnostics = [new OctopusImportDiagnosticDto { Severity = OctopusImportCompatibilitySeverity.Blocker, Code = OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, Message = OctopusBuiltInFeeds.ReferencedMessage }] },
+                new OctopusImportResourceResultDto { SourceId = "Releases-1", SourceType = "Release", SourceName = "1.0.0", PreviewAction = OctopusImportPreviewAction.Create, OutcomeState = OctopusImportResourceOutcomeState.Pending }
+            ]
+        };
+
+        var validation = new OctopusImportPreviewValidator().Validate(graph, plan, new OctopusImportConflictDiscoveryResult([]), preview);
+
+        validation.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing && d.SourceId == "Releases-1");
+        validation.Diagnostics.ShouldNotContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced && d.SourceId == "Releases-1");
+    }
+
+    [Fact]
+    public void FindFeedNode_TwoSuffixedFeedsSharingCanonicalId_DoesNotMatchAmbiguously()
+    {
+        const string suffixedA = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        const string suffixedB = "feeds-builtin-FEDCBA9876543210FEDCBA9876543210";
+        var feedA = new OctopusResourceNode(suffixedA, "Mismatched A", OctopusResourceKind.Feed, OctopusDocumentKind.Feed, "a.json", null, null, false, new OctopusFeedDto { Id = suffixedA, Name = "Mismatched A", FeedType = "OctopusProject" });
+        var feedB = new OctopusResourceNode(suffixedB, "Mismatched B", OctopusResourceKind.Feed, OctopusDocumentKind.Feed, "b.json", null, null, false, new OctopusFeedDto { Id = suffixedB, Name = "Mismatched B", FeedType = "OctopusProject" });
+        var release = new OctopusResourceNode("Releases-1", "1.0.0", OctopusResourceKind.Release, OctopusDocumentKind.Release, "Releases-1.json", ProjectId, null, false, new OctopusReleaseDto
+        {
+            Id = "Releases-1",
+            ProjectId = ProjectId,
+            ChannelId = "Channels-1",
+            Version = "1.0.0",
+            SelectedPackages =
+            [
+                new OctopusSelectedPackageDto
+                {
+                    ActionName = "deploy",
+                    Version = "1.0.0",
+                    ExtensionData = new Dictionary<string, System.Text.Json.JsonElement>
+                    {
+                        ["FeedId"] = System.Text.Json.JsonSerializer.SerializeToElement("feeds-builtin")
+                    }
+                }
+            ]
+        });
+        var graph = new OctopusResourceGraph([feedA, feedB, release], [], [], []);
+        var plan = new OctopusImportDependencyPlan([feedA, feedB, release], [], [], []);
+        var preview = new OctopusImportPreviewPlanDto
+        {
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Resources =
+            [
+                new OctopusImportResourceResultDto { SourceId = suffixedA, SourceType = "Feed", SourceName = "Mismatched A", PreviewAction = OctopusImportPreviewAction.Blocked, OutcomeState = OctopusImportResourceOutcomeState.Blocked, Diagnostics = [new OctopusImportDiagnosticDto { Severity = OctopusImportCompatibilitySeverity.Blocker, Code = OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, Message = OctopusBuiltInFeeds.ReferencedMessage }] },
+                new OctopusImportResourceResultDto { SourceId = suffixedB, SourceType = "Feed", SourceName = "Mismatched B", PreviewAction = OctopusImportPreviewAction.Blocked, OutcomeState = OctopusImportResourceOutcomeState.Blocked, Diagnostics = [new OctopusImportDiagnosticDto { Severity = OctopusImportCompatibilitySeverity.Blocker, Code = OctopusImportPreviewDiagnosticCodes.BuiltInFeedReferenced, Message = OctopusBuiltInFeeds.ReferencedMessage }] },
+                new OctopusImportResourceResultDto { SourceId = "Releases-1", SourceType = "Release", SourceName = "1.0.0", PreviewAction = OctopusImportPreviewAction.Create, OutcomeState = OctopusImportResourceOutcomeState.Pending }
+            ]
+        };
+
+        var validation = new OctopusImportPreviewValidator().Validate(graph, plan, new OctopusImportConflictDiscoveryResult([]), preview);
+
+        validation.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing && d.SourceId == "Releases-1");
+    }
+
+    [Fact]
+    public async Task SingleSuffixedReleaseReferenceToBareBuiltInFeed_ReusesWithoutMissingFeedBlocker()
+    {
+        const string suffixedId = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var plan = await Space()
+            .Feed("feeds-builtin", "Octopus Server (built-in)", "BuiltIn")
+            .Channel("Channels-1", ProjectId, "Default")
+            .ReleaseWithPackage("Releases-1", ProjectId, "Channels-1", "1.0.0", "deploy", suffixedId)
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        plan.Resource("feeds-builtin").PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        plan.Resource("feeds-builtin").DestinationId.ShouldBe(99);
+        plan.Validation.Diagnostics.ShouldNotContain(d =>
+            d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing
+            || d.Code == OctopusImportConfirmationDiagnosticCodes.MissingReleasePackageFeedMapping);
+        plan.BlocksConfirmation.ShouldBeFalse(Describe(plan));
+    }
+
+    [Fact]
+    public async Task KubernetesContainersStepUsingBuiltInFeed_BlockedEvenWhenSquidBuiltInFeedExists()
+    {
+        var containersAction = new
+        {
+            Id = "k8s-1",
+            Name = "Deploy web container",
+            ActionType = "Octopus.KubernetesDeployContainers",
+            Packages = new[] { new { Id = "pkg-1", Name = "web", PackageId = "my-org/web", FeedId = "feeds-builtin" } },
+            Properties = new Dictionary<string, string>
+            {
+                ["Octopus.Action.KubernetesContainers.Containers"] = "[{\"Name\":\"web\",\"PackageId\":\"my-org/web\",\"FeedId\":\"feeds-builtin\"}]"
+            }
+        };
+
+        var plan = await Space(containersAction, PackageScriptAction("deploy-script", "feeds-builtin"))
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        plan.Resource("feeds-builtin").PreviewAction.ShouldBe(OctopusImportPreviewAction.ReuseExisting);
+        plan.Validation.Diagnostics.ShouldContain(d =>
+            d.Severity == OctopusImportCompatibilitySeverity.Blocker
+            && d.Code == Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportActionMappingDiagnosticCodes.ContainerBuiltInFeedUnsupported
+            && d.Message == OctopusBuiltInFeeds.ContainerBuiltInFeedMessage);
+        plan.BlocksConfirmation.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ReferenceScope_TwoSuffixedBuiltInFeeds_DoesNotResolveBareReferenceAmbiguously()
+    {
+        const string suffixedA = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        const string suffixedB = "feeds-builtin-FEDCBA9876543210FEDCBA9876543210";
+        var plan = await Space(PackageScriptAction("deploy-bare", "feeds-builtin"))
+            .Feed(suffixedA, "Octopus Server (built-in) A", "BuiltIn")
+            .Feed(suffixedB, "Octopus Server (built-in) B", "BuiltIn")
+            .ExistingBuiltInFeed(99)
+            .PlanAsync();
+
+        plan.Resource(suffixedA).PreviewAction.ShouldBe(OctopusImportPreviewAction.Skip);
+        plan.Resource(suffixedB).PreviewAction.ShouldBe(OctopusImportPreviewAction.Skip);
+        plan.Validation.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing);
+        plan.BlocksConfirmation.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void ValidateReferences_SkippedMatchingSuffixedFeed_StillBlocksMissingBuiltInFeed()
+    {
+        const string suffixedId = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+        var feedNode = new OctopusResourceNode(suffixedId, "Octopus Server (built-in)", OctopusResourceKind.Feed, OctopusDocumentKind.Feed, "feed.json", null, null, false, new OctopusFeedDto { Id = suffixedId, Name = "Octopus Server (built-in)", FeedType = "BuiltIn" });
+        var actionNode = new OctopusResourceNode("Projects-1/action/a1", "Deploy", OctopusResourceKind.DeploymentAction, OctopusDocumentKind.DeploymentProcess, "process.json", ProjectId, "Steps-1", false, new OctopusDeploymentActionDto { Id = "a1", Name = "Deploy", ActionType = "Octopus.Script" });
+        var reference = new OctopusResourceReference("Projects-1/action/a1", OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Feed, "feeds-builtin", OctopusResourceKind.Feed, ProjectId, true, true);
+        var graph = new OctopusResourceGraph([feedNode, actionNode], [reference], [], []);
+        var plan = new OctopusImportDependencyPlan([feedNode, actionNode], [], [], []);
+        var preview = new OctopusImportPreviewPlanDto
+        {
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Resources =
+            [
+                new OctopusImportResourceResultDto { SourceId = suffixedId, SourceType = "Feed", SourceName = "Octopus Server (built-in)", PreviewAction = OctopusImportPreviewAction.Skip, OutcomeState = OctopusImportResourceOutcomeState.Skipped },
+                new OctopusImportResourceResultDto { SourceId = "Projects-1/action/a1", SourceType = "DeploymentAction", SourceName = "Deploy", PreviewAction = OctopusImportPreviewAction.Create, OutcomeState = OctopusImportResourceOutcomeState.Pending }
+            ]
+        };
+
+        var validation = new OctopusImportPreviewValidator().Validate(graph, plan, new OctopusImportConflictDiscoveryResult([]), preview);
+
+        validation.Diagnostics.ShouldContain(d => d.Code == OctopusImportPreviewDiagnosticCodes.BuiltInFeedEquivalentMissing && d.SourceId == "Projects-1/action/a1");
     }
 
     // ── Name conflicts ─────────────────────────────────────────────────────

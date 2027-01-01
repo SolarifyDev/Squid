@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Text.Json;
 using Mediator.Net;
 using Moq;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -331,6 +332,53 @@ public partial class OctopusImportConfirmationOrchestratorTests
             .OfType<CreateReleaseCommand>()
             .Single();
         releaseCommand.SelectedPackages.Single().FeedId.ShouldBe(77);
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_PrimaryReleasePackageWithEmptyReferenceName_ResolvesPackageIdAndFallsBackToActionName()
+    {
+        var harness = CreateRichHarness();
+        var actionPackage = harness.Nodes.DeploymentAction.GetSource<OctopusDeploymentActionDto>().Packages.Single();
+        actionPackage.Name = string.Empty;
+        actionPackage.PackageId = "DaozeskIM.WebApi";
+        var releaseDto = harness.Nodes.Release.GetSource<OctopusReleaseDto>();
+        releaseDto.SelectedPackages =
+        [
+            new OctopusSelectedPackageDto { ActionName = "Run", PackageReferenceName = string.Empty, Version = "1.2.3" },
+            new OctopusSelectedPackageDto
+            {
+                ActionName = "DeletedHistoricalStep",
+                PackageReferenceName = string.Empty,
+                Version = "1.0.0",
+                ExtensionData = new Dictionary<string, JsonElement>
+                {
+                    ["FeedId"] = JsonSerializer.SerializeToElement(actionPackage.FeedId)
+                }
+            }
+        ];
+
+        var result = await harness.Sut.ConfirmAsync(harness.Request, CancellationToken.None);
+
+        result.State.ShouldBe(OctopusImportSessionState.Succeeded);
+        var releaseCommand = harness.Mediator.Invocations
+            .Where(invocation => invocation.Method.Name == nameof(IMediator.SendAsync))
+            .Select(invocation => invocation.Arguments[0])
+            .OfType<CreateReleaseCommand>()
+            .Single();
+        releaseCommand.SelectedPackages.Select(p => (p.ActionName, p.PackageReferenceName, p.FeedId, p.Version)).ShouldBe(
+        [
+            ("Run", "DaozeskIM.WebApi", 77, "1.2.3"),
+            ("DeletedHistoricalStep", "DeletedHistoricalStep", 77, "1.0.0")
+        ]);
+        var fallbackWarnings = result.Result.Resources
+            .Single(r => r.SourceId == harness.Nodes.Release.SourceId)
+            .Diagnostics
+            .Where(d => d.Code == OctopusImportConfirmationDiagnosticCodes.ReleasePackageReferenceNameFallback)
+            .ToList();
+        var warning = fallbackWarnings.ShouldHaveSingleItem();
+        warning.Severity.ShouldBe(OctopusImportCompatibilitySeverity.Warning);
+        warning.Message.ShouldContain("1.0.0");
+        warning.Message.ShouldContain("DeletedHistoricalStep");
     }
 
     [Fact]

@@ -33,6 +33,7 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
         }
 
         AddReferencedBuiltInTeams(resources, references, resourceIndexes);
+        AddReferencedBuiltInFeeds(resources, references, resourceIndexes);
 
         var dependencies = references
             .Where(r => r.CreatesDependency && !string.IsNullOrWhiteSpace(r.ToSourceId))
@@ -67,6 +68,65 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
 
     private static OctopusResourceNode BuiltInTeamNode(string teamId, string squidTeamName)
         => new(teamId, squidTeamName, OctopusResourceKind.Team, OctopusDocumentKind.Team, $"builtin/{teamId}", null, null, false, new OctopusTeamDto { Id = teamId, Name = squidTeamName });
+
+    // A REST bundle omits Octopus's built-in package repository (and a zip export may omit it too) even when a step
+    // or release pulls from it. Synthesize feeds-builtin so it takes the normal reuse path onto the destination
+    // space's Squid built-in feed; feeds-builtin-releases (OctopusProject) still has no equivalent and fails closed.
+    private static void AddReferencedBuiltInFeeds(List<OctopusResourceNode> resources, IEnumerable<OctopusResourceReference> references, Dictionary<string, int> resourceIndexes)
+    {
+        var referencedFeedIds = references
+            .Where(r => r.ReferenceKind == OctopusResourceReferenceKind.Feed)
+            .Select(r => r.ToSourceId)
+            .Concat(ReleaseReferencedBuiltInFeedIds(resources))
+            .Where(OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId)
+            .ToList();
+
+        foreach (var feedId in referencedFeedIds)
+        {
+            var trimmedFeedId = feedId.Trim();
+            if (resourceIndexes.ContainsKey(trimmedFeedId) || HasExistingBuiltInPackageRepositoryFeed(resources)) continue;
+
+            resourceIndexes[trimmedFeedId] = resources.Count;
+            resources.Add(BuiltInFeedNode(trimmedFeedId));
+        }
+    }
+
+    private static bool HasExistingBuiltInPackageRepositoryFeed(IEnumerable<OctopusResourceNode> resources)
+        => resources.Any(r => r.Kind == OctopusResourceKind.Feed && OctopusBuiltInFeeds.IsBuiltInPackageRepositoryId(r.SourceId));
+
+    private static IEnumerable<string> ReleaseReferencedBuiltInFeedIds(IReadOnlyCollection<OctopusResourceNode> resources)
+    {
+        var lookup = new OctopusImportReleasePackageFeedLookup(resources, resources.Where(r => !r.IsHistorical));
+
+        foreach (var node in resources.Where(r => r.Kind == OctopusResourceKind.Release))
+        {
+            var release = node.GetSource<OctopusReleaseDto>();
+            if (release == null) continue;
+
+            foreach (var package in release.SelectedPackages ?? [])
+            {
+                var feedId = lookup.GetSourceFeedId(release, package);
+                if (!string.IsNullOrWhiteSpace(feedId)) yield return feedId;
+            }
+        }
+    }
+
+    private static OctopusResourceNode BuiltInFeedNode(string feedId)
+        => new(
+            feedId,
+            OctopusBuiltInFeeds.BuiltInFeedName,
+            OctopusResourceKind.Feed,
+            OctopusDocumentKind.Feed,
+            $"builtin/{feedId}",
+            null,
+            null,
+            false,
+            new OctopusFeedDto
+            {
+                Id = feedId,
+                Name = OctopusBuiltInFeeds.BuiltInFeedName,
+                FeedType = OctopusBuiltInFeeds.BuiltInFeedType
+            });
 
     private static void AddDocumentResource(GraphBuildContext context)
     {
@@ -283,11 +343,42 @@ public class OctopusResourceGraphBuilder : IOctopusResourceGraphBuilder
         foreach (var package in action.Packages)
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Feed, package.FeedId, OctopusResourceKind.Feed, process.OwnerId, true);
 
+        if (action.Packages.Count == 0)
+        {
+            var legacyFeedId = LegacyPackageFeedId(action);
+            AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Feed, legacyFeedId, OctopusResourceKind.Feed, process.OwnerId, true);
+        }
+
         foreach (var targetRole in OctopusReferenceList.Split(GetProperty(action.Properties, OctopusPropertyNames.ActionTargetRoles)))
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.TargetRole, targetRole, null, process.OwnerId, false);
 
         foreach (var teamId in OctopusReferenceList.Split(GetProperty(action.Properties, OctopusPropertyNames.ActionManualResponsibleTeamIds)))
             AddReference(context, sourceId, OctopusResourceKind.DeploymentAction, OctopusResourceReferenceKind.Team, teamId, OctopusResourceKind.Team, process.OwnerId, false);
+    }
+
+    // Only action types whose mappers read action-level legacy feed properties when action.Packages is empty;
+    // leftover feed properties on Manual, inline Script (NuGetFeedId), WindowsService, etc. are ignored by their mappers.
+    private static readonly HashSet<string> LegacyPackageFeedActionTypes = new(
+        [
+            "Octopus.TentaclePackage",
+            "Octopus.Script",
+            "Octopus.KubernetesDeployRawYaml",
+            Mapping.Actions.OctopusHelmChartUpgradeActionMapper.OctopusActionTypeName
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static string LegacyPackageFeedId(OctopusDeploymentActionDto action)
+    {
+        if (string.IsNullOrWhiteSpace(action.ActionType) || !LegacyPackageFeedActionTypes.Contains(action.ActionType.Trim()))
+            return null;
+
+        var feedId = GetProperty(action.Properties, OctopusPropertyNames.ActionPackageFeedId);
+        if (feedId != null)
+            return feedId;
+
+        return string.Equals(action.ActionType.Trim(), "Octopus.TentaclePackage", StringComparison.OrdinalIgnoreCase)
+            ? GetProperty(action.Properties, Mapping.Actions.OctopusImportPackageMapperSupport.LegacyNuGetFeedIdProperty)
+            : null;
     }
 
     private static void AddVariableSet(GraphBuildContext context)
