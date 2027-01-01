@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Squid.Core.Services.Publishing.Recipes;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.UnitTests.Services.Publishing.Recipes;
@@ -14,11 +15,23 @@ public class BuildPlanTests
 {
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "Fixtures", "BuildDockerfiles");
 
+    // What installs a package manager, with all rights. A fixed text for each.
+    private static readonly string[] Installs =
+    [
+        "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; npm install -g --ignore-scripts --no-audit --no-fund --no-update-notifier pnpm@10.34.10",
+        "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; corepack enable yarn && corepack prepare yarn@1.22.22 --activate && chown -R node:node /usr/local/share/corepack",
+        "RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; corepack enable yarn && corepack prepare yarn@4.12.0 --activate && chown -R node:node /usr/local/share/corepack"
+    ];
+
     public static readonly Dictionary<string, BuildChoices> Recorded = new()
     {
         ["app-npm"] = new BuildChoices { HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
         ["app-npm-tsx-node22"] = new BuildChoices { Node = NodeRelease.Node22, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
         ["app-bun"] = new BuildChoices { PackageManager = BuildPackageManager.Bun, HasLockFile = true, HasBuildScript = true, Start = AppStart.ServerJs },
+        ["app-pnpm"] = new BuildChoices { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
+        ["app-pnpm-that-starts-with-it"] = new BuildChoices { PackageManager = BuildPackageManager.Pnpm, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
+        ["app-yarn-classic"] = new BuildChoices { PackageManager = BuildPackageManager.YarnClassic, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartProdScript },
+        ["app-yarn-that-starts-with-it"] = new BuildChoices { PackageManager = BuildPackageManager.Yarn, HasLockFile = true, HasBuildScript = true, Start = AppStart.StartScript, StartNeedsDevelopmentPackages = true },
         ["site-npm"] = new BuildChoices { Kind = BuildKind.Site, HasLockFile = true, HasBuildScript = true },
         ["site-bun"] = new BuildChoices { Kind = BuildKind.Site, PackageManager = BuildPackageManager.Bun, HasBuildScript = true }
     };
@@ -54,8 +67,10 @@ public class BuildPlanTests
             images.ShouldBe(BuildDockerfile.Images(choices).Order().ToList(), $"{choices}");
             images.ShouldAllBe(i => Regex.IsMatch(i, @":\d+\.\d+\.\d+$"));
             lines.Last(l => l.StartsWith("USER ")).ShouldBeOneOf("USER node", "USER 1000:1000");
-            lines.Where(l => l.StartsWith("RUN ") && Regex.IsMatch(l, "npm |bun ")).ShouldAllBe(l => l.StartsWith("RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; "));
-            lines.TakeWhile(l => l != "USER node").ShouldNotContain(l => l.Contains("npm ") || l.Contains("bun run") || l.Contains("bun install"), "nothing of the project may run before the build gives up its rights");
+            lines.Where(l => l.StartsWith("RUN ") && Regex.IsMatch(l, "npm (install|ci|run|prune)|bun |yarn (install|run|prune)")).ShouldAllBe(l => l.StartsWith("RUN { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; "));
+            lines.TakeWhile(l => l != "USER node").Where(l => !Installs.Contains(l)).ShouldNotContain(l => l.Contains("npm ") || l.Contains("yarn ") || l.Contains("bun run") || l.Contains("bun install"), "nothing of the project may run before the build gives up its rights");
+
+            if (Array.FindIndex(lines, Installs.Contains) is >= 0 and var installs) installs.ShouldBeLessThan(Array.FindIndex(lines, l => l.StartsWith("COPY")), "it has all rights, so nothing of the project may be there yet");
         }
     }
 
@@ -65,20 +80,21 @@ public class BuildPlanTests
 
     // The part between the settings and what every container app shares, whichever files it is joined from. A change here rebuilds the process of every app Squid builds.
     [Theory]
-    [InlineData("app-npm")]
-    [InlineData("site-bun")]
-    public void TheBuildPartOfTheScript_IsThePinnedOne(string name)
+    [InlineData("app-npm", "03347696d112f4fdd3198b4d2107976c314569f369ca86bffef6f6103e6bc221")]
+    [InlineData("site-bun", "687e2870a2f9ef610abf83e8cfc2d24477e9174a724daf2dc6286a22cfd53032")]
+    public void TheBuildPartOfTheScript_IsThePinnedOne(string name, string pinned)
     {
-        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), Recorded[name]));
-        var part = script[script.IndexOf("prepare_image() {")..script.IndexOf("# ---- Safe replacement")];
+        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), NodeBuild.DraftOf(Recorded[name])));
+        var afterIt = script.IndexOf("# ---- The port the app is to listen on") is > 0 and var port ? port - 1 : script.IndexOf("# ---- Safe replacement");
+        var part = script[script.IndexOf("prepare_image() {")..afterIt];
 
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(part))).ToLowerInvariant().ShouldBe("6304f67eaec7484726886fc5493a84da6b2c3cec35afc6e1c4f9a5a8368633f5");
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(part))).ToLowerInvariant().ShouldBe(pinned);
     }
 
     [Fact]
     public void ThePlan_HoldsTheDockerfileOnlyEncoded_AndNothingLeftToFillIn()
     {
-        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of(RecipeFacts.Root("shop"))), Recorded["site-npm"]));
+        var script = RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of(RecipeFacts.Root("shop"))), NodeBuild.DraftOf(Recorded["site-npm"])));
 
         script.ShouldContain($"'{Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildDockerfile.Write(Recorded["site-npm"])))}'");
         script.ShouldNotContain("FROM node");
@@ -95,7 +111,7 @@ public class BuildPlanTests
     {
         var choices = new BuildChoices { Node = NodeRelease.Node22, NodeIsNotTheOneAsked = isNotTheOneAsked };
 
-        RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), choices)).ShouldContain(line);
+        RecipeFacts.ScriptOf(BuildPlan.Render(RecipeFacts.Context(RecipeFacts.Of()), NodeBuild.DraftOf(choices))).ShouldContain(line);
     }
 
     [Theory]
@@ -107,10 +123,33 @@ public class BuildPlanTests
 
         context.PassesVariables = passes;
 
-        var action = BuildPlan.Render(context, new BuildChoices()).Steps[1].Actions[0];
+        var action = BuildPlan.Render(context, NodeBuild.DraftOf(new BuildChoices())).Steps[1].Actions[0];
 
         action.Properties.ContainsKey(Squid.Message.Constants.SpecialVariables.Action.ScriptVariablesFilePrefix).ShouldBe(passes);
-        action.Properties["Squid.Action.Script.ScriptBody"].Contains("docker_run_app -d --name").ShouldBe(passes);
+        action.Properties["Squid.Action.Script.ScriptBody"].Contains("docker_run_app --env \"PORT=$CONTAINER_PORT\"").ShouldBe(passes);
+    }
+
+    [Theory]
+    [InlineData(BuildKind.App, null, null, "3000", true)]
+    [InlineData(BuildKind.App, "5000", null, "5000", true)]
+    [InlineData(BuildKind.App, null, "8080", "3000", true)]
+    [InlineData(BuildKind.Site, null, null, "3000", false)]
+    [InlineData(BuildKind.Site, "5000", null, "3000", false)]
+    public void OnlyAnApp_TakesAnotherPort_AndIsToldIt(BuildKind kind, string ofSquidYaml, string ofItsOwnDockerfile, string port, bool takesOne)
+    {
+        var facts = RecipeFacts.Of();
+
+        if (ofSquidYaml != null) facts.Values[PackageFactKeys.SquidRunPort] = ofSquidYaml;
+        if (ofItsOwnDockerfile != null) facts.Values[PackageFactKeys.DockerfileExposePort] = ofItsOwnDockerfile;
+
+        var plan = BuildPlan.Render(RecipeFacts.Context(facts), NodeBuild.DraftOf(new BuildChoices { Kind = kind }));
+        var script = RecipeFacts.ScriptOf(plan);
+
+        script.ShouldContain($"\nCONTAINER_PORT={port}\n");
+        plan.Inputs.Any(i => i.Name == PlanInputNames.ContainerPort).ShouldBe(takesOne);
+        script.Contains("#{Squid.Publish.Input.containerPort").ShouldBe(takesOne);
+        script.Contains("\nIMAGE_SETS_PORT=0\n").ShouldBe(takesOne, "the PORT in the image is Squid's own and must not win");
+        script.ShouldNotMatch(@"\{\{\w+\}\}");
     }
 
     private static IEnumerable<BuildChoices> AllChoices() =>

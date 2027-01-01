@@ -2,7 +2,7 @@ using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Message.Enums;
 using Squid.Message.Models.Publishing;
 
-namespace Squid.Core.Services.Publishing.Recipes.Build;
+namespace Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 
 /// <summary>How Squid would build a project: what goes into the Dockerfile, and the same for a person to read. With a <c>Problem</c> it cannot, and the rest is null.</summary>
 public sealed record RecognisedBuild(BuildChoices Choices, IReadOnlyList<BuildChoice> Shown, string Problem);
@@ -18,9 +18,9 @@ public static class BuildRecognition
 
     private static readonly Dictionary<string, AppStart> Starts = new(StringComparer.Ordinal) { ["start"] = AppStart.StartScript, ["start:prod"] = AppStart.StartProdScript, ["server.js"] = AppStart.ServerJs, ["index.js"] = AppStart.IndexJs, ["app.js"] = AppStart.AppJs };
 
-    private static readonly Dictionary<string, BuildPackageManager> Managers = new(StringComparer.Ordinal) { ["npm"] = BuildPackageManager.Npm, ["bun"] = BuildPackageManager.Bun };
+    private static readonly Dictionary<string, BuildPackageManager> Managers = new(StringComparer.Ordinal) { ["npm"] = BuildPackageManager.Npm, ["pnpm"] = BuildPackageManager.Pnpm, ["bun"] = BuildPackageManager.Bun, ["yarn"] = BuildPackageManager.Yarn };
 
-    public static RecognisedBuild Read(PackageFacts facts)
+    public static RecognisedBuild Read(PackageFacts facts, string runtimeBefore = null)
     {
         var start = Find(facts, PackageFindingKeys.NodeStart);
         var isSite = IsSite(facts, start);
@@ -28,7 +28,7 @@ public static class BuildRecognition
         if (ProblemOf(facts, start, isSite) is { } problem) return new RecognisedBuild(null, null, problem);
 
         var version = AskedNode(facts);
-        var (release, fits) = NodeVersionChoice.For(version.Text);
+        var (release, fits) = NodeVersionChoice.For(version.Text, BuildRuntime.VersionOf(runtimeBefore, BuildChoiceNames.Node));
         var manager = facts.Get(PackageFactKeys.NodePackageManager);
         var lockFile = LockFileOf(facts);
 
@@ -37,7 +37,7 @@ public static class BuildRecognition
             Kind = isSite ? BuildKind.Site : BuildKind.App,
             Node = release,
             NodeIsNotTheOneAsked = !fits,
-            PackageManager = Managers[manager],
+            PackageManager = ManagerOf(facts),
             HasLockFile = lockFile != null,
             HasBuildScript = facts.Is(PackageFactKeys.NodeBuildScript),
             Start = isSite ? default : Starts[start.Value],
@@ -63,8 +63,6 @@ public static class BuildRecognition
 
     private static string ProblemOf(PackageFacts facts, PackageFinding start, bool isSite)
     {
-        if (!facts.Is(PackageFactKeys.NodePackageJson)) return Find(facts, PackageFindingKeys.Language, f => f.Value != Node) is { } language ? $"Squid cannot build a project in {language.Value} yet. Add a Dockerfile to the project, then it works" : "the project has no package.json at its top. Squid can build Node projects only so far; add a Dockerfile to the project, then it works";
-
         if (facts.Get(PackageFactKeys.NodeError) != null) return "package.json is not valid JSON";
 
         if (facts.Get(PackageFactKeys.NodeLockFile) == null) return "this version was uploaded before Squid could build projects. Upload it again";
@@ -78,13 +76,40 @@ public static class BuildRecognition
 
         if (!Managers.ContainsKey(facts.Get(PackageFactKeys.NodePackageManager) ?? "")) return $"Squid cannot build with {facts.Get(PackageFactKeys.NodePackageManager)} yet. Add a Dockerfile to the project, then it works";
 
-        if (Find(facts, PackageFindingKeys.PrivateRegistry, f => f.NeedsPerson) is { } registry) return $"{registry.Source.File} names the private registry '{registry.Value}', and Squid cannot give the build a password yet. Add a Dockerfile to the project, or build it before you upload it";
+        if (ProblemOfLockFile(facts) is { } unread) return unread;
+
+        if (Find(facts, PackageFindingKeys.PrivateRegistry, f => f.NeedsPerson && NodeBuildInspector.FilesWithRegistries.Contains(f.Source.File)) is { } registry) return $"{registry.Source.File} names the private registry '{registry.Value}', and Squid cannot give the build a password yet. Add a Dockerfile to the project, or build it before you upload it";
 
         if (isSite) return facts.Is(PackageFactKeys.NodeBuildScript) ? null : "package.json has no 'build' script, so Squid does not know how the site is made";
 
         if (facts.Is(PackageFactKeys.NodeStartRunsBun)) return "the start script runs bun. Squid installs and builds with bun, but runs the app with Node. Let the script start the app with node, or add a Dockerfile to the project";
 
         return start == null ? "package.json has no 'start' script, and none of server.js, index.js and app.js is there, so Squid does not know how the app starts" : null;
+    }
+
+    // Everything is another one for yarn 1. A project that names its version and has no lock file is built the way both understand.
+    private static BuildPackageManager ManagerOf(PackageFacts facts) => Managers[facts.Get(PackageFactKeys.NodePackageManager)] is var manager && manager == BuildPackageManager.Yarn && facts.Get(PackageFactKeys.NodeLockFileVersion) == "1" ? BuildPackageManager.YarnClassic : manager;
+
+    private static string ProblemOfLockFile(PackageFacts facts)
+    {
+        var file = facts.Get(PackageFactKeys.NodeLockFile);
+
+        if (file == "yarn.lock" && facts.Get(PackageFactKeys.NodeLockFileVersion) == null) return "Squid does not know which yarn made yarn.lock. Run 'yarn install' in the project, then upload it again";
+
+        return VersionToName(facts) is { } version ? $"{file} was made by a {version.Split('@')[0]} that Squid does not take by itself. Name yours in package.json, such as \"packageManager\": \"{version}\", and upload the project again" : null;
+    }
+
+    // A version that reads the lock file, when the one Squid installs does not. A project that names a version gets that one, whatever its lock file is.
+    private static string VersionToName(PackageFacts facts)
+    {
+        if (facts.Is(PackageFactKeys.NodePackageManagerNamed) || !int.TryParse(facts.Get(PackageFactKeys.NodeLockFileVersion), out var version)) return null;
+
+        return facts.Get(PackageFactKeys.NodePackageManager) switch
+        {
+            "pnpm" => version switch { < 6 => "pnpm@7.33.7", < 9 => "pnpm@8.15.9", _ => null },
+            "yarn" => version switch { 1 or 8 => null, < 6 => "yarn@2.4.3", < 8 => "yarn@3.8.7", _ => "yarn@4.19.0" },
+            _ => null
+        };
     }
 
     private static string AppsToChooseFrom(PackageFacts facts)

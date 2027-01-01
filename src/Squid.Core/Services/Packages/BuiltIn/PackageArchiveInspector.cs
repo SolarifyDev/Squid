@@ -131,9 +131,11 @@ internal static class PackageArchiveInspector
             var scanWantsText = scanner?.Observe(name) ?? false;
             var keep = scanWantsText || PackageArchiveInspector.IsRootManifest(name) ? new CappedBuffer(PackageArchiveTextReader.MaxTextBytes) : null;
 
+            var start = scanner?.WantsStartOf(name) == true ? new CappedBuffer(PackageArchiveScanner.MaxStartBytes, keepsTheStart: true) : null;
+
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-            Pump(data, hash, keep);
+            Pump(data, hash, keep, start);
 
             _files.Add((name, Convert.ToHexString(hash.GetHashAndReset())));
 
@@ -143,16 +145,17 @@ internal static class PackageArchiveInspector
 
             if (text != null && IsRootManifest(name)) _manifests[name] = text;
             if (scanWantsText) scanner.Captured(name, text);
+            if (start != null) scanner.CapturedStart(name, PackageArchiveTextReader.DecodeText(start.ToArray()));
         }
 
         public void Discard(Stream data)
         {
-            if (data != null) Pump(data, null, null);
+            if (data != null) Pump(data, null);
         }
 
         public PackageArchiveInspection Finish() => new(Fingerprint(), _root, _manifests, PackageScripts.Distinct(_scripts), scanner?.Finish());
 
-        private void Pump(Stream data, IncrementalHash hash, CappedBuffer keep)
+        private void Pump(Stream data, IncrementalHash hash, params CappedBuffer[] kept)
         {
             var buffer = new byte[BufferSize];
             int read;
@@ -161,7 +164,8 @@ internal static class PackageArchiveInspector
             {
                 Count(read);
                 hash?.AppendData(buffer, 0, read);
-                keep?.Append(buffer, read);
+
+                foreach (var keep in kept) keep?.Append(buffer, read);
             }
         }
 
@@ -176,8 +180,8 @@ internal static class PackageArchiveInspector
                 throw new PackageArchiveLimitExceededException($"unpacks to more than {limits.MaxCompressionRatio} times its size");
         }
 
-        // Keeps the first limit bytes of a file and notes it when there was more, while the walk goes on counting and hashing the rest.
-        private sealed class CappedBuffer(int limit)
+        // Keeps a file of at most limit bytes, or only notes that there was more (keepsTheStart: keeps its first limit bytes then), while the walk goes on counting and hashing the rest.
+        private sealed class CappedBuffer(int limit, bool keepsTheStart = false)
         {
             private readonly MemoryStream _bytes = new();
 
@@ -190,7 +194,10 @@ internal static class PackageArchiveInspector
                 if (_bytes.Length + count > limit)
                 {
                     Overflowed = true;
-                    _bytes.SetLength(0);
+
+                    if (keepsTheStart) _bytes.Write(buffer, 0, limit - (int)_bytes.Length);
+                    else _bytes.SetLength(0);
+
                     return;
                 }
 

@@ -177,6 +177,8 @@ public sealed class AppSetupPublisher(IAppSetupStore store, IAppSetupDataProvide
         Variables = variables,
         Parts = PartsJson.TryRead(run.Parts),
         WithoutPackageScripts = run.WithoutPackageScripts,
+        BuildAgain = run.BuildAgainRequest != null,
+        BuildAgainRequest = run.BuildAgainRequest,
         Steps = run.Steps,
         StepsSha256 = run.StepsSha256,
         PackageSha256 = run.PackageSha256,

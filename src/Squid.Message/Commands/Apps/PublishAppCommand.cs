@@ -51,6 +51,22 @@ public class PublishAppCommand : ICommand, ISpaceScoped, ITakesPersonsDecision
     public List<AppVariableModel> Variables { get; set; } = new();
 
     /// <summary>
+    /// Optional: a Dockerfile for the app, when its project has none. Left out, the app keeps the one it has; an empty text takes it away. It is checked, kept with the app and used from this version on. A Dockerfile the project
+    /// brings itself is always used instead. An app of several parts takes none.
+    /// </summary>
+    [NotLogged(WithSha256 = true)]
+    public string Dockerfile { get; set; }
+
+    /// <summary>
+    /// Optional, for an app Squid builds without a Dockerfile of the project: build its image anew, although this version was built from the same files before. Without it a version that comes back uses the image it had, as long as that is kept.
+    /// It counts for this publish only. Any other app is refused.
+    /// </summary>
+    public bool BuildAgain { get; set; }
+
+    /// <summary>Optional, with <see cref="BuildAgain"/>: names the request. Publishes with the same one build the image once and use it from then on, such as a second try with another port. Left out, every publish is a request of its own.</summary>
+    public Guid? BuildAgainRequest { get; set; }
+
+    /// <summary>
     /// Optional: the parts the app runs as from now on, all of them; an empty list makes it one program again. Left out, it keeps those it has, or those of the version when it was published before. The port and the page of the public part
     /// are <see cref="ContainerPort"/> and <see cref="HealthPath"/>, which win when both are given.
     /// </summary>

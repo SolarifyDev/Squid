@@ -38,6 +38,18 @@ public class PublishPreviewDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BuildDescription Build { get; set; }
 
+    /// <summary>The app has a Dockerfile it was given, and this publish takes it away. Left out when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TakesDockerfileAway { get; set; }
+
+    /// <summary>The app has a Dockerfile it was given, and the recipe of this publish uses none, so it is only kept. Left out when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LeavesDockerfileUnused { get; set; }
+
+    /// <summary>The image is built anew, although this version may have been built before. Left out when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BuildsAgain { get; set; }
+
     /// <summary>The package's scripts this publish is the first to leave out. Null when there is nothing to say: the package has none, the app was asked before, or the version has a release already.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PublishPreviewPackageScriptsDto PackageScripts { get; set; }

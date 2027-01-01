@@ -8,10 +8,12 @@ using Squid.Core.Services.Deployments.Release;
 using Squid.Core.Services.Deployments.Releases.Exceptions;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.BuiltIn.Exceptions;
+using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.PublicValueChecks;
+using Squid.Core.Services.Publishing.Recipes.Build;
 using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Commands.Publishing;
@@ -69,12 +71,15 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         await LoadProjectAsync(ct).ConfigureAwait(false);
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
+        await ChooseDockerfileAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
+        EnsureRecipeTakesDockerfile();
         await EnsureRecipeRunsOnTargetsAsync(ct).ConfigureAwait(false);
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         ValidateInputs();
+        await DecideAboutBuildingAgainAsync(ct).ConfigureAwait(false);
         await LookForReleaseAsync(ct).ConfigureAwait(false);
         await DecideAboutStepsAsync(isPreview: false, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
@@ -144,7 +149,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (selection.UnknownRecipe != null)
             throw new PublishRecipeUnknownException(selection.UnknownRecipe, selection.ValidKinds);
 
-        _ctx.Recipe = RecipeOfApp.Choose(registry, _ctx.Facts, _ctx.Project, _ctx.Parts != null) ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
+        _ctx.Recipe = RecipeOfApp.Choose(registry, _ctx.Facts, _ctx.Project, _ctx.Parts != null, _ctx.Dockerfile != null) ?? throw new PublishNoRecipeFitsException(_ctx.Package.PackageId, _ctx.Package.Version, selection.ValidKinds);
     }
 
     // A recipe whose steps run on none of the target kinds the publish deploys to could only fail when it runs: refused before anything is written, naming a
@@ -185,9 +190,11 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task RenderPlanAsync(CancellationToken ct)
     {
-        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.GivenInputs, PassesVariables = _ctx.Variables.HasAny, Parts = _ctx.Parts };
+        var context = new RecipeRenderContext { PackageId = _ctx.Package.PackageId, Facts = _ctx.Facts, TargetRoles = _ctx.TargetRoles, GivenInputs = _ctx.GivenInputs, PassesVariables = _ctx.Variables.HasAny, Parts = _ctx.Parts, Dockerfile = _ctx.Dockerfile, RuntimeBefore = PublishedProjectMarker.TryParse(_ctx.Project?.Json)?.Runtime };
 
         _ctx.Plan = await _ctx.Recipe.RenderAsync(context, ct).ConfigureAwait(false);
+
+        DockerfileOfApp.Keep(_ctx.Plan, _ctx.Dockerfile);
     }
 
     private void ValidateInputs()
@@ -198,7 +205,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
     // The version is held since before it was loaded, so what is looked at here is the file that is published.
     private async Task ConfirmPublicValuesAsync(CancellationToken ct)
     {
-        if (_ctx.Plan.Build == null) return;
+        if (!IsBuiltWithoutOwnDockerfile) return;
 
         var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
 
@@ -239,6 +246,8 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
             KeepSteps = KeepsSteps,
             ChangedSteps = _ctx.StepsDecision?.Open,
             Parts = _ctx.Parts,
+            DockerfileSha256 = DockerfileShaAfter(),
+            Runtime = BuildRuntime.Of(_ctx.Plan.Build),
             InputValues = _ctx.InputValues
         };
     }
@@ -352,6 +361,9 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public DeploymentPlan Plan { get; set; }
         public IReadOnlyList<AppPart> PartsBefore { get; set; }
         public List<AppPart> Parts { get; set; }
+        public string DockerfileShaBefore { get; set; }
+        public AppDockerfile DockerfileBefore { get; set; }
+        public AppDockerfile Dockerfile { get; set; }
         public Dictionary<string, string> GivenInputs { get; set; }
         public Dictionary<string, string> InputValues { get; set; }
         public PublishPreviewPackageScriptsDto PackageScripts { get; set; }
@@ -368,6 +380,7 @@ public sealed partial class PublishService(IBuiltInFeedLocator feeds, IBuiltInPa
         public int TaskId { get; set; }
         public Persistence.Entities.Deployments.Release ExistingRelease { get; set; }
         public List<AppPart> ReleaseParts { get; set; }
+        public AppDockerfile ReleaseDockerfile { get; set; }
         public List<string> PartsLeftAloneOn { get; set; } = [];
         public ReleaseWithoutSettingsException ReleaseIsWithout { get; set; }
         public DeploymentPreviewResult ReleasePreview { get; set; }

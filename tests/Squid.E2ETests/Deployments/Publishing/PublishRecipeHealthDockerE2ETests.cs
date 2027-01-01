@@ -120,6 +120,7 @@ public class PublishRecipeHealthDockerE2ETests : PublishRecipeDockerTest
 
         Outcome(run).ShouldSatisfyAllConditions(o => o.FailureCode.ShouldBe(PublishFailureCodes.PortMismatch), o => o.FailureDetail.ShouldBe("3000"));
         reported.GetAttribute("only").ShouldBe(isOnly ? "1" : null, run.Describe("a second port could be one the author never meant to open"));
+        Outcome(run).AskedPort.ShouldBe(isOnly ? 8080 : null);
     }
 
     // What a repaired publish does: the same version once more, with the port the script named. It takes over only when the page that is checked answers there. A port that is open for something else, as for metrics, does not.

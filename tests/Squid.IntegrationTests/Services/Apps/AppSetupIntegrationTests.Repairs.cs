@@ -22,7 +22,7 @@ namespace Squid.IntegrationTests.Services.Apps;
 public partial class AppSetupIntegrationTests
 {
     // Of the server the run names, unless a test says another.
-    private static PublishOutcome ListensOn(string port, bool isOnly = true, string code = PublishFailureCodes.PortMismatch) => new() { FailureCode = code, FailureDetail = port, IsOnlyPort = isOnly };
+    private static PublishOutcome ListensOn(string port, bool isOnly = true, string code = PublishFailureCodes.PortMismatch, int? asked = null) => new() { FailureCode = code, FailureDetail = port, IsOnlyPort = isOnly, AskedPort = asked };
 
     private async Task<(World World, AppSetupState State)> PublishedAppRunAsync(Action<StartAppSetupCommand> change = null, World world = null)
     {
@@ -121,7 +121,7 @@ public partial class AppSetupIntegrationTests
         var (_, state) = await PublishedAppRunAsync();
 
         JsonSerializer.Serialize(AppSetupProjection.Describe(state)).ShouldNotContain("Repairs");
-        JsonSerializer.Serialize(new PublishOutcome { FailureCode = "no_answer" }).ShouldNotContain("IsOnlyPort", Case.Sensitive, "what is stored with a task stays as it was");
+        JsonSerializer.Serialize(new PublishOutcome { FailureCode = "no_answer" }).ShouldSatisfyAllConditions(j => j.ShouldNotContain("IsOnlyPort", Case.Sensitive, "what is stored with a task stays as it was"), j => j.ShouldNotContain("AskedPort"));
     }
 
     // Each of these ends the run as it always did, with the reason of the publish.
@@ -132,6 +132,7 @@ public partial class AppSetupIntegrationTests
     [InlineData("a port that is none")]
     [InlineData("the port it was asked on")]
     [InlineData("two servers that do not agree")]
+    [InlineData("two servers that asked on different ports")]
     [InlineData("one of two servers has it")]
     [InlineData("one of two servers said nothing")]
     [InlineData("it went to whichever server has the role")]
@@ -155,6 +156,7 @@ public partial class AppSetupIntegrationTests
             "a port that is none" => [ListensOn("70000")],
             "the port it was asked on" => [ListensOn("8080")],
             "two servers that do not agree" => [ListensOn("3000"), new() { MachineId = OtherMachine, FailureCode = PublishFailureCodes.PortMismatch, FailureDetail = "4000", IsOnlyPort = true }],
+            "two servers that asked on different ports" => [ListensOn("3000", asked: 8080), new() { MachineId = OtherMachine, FailureCode = PublishFailureCodes.PortMismatch, FailureDetail = "3000", IsOnlyPort = true, AskedPort = 8081 }],
             "one of two servers has it" => [ListensOn("3000"), new() { MachineId = OtherMachine, Port = 20000 }],
             _ => new[] { ListensOn("3000") }
         };

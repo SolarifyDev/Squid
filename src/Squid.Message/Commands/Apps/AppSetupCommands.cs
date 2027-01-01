@@ -60,6 +60,12 @@ public class StartAppSetupCommand : ICommand, ISpaceScoped, ITakesPersonsDecisio
     public List<AppVariableModel> Variables { get; set; } = new();
 
     /// <summary>
+    /// Optional, for an app Squid builds without a Dockerfile of the project: build its image anew, although this version was built from the same files before. Without it a version that comes back uses the image it had, as long as that is kept.
+    /// It counts for this publish only. Any other app is refused.
+    /// </summary>
+    public bool BuildAgain { get; set; }
+
+    /// <summary>
     /// Optional: the parts the app runs as from now on, all of them; an empty list makes it one program again. Left out, it keeps those it has, or those of the version when it was published before. The port and the page of the public part
     /// are <see cref="ContainerPort"/> and <see cref="HealthPath"/>, which win when both are given.
     /// </summary>

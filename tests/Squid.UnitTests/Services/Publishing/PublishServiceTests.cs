@@ -9,6 +9,9 @@ using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.UnitTests.Services.Publishing.PublicValueChecks;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.DotNet;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Commands.Deployments.Deployment;
@@ -66,7 +69,7 @@ public partial class PublishServiceTests
 
     private PublishService Service()
     {
-        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe(), new BuildRecipe(), .. _moreRecipes]);
+        var registry = new DeployRecipeRegistry([new StaticSiteRecipe(), new DockerfileRecipe(), new Squid.Core.Services.Publishing.Recipes.Kubernetes.KubernetesContainersRecipe(), new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]), .. _moreRecipes]);
 
         return new PublishService(_feeds.Object, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), registry, _applier.Object, _releaseData.Object, _releases.Object, _deployments.Object, _data.Object, _ownership.Object, _appVariables.Object, _publicValues.Guard, new OwnStepsGuard(_snapshots.Object, _releaseData.Object, _person.Object), Readers());
     }
@@ -291,18 +294,18 @@ public partial class PublishServiceTests
     [InlineData("build", "node", null, null, "build")]
     [InlineData("build", "node dockerfile", null, null, "build")]
     [InlineData("build", "node dockerfile", "dockerfile", null, "dockerfile")]
-    [InlineData("build", "pnpm dockerfile", null, null, "dockerfile")] // what the refusal of the version before said to do
-    [InlineData("build", "pnpm dockerfile", "build", null, null)]
-    [InlineData("build", "pnpm dockerfile", null, "build", null)]
-    [InlineData("build", "pnpm", null, null, null)]
-    [InlineData("static-site", "pnpm dockerfile", null, null, "dockerfile")]
+    [InlineData("build", "deno dockerfile", null, null, "dockerfile")] // what the refusal of the version before said to do
+    [InlineData("build", "deno dockerfile", "build", null, null)]
+    [InlineData("build", "deno dockerfile", null, "build", null)]
+    [InlineData("build", "deno", null, null, null)]
+    [InlineData("static-site", "deno dockerfile", null, null, "dockerfile")]
     [InlineData("static-site", "page dockerfile", null, null, "dockerfile")]
     [InlineData("gone", "node", null, null, "build")]
     public async Task AnAppThatIsOnline_ComesToTheBuildRecipe_OrLeavesIt_OnlyWhenItIsNamed(string used, string package, string named, string inSquidYaml, string expected)
     {
         var facts = package.StartsWith("page", StringComparison.Ordinal) ? StaticOnly() : RecipeFacts.Node(site: false);
 
-        if (package.StartsWith("pnpm", StringComparison.Ordinal)) facts.Values[PackageFactKeys.NodePackageManager] = "pnpm"; // which Squid cannot build with
+        if (package.StartsWith("deno", StringComparison.Ordinal)) facts.Values[PackageFactKeys.NodePackageManager] = "deno"; // which Squid cannot build with
 
         if (package.EndsWith("dockerfile", StringComparison.Ordinal)) (facts.Values[PackageFactKeys.MarkerDockerfile], facts.Values[PackageFactKeys.DockerfileExposePort]) = ("true", "8080");
         if (inSquidYaml != null) facts.Values[PackageFactKeys.SquidRecipe] = inSquidYaml;
@@ -310,8 +313,27 @@ public partial class PublishServiceTests
         StoredPackage(facts);
         if (used != null) _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, Json = new PublishedProjectMarker("Acme.Web", used, "").ToJson() });
 
-        if (expected == null) (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Command(named), CancellationToken.None))).Message.ShouldContain("pnpm");
+        if (expected == null) (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Command(named), CancellationToken.None))).Message.ShouldContain("deno");
         else (await Service().PublishAsync(Command(named), CancellationToken.None)).RecipeKind.ShouldBe(expected);
+    }
+
+    // From the project to the Dockerfile and back: the version an app has stays, also when a new one would get another.
+    [Theory]
+    [InlineData(null, null, "FROM node:24", "node 24")]
+    [InlineData("node 22", null, "FROM node:22", "node 22")]
+    [InlineData("node 22", ">=24", "FROM node:24", "node 24")]
+    public async Task AnApp_IsBuiltWithTheVersionItHas_WhereTheProjectAllowsIt(string before, string asked, string image, string remembered)
+    {
+        var facts = RecipeFacts.Node(site: false);
+        if (asked != null) facts.Values[PackageFactKeys.NodeEngines] = asked;
+
+        StoredPackage(facts);
+        _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, Json = (new PublishedProjectMarker("Acme.Web", "build", "") { Runtime = before }).ToJson() });
+
+        await Service().PublishAsync(Command(), CancellationToken.None);
+
+        _applications.Single().Plan.Build.Dockerfile.ShouldStartWith(image);
+        _applications.Single().Runtime.ShouldBe(remembered);
     }
 
     [Fact]

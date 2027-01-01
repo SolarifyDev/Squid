@@ -9,9 +9,14 @@ using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.PublicValueChecks;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.DotNet;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Python;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Constants;
+using Squid.Message.Models.Publishing;
+using Squid.UnitTests.Services.Publishing.Recipes;
 
 namespace Squid.UnitTests.Services.Publishing.PublicValueChecks;
 
@@ -90,6 +95,21 @@ public class ReleasePublicValuesTests
         await Should.ThrowAsync<ReleaseBuiltVersionUnknownException>(() => EnsureAsync(null));
     }
 
+    // A Dockerfile the app was given is built with the project's files, as one Squid writes. One the version brings goes first, and is built as it always was.
+    [Theory]
+    [InlineData("ab12", false, true)]
+    [InlineData("ab12", true, false)]
+    [InlineData("", false, false)]
+    public async Task AnAppWithADockerfileItWasGiven_IsAskedAboutToo(string sha, bool bringsItsOwn, bool asked)
+    {
+        Store("shop", "3.0.0", "VITE_KEY=sk_live_abc123def456", bringsItsOwn ? RecipeFacts.Of(RecipeFacts.Dockerfile()) : RecipeFacts.Of());
+
+        var refusal = await Record.ExceptionAsync(() => EnsureAsync(new PublishedProjectMarker("shop", DockerfileRecipe.RecipeKind, "hash") { DockerfileSha256 = sha }, null, ("3.0.0", "shop")));
+
+        (refusal is PublicValuesNotConfirmedException).ShouldBe(asked);
+        if (!asked) refusal.ShouldBeNull();
+    }
+
     // The check is where a release is stored. Another service that stores one itself would go around it.
     [Fact]
     public void OnlyTheReleaseService_StoresReleases()
@@ -104,24 +124,27 @@ public class ReleasePublicValuesTests
 
     private static bool StoresReleases(string source) => Regex.Matches(source, @"IReleaseDataProvider (?<name>\w+)").Any(m => source.Contains($"{m.Groups["name"].Value}.CreateReleaseAsync(", StringComparison.Ordinal));
 
-    private Task EnsureAsync(string asked, params (string Version, string Name)[] selected)
+    private Task EnsureAsync(string asked, params (string Version, string Name)[] selected) => EnsureAsync(new PublishedProjectMarker("shop", BuildRecipe.RecipeKind, "hash"), asked, selected);
+
+    private Task EnsureAsync(PublishedProjectMarker app, string asked, params (string Version, string Name)[] selected)
     {
         var projects = Mock.Of<IPublishedProjectDataProvider>(p => p.OwnedActionNamesAsync(5, SpecialVariables.ActionTypes.TentaclePackage, It.IsAny<CancellationToken>()) == Task.FromResult(new List<string> { "Extract" }));
-        var project = new Project { DeploymentProcessId = 5, Json = new PublishedProjectMarker("shop", BuildRecipe.RecipeKind, "hash").ToJson() };
+        var project = new Project { DeploymentProcessId = 5, Json = app.ToJson() };
 
         return new ReleasePublicValues(Registry(), projects, _packages.Object, Mock.Of<IBuiltInPackageVersionLock>(), _support.Guard, Mock.Of<IRepository>()).EnsureConfirmedAsync(project, Command(selected), asked, CancellationToken.None);
     }
 
-    private void Store(string packageId, string version, string line)
+    private void Store(string packageId, string version, string line, PackageFacts facts = null)
     {
         var package = _support.Package(packageId, (".env", line));
+        if (facts != null) package.Facts = PackageFactsJson.Serialize(facts);
 
         _packages.Setup(p => p.GetAsync(9, It.Is<string>(n => string.Equals(n, packageId, StringComparison.OrdinalIgnoreCase)), version, It.IsAny<CancellationToken>())).ReturnsAsync(package);
     }
 
     private static CreateReleaseCommand Command(params (string Version, string Name)[] selected) => new() { SelectedPackages = selected.Select(s => new CreateReleaseSelectedPackageDto { ActionName = "extract", FeedId = 9, PackageReferenceName = s.Name, Version = s.Version }).ToList() };
 
-    private static DeployRecipeRegistry Registry() => new([new BuildRecipe(), new DockerfileRecipe()]);
+    private static DeployRecipeRegistry Registry() => new([new BuildRecipe([new NodeBuild(), new PythonBuild(), new DotNetBuild()]), new DockerfileRecipe()]);
 
     private static T Strict<T>() where T : class => new Mock<T>(MockBehavior.Strict).Object;
 }

@@ -30,20 +30,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
-    # Two jobs over one condition: the first runs what it names, the second everything else, so every test runs in exactly one of them. DockerHostTests holds this.
+    # Each job runs what it names and the last everything else, so every test runs in exactly one of them. DockerHostTests holds this.
+    # The images are every one its tests use. They are here before the tests start, so a slow registry fails no test.
     strategy:
       fail-fast: false
       matrix:
         include:
           - tests: apps of several parts
-            is: '~'
+            where: FullyQualifiedName~.PublishRecipeParts
+            images: busybox:latest caddy:2.11.9 node:22.24.0 node:24.24.0 oven/bun:1.5.0
+          - tests: Python
+            where: FullyQualifiedName~.PublishRecipePython
+            images: busybox:latest python:3.12.16
+          - tests: .NET
+            where: FullyQualifiedName~.PublishRecipeDotNet
+            images: busybox:latest mcr.microsoft.com/dotnet/sdk:10.0.405 mcr.microsoft.com/dotnet/aspnet:10.0.16
           - tests: everything else
-            is: '!~'
+            where: FullyQualifiedName!~.PublishRecipeParts&FullyQualifiedName!~.PublishRecipePython&FullyQualifiedName!~.PublishRecipeDotNet
+            images: busybox:latest caddy:2.11.9 node:22.24.0 node:24.24.0 oven/bun:1.5.0
 
     env:
       NUGET_CONFIG: ${{ github.workspace }}/NuGet.Config
-      # Every image the tests use. They are here before the tests start, so a slow registry fails no test.
-      IMAGES: busybox:latest caddy:2.11.9 node:22.24.0 node:24.24.0 oven/bun:1.5.0
+      IMAGES: ${{ matrix.images }}
 
     services:
       postgres:
@@ -109,4 +117,4 @@ jobs:
       - name: Run the tests
         run: >-
           dotnet test tests/Squid.E2ETests/Squid.E2ETests.csproj --configuration Release --no-build
-          --filter "Category=PublishRecipeDockerE2E&FullyQualifiedName${{ matrix.is }}.PublishRecipeParts" --logger "console;verbosity=normal"
+          --filter "Category=PublishRecipeDockerE2E&${{ matrix.where }}" --logger "console;verbosity=normal"

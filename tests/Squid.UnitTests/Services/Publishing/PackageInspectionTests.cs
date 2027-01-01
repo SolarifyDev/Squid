@@ -319,6 +319,32 @@ public class PackageInspectionTests
         facts.Values.ContainsKey(PackageFactKeys.SquidError).ShouldBeFalse();
     }
 
+    // A lock file is often larger than what is read of a file.
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("", PackageArchiveTextReader.MaxTextBytes * 2)]
+    [InlineData("app/", PackageArchiveTextReader.MaxTextBytes * 2)]
+    public async Task OfALockFile_OnlyTheStartIsRead_HoweverBigItIs(string folder, int more)
+    {
+        (string, string)[] files = [(folder + "package.json", "{}"), (folder + "pnpm-lock.yaml", "lockfileVersion: '6.0'\n" + new string('#', more))];
+
+        foreach (var facts in new[] { await Inspect.ZipAsync(files), await Inspect.TarGzAsync(files) })
+        {
+            facts.Get(PackageFactKeys.NodeLockFileVersion).ShouldBe("6");
+            facts.Values.ContainsKey(PackageFactKeys.FilesOversized).ShouldBeFalse("the whole of it was not asked for");
+        }
+    }
+
+    [Theory]
+    [InlineData(PackageArchiveScanner.MaxStartBytes - 23, "6")]
+    [InlineData(PackageArchiveScanner.MaxStartBytes, null)]
+    public async Task WhatStandsBehindTheStart_IsNotRead(int before, string version)
+    {
+        var facts = await Inspect.ZipAsync(("package.json", "{}"), ("pnpm-lock.yaml", new string('#', before - 1) + "\nlockfileVersion: '6.0'\n"));
+
+        facts.Values.GetValueOrDefault(PackageFactKeys.NodeLockFileVersion).ShouldBe(version);
+    }
+
     [Fact]
     public async Task FileCount_IsTheRealTotal_EvenPastTheRetainedNames()
     {

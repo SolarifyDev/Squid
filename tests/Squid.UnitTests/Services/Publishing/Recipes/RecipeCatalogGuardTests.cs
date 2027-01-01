@@ -55,9 +55,11 @@ public class RecipeCatalogGuardTests
         [PlanInputType.HttpPath] = "/healthz"
     };
 
-    internal static IReadOnlyList<IDeployRecipe> Recipes() => typeof(IDeployRecipe).Assembly.GetTypes()
-        .Where(t => t is { IsAbstract: false, IsInterface: false } && typeof(IDeployRecipe).IsAssignableFrom(t))
-        .Select(t => (IDeployRecipe)Activator.CreateInstance(t))
+    internal static IReadOnlyList<IDeployRecipe> Recipes() => [.. Every<IDeployRecipe>(but: typeof(BuildRecipe)), new BuildRecipe(Every<IBuildKind>())];
+
+    private static List<T> Every<T>(Type but = null) => typeof(T).Assembly.GetTypes()
+        .Where(t => t is { IsAbstract: false, IsInterface: false } && typeof(T).IsAssignableFrom(t) && t != but)
+        .Select(t => (T)Activator.CreateInstance(t))
         .ToList();
 
     public static TheoryData<string, int> RecipeFixtures()
@@ -127,7 +129,10 @@ public class RecipeCatalogGuardTests
         var declaration = Recipe(kind).Declaration;
 
         Actions(plan).Select(a => a.ActionType).Distinct().ShouldBe(declaration.ActionTypes, ignoreOrder: true);
-        plan.Inputs.Select(Shape).ShouldBe(declaration.Inputs.Select(Shape));
+
+        var ofThisOne = declaration.InputsOfSome.Where(i => plan.Inputs.Any(p => p.Name == i.Name));
+
+        plan.Inputs.Select(Shape).ShouldBe(declaration.Inputs.Concat(ofThisOne).Select(Shape));
     }
 
     [Theory]

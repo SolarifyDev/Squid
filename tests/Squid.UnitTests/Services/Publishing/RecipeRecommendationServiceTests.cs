@@ -11,6 +11,7 @@ using Squid.Core.Services.Packages.BuiltIn.Exceptions;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Core.Services.Publishing.Recipes.Kubernetes;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
@@ -82,7 +83,7 @@ public class RecipeRecommendationServiceTests
 
         _packages.Setup(p => p.GetAsync(FeedId, "Acme.Web", "1.2.3", It.IsAny<CancellationToken>())).ReturnsAsync(package);
 
-        var build = (await Service(new Squid.Core.Services.Publishing.Recipes.Build.BuildRecipe()).GetAsync(Request(), CancellationToken.None)).Selection.Candidates.Single();
+        var build = (await Service(new Squid.Core.Services.Publishing.Recipes.Build.BuildRecipe([new NodeBuild()])).GetAsync(Request(), CancellationToken.None)).Selection.Candidates.Single();
 
         build.Build.PublicValues.Select(v => (v.Name, v.LooksPrivate, v.Confirmed)).ShouldBe(isKnown ? [("VITE_KEY", true, false)] : []);
         if (isKnown) build.Problem.ShouldBeNull();

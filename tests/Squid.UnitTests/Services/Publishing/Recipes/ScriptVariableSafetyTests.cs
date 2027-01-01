@@ -390,7 +390,7 @@ public class ScriptVariableSafetyTests : IDisposable
         static string Encoded(string text) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
 
         (await errors).Trim().ShouldBe("ERROR: the sentence");
-        line.ShouldBe($"##squid[publishFailure code=\"{Encoded(code)}\" detail=\"{Encoded(detail)}\"{(only == null ? "" : $" only=\"{Encoded(only)}\"")}]");
+        line.ShouldBe($"##squid[publishFailure code=\"{Encoded(code)}\" detail=\"{Encoded(detail)}\"{(only == null ? "" : $" only=\"{Encoded(only)}\" asked=\"{Encoded("8080")}\"")}]");
     }
 
     // The names of the project's files and Docker's own words can hold a line that looks like a message; each place that lets a tool speak shows it as text.

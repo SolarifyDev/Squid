@@ -101,6 +101,12 @@ public static class SpecialVariables
         public const string AfterPackageAcquisition = "AfterPackageAcquisition";
     }
 
+    public static class Publishing
+    {
+        /// <summary>The property of the step that runs a published app: the Dockerfile the app was given, as a JSON text. It goes into every release with the step.</summary>
+        public const string AppDockerfile = "Squid.Publish.Dockerfile";
+    }
+
     public static class Action
     {
         public const string ScriptBody = "Squid.Action.Script.ScriptBody";
