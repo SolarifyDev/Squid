@@ -74,6 +74,10 @@ public class AppProblemDto
     /// <summary>The fact behind the code, where it has one (a port, a status, an exit code).</summary>
     public string Detail { get; set; }
 
+    /// <summary>The part of the app it is about, by its name; left out when it is about the whole app.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Part { get; set; }
+
     /// <summary>The version it is about; null when it is about the server.</summary>
     public string Version { get; set; }
 

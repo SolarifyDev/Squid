@@ -118,6 +118,17 @@ public class AppProjectionTests
     }
 
     [Theory]
+    [InlineData("worker", true)]
+    [InlineData(null, false)]
+    public void ThePartThatFailed_IsNamed_AndLeftOutOfTheAnswerOtherwise(string part, bool named)
+    {
+        var app = Describe(Publish(1, "1.0.0", TaskState.Failed, new PublishOutcome { FailureCode = PublishFailureCodes.RestartLoop, Part = part }), online: null);
+
+        app.Problem.Part.ShouldBe(part);
+        System.Text.Json.JsonSerializer.Serialize(app.Problem).Contains("\"Part\"").ShouldBe(named);
+    }
+
+    [Theory]
     [InlineData("""{"CommunicationStyle":"Ssh","Host":"shop.example.com","Port":"22"}""", "http://shop.example.com:20005")]
     [InlineData("""{"CommunicationStyle":"TentacleListening","Uri":"https://192.0.2.7:10933/"}""", "http://192.0.2.7:20005")]
     [InlineData("""{"CommunicationStyle":"TentaclePolling","SubscriptionId":"abc"}""", "http://10.0.0.8:20005")]
