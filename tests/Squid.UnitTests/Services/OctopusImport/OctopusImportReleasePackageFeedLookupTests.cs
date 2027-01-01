@@ -36,6 +36,8 @@ public class OctopusImportReleasePackageFeedLookupTests
     [InlineData("Feeds-5", true)]                // already imported (destination known)
     [InlineData("Feeds-6", false)]               // reused without a destination id
     [InlineData("Feeds-7", true)]                // in the source map only
+    [InlineData("Feeds-8", false)]               // two 32-hex export-suffixed feeds: canonical collision
+    [InlineData("Feeds-8-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", false)] // suffixed query against canonical collision
     [InlineData("12", true)]                     // a Squid feed id
     [InlineData("Feeds", false)]                 // a prefix of several feeds
     [InlineData("", false)]
@@ -50,10 +52,31 @@ public class OctopusImportReleasePackageFeedLookupTests
             Feed("Feeds-4", OctopusImportPreviewAction.Skip),
             Feed("Feeds-5", OctopusImportPreviewAction.AlreadyImported, 55),
             Feed("Feeds-6", OctopusImportPreviewAction.AlreadyImported),
+            Feed("Feeds-8-0123456789ABCDEF0123456789ABCDEF", OctopusImportPreviewAction.Create),
+            Feed("Feeds-8-FEDCBA9876543210FEDCBA9876543210", OctopusImportPreviewAction.Create),
             new OctopusImportResourceResultDto { SourceId = "Projects-1", SourceType = "Project", PreviewAction = OctopusImportPreviewAction.Create });
         var prior = new OctopusImportPriorMappings(new Dictionary<(string Type, string Id), OctopusImportPriorMapping> { [("Feed", "Feeds-7")] = new(70, "Created", null, null) }, null);
 
         new OctopusImportPlannedFeedIndex(previews, prior).HasPlannedDestination(sourceFeedId).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void PlannedFeedIndex_BuiltInFeed_MatchesCanonicalSuffixWithoutPrefixLeaks()
+    {
+        const string suffixedBuiltIn = "feeds-builtin-0123456789ABCDEF0123456789ABCDEF";
+
+        var bareBuiltIn = new OctopusImportPlannedFeedIndex(Previews(Feed("feeds-builtin", OctopusImportPreviewAction.ReuseExisting, 99)));
+        bareBuiltIn.HasPlannedDestination("feeds-builtin").ShouldBeTrue();
+        bareBuiltIn.HasPlannedDestination(suffixedBuiltIn).ShouldBeTrue();
+        bareBuiltIn.HasPlannedDestination("feeds").ShouldBeFalse();
+
+        var suffixedIndex = new OctopusImportPlannedFeedIndex(Previews(Feed(suffixedBuiltIn, OctopusImportPreviewAction.ReuseExisting, 99)));
+        suffixedIndex.HasPlannedDestination("feeds-builtin").ShouldBeTrue();
+        suffixedIndex.HasPlannedDestination("feeds").ShouldBeFalse();
+
+        var projectReleaseIndex = new OctopusImportPlannedFeedIndex(Previews(Feed("feeds-builtin-releases", OctopusImportPreviewAction.ReuseExisting, 88)));
+        projectReleaseIndex.HasPlannedDestination("feeds-builtin").ShouldBeFalse();
+        projectReleaseIndex.HasPlannedDestination("feeds").ShouldBeFalse();
     }
 
     [Fact]

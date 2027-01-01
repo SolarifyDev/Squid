@@ -264,8 +264,9 @@ internal sealed class OctopusImportPlannedFeedIndex
             return true;
 
         var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
-        if (_canonicalCounts.GetValueOrDefault(canonical) == 1)
-            return true;
+        var canonicalCount = _canonicalCounts.GetValueOrDefault(canonical);
+        if (canonicalCount > 0)
+            return canonicalCount == 1;
 
         return _prefixCounts.GetValueOrDefault(trimmed) == 1;
     }
@@ -279,6 +280,9 @@ internal sealed class OctopusImportPlannedFeedIndex
 
         var canonical = OctopusImportSourceIds.StripExportSuffix(trimmed);
         _canonicalCounts[canonical] = _canonicalCounts.GetValueOrDefault(canonical) + 1;
+
+        if (OctopusBuiltInFeeds.IsBuiltInId(trimmed))
+            return;
 
         for (var dash = trimmed.IndexOf('-'); dash >= 0; dash = trimmed.IndexOf('-', dash + 1))
             _prefixCounts[trimmed[..dash]] = _prefixCounts.GetValueOrDefault(trimmed[..dash]) + 1;

@@ -272,6 +272,10 @@ public class OctopusImportFeedMapperTests
             .ShouldBeTrue();
         resolvedBare.ShouldBe(99);
 
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportKubernetesActionMapperSupport
+            .TryResolveFeedId("feeds", bareMap, out _)
+            .ShouldBeFalse();
+
         var projectReleaseMap = new OctopusImportIdMap();
         projectReleaseMap.AddReused(Resource(new OctopusFeedDto { Id = "feeds-builtin-releases", Name = "Octopus Releases", FeedType = "OctopusProject" }), 88);
 
@@ -285,6 +289,14 @@ public class OctopusImportFeedMapperTests
 
         Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportKubernetesActionMapperSupport
             .TryResolveFeedId("Feeds-1", ambiguousMap, out _)
+            .ShouldBeFalse();
+
+        var ambiguousShortPrefixMap = new OctopusImportIdMap();
+        ambiguousShortPrefixMap.AddReused(Resource(new OctopusFeedDto { Id = "Feeds-3-AAAA", Name = "Feed A", FeedType = "Docker" }), 201);
+        ambiguousShortPrefixMap.AddReused(Resource(new OctopusFeedDto { Id = "Feeds-3-BBBB", Name = "Feed B", FeedType = "Docker" }), 202);
+
+        Squid.Core.Services.OctopusImport.Mapping.Actions.OctopusImportKubernetesActionMapperSupport
+            .TryResolveFeedId("Feeds-3", ambiguousShortPrefixMap, out _)
             .ShouldBeFalse();
     }
 
