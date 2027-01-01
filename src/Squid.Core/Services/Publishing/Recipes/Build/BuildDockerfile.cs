@@ -25,14 +25,17 @@ public static class BuildDockerfile
     private const string EndMeFirst = "{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; ";
 
     private const string SiteFolders = "dist build out .output public";
-    private const string AnyPage = "-name index.html -not -path '*/node_modules/*'";
+    private const string AnyPage = "-name index.html -not -path '*/node_modules/*' -not -path '*/.*/*'";
 
     // Which pages are there before the build, each with a time long ago, so that one the build writes again is told from one it leaves alone.
     private const string RememberPages = "find " + SiteFolders + " " + AnyPage + " -exec touch -d @0 {} + -print > /tmp/pages 2>/dev/null; touch -d @0 /tmp/old; ";
 
+    // What begins with a dot is not for visitors, at any depth, except .well-known at the top. Links were copied as links, so one to something left out leads nowhere.
+    private const string LeaveHiddenOut = "find /tmp/site -mindepth 1 -name '.*' -not -path /tmp/site/.well-known -prune -exec rm -rf {} +";
+
     // The folder nearest the top that holds a page the build made is the site, whatever the tool calls it. A page of the project itself, such as the template in public/, is none.
     private const string FindSite = "for d in " + SiteFolders + "; do f=$({ find \"$d\" " + AnyPage + " -newer /tmp/old; find \"$d\" " + AnyPage + " -not -newer /tmp/old | grep -vxFf /tmp/pages; } 2>/dev/null | awk -F/ '{ print NF, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-); " +
-        "if [ -n \"$f\" ]; then cp -r \"$(dirname \"$f\")\" /tmp/site; exit 0; fi; done; echo 'The build made no index.html, so there is no site to show.'; exit 1";
+        "if [ -n \"$f\" ]; then cp -r \"$(dirname \"$f\")\" /tmp/site && " + LeaveHiddenOut + "; exit; fi; done; echo 'The build made no index.html, so there is no site to show.'; exit 1";
 
     // A site with a 404.html of its own shows that; any other is one page that finds its way by the address, so every address gets it.
     private static readonly string[] Caddyfile =

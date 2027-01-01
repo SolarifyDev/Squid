@@ -199,6 +199,58 @@ public class PublishRecipeBuildDockerE2ETests : PublishRecipeDockerTest
         (await response.Content.ReadAsStringAsync()).Trim().ShouldBe(content);
     }
 
+    // The tool copies public/ as it is. By what is answered and not only by the status: any other address gets the one page.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASite_ShowsNothingThatBeginsWithADot_ExceptWellKnownAtTheTop(bool buildKit)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        string[] shown = [".well-known/assetlinks.json", ".well-known/deep/a.txt", "sub/visible.txt", "sub/a.b.txt"];
+        string[] leftOut = [".hidden.txt", ".folder/a.txt", "sub/.hidden.txt", "sub/.folder/deep/a.txt", ".well-known/.hidden.txt", ".well-known/.folder/a.txt", ".well-known/deep/.hidden.txt", "sub/.well-known/a.txt", ".Well-Known/a.txt"];
+        const string links = "ln -s .hidden.txt dist/link.txt && ln -s ../.folder dist/sub/linked && ln -s /app/public/.hidden.txt dist/absolute.txt && ln -s ../public/.hidden.txt dist/outside.txt";
+        const string noText = "echo LEFT-OUT > \"dist/$(printf '.\\377')\"";
+        (string, string)[] files = [("package.json", Package($"cp -r public dist && echo HOME > dist/index.html && {links} && {noText}")), .. shown.Select(f => ($"public/{f}", $"SHOWN {f}")), .. leftOut.Select(f => ($"public/{f}", "LEFT-OUT"))];
+
+        var ended = await (await app.StartAsync(new ChosenBuild(Site), files, app.NewShim(s => s.BuildKit = buildKit))).WaitForExitAsync();
+        ended.ExitCode.ShouldBe(0, ended.Describe("the site must be built and served"));
+
+        foreach (var file in shown) (await app.GetAsync($"/{file}")).Trim().ShouldBe($"SHOWN {file}");
+        foreach (var address in leftOut.Concat(["link.txt", "sub/linked/a.txt", "absolute.txt", "outside.txt", ".%FF"])) (await app.GetAsync($"/{address}")).Trim().ShouldBe("HOME", address);
+    }
+
+    // A page in such a folder is no site either: its files would be shown without the folder's name.
+    [Fact]
+    public async Task APageInAFolderThatBeginsWithADot_IsNoSite()
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        var ended = await app.DeployAsync(new ChosenBuild(Site), [("package.json", Package("mkdir -p dist/.report && echo REPORT > dist/.report/index.html"))]);
+
+        ended.ExitCode.ShouldNotBe(0);
+        ended.Output.ShouldContain("The build made no index.html");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASiteThatCannotBeCleaned_IsNotShown(bool buildKit)
+    {
+        if (!DockerHost.IsUsable()) return;
+
+        using var app = new PublishedApp();
+
+        var ended = await (await app.StartAsync(new ChosenBuild(Site), [("package.json", Package("mkdir -p dist/locked && echo HOME > dist/index.html && echo LEFT-OUT > dist/locked/.hidden.txt && chmod 555 dist/locked"))], app.NewShim(s => s.BuildKit = buildKit))).WaitForExitAsync();
+
+        ended.ExitCode.ShouldNotBe(0, ended.Describe("a file that must not be shown is still there"));
+        Outcome(ended).FailureCode.ShouldBe(PublishFailureCodes.BuildFailed);
+    }
+
     public static TheoryData<string, bool, bool, string, string> Failures() => new()
     {
         { "exit 3", true, false, PublishFailureCodes.BuildFailed, null },
