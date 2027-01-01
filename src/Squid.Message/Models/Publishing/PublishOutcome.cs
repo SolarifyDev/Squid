@@ -48,14 +48,36 @@ public static class PublishFailureCodes
     /// <summary>The package has scripts that are not to be run, and the agent on the target is too old to leave them out: nothing was unpacked, and whatever ran before still runs.</summary>
     public const string AgentTooOld = "agent_too_old";
 
+    /// <summary>The folder to keep cannot be; the detail is one of <see cref="KeepFolderProblems"/>. Whatever ran before still runs.</summary>
+    public const string KeepFolderUnusable = "keep_folder_unusable";
+
+    /// <summary>There are kept files on the target, and it cannot be told whether they are the right ones. Nothing was changed.</summary>
+    public const string KeptFilesUnclear = "kept_files_unclear";
+
+    /// <summary>The kept folder is larger than what is copied while an app is offline; the detail is the limit in megabytes. Nothing was changed.</summary>
+    public const string KeptFilesTooLarge = "kept_files_too_large";
+
     public const string Unknown = "unknown";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, AgentTooOld, Unknown };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { NoDocker, DockerUnreachable, BuildFailed, ExitedAtStart, RestartLoop, OutOfMemory, PortMismatch, LocalhostOnly, ErrorStatus, NoAnswer, PortTaken, ServerTooSmall, BuildTooLong, AgentTooOld, KeepFolderUnusable, KeptFilesUnclear, KeptFilesTooLarge, Unknown };
 }
 
-/// <summary>What <see cref="PublishFailureCodes.ServerTooSmall"/> is about: the only words a script can give as a detail, every other detail is a number.</summary>
+/// <summary>What <see cref="PublishFailureCodes.ServerTooSmall"/> is about: the only words a script can give as its detail.</summary>
 public static class PublishShortages
 {
     public const string Memory = "memory";
     public const string Disk = "disk";
+}
+
+/// <summary>What <see cref="PublishFailureCodes.KeepFolderUnusable"/> is about: the only words a script can give as its detail.</summary>
+public static class KeepFolderProblems
+{
+    /// <summary>The app runs as a user who may not write there.</summary>
+    public const string NotWritable = "not_writable";
+
+    /// <summary>The program itself is there, so its old files would hide every new version.</summary>
+    public const string HoldsProgram = "holds_program";
+
+    /// <summary>The Dockerfile makes a volume of a folder inside it, whose files would be left behind.</summary>
+    public const string VolumeInside = "volume_inside";
 }

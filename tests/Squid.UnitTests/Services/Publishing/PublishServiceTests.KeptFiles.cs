@@ -1,0 +1,162 @@
+using System.Linq;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
+using Squid.Message.Commands.Publishing;
+using Squid.Message.Constants;
+using Squid.Message.Models.Deployments.Snapshots;
+using Squid.Message.Models.Publishing;
+
+namespace Squid.UnitTests.Services.Publishing;
+
+public partial class PublishServiceTests
+{
+    private const string KeepVariable = "Squid.Publish.Input.keepFolder";
+
+    private void Keeps(params (int Environment, string Folder)[] stored) => _data.Setup(d => d.FindEnvironmentVariableValuesAsync(71, KeepVariable, It.IsAny<CancellationToken>())).ReturnsAsync(stored.ToDictionary(s => s.Environment, s => s.Folder));
+
+    private static PublishPackageCommand Keeping(string folder, string recipe = null)
+    {
+        var command = Command(recipe);
+
+        if (folder != null) command.Inputs["keepFolder"] = folder;
+
+        return command;
+    }
+
+    private void GivenAnAppThatKeeps(params (int Environment, string Folder)[] stored)
+    {
+        StoredPackage(DockerfileOnly());
+        GivenTheApp();
+        Keeps(stored);
+    }
+
+    private static bool PassesTheFolder(PlanApplication application) => application.Plan.Steps[^1].Actions[0].Properties[SpecialVariables.Action.ScriptBody].Contains(KeepVariable, StringComparison.Ordinal);
+
+    // given, stored for this environment (5) and for another → the value kept for this one, and whether the script knows about files
+    [Theory]
+    [InlineData(null, null, null, "", false)]
+    [InlineData("/data", null, null, "/data", true)]
+    [InlineData(null, "/data", null, "/data", true)]
+    [InlineData("/other", "/data", null, "/other", true)]
+    [InlineData("", "/data", null, "", false)]
+    [InlineData(" ", "/data", null, "", false)]
+    [InlineData(null, null, "/data", "", true)]
+    [InlineData("", "/data", "/data", "", true)]
+    [InlineData(null, "", null, "", false)]
+    public async Task TheFolder_IsRemembered_AndOnlyAnEmptyOneStopsKeepingIt(string given, string here, string elsewhere, string kept, bool known)
+    {
+        GivenAnAppThatKeeps(new (int, string)[] { (5, here), (6, elsewhere) }.Where(s => s.Item2 != null).ToArray());
+
+        await Service().PublishAsync(Keeping(given), CancellationToken.None);
+
+        _applications.Single().InputValues["keepFolder"].ShouldBe(kept);
+        PassesTheFolder(_applications.Single()).ShouldBe(known);
+    }
+
+    [Fact]
+    public async Task ANewApp_CanKeepAFolderFromItsFirstVersion()
+    {
+        StoredPackage(DockerfileOnly());
+
+        await Service().PublishAsync(Keeping("/data/"), CancellationToken.None);
+
+        _applications.Single().InputValues["keepFolder"].ShouldBe("/data");
+    }
+
+    [Fact]
+    public async Task TheSameInputWrittenTwice_IsNoError_AsItAlwaysWas()
+    {
+        StoredPackage(DockerfileOnly());
+        var command = Command();
+        command.Inputs["HOSTPORT"] = "9999";
+
+        await Service().PublishAsync(command, CancellationToken.None);
+
+        _applications.Single().InputValues["hostPort"].ShouldBe("8080");
+    }
+
+    [Theory]
+    [InlineData("/data", null, "static-site")]
+    [InlineData(null, "/data", "static-site")]
+    [InlineData("/data", null, "kubernetes-containers")]
+    [InlineData(null, "/data", "kubernetes-containers")]
+    public async Task ARecipeThatCannotKeepFiles_IsRefused_AndNeverLosesThemSilently(string given, string stored, string recipe)
+    {
+        StoredPackage(StaticAndDockerfile());
+        GivenTheApp();
+        if (stored != null) Keeps((5, stored));
+
+        var refused = await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(Keeping(given, recipe), CancellationToken.None));
+
+        (refused.Input, refused.Reason.Contains(recipe, StringComparison.Ordinal)).ShouldBe(("keepFolder", true));
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PreviewAsync(Keeping(given, recipe), CancellationToken.None))).Message.ShouldBe(refused.Message);
+        _applications.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ARecipeThatCannotKeepFiles_IsFine_OnceTheyAreNoLongerKept()
+    {
+        StoredPackage(StaticAndDockerfile());
+        GivenTheApp();
+        Keeps((5, "/data"));
+
+        await Service().PublishAsync(Keeping("", "static-site"), CancellationToken.None);
+
+        _applications.Single().RecipeKind.ShouldBe("static-site");
+    }
+
+    [Fact]
+    public async Task AnAppOfSeveralParts_CannotKeepAFolderYet()
+    {
+        GivenAnApp([Api, Worker]);
+
+        var command = WithParts([Api, Worker]);
+        command.Inputs["keepFolder"] = "/data";
+
+        (await Should.ThrowAsync<RecipeInputInvalidException>(() => Service().PublishAsync(command, CancellationToken.None))).Input.ShouldBe("keepFolder");
+    }
+
+    // what is asked for, what is stored, whether the release's script knows of the folder → refused
+    [Theory]
+    [InlineData(null, "/data", false, true)]
+    [InlineData("/data", null, false, true)]
+    [InlineData(null, "/data", true, false)]
+    [InlineData("", "/data", false, false)]
+    [InlineData(null, null, false, false)]
+    public async Task AVersionFromBeforeTheFolderWasKept_IsRefused_SoItNeverStartsWithoutTheFiles(string given, string stored, bool released, bool refused)
+    {
+        GivenARelease(passesVariables: false);
+        StoredPackage(DockerfileOnly());
+        if (stored != null) Keeps((5, stored));
+        if (released) GivenTheReleaseRuns($"read #{{{KeepVariable}}}");
+
+        var thrown = await Record.ExceptionAsync(() => Service().PublishAsync(Keeping(given), CancellationToken.None));
+
+        if (!refused) thrown.ShouldBeNull();
+        else thrown.ShouldBeOfType<ReleaseWithoutSettingsException>().ShouldSatisfyAllConditions(r => r.Missing.ShouldBe("files"), r => r.Input.ShouldBe("keepFolder"), r => r.Reason.ShouldContain("as a new version"));
+    }
+
+    // Its snapshot can still name the folder of then.
+    [Theory]
+    [InlineData("/data", true)]
+    [InlineData("", true)]
+    [InlineData(null, false)]
+    public async Task ARelease_GetsTheFolderOfToday(string stored, bool refreshed)
+    {
+        GivenARelease(passesVariables: false);
+        StoredPackage(DockerfileOnly());
+        GivenTheReleaseRuns($"read #{{{KeepVariable}}}");
+        if (stored != null) Keeps((5, stored));
+
+        await Service().PublishAsync(Keeping(null), CancellationToken.None);
+
+        SnapshotRefreshed(refreshed ? Times.Once() : Times.Never());
+    }
+
+    private void GivenTheReleaseRuns(string script)
+    {
+        var action = new DeploymentActionSnapshotDataDto { Properties = { [SpecialVariables.Action.ScriptBody] = script } };
+
+        _snapshots.Setup(s => s.LoadProcessSnapshotAsync(ProcessSnapshotId, It.IsAny<CancellationToken>())).ReturnsAsync(new DeploymentProcessSnapshotDto { Data = new DeploymentProcessSnapshotDataDto { StepSnapshots = [new DeploymentStepSnapshotDataDto { ActionSnapshots = [action] }] } });
+    }
+}

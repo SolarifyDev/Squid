@@ -20,7 +20,7 @@ public sealed class DockerfileRecipe : IDeployRecipe
     {
         ActionTypes = ContainerAppPlan.Declaration.ActionTypes,
         TargetKinds = ContainerAppPlan.Declaration.TargetKinds,
-        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerPortInput()],
+        Inputs = [.. ContainerAppPlan.Declaration.Inputs, ContainerPortInput(), ContainerAppPlan.KeepFolderInput()],
         PassesVariables = true,
         RunsParts = true
     };
@@ -44,8 +44,9 @@ public sealed class DockerfileRecipe : IDeployRecipe
 
         AppVariables.AddValues(context, values);
         AppPort.AddValues(context, values, "$IMAGE");
+        KeptFiles.AddValues(context, values);
 
-        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, RecipeScript.Render(Template, values, [.. AppVariables.ScriptParts(context), .. AppPort.ScriptParts(context)]));
+        var plan = ContainerAppPlan.Build(context, Declaration, RunStepName, KeptFiles.Render(Template, context, values, [.. AppVariables.ScriptParts(context), .. AppPort.ScriptParts(context)]));
 
         return Task.FromResult(AppVariables.AskFor(context, plan));
     }

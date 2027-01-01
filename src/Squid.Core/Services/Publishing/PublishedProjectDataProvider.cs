@@ -43,6 +43,9 @@ public interface IPublishedProjectDataProvider : IScopedDependency
     /// <summary>The value of the project variable <see cref="UpsertEnvironmentVariableAsync"/> keeps for the environment; null when there is none.</summary>
     Task<string> FindEnvironmentVariableValueAsync(int variableSetId, string name, int environmentId, CancellationToken ct);
 
+    /// <summary>The value the project variable has in each environment that has one of its own.</summary>
+    Task<Dictionary<int, string>> FindEnvironmentVariableValuesAsync(int variableSetId, string name, CancellationToken ct);
+
     /// <summary>One entry for every action of this type in the process's steps that publishing owns: the value it has for the property, null when it has none.</summary>
     Task<List<string>> OwnedActionPropertyValuesAsync(int processId, string actionType, string propertyName, CancellationToken ct);
 
@@ -143,6 +146,15 @@ public sealed class PublishedProjectDataProvider(IRepository repository, IUnitOf
         return await (from variable in repository.QueryNoTracking<Variable>(v => v.VariableSetId == variableSetId && v.Name == name)
                       join scope in repository.QueryNoTracking<VariableScope>(s => s.ScopeType == VariableScopeType.Environment && s.ScopeValue == scopeValue) on variable.Id equals scope.VariableId
                       select variable.Value).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<Dictionary<int, string>> FindEnvironmentVariableValuesAsync(int variableSetId, string name, CancellationToken ct)
+    {
+        var values = await (from variable in repository.QueryNoTracking<Variable>(v => v.VariableSetId == variableSetId && v.Name == name)
+                            join scope in repository.QueryNoTracking<VariableScope>(s => s.ScopeType == VariableScopeType.Environment) on variable.Id equals scope.VariableId
+                            select new { scope.ScopeValue, variable.Value }).ToListAsync(ct).ConfigureAwait(false);
+
+        return values.Where(v => int.TryParse(v.ScopeValue, out _)).GroupBy(v => int.Parse(v.ScopeValue, System.Globalization.CultureInfo.InvariantCulture)).ToDictionary(g => g.Key, g => g.First().Value);
     }
 
     public async Task<List<string>> OwnedActionPropertyValuesAsync(int processId, string actionType, string propertyName, CancellationToken ct)

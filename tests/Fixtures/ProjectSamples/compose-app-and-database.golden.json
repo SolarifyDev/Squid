@@ -108,6 +108,11 @@
           "Name": "containerPort",
           "Type": "TcpPort",
           "Optional": true
+        },
+        {
+          "Name": "keepFolder",
+          "Type": "ContainerFolder",
+          "Optional": true
         }
       ]
     },

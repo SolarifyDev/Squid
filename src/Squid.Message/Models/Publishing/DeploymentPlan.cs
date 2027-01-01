@@ -74,7 +74,10 @@ public enum PlanInputType
     KubernetesNamespace = 3,
 
     /// <summary>The path of an HTTP request, starting with a slash (one is added when it is missing).</summary>
-    HttpPath = 4
+    HttpPath = 4,
+
+    /// <summary>The absolute path of a folder in the app's container, one its files are kept in. Never a folder of the server.</summary>
+    ContainerFolder = 5
 }
 
 /// <summary>The names recipes declare their inputs under.</summary>
@@ -85,6 +88,8 @@ public static class PlanInputNames
     public const string ContainerPort = "containerPort";
 
     public const string HealthPath = "healthPath";
+
+    public const string KeepFolder = "keepFolder";
 
     public const string Image = "image";
 

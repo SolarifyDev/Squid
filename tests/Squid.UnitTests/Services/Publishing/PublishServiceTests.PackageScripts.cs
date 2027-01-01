@@ -26,7 +26,7 @@ public partial class PublishServiceTests
 
     private void GivenTheApp(params string[] packageStepValues)
     {
-        _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, DeploymentProcessId = 77 });
+        _data.Setup(d => d.FindByPackageAsync(SpaceId, "Acme.Web", It.IsAny<CancellationToken>())).ReturnsAsync(new Project { Id = 7, SpaceId = SpaceId, DeploymentProcessId = 77, VariableSetId = 71 });
         _data.Setup(d => d.OwnedActionPropertyValuesAsync(77, SpecialVariables.ActionTypes.TentaclePackage, SpecialVariables.Action.PackageRunScripts, It.IsAny<CancellationToken>())).ReturnsAsync([.. packageStepValues]);
         _channels.Setup(c => c.GetDefaultChannelByProjectIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(new Channel { Id = 70 });
     }

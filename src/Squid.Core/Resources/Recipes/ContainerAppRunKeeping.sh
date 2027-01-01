@@ -1,0 +1,14 @@
+
+require_docker
+require_http_client
+settle_interrupted_files
+recover_interrupted_swap
+find_kept_files
+choose_host_port
+measure_kept_files
+prepare_image
+use_empty_folder
+verify_candidate
+require_room_for_files
+swap_in
+keep_new_files
