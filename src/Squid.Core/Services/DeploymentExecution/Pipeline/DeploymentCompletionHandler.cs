@@ -7,6 +7,8 @@ using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.ServerTask.Exceptions;
+using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Enums.Deployments;
 
@@ -20,7 +22,8 @@ public sealed class DeploymentCompletionHandler(
     IAutoDeployService autoDeployService,
     IDeploymentCheckpointService checkpointService,
     IInFlightScriptCanceller inFlightScriptCanceller = null,
-    ServerTaskSetting serverTaskSetting = null) : IDeploymentCompletionHandler
+    ServerTaskSetting serverTaskSetting = null,
+    IOvertakenPublishes overtakenPublishes = null) : IDeploymentCompletionHandler
 {
     private readonly ServerTaskTerminalWriteOptions _terminalWrite = ServerTaskTerminalWriteOptions.From(serverTaskSetting);
 
@@ -68,6 +71,32 @@ public sealed class DeploymentCompletionHandler(
         if (!await TransitionOwnedAsync(ctx, TaskState.Cancelling, TaskState.Cancelled, false, ct).ConfigureAwait(false)) return DeploymentOutcome.NotRecorded;
 
         await CleanupCheckpointAsync(ctx, ct).ConfigureAwait(false);
+
+        return DeploymentOutcome.Cancelled;
+    }
+
+    // In one transaction: a task that is Cancelled without its reason, or one that says it was started, would be read wrongly by whoever asks what runs on the server.
+    public async Task<DeploymentOutcome> OnOvertakenAsync(DeploymentTaskContext ctx, PublishOvertakenException reason, CancellationToken ct)
+    {
+        Log.Information("[Deploy] Task {TaskId} is left out: version {Version} went online while it waited", ctx.ServerTaskId, reason.Version);
+
+        try
+        {
+            await genericDataProvider.ExecuteInTransactionAsync(async cancellationToken =>
+            {
+                await serverTaskService.TransitionStateAsync(ctx.ServerTaskId, TaskState.Executing, TaskState.Cancelling, ctx.LeaseOwner, cancellationToken).ConfigureAwait(false);
+                await overtakenPublishes.RecordAsync(ctx.ServerTaskId, reason, cancellationToken).ConfigureAwait(false);
+                await serverTaskService.TransitionStateAsync(ctx.ServerTaskId, TaskState.Cancelling, TaskState.Cancelled, ctx.LeaseOwner, cancellationToken).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
+        }
+        catch (ServerTaskLeaseNotHeldException)
+        {
+            return DeploymentOutcome.NotRecorded;
+        }
+        catch (ServerTaskStateTransitionException refused) when (IsCancelling(refused.FromState))
+        {
+            return await CompleteRacingCancelAsync(ctx, TaskState.Cancelled, ct).ConfigureAwait(false);
+        }
 
         return DeploymentOutcome.Cancelled;
     }

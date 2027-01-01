@@ -117,7 +117,7 @@ public static class AppSetupResultCodes
     /// <summary>The person who started it may no longer do so: a role, the account, the sign-in or the API key ended.</summary>
     public const string AccessLost = "access_lost";
 
-    /// <summary>Somebody published the app meanwhile; the run never publishes over it.</summary>
+    /// <summary>Somebody published the app meanwhile, or a newer publish went online while this one waited for its turn; it never publishes over that. The detail is the newer version.</summary>
     public const string Superseded = "superseded";
 
     /// <summary>It did not get to publish within a day.</summary>

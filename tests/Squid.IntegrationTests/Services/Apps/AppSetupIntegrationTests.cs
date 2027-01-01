@@ -401,6 +401,8 @@ public partial class AppSetupIntegrationTests
     [InlineData("TimedOut", AppSetupStatus.Failed, "unknown")]
     [InlineData("Failed", AppSetupStatus.Failed, "unknown")]
     [InlineData("Failed with a reason", AppSetupStatus.Failed, "error_status")]
+    [InlineData("Cancelled with a reason", AppSetupStatus.Failed, "superseded")]
+    [InlineData("Cancelled after a failure", AppSetupStatus.Cancelled, null)]
     [InlineData("the task is gone", AppSetupStatus.Failed, "app_deleted")]
     [InlineData("the app is gone", AppSetupStatus.Failed, "app_deleted")]
     [InlineData("the space is gone", AppSetupStatus.Failed, "app_deleted")]
@@ -410,7 +412,9 @@ public partial class AppSetupIntegrationTests
         var run = await PublishedRunAsync(world);
         var taskId = run.Attempt.TaskId.Value;
 
-        if (code == "error_status") await Run<IRepository>(r => r.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.JSON, PublishOutcomeJson.With(null, new PublishOutcome { FailureCode = code, FailureDetail = "/up" })), CancellationToken.None));
+        var reported = how == "Cancelled after a failure" ? "error_status" : how.EndsWith("with a reason") ? code : null;
+
+        if (reported != null) await Run<IRepository>(r => r.ExecuteUpdateAsync<ServerTask>(t => t.Id == taskId, s => s.SetProperty(t => t.JSON, PublishOutcomeJson.With(null, new PublishOutcome { FailureCode = reported, FailureDetail = "/up" })), CancellationToken.None));
         if (how == "the task is gone") await SqlAsync($"DELETE FROM server_task");
         else if (how == "the app is gone") await SqlAsync($"DELETE FROM project");
         else if (how == "the space is gone") await SqlAsync($"DELETE FROM space");
@@ -422,7 +426,7 @@ public partial class AppSetupIntegrationTests
 
         var over = await StateAsync(run.Run.Id);
         (over.Run.Status, over.Run.ResultCode, over.Attempt.ResultCode).ShouldBe((status, code, code));
-        over.Run.ResultDetail.ShouldBe(code == "error_status" ? "/up" : null);
+        over.Run.ResultDetail.ShouldBe(how.EndsWith("with a reason") ? "/up" : null);
     }
 
     // A deployment that nobody runs just then ends with the stop itself, and no pipeline is there to announce it. No sweep here.

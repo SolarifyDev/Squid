@@ -12,6 +12,7 @@ using Squid.Core.Services.DeploymentExecution.Transport;
 using Squid.Core.Services.Deployments.Deployments;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Jobs;
+using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Settings.ServerTask;
 using Squid.Message.Contracts.Tentacle;
 using Squid.Message.Enums.Deployments;
@@ -32,7 +33,7 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
     private const string Owner = "me:1:run";
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
-    public enum Outcome { Success, Failure, TimedOutPause, TransientPause, Suspended }
+    public enum Outcome { Success, Failure, TimedOutPause, TransientPause, Suspended, Overtaken }
 
     [Theory]
     [InlineData(Outcome.Success)]
@@ -40,6 +41,7 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
     [InlineData(Outcome.TimedOutPause)]
     [InlineData(Outcome.TransientPause)]
     [InlineData(Outcome.Suspended)]
+    [InlineData(Outcome.Overtaken)]
     public async Task ACancelLandingBetweenTheReadAndTheWrite_CompletesTheCancel(Outcome outcome)
     {
         var seeded = await SeedScriptDeploymentAsync(isRequired: true).ConfigureAwait(false);
@@ -47,8 +49,8 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
 
         var hook = new CancelAfterRead(() => SetStateAsync(seeded.TaskId, TaskState.Cancelling));
 
-        // The success write has no read of its own (it always moves Executing -> Success), so the cancel is simply already in the row when it runs.
-        if (outcome == Outcome.Success) await SetStateAsync(seeded.TaskId, TaskState.Cancelling).ConfigureAwait(false);
+        // The writes of a success and of an overtaken publish have no read of their own (they always move from Executing), so the cancel is simply already in the row when it runs.
+        if (outcome is Outcome.Success or Outcome.Overtaken) await SetStateAsync(seeded.TaskId, TaskState.Cancelling).ConfigureAwait(false);
         else hook.Arm();
 
         await Run<IDeploymentCompletionHandler, IDeploymentDataProvider>(async (handler, deployments) =>
@@ -59,7 +61,7 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
             await Should.NotThrowAsync(() => Drive(handler, outcome, ctx).WaitAsync(Bound)).ConfigureAwait(false);
         }, extraRegistration: b => RegisterHook(b, hook)).ConfigureAwait(false);
 
-        if (outcome != Outcome.Success) hook.Flipped.ShouldBeTrue("the hook must have forced the interleaving, or this test proves nothing");
+        if (outcome is not (Outcome.Success or Outcome.Overtaken)) hook.Flipped.ShouldBeTrue("the hook must have forced the interleaving, or this test proves nothing");
 
         (await LoadStateAsync(seeded.TaskId).ConfigureAwait(false)).ShouldBe(TaskState.Cancelled);
         (await CompletionCountAsync(seeded.TaskId).ConfigureAwait(false)).ShouldBe(1);
@@ -135,6 +137,7 @@ public class IntegrationTerminalWriteYieldsToCancel : DeploymentFixtureBase
         Outcome.Failure => handler.OnFailureAsync(ctx, new InvalidOperationException("non-resumable timeout"), CancellationToken.None),
         Outcome.TimedOutPause => handler.OnTimedOutAsync(ctx, new InvalidOperationException("timeout"), CancellationToken.None),
         Outcome.TransientPause => handler.OnTransientPauseAsync(ctx, new InvalidOperationException("blip"), CancellationToken.None),
+        Outcome.Overtaken => handler.OnOvertakenAsync(ctx, new PublishOvertakenException("1.0.1"), CancellationToken.None),
         Outcome.Suspended => handler.OnPausedAsync(ctx, CancellationToken.None),
         _ => throw new ArgumentOutOfRangeException(nameof(outcome))
     };

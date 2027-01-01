@@ -96,7 +96,7 @@ public static class AppProjection
     private static string CodeOf(string state, PublishOutcome failure) => state switch
     {
         TaskState.Paused => AppProblemCodes.Waiting,
-        TaskState.Cancelled => AppProblemCodes.Cancelled,
+        TaskState.Cancelled => failure?.FailureCode == AppSetupResultCodes.Superseded ? AppSetupResultCodes.Superseded : AppProblemCodes.Cancelled,
         TaskState.TimedOut => AppProblemCodes.TimedOut,
         _ => failure?.FailureCode ?? PublishFailureCodes.Unknown
     };
