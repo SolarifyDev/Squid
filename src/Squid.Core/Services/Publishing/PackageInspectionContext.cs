@@ -93,6 +93,9 @@ public sealed class PackageInspectionContext
         return _scan.Texts.ContainsKey(path) ? [TextFile(path)] : [];
     }
 
+    /// <summary>The start of a file declared in <see cref="IPackageInspector.FilesToReadTheStartOf"/>, or null when it is absent.</summary>
+    public string StartOf(string relativePath) => _scan.Starts.GetValueOrDefault(RootPrefix + relativePath);
+
     private PackageTextFile TextFile(string path) => new(path[RootPrefix.Length..], _scan.Texts[path]);
 
     internal static string Cap(string value)

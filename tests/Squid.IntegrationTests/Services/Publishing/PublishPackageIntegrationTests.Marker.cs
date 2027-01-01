@@ -1,5 +1,6 @@
 using Mediator.Net;
 using Microsoft.EntityFrameworkCore;
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Publishing;
 using Squid.Message.Commands.Apps;
@@ -119,4 +120,41 @@ public partial class PublishPackageIntegrationTests
     private Task<int> CreateAsync(Project like, string name, string json) => Run<IMediator, int>(async mediator => (await mediator.SendAsync<CreateProjectCommand, CreateProjectResponse>(new CreateProjectCommand { Project = ModelOf(like, name, json) })).Data.Id);
 
     private static CreateOrUpdateProjectModel ModelOf(Project project, string name, string json) => new() { Name = name, Slug = name.ToLowerInvariant(), SpaceId = project.SpaceId, ProjectGroupId = project.ProjectGroupId, LifecycleId = project.LifecycleId, Json = json };
+
+    private static byte[] NodeApp(string content) => Zip(("package.json", """{"scripts":{"start":"node server.js"}}"""), ("server.js", content));
+
+    // An app from before this was kept, on an upgraded server: its next version writes it down and leaves its steps alone. From then on the app keeps it, whatever a new app would get.
+    [Fact]
+    public async Task TheNodeVersionOfAnApp_IsWrittenDownWithItsNextVersion_AndKept()
+    {
+        var space = await SetUpAsync();
+        await PushAllAsync(space, NodeApp("0"), NodeApp("1"), NodeApp("2"));
+
+        var first = await PublishTextAsync(space, "1.0.0", null);
+        await SetRuntimeAsync(first.ProjectId, null);
+
+        var second = await PublishTextAsync(space, "1.0.1", null);
+
+        second.ProcessUpdated.ShouldBeFalse();
+        (await MarkerAsync(first.ProjectId)).Runtime.ShouldBe("node 24");
+
+        await SetRuntimeAsync(first.ProjectId, "node 22");
+        await PublishTextAsync(space, "1.0.0", null);
+        await PublishTextAsync(space, "1.0.2", null);
+
+        (await MarkerAsync(first.ProjectId)).Runtime.ShouldBe("node 22");
+        (await ScriptOfAsync(first.ProjectId)).ShouldContain(Convert.ToBase64String("FROM node:22"u8)[..16]);
+    }
+
+    private Task SetRuntimeAsync(int projectId, string runtime) => Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+    {
+        var project = await repository.Query<Project>(p => p.Id == projectId).SingleAsync();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(project.Json).AsObject();
+
+        json.Remove(PublishedProjectMarker.RuntimeKey);
+        if (runtime != null) json[PublishedProjectMarker.RuntimeKey] = runtime;
+        project.Json = json.ToJsonString();
+
+        await unitOfWork.SaveChangesAsync();
+    });
 }

@@ -15,6 +15,12 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 {
     public const string JsonKey = "squidPublish";
 
+    /// <summary>Beside the marker and not in it: an older server writes the marker anew without what it does not know, and keeps everything else.</summary>
+    public const string DockerfileKey = "squidPublishDockerfile";
+
+    /// <summary>Beside the marker, as <see cref="DockerfileKey"/>.</summary>
+    public const string RuntimeKey = "squidPublishRuntime";
+
     private const string PartsKey = "parts";
 
     /// <summary>The step property that marks a process step as built by publishing; steps without it were added by a person and are never replaced by a publish.</summary>
@@ -32,6 +38,12 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 
     /// <summary>The parts the app was last published with. Null: it never had any, and nothing is written about them. Empty: it had some and is one program now.</summary>
     public IReadOnlyList<AppPart> Parts { get; init; }
+
+    /// <summary>The SHA-256 of the Dockerfile the app was given. Null: it never had one, and nothing is written about it. Empty: it had one, and has none now. The text itself is in the app's steps, and an older server can have left it out of them.</summary>
+    public string DockerfileSha256 { get; init; }
+
+    /// <summary>What the app was last built with (see <see cref="BuildRuntime"/>), so that a newer default of Squid's moves no app that is there. Null: Squid never built it, and nothing is written about it.</summary>
+    public string Runtime { get; init; }
 
     public string ToJson() => ToJson(null);
 
@@ -51,6 +63,9 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
 
         root[JsonKey] = marker;
 
+        if (DockerfileSha256 != null) root[DockerfileKey] = DockerfileSha256;
+        if (Runtime != null) root[RuntimeKey] = Runtime;
+
         return root.ToJsonString();
     }
 
@@ -62,20 +77,25 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
     {
         if (sentJson == null) return null;
 
-        var stored = RawMarkers(storedJson).LastOrDefault();
-
-        if (RawMarkers(sentJson).SequenceEqual(stored == null ? [] : [stored])) return sentJson;
-
-        return WithRawMarker(sentJson, stored);
+        return Keep(Keep(Keep(sentJson, storedJson, JsonKey), storedJson, DockerfileKey), storedJson, RuntimeKey);
     }
 
-    private static List<string> RawMarkers(string json) => Read(json, root => root.EnumerateObject().Where(p => p.NameEquals(JsonKey)).Select(p => p.Value.GetRawText()).ToList()) ?? [];
-
-    private static string WithRawMarker(string json, string marker)
+    private static string Keep(string sentJson, string storedJson, string key)
     {
-        var parts = Read(json, root => root.EnumerateObject().Where(p => !p.NameEquals(JsonKey)).Select(p => $"{NameOf(p)}:{p.Value.GetRawText()}").ToList()) ?? [];
+        var stored = RawValues(storedJson, key).LastOrDefault();
 
-        if (marker != null) parts.Add($"\"{JsonKey}\":{marker}");
+        if (RawValues(sentJson, key).SequenceEqual(stored == null ? [] : [stored])) return sentJson;
+
+        return WithRawValue(sentJson, key, stored);
+    }
+
+    private static List<string> RawValues(string json, string key) => Read(json, root => root.EnumerateObject().Where(p => p.NameEquals(key)).Select(p => p.Value.GetRawText()).ToList()) ?? [];
+
+    private static string WithRawValue(string json, string key, string value)
+    {
+        var parts = Read(json, root => root.EnumerateObject().Where(p => !p.NameEquals(key)).Select(p => $"{NameOf(p)}:{p.Value.GetRawText()}").ToList()) ?? [];
+
+        if (value != null) parts.Add($"\"{key}\":{value}");
 
         return $"{{{string.Join(',', parts)}}}";
     }
@@ -121,7 +141,7 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
         {
             using var document = JsonDocument.Parse(json);
 
-            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty(JsonKey, out var node) ? FromNode(node) : null;
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty(JsonKey, out var node) ? FromNode(node, document.RootElement) : null;
         }
         catch (JsonException)
         {
@@ -129,13 +149,13 @@ public sealed record PublishedProjectMarker(string PackageId, string Recipe, str
         }
     }
 
-    private static PublishedProjectMarker FromNode(JsonElement node)
+    private static PublishedProjectMarker FromNode(JsonElement node, JsonElement root)
     {
         if (node.ValueKind != JsonValueKind.Object) return null;
 
         var packageId = Text(node, "packageId");
 
-        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { StepsHash = Text(node, StepsHashKey), KeepsSteps = Text(node, StepsKey) == StepsOfAPerson, Parts = PartsOf(node) };
+        return string.IsNullOrEmpty(packageId) ? null : new PublishedProjectMarker(packageId, Text(node, "recipe"), Text(node, "planHash")) { StepsHash = Text(node, StepsHashKey), KeepsSteps = Text(node, StepsKey) == StepsOfAPerson, Parts = PartsOf(node), DockerfileSha256 = Text(root, DockerfileKey), Runtime = Text(root, RuntimeKey) };
     }
 
     private static List<AppPart> PartsOf(JsonElement node) => node.TryGetProperty(PartsKey, out var parts) ? PartsJson.Read(parts) : null;

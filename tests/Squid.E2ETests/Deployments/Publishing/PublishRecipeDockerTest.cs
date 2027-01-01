@@ -9,6 +9,7 @@ using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.DeploymentExecution.Script.ServiceMessages;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Core.Services.Publishing.Inspectors;
 using Squid.Core.Services.Publishing.Inspectors.Compose;
 using Squid.Core.Services.Publishing.Inspectors.Stack;
@@ -69,6 +70,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>The port asked for in the container; null for the one its package declares.</summary>
         public int? ContainerPort { get; set; }
 
+        /// <summary>The version that is built anew and a value of that request, as publishing writes them.</summary>
+        public string BuildAgain { get; set; }
+
         /// <summary>The app's variables, sent by the real script handler; null for an app that has none.</summary>
         public Dictionary<string, string> Variables { get; set; }
 
@@ -76,6 +80,9 @@ public abstract class PublishRecipeDockerTest
 
         /// <summary>The parts it runs as; null for an app that never had any.</summary>
         public List<AppPart> Parts { get; set; }
+
+        /// <summary>The Dockerfile the app was given; null for an app that has none.</summary>
+        public string Dockerfile { get; set; }
 
         /// <summary>The variables of single parts.</summary>
         public Dictionary<(string Part, string Name), string> PartVariables { get; set; }
@@ -204,7 +211,7 @@ public abstract class PublishRecipeDockerTest
             AfterExtraction?.Invoke(installDir);
 
             var facts = await InspectAsync(archive);
-            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts }, CancellationToken.None);
+            var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts, Dockerfile = Dockerfile == null ? null : new AppDockerfileCheck().Check(Dockerfile) }, CancellationToken.None);
             var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
@@ -219,7 +226,7 @@ public abstract class PublishRecipeDockerTest
 
         private static async Task<PackageFacts> InspectAsync(string archive)
         {
-            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new PortInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector(), new NodeBuildInspector(), new SubmoduleInspector(), new WrittenFilesInspector()];
+            IPackageInspector[] inspectors = [new FileMarkerInspector(), new NodeInspector(), new SquidYamlInspector(), new DockerfileInspector(), new VariablesInspector(), new PortInspector(), new StackInspector(), new ComposeInspector(), new ProcfileInspector(), new NodeBuildInspector(), new Squid.Core.Services.Publishing.Inspectors.Python.PythonBuildInspector(), new SubmoduleInspector(), new WrittenFilesInspector()];
 
             return (await new BuiltInArchiveVerifier(new PackageInspectionService(inspectors)).VerifyAsync(archive, BuiltInPackageFormat.Zip, "pkg", CancellationToken.None)).Facts;
         }
@@ -232,6 +239,7 @@ public abstract class PublishRecipeDockerTest
             variables.Set(Squid.Message.Constants.SpecialVariables.Output.Variable(ContainerAppPlan.DeployPackageStepName, Squid.Message.Constants.SpecialVariables.Action.InstallationDirectoryPath), installDir);
             variables.Set(Squid.Message.Constants.SpecialVariables.Release.Number, version);
             variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.HostPort), AutomaticPort ? PlanInputs.AutomaticPort : HostPort.ToString());
+            if (BuildAgain != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.BuildAgain), BuildAgain);
             if (ContainerPort != null) variables.Set(Squid.Message.Models.Publishing.PlanInputVariables.Name(Squid.Message.Models.Publishing.PlanInputNames.ContainerPort), ContainerPort.ToString());
 
             if (!keepIdTokens)
@@ -396,6 +404,8 @@ public abstract class PublishRecipeDockerTest
 
             if (_standInImage != null) Run("docker", ["rmi", "-f", _standInImage], null, TimeSpan.FromSeconds(60));
 
+            RemoveWhatABuildLeft();
+
             try
             {
                 Directory.Delete(_root, recursive: true);
@@ -404,6 +414,25 @@ public abstract class PublishRecipeDockerTest
             {
                 // best effort: a temp folder left behind is harmless
             }
+        }
+
+        // A build that failed, and one without BuildKit, leave containers and images without a name. The label says which are of this app.
+        private void RemoveWhatABuildLeft()
+        {
+            var containers = IdsOf("ps", "-aq");
+
+            if (containers.Length > 0) Run("docker", ["rm", "-f", .. containers], null, TimeSpan.FromSeconds(60));
+
+            var images = IdsOf("images", "-aq");
+
+            if (images.Length > 0) Run("docker", ["rmi", "-f", .. images], null, TimeSpan.FromMinutes(2));
+        }
+
+        private string[] IdsOf(string list, string ids)
+        {
+            var listed = Run("docker", [list, ids, "--no-trunc", "--filter", $"label=squid.app={ContainerName}"], null, TimeSpan.FromSeconds(30));
+
+            return listed.ExitCode == 0 ? listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToArray() : [];
         }
     }
 

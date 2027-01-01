@@ -3,6 +3,8 @@
     "archive.wrapped": "false",
     "archive.root": "",
     "files.count": "3",
+    "python.installer": "uv",
+    "python.installer.file": "uv.lock",
     "package.scripts": "none"
   },
   "Findings": [
@@ -61,7 +63,7 @@
       "Reasons": [
         "The package is a project without a Dockerfile, and Squid cannot build this one"
       ],
-      "Problem": "The input 'package' is missing or invalid: Squid cannot build a project in python yet. Add a Dockerfile to the project, then it works"
+      "Problem": "The input 'package' is missing or invalid: Squid does not know how the app starts. Add a file named Procfile with one line, such as 'web: gunicorn mysite.wsgi', and upload the project again. What the line starts has to be among the project's packages"
     }
   ]
 }

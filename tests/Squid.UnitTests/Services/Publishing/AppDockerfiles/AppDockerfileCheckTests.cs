@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Core.Services.Publishing.Recipes.Build;
+using Squid.Core.Services.Publishing.Recipes.Build.Kinds.Node;
 using Squid.Message.Models.Publishing;
 
 namespace Squid.UnitTests.Services.Publishing.AppDockerfiles;

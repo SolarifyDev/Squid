@@ -218,8 +218,16 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         var hash = DeploymentPlanFingerprint.Of(_ctx.Plan);
 
-        if (!NeedsRebuild(hash) && !_ctx.Application.KeepSteps) return;
+        var staysAsItIs = !NeedsRebuild(hash) && !_ctx.Application.KeepSteps;
+
+        if (staysAsItIs && !RuntimeIsNew()) return;
         if (await ReleaseOfThisVersionExistsAsync(ct).ConfigureAwait(false)) return;
+
+        if (staysAsItIs)
+        {
+            await RecordMarkerAsync(PublishedProjectMarker.TryParse(_ctx.Project.Json) with { Runtime = _ctx.Application.Runtime }, ct).ConfigureAwait(false);
+            return;
+        }
 
         if (_ctx.Application.KeepSteps)
         {
@@ -239,8 +247,13 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         var marker = PublishedProjectMarker.TryParse(_ctx.Project.Json);
 
-        if (!marker.KeepsSteps) await RecordMarkerAsync(marker with { KeepsSteps = true }, ct).ConfigureAwait(false);
+        var kept = marker with { KeepsSteps = true, DockerfileSha256 = _ctx.Application.DockerfileSha256 };
+
+        if (marker != kept) await RecordMarkerAsync(kept, ct).ConfigureAwait(false);
     }
+
+    // An app published before this was kept has the same steps as before, so nothing else would write it down.
+    private bool RuntimeIsNew() => _ctx.Application.Runtime is { } runtime && runtime != PublishedProjectMarker.TryParse(_ctx.Project.Json)?.Runtime;
 
     private void EnsureStepsMayBeReplaced()
     {
@@ -251,7 +264,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
     {
         var marker = PublishedProjectMarker.TryParse(_ctx.Project.Json);
 
-        return _ctx.Application.RebuildSteps || marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal) || !PartsOfApp.AreSame(marker.Parts, _ctx.Application.Parts);
+        return _ctx.Application.RebuildSteps || marker?.PlanHash != hash || !string.Equals(marker.Recipe, _ctx.Application.RecipeKind, StringComparison.Ordinal) || !PartsOfApp.AreSame(marker.Parts, _ctx.Application.Parts) || marker.DockerfileSha256 != _ctx.Application.DockerfileSha256;
     }
 
     // Publishing a version that has a release is promoting that release: it deploys with the process snapshot it was made with, so rebuilding the process now only
@@ -327,7 +340,7 @@ public sealed class DeploymentPlanApplier(IProjectService projects, IProjectData
         return new AppliedPlan { ProjectId = _ctx.Project.Id, ChannelId = _ctx.ChannelId, VariableSetId = _ctx.Project.VariableSetId, ProjectCreated = _ctx.ProjectCreated, ProcessUpdated = _ctx.ProcessUpdated, InputsChanged = _ctx.InputsChanged, PackageActionNames = _ctx.PackageActionNames };
     }
 
-    private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash) { StepsHash = hash.Length == 0 ? null : DeploymentPlanFingerprint.WithoutRoles(_ctx.Plan), Parts = _ctx.Application.Parts };
+    private PublishedProjectMarker Marker(string hash) => new(_ctx.Application.PackageId, _ctx.Application.RecipeKind, hash) { StepsHash = hash.Length == 0 ? null : DeploymentPlanFingerprint.WithoutRoles(_ctx.Plan), Parts = _ctx.Application.Parts, DockerfileSha256 = _ctx.Application.DockerfileSha256, Runtime = _ctx.Application.Runtime };
 
     private CreateOrUpdateDeploymentStepModel ToStepModel(PlanStep step)
     {

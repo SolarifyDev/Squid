@@ -38,11 +38,14 @@ public sealed partial class PublishService
         await LoadProjectAsync(ct).ConfigureAwait(false);
         await FindReleaseOfThisVersionAsync(ct).ConfigureAwait(false);
         await ChoosePartsAsync(ct).ConfigureAwait(false);
+        await ChooseDockerfileAsync(ct).ConfigureAwait(false);
         SelectRecipe();
         EnsureRecipeRunsParts();
+        EnsureRecipeTakesDockerfile();
         await PlanVariablesAsync(ct).ConfigureAwait(false);
         await RenderPlanAsync(ct).ConfigureAwait(false);
         _ctx.InputValues = PlanInputs.Validate(_ctx.Plan, _ctx.GivenInputs);
+        await DecideAboutBuildingAgainAsync(ct).ConfigureAwait(false);
         await LookForReleaseAsync(ct).ConfigureAwait(false);
         await DecideAboutStepsAsync(isPreview: true, ct).ConfigureAwait(false);
         await EnsurePackageScriptsAreAgreedAsync(ct).ConfigureAwait(false);
@@ -63,7 +66,7 @@ public sealed partial class PublishService
     // The names given count here whoever calls: a preview confirms nothing.
     private async Task ShowPublicValuesAsync(CancellationToken ct)
     {
-        if (_ctx.Plan.Build == null) return;
+        if (!IsBuiltWithoutOwnDockerfile) return;
 
         var review = await publicValues.ReviewAsync(_ctx.Package, ct).ConfigureAwait(false);
 
@@ -250,6 +253,9 @@ public sealed partial class PublishService
             Parts = _ctx.Parts == null ? null : PartsOfApp.Changes(_ctx.PartsBefore, _ctx.Parts),
             StoredPartVariables = _ctx.Variables.StoredForParts.Count == 0 ? null : _ctx.Variables.StoredForParts,
             Build = _ctx.Plan.Build,
+            TakesDockerfileAway = _ctx.Command.Dockerfile == "" && !string.IsNullOrEmpty(_ctx.DockerfileShaBefore),
+            LeavesDockerfileUnused = _ctx.Dockerfile != null && !IsDockerfileRecipe(_ctx.Recipe.Kind),
+            BuildsAgain = _ctx.Command.BuildAgain,
             PackageScripts = _ctx.PackageScripts,
             ChangedSteps = DescribeChangedSteps(),
             Release = DescribeRelease(),
@@ -263,7 +269,7 @@ public sealed partial class PublishService
 
     private PublishPreviewChangedStepsDto DescribeChangedSteps() => _ctx.StepsDecision is { } decision && (decision.Keeps || decision.Replaces) ? new PublishPreviewChangedStepsDto { Names = _ctx.OwnSteps.Names, Answer = decision.Keeps ? PublishStepsAnswers.Keep : PublishStepsAnswers.Replace } : null;
 
-    private Dictionary<string, string> ShownInputs() => _ctx.InputValues.ToDictionary(i => i.Key, i => _ctx.Plan.Inputs.Any(p => p.Secret && string.Equals(p.Name, i.Key, StringComparison.OrdinalIgnoreCase)) ? SecretShown : i.Value);
+    private Dictionary<string, string> ShownInputs() => _ctx.InputValues.Where(i => i.Key != PlanInputNames.BuildAgain).ToDictionary(i => i.Key, i => _ctx.Plan.Inputs.Any(p => p.Secret && string.Equals(p.Name, i.Key, StringComparison.OrdinalIgnoreCase)) ? SecretShown : i.Value);
 
     private PublishPreviewReleaseDto DescribeRelease()
     {

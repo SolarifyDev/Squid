@@ -3,6 +3,9 @@
     "archive.wrapped": "false",
     "archive.root": "",
     "files.count": "3",
+    "python.installer": "pip",
+    "python.installer.file": "requirements.txt",
+    "python.start": "procfile",
     "package.scripts": "none"
   },
   "Findings": [
@@ -115,11 +118,31 @@
   "Plans": [
     {
       "Kind": "build",
-      "Score": 5,
+      "Score": 60,
       "Reasons": [
-        "The package is a project without a Dockerfile, and Squid cannot build this one"
+        "The package is a Python project without a Dockerfile, which Squid can build"
       ],
-      "Problem": "The input 'package' is missing or invalid: Squid cannot build a project in python yet. Add a Dockerfile to the project, then it works"
+      "Steps": [
+        "Deploy package",
+        "Build and run"
+      ],
+      "Inputs": [
+        {
+          "Name": "hostPort",
+          "Type": "TcpPort",
+          "Optional": false
+        },
+        {
+          "Name": "healthPath",
+          "Type": "HttpPath",
+          "Optional": true
+        },
+        {
+          "Name": "containerPort",
+          "Type": "TcpPort",
+          "Optional": true
+        }
+      ]
     }
   ]
 }

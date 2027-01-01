@@ -1,3 +1,4 @@
+using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Core.Services.Publishing.Recipes.Dockerfile;
 using Squid.Message.Models.Publishing;
 
@@ -11,12 +12,20 @@ internal static class RecipeOfApp
     /// brings: that is what the refusal told the person to add. Null when none fits.
     /// </summary>
     /// <param name="hasParts">Then only a recipe that runs parts will do, also one that does not fit the project as one program: every part says itself what it is built from.</param>
-    public static IDeployRecipe Choose(IDeployRecipeRegistry registry, PackageFacts facts, Persistence.Entities.Deployments.Project project, bool hasParts = false)
+    /// <param name="hasDockerfile">Whether the app has a Dockerfile it was given, which only one recipe builds. Null: as it was last published.</param>
+    public static IDeployRecipe Choose(IDeployRecipeRegistry registry, PackageFacts facts, Persistence.Entities.Deployments.Project project, bool hasParts = false, bool? hasDockerfile = null)
     {
         var selection = registry.Select(facts);
+        var app = PublishedProjectMarker.TryParse(project?.Json);
+
+        if ((hasDockerfile ?? !string.IsNullOrEmpty(app?.DockerfileSha256)) && selection.RequestedKind == null) return registry.Find(DockerfileRecipe.RecipeKind);
+
+        // Its recipe could build nothing any more, so the app is looked at as a new one.
+        if (DockerfileOfApp.IsBuiltBy(app) && !facts.Is(PackageFactKeys.MarkerDockerfile)) project = null;
+
         var chosen = Choose(registry, selection, facts, project);
 
-        hasParts |= PublishedProjectMarker.TryParse(project?.Json)?.Parts != null;
+        hasParts |= app?.Parts != null;
 
         if (!hasParts || selection.RequestedKind != null || chosen?.Declaration.RunsParts == true) return chosen;
 

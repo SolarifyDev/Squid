@@ -1,3 +1,4 @@
+using Squid.Core.Services.Publishing.AppDockerfiles;
 using Squid.Core.Services.Publishing.AppVariables;
 using Squid.Core.Services.Publishing.Exceptions;
 using Squid.Core.Services.Publishing.OwnSteps;
@@ -23,6 +24,7 @@ public sealed partial class PublishService
     private async Task LookForReleaseMadeMeanwhileAsync(ReleaseEntity release, CancellationToken ct)
     {
         await LookForPartsOfReleaseAsync(release, ct).ConfigureAwait(false);
+        await LookForDockerfileOfReleaseAsync(release, ct).ConfigureAwait(false);
 
         _ctx.ReleaseIsWithout = await FindWhatIsMissingAsync(release, ct).ConfigureAwait(false);
     }
@@ -48,8 +50,14 @@ public sealed partial class PublishService
         if (!PartsOfApp.AreSame(_ctx.ReleaseParts, _ctx.Parts))
             return new ReleaseWithoutSettingsException(AppPartRules.Field, ReleaseSettings.Parts, $"version {release.Version} was published with the parts the app had then, and stays as it is. Upload the app again as a new version to change them");
 
+        if (_ctx.Command.Dockerfile != null && !IsSame(_ctx.ReleaseDockerfile, _ctx.Dockerfile))
+            return new ReleaseWithoutSettingsException(DockerfileOfApp.Field, ReleaseSettings.Dockerfile, $"version {release.Version} was published with {(_ctx.ReleaseDockerfile == null ? "no Dockerfile of the app's" : "another Dockerfile")}, and stays as it is. Upload the app again as a new version to change it");
+
         if (await LeavesOutVariablesAsync(release, ct).ConfigureAwait(false))
             return new ReleaseWithoutSettingsException(AppVariableService.Field, ReleaseSettings.Variables, $"version {release.Version} was first published when the app {await VariablesItHadAsync(release, ct).ConfigureAwait(false)}, so it would start without them. Upload the app again as a new version");
+
+        if (await CannotBuildAgainAsync(release, ct).ConfigureAwait(false))
+            return new ReleaseWithoutSettingsException(PlanInputNames.BuildAgain, ReleaseSettings.BuildAgain, $"version {release.Version} was published with steps that cannot build it again, and stays as it is. Upload the app again as a new version, which is always built");
 
         if (await HasOtherStepsAsync(release, ct).ConfigureAwait(false))
             return new ReleaseWithoutSettingsException(StepsChangedByHandException.Field, ReleaseSettings.Steps, $"version {release.Version} was published with other steps and stays as it is. Publish a new version to have it with the ones you chose");

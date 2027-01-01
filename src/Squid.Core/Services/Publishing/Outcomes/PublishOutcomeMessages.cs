@@ -34,12 +34,14 @@ public static class PublishOutcomeMessages
     private static PublishOutcome Failure(ParsedServiceMessage message)
     {
         var code = message.GetAttribute("code");
+        var isOnlyPort = code == PublishFailureCodes.PortMismatch && message.GetAttribute("only") == "1";
 
         return new PublishOutcome
         {
             FailureCode = code != null && PublishFailureCodes.All.Contains(code) ? code : PublishFailureCodes.Unknown,
             FailureDetail = Detail(code, message.GetAttribute("detail")),
-            IsOnlyPort = code == PublishFailureCodes.PortMismatch && message.GetAttribute("only") == "1"
+            IsOnlyPort = isOnlyPort,
+            AskedPort = isOnlyPort && Number(message.GetAttribute("asked"), 65535) is > 0 and var asked ? asked : null
         };
     }
 

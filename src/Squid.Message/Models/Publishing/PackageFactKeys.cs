@@ -38,10 +38,28 @@ public static class PackageFactKeys
     public const string NodePackageManager = "node.package-manager";
     /// <summary>The lock file of <see cref="NodePackageManager"/>, or <c>none</c>.</summary>
     public const string NodeLockFile = "node.lock-file";
+    /// <summary>The number the format of the lock file of pnpm or yarn has, such as 9; 1 is yarn 1. Each version of them reads only the formats of its time. Absent when it is not known.</summary>
+    public const string NodeLockFileVersion = "node.lock-file.version";
+    /// <summary>The project says which version of <see cref="NodePackageManager"/> it wants: package.json names it, or it brings its own yarn. It is then installed with that version.</summary>
+    public const string NodePackageManagerNamed = "node.package-manager.named";
     /// <summary>The start script runs a program of the development packages, or another script that may, so an image without them would not start.</summary>
     public const string NodeStartNeedsDevelopmentPackages = "node.start.needs-development-packages";
     /// <summary>The start script, or one it runs, calls bun. An app Squid builds runs with Node, in an image without bun.</summary>
     public const string NodeStartRunsBun = "node.start.runs-bun";
+
+    // Python
+    /// <summary>What installs the project's packages: pip, uv, poetry, pdm, pipenv, or <c>none</c> when nothing names them. Absent for a project in another language, and from a package pushed before this was recorded.</summary>
+    public const string PythonInstaller = "python.installer";
+    /// <summary>The file <see cref="PythonInstaller"/> reads the packages from.</summary>
+    public const string PythonInstallerFile = "python.installer.file";
+    /// <summary>How the app starts: procfile, django, fastapi, flask or streamlit. Absent when Squid does not know.</summary>
+    public const string PythonStart = "python.start";
+    /// <summary>The file the app is in, one of a fixed list.</summary>
+    public const string PythonStartFile = "python.start.file";
+    /// <summary>The name the app has in that file, one of a fixed list.</summary>
+    public const string PythonStartName = "python.start.name";
+    /// <summary>The project lists the web server its framework is started with.</summary>
+    public const string PythonServerListed = "python.server-listed";
 
     // squid.yaml
     public const string SquidRecipe = "squid.recipe";

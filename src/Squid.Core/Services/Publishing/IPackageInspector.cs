@@ -12,5 +12,8 @@ public interface IPackageInspector : IScopedDependency
     /// <summary>Relative paths of small files the inspector will read with <c>TryReadTextAsync</c>. Read in the same single pass; a file not declared here costs a pass of its own. <c>*.csproj</c> stands for every file with that ending, a few folders deep: see <see cref="PackageArchiveScanner.MaxPatternFiles"/>.</summary>
     IReadOnlyCollection<string> FilesToRead => Array.Empty<string>();
 
+    /// <summary>Relative paths of files of any size of which only the start is wanted, such as the version a lock file begins with. The inspector asks for it with <c>StartOf</c>.</summary>
+    IReadOnlyCollection<string> FilesToReadTheStartOf => Array.Empty<string>();
+
     Task InspectAsync(PackageInspectionContext context, CancellationToken ct);
 }
