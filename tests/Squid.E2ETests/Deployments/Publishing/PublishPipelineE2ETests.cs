@@ -7,17 +7,24 @@ using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Packages;
 using Squid.Core.Services.DeploymentExecution.Script;
+using Squid.Core.Services.Common;
+using Squid.Core.Services.Deployments.Rollback;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Packages.BuiltIn;
 using Squid.Core.Services.Packages.Storage;
 using Squid.Core.Services.Publishing;
 using Squid.Core.Services.Publishing.Outcomes;
+using Squid.Core.Services.Publishing.Recipes.StaticSite;
 using Squid.Message.Commands.BuiltInPackages;
+using Squid.Message.Commands.Deployments.Deployment;
 using Squid.Message.Commands.PackageStorage;
 using Squid.Message.Commands.Publishing;
+using Squid.Message.Constants;
 using Squid.Message.Enums;
 using Squid.Message.Enums.Deployments;
 using Squid.Message.Models.Deployments.Execution;
+using Squid.Message.Models.Deployments.Snapshots;
+using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using Xunit;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
@@ -130,6 +137,86 @@ public class PublishPipelineE2ETests : IClassFixture<DeploymentPipelineFixture<P
             outcome.FailureCode.ShouldBe(failure);
         });
     }
+
+    // The first deployment, the same version published again and a rollback: whatever deploys the release, the site is served as a new version is, and the release keeps its script.
+    [Fact]
+    public async Task AReleaseOfAnEarlierSquid_ServesItsSiteAsANewVersionDoes_HoweverItIsDeployed()
+    {
+        var published = await PublishAsync(Zip(("index.html", "<h1>hi</h1>")), hostPort: 8088);
+        var stored = await StoreScriptOfReleaseAsync(published.Data.ReleaseId, ReleasedSiteScripts.Read("1.9.11"));
+        var expected = ReleasedSiteScript.Exchange(ReleasedSiteScript.EarlierStart);
+
+        foreach (var taskId in new Func<Task<int>>[] { () => Task.FromResult(published.Data.TaskId), () => PublishAsync(published, "1.2.3"), () => RollBackFromANewerOneAsync(published) })
+        {
+            var id = await taskId();
+            var script = (await RunAsync(await RunOfAsync(id)))[1].ScriptBody;
+
+            script.ShouldContain(expected);
+            script.ShouldNotContain(ReleasedSiteScript.EarlierStart);
+            Decoded(script, "the folder the package was extracted into").ShouldBe(InstallDir, "its variables are filled in as before");
+            (await _fixture.Run<IRepository, int>(repository => repository.QueryNoTracking<ServerTaskLog>(l => l.ServerTaskId == id && l.MessageText.Contains("made by an earlier version of Squid")).CountAsync())).ShouldBe(1);
+        }
+
+        (await SnapshotOfReleaseAsync(published.Data.ReleaseId)).SnapshotData.ShouldBe(stored, "the release still holds what it was made with");
+    }
+
+    private async Task<byte[]> StoreScriptOfReleaseAsync(int releaseId, string script)
+    {
+        var snapshot = await SnapshotOfReleaseAsync(releaseId);
+        var process = UtilService.DecompressFromGzip<DeploymentProcessSnapshotDataDto>(snapshot.SnapshotData);
+
+        process.StepSnapshots[1].ActionSnapshots.Single().Properties[SpecialVariables.Action.ScriptBody] = script;
+
+        var stored = UtilService.CompressToGzip(process);
+
+        await _fixture.Run<IRepository, IUnitOfWork>(async (repository, unitOfWork) =>
+        {
+            (await repository.Query<DeploymentProcessSnapshot>(s => s.Id == snapshot.Id).SingleAsync()).SnapshotData = stored;
+
+            await unitOfWork.SaveChangesAsync();
+        });
+
+        return stored;
+    }
+
+    private Task<DeploymentProcessSnapshot> SnapshotOfReleaseAsync(int releaseId) => _fixture.Run<IRepository, DeploymentProcessSnapshot>(async repository =>
+    {
+        var release = await repository.QueryNoTracking<Release>(r => r.Id == releaseId).SingleAsync();
+
+        return await repository.QueryNoTracking<DeploymentProcessSnapshot>(s => s.Id == release.ProjectDeploymentProcessSnapshotId).SingleAsync();
+    });
+
+    private Task<int> DeploymentOfAsync(int taskId) => _fixture.Run<IRepository, int>(repository => repository.QueryNoTracking<Deployment>(d => d.TaskId == taskId).Select(d => d.Id).SingleAsync());
+
+    private async Task<int> PublishAsync(Published published, string version)
+    {
+        var (spaceId, environmentId) = await PlaceOfAsync(published);
+        var data = await _fixture.Run<IPublishService, PublishPackageResponseData>(s => s.PublishAsync(new PublishPackageCommand { SpaceId = spaceId, PackageId = "Acme.Web", Version = version, EnvironmentId = environmentId, TargetRoles = [Role], Inputs = new() { ["hostPort"] = "8088" } }, CancellationToken.None));
+
+        (data.ReleaseId == published.Data.ReleaseId).ShouldBe(version == "1.2.3", "a version keeps its release");
+
+        return data.TaskId;
+    }
+
+    private async Task<int> RollBackFromANewerOneAsync(Published published)
+    {
+        var (spaceId, environmentId) = await PlaceOfAsync(published);
+        var newer = Zip(("index.html", "<h1>newer</h1>"));
+
+        await _fixture.Run<IBuiltInPackagePushService, PushBuiltInPackageResponseData>(s => s.PushAsync(new PushBuiltInPackageCommand { SpaceId = spaceId, FileName = "Acme.Web.1.2.4.zip", Version = "1.2.4", Content = new MemoryStream(newer), DeclaredSizeBytes = newer.Length }, CancellationToken.None));
+        await RunAsync(await RunOfAsync(await PublishAsync(published, "1.2.4")));
+
+        return await _fixture.Run<IRollbackService, int>(async s => (await s.RollbackDeploymentAsync(new RollbackDeploymentCommand { SpaceId = spaceId, ProjectId = published.Data.ProjectId, EnvironmentId = environmentId, ReleaseId = published.Data.ReleaseId }, CancellationToken.None)).TaskId);
+    }
+
+    private async Task<Published> RunOfAsync(int taskId) => new(new PublishPackageResponse { Data = new PublishPackageResponseData { TaskId = taskId, DeploymentId = await DeploymentOfAsync(taskId) } }, 0);
+
+    private Task<(int SpaceId, int EnvironmentId)> PlaceOfAsync(Published published) => _fixture.Run<IRepository, (int, int)>(async repository =>
+    {
+        var deployment = await repository.QueryNoTracking<Deployment>(d => d.Id == published.Data.DeploymentId).SingleAsync();
+
+        return (deployment.SpaceId, deployment.EnvironmentId);
+    });
 
     // The value a script's read_squid_var line was given, decoded the way the script decodes it.
     private static string Decoded(string script, string label)

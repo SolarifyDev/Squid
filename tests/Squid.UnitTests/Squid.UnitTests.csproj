@@ -51,6 +51,7 @@
     <None Include="..\Fixtures\BuildDockerfiles\*.*" Link="Fixtures\BuildDockerfiles\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- Processes a released Squid made by publishing, read from its database: later versions have to recognise them. -->
     <None Include="..\Fixtures\PublishedSteps\*.json" Link="Fixtures\PublishedSteps\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Fixtures\PublishedSteps\*.sh" Link="Fixtures\PublishedSteps\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

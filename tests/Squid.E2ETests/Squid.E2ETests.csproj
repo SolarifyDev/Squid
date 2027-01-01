@@ -62,4 +62,8 @@
     <Compile Include="..\Squid.LinuxTentacleE2ETests\Infrastructure\LoopbackHttpListener.cs" Link="Support\LoopbackHttpListener.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\Fixtures\PublishedSteps\*static-site.*" Link="Fixtures\PublishedSteps\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

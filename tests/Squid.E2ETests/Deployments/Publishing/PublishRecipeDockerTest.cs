@@ -88,6 +88,9 @@ public abstract class PublishRecipeDockerTest
         /// <summary>Constants of the script a test cannot wait for or bring about, by name. The script has to have them.</summary>
         public Dictionary<string, string> Constants { get; } = new();
 
+        /// <summary>The script a release holds, run instead of the one the recipe makes now.</summary>
+        public string ScriptOfRelease { get; set; }
+
         public string LastScript { get; private set; }
 
         public string VariablesFile => Path.Combine(_root, ScriptVariablesFile.FileName);
@@ -205,7 +208,7 @@ public abstract class PublishRecipeDockerTest
 
             var facts = await InspectAsync(archive);
             var plan = await recipe.RenderAsync(new RecipeRenderContext { PackageId = PackageId, Facts = facts, TargetRoles = ["web"], PassesVariables = HasVariables, Parts = Parts }, CancellationToken.None);
-            var script = UseStandInServer(Substitute(plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
+            var script = UseStandInServer(Substitute(ScriptOfRelease ?? plan.Steps[1].Actions[0].Properties["Squid.Action.Script.ScriptBody"], installDir, version, healthTimeoutSeconds, keepIdTokens));
             var scriptPath = Path.Combine(_root, $"deploy-{_deployments}.sh");
 
             foreach (var (name, value) in Constants) script = SetConstant(script, name, value);
@@ -320,6 +323,15 @@ public abstract class PublishRecipeDockerTest
         private const string StandInCaddy = "#!/bin/sh\nroot=/srv; listen=:80\nwhile [ $# -gt 0 ]; do case \"$1\" in --root) root=\"$2\"; shift;; --listen) listen=\"$2\"; shift;; esac; shift; done\nexec httpd -f -p \"${listen#:}\" -h \"$root\"\n";
 
         private string _standInImage;
+
+        public string ServerImage => _standInImage ?? StaticSiteRecipe.ServerImage;
+
+        public async Task<HttpStatusCode> StatusAsync(string path)
+        {
+            using var response = await Http.GetAsync($"http://127.0.0.1:{HostPort}{path}");
+
+            return response.StatusCode;
+        }
 
         private static bool TryRun(string file, IEnumerable<string> arguments, TimeSpan timeout)
         {

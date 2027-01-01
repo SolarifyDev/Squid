@@ -17,7 +17,7 @@ public sealed class StaticSiteRecipe : IDeployRecipe
     public const int NotBuiltScore = 10;
 
     private const string RunStepName = "Serve site";
-    private const string Template = "StaticSite";
+    internal const string Template = "StaticSite";
 
     public string Kind => RecipeKind;
 

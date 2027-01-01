@@ -34,7 +34,8 @@ public static class RecipeScript
         return values.TryGetValue(name, out var value) ? value : throw new InvalidOperationException($"The script template uses '{{{{{name}}}}}' but no value was given for it.");
     }
 
-    private static string Load(string template)
+    /// <summary>A recipe's part of the script as it is written, before any value is filled in.</summary>
+    internal static string Load(string template)
     {
         var assembly = typeof(RecipeScript).Assembly;
         var name = $"{ResourcePrefix}{template}.sh";
