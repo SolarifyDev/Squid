@@ -164,4 +164,27 @@ public class PublishHelpTests
 
         PublishHelp.For(PublishFailureCodes.PortMismatch).ShouldSatisfyAllConditions(h => h.Actions.ShouldBe(["change_field"]), h => h.Fields.ShouldBe(["containerPort"]), h => h.Repair.ShouldBe("container_port"));
     }
+
+    // Whoever adds a code says here whether an AI may be asked about it: yes only where the output tells more than Squid knows.
+    [Fact]
+    public void AnAiIsAskedOnlyAbout_WhatTheOutputMayTellMoreOf()
+    {
+        new[] { typeof(PublishFailureCodes), typeof(AppProblemCodes), typeof(AppSetupResultCodes) }.SelectMany(Constants).Where(PublishHelp.MayAskAi).Order(StringComparer.Ordinal).ShouldBe(["build_failed", "error_status", "exited_at_start", "no_answer", "restart_loop", "unknown"]);
+        PublishHelp.MayAskAi(null).ShouldBeFalse();
+        PublishHelp.MayAskAi("no_such_code").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void NoHelpOffersTheAi_ByItself() => PublishHelp.All.Where(h => h.Help.Actions.Contains(PublishHelpActions.AskAi)).ShouldBeEmpty("whether a model can be asked is not in the table");
+
+    [Fact]
+    public void TheOffer_StandsBesideTheLog()
+    {
+        var help = PublishHelp.For(PublishFailureCodes.ExitedAtStart);
+
+        PublishHelp.OfferAi(help);
+
+        help.Actions.ShouldBe([PublishHelpActions.ChangeField, PublishHelpActions.NewVersion, PublishHelpActions.AskAi, PublishHelpActions.OpenLog]);
+        PublishHelp.For(PublishFailureCodes.ExitedAtStart).Actions.ShouldNotContain(PublishHelpActions.AskAi, "the table stays as it is");
+    }
 }

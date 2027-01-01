@@ -3,6 +3,7 @@ using Squid.Core.Services.Apps.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Identity.Acting;
+using Squid.Core.Services.Publishing.Advice.Failures;
 using Squid.Core.Services.Publishing.OwnSteps;
 using Squid.Core.Services.Publishing.Parts;
 using Squid.Core.Services.Publishing.PublicValueChecks;
@@ -28,7 +29,7 @@ public interface IAppSetupService : IScopedDependency
     Task<AppSetupDto> CancelAsync(int spaceId, int runId, CancellationToken ct);
 }
 
-public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
+public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider data, IAppSetupQueue queue, IAppSetupVariables variables, IAppSetupSources sources, IAppSetupPublicValues publicValues, IPublicValueGuard guard, IOwnStepsGuard ownSteps, IFailureAdviceOffer advice, IAppPlacementDataProvider apps, IActingPersonReader people, ICurrentUser currentUser, IMediator mediator, AppSetupSetting setting) : IAppSetupService
 {
     public async Task<AppSetupDto> StartAsync(StartAppSetupCommand command, CancellationToken ct)
     {
@@ -108,7 +109,14 @@ public sealed class AppSetupService(IAppSetupStore store, IAppSetupDataProvider 
         return new AppSetupInProgressException(run.PackageId, isVisible ? other.Run.Id : null);
     }
 
-    public async Task<AppSetupDto> GetAsync(int spaceId, int runId, CancellationToken ct) => AppSetupProjection.Describe(await LoadVisibleAsync(spaceId, runId, ct).ConfigureAwait(false));
+    public async Task<AppSetupDto> GetAsync(int spaceId, int runId, CancellationToken ct)
+    {
+        var run = AppSetupProjection.Describe(await LoadVisibleAsync(spaceId, runId, ct).ConfigureAwait(false));
+
+        await advice.OfferAsync(run.Help, run.ResultCode, run.TaskId, spaceId, ct).ConfigureAwait(false);
+
+        return run;
+    }
 
     public async Task<PagedResult<AppSetupDto>> ListAsync(ListAppSetupsRequest request, CancellationToken ct)
     {

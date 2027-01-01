@@ -16,6 +16,9 @@ public static class PublishHelp
     {
         public string[] Fields { get; init; }
         public string Repair { get; init; }
+
+        /// <summary>Whether the output of the app or its build may tell more than Squid knows, so an AI can be asked. Never where the reason is certain.</summary>
+        public bool AskAi { get; init; }
     }
 
     private static readonly Dictionary<string, Row> Codes = new(StringComparer.Ordinal)
@@ -26,16 +29,16 @@ public static class PublishHelp
         [PublishFailureCodes.AgentTooOld] = new(Server, Retry),
         [PublishFailureCodes.ServerTooSmall] = new(Server, Retry),
         [PublishFailureCodes.PortTaken] = new(Server, Retry),
-        [PublishFailureCodes.BuildFailed] = new(Publisher, NewVersion, OpenLog),
+        [PublishFailureCodes.BuildFailed] = new(Publisher, NewVersion, OpenLog) { AskAi = true },
         [PublishFailureCodes.LocalhostOnly] = new(Publisher, NewVersion),
         [PublishFailureCodes.BuildTooLong] = new(Publisher, NewVersion, Retry),
-        [PublishFailureCodes.ExitedAtStart] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["variables"] },
-        [PublishFailureCodes.RestartLoop] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["variables"] },
+        [PublishFailureCodes.ExitedAtStart] = new(Publisher, ChangeField, NewVersion, OpenLog) { AskAi = true, Fields = ["variables"] },
+        [PublishFailureCodes.RestartLoop] = new(Publisher, ChangeField, NewVersion, OpenLog) { AskAi = true, Fields = ["variables"] },
         [PublishFailureCodes.OutOfMemory] = new(Publisher, NewVersion, Retry),
         [PublishFailureCodes.PortMismatch] = new(Publisher, ChangeField) { Fields = ["containerPort"], Repair = AppSetupRepairs.ContainerPort },
-        [PublishFailureCodes.ErrorStatus] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
-        [PublishFailureCodes.NoAnswer] = new(Publisher, ChangeField, NewVersion, OpenLog) { Fields = ["healthPath", "containerPort"] },
-        [PublishFailureCodes.Unknown] = new(Publisher, OpenLog, Retry),
+        [PublishFailureCodes.ErrorStatus] = new(Publisher, ChangeField, NewVersion, OpenLog) { AskAi = true, Fields = ["healthPath", "containerPort"] },
+        [PublishFailureCodes.NoAnswer] = new(Publisher, ChangeField, NewVersion, OpenLog) { AskAi = true, Fields = ["healthPath", "containerPort"] },
+        [PublishFailureCodes.Unknown] = new(Publisher, OpenLog, Retry) { AskAi = true },
 
         // How a run ended
         [AppSetupResultCodes.PackageScriptsNotRun] = new(Publisher, Answer, OpenDeploy) { Fields = ["withoutPackageScripts"] },
@@ -95,6 +98,16 @@ public static class PublishHelp
     private static readonly Row SetInDeploy = new(Publisher, OpenDeploy);
 
     public static PublishHelpDto For(string code) => Write(Codes.GetValueOrDefault(code ?? string.Empty) ?? WithoutReason);
+
+    public static bool MayAskAi(string code) => Codes.GetValueOrDefault(code ?? string.Empty)?.AskAi == true;
+
+    /// <summary>With "ask the AI" beside the log it would be asked about. For whoever made sure that a model can be asked: the table itself reads nothing.</summary>
+    public static void OfferAi(PublishHelpDto help)
+    {
+        var log = help.Actions.IndexOf(OpenLog);
+
+        help.Actions.Insert(log < 0 ? help.Actions.Count : log, AskAi);
+    }
 
     /// <summary>For a publish that was refused. <paramref name="reason"/> is null for one that ended before reasons were kept.</summary>
     /// <param name="field">The field of the request that was refused, by its name there; null when it was none.</param>

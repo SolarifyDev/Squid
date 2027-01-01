@@ -21,6 +21,7 @@ public class HumanOnlyMessagesGuardTests
         "AssignRoleToTeamCommand",
         "CancelAppSetupCommand",
         "CancelAssistantRunCommand",
+        "CancelFailureAdviceCommand",
         "CancelPackageAdviceCommand",
         "ChangePasswordCommand",
         "CompletePasswordChangeChallengeCommand",
@@ -37,11 +38,13 @@ public class HumanOnlyMessagesGuardTests
         "DisableSelfMfaCommand",
         "GetAssistantConversationRequest",
         "GetAssistantRunRequest",
+        "GetFailureAdviceRequest",
         "ListAssistantConversationsRequest",
         "ListAssistantRunnersRequest",
         "RejectPlanCommand",
         "RemoveRoleFromTeamCommand",
         "RemoveTeamMemberCommand",
+        "RequestFailureAdviceCommand",
         "RequestPackageAdviceCommand",
         "ResetUserMfaCommand",
         "RevealSecretSlotValueCommand",
@@ -84,11 +87,11 @@ public class HumanOnlyMessagesGuardTests
     }
 
     // A person's own transcripts: the assistant has no need to read its own, and a space that disables AI agents must not be read around through them.
-    private static readonly string[] RestrictedReads = ["GetAssistantConversationRequest", "GetAssistantRunRequest", "ListAssistantConversationsRequest", "ListAssistantRunnersRequest"];
+    private static readonly string[] RestrictedReads = ["GetAssistantConversationRequest", "GetAssistantRunRequest", "GetFailureAdviceRequest", "ListAssistantConversationsRequest", "ListAssistantRunnersRequest"];
 
-    // A read changes nothing, so who sends it is decided by permissions alone, except a person's own conversations.
+    // A read changes nothing, so who sends it is decided by permissions alone, except a person's own conversations, and the text a person has to read themselves before it goes to an AI.
     [Fact]
-    public void OnlyTheAssistantConversationReads_AreRestrictedByCaller()
+    public void OnlyTheAssistantConversationReads_AndWhatAPersonAgreesToSend_AreRestrictedByCaller()
     {
         var restrictedReads = Messages().Where(t => !typeof(ICommand).IsAssignableFrom(t)).Where(t => MessageMetadata.IsHumanOnly(t) || MessageMetadata.IsInteractiveSessionOnly(t)).Select(t => t.Name).Order(StringComparer.Ordinal).ToList();
 

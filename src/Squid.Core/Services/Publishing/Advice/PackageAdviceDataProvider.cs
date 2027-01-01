@@ -13,8 +13,11 @@ internal interface IPackageAdviceDataProvider : IScopedDependency
 {
     Task<PackageAdvice> FindAsync(int id, CancellationToken ct);
 
-    /// <summary>The question asked last about this very file.</summary>
+    /// <summary>The question asked last about this very file itself, not about a publish of it.</summary>
     Task<PackageAdvice> FindLastAsync(BuiltInPackage package, CancellationToken ct);
+
+    /// <summary>The question asked last about this failed publish.</summary>
+    Task<PackageAdvice> FindLastOfTaskAsync(int serverTaskId, CancellationToken ct);
 
     Task<BuiltInPackage> FindPackageAsync(int id, CancellationToken ct);
 
@@ -26,7 +29,9 @@ internal sealed class PackageAdviceDataProvider(IRepository repository) : IPacka
 {
     public Task<PackageAdvice> FindAsync(int id, CancellationToken ct) => repository.QueryNoTracking<PackageAdvice>(a => a.Id == id).FirstOrDefaultAsync(ct);
 
-    public Task<PackageAdvice> FindLastAsync(BuiltInPackage package, CancellationToken ct) => repository.QueryNoTracking<PackageAdvice>(a => a.BuiltinPackageId == package.Id && a.PackageSha256 == package.Sha256).OrderByDescending(a => a.Id).FirstOrDefaultAsync(ct);
+    public Task<PackageAdvice> FindLastAsync(BuiltInPackage package, CancellationToken ct) => repository.QueryNoTracking<PackageAdvice>(a => a.BuiltinPackageId == package.Id && a.PackageSha256 == package.Sha256 && a.ServerTaskId == null).OrderByDescending(a => a.Id).FirstOrDefaultAsync(ct);
+
+    public Task<PackageAdvice> FindLastOfTaskAsync(int serverTaskId, CancellationToken ct) => repository.QueryNoTracking<PackageAdvice>(a => a.ServerTaskId == serverTaskId).OrderByDescending(a => a.Id).FirstOrDefaultAsync(ct);
 
     public Task<BuiltInPackage> FindPackageAsync(int id, CancellationToken ct) => repository.QueryNoTracking<BuiltInPackage>(p => p.Id == id).FirstOrDefaultAsync(ct);
 

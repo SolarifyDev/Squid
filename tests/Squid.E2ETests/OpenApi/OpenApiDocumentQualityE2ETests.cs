@@ -62,6 +62,7 @@ public class OpenApiDocumentQualityE2ETests : IClassFixture<ApiHostE2EFixture<Op
         "GET api/server-configuration",
         "GET api/setup/status",
         "GET api/v2/apps/setups/{setupId}/events",
+        "GET api/v2/apps/{projectId}/failures/{taskId}/advice/events",
         "GET api/v2/assistant-conversations/{conversationId}/runs/{runId}/events",
         "GET api/v2/machines/{machineId}/upgrade-progress",
         "GET api/v2/packages/{packageId}/versions/{version}/advice/events",

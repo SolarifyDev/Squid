@@ -3,6 +3,7 @@ using Squid.Core.Persistence.Entities.Publishing;
 using Squid.Core.Services.Apps.Setups;
 using Squid.Core.Services.Packages.Reading;
 using Squid.Core.Services.Publishing.Advice.Exceptions;
+using Squid.Core.Services.Publishing.Advice.Failures;
 using Squid.Core.Settings.BuiltInFeed;
 using Squid.Core.Settings.Publishing;
 using Squid.Message.Models.Assistant;
@@ -16,7 +17,7 @@ internal interface IPackageAdviceRunner : IScopedDependency
     Task AnswerAsync(int adviceId, CancellationToken ct);
 }
 
-internal sealed class PackageAdviceRunner(IPackageAdviceStore store, IPackageAdviceDataProvider data, IPackageAdviceGate gate, IPackageTextReader reader, PackageAdviceSetting setting, PackageReadingSetting reading) : IPackageAdviceRunner
+internal sealed class PackageAdviceRunner(IPackageAdviceStore store, IPackageAdviceDataProvider data, IPackageAdviceGate gate, IPackageTextReader reader, PackageAdviceSetting setting, PackageReadingSetting reading, IFailedPublishDataProvider failures, IFailureTextReader texts) : IPackageAdviceRunner
 {
     private static readonly string Owner = $"{System.Environment.MachineName}/{System.Environment.ProcessId}";
 
@@ -54,10 +55,39 @@ internal sealed class PackageAdviceRunner(IPackageAdviceStore store, IPackageAdv
     private async Task<AdviceAnswer> AskAsync(int adviceId, int claim, CancellationToken ct)
     {
         var advice = await data.FindAsync(adviceId, ct).ConfigureAwait(false);
+        var calls = new Calls(store, gate, setting, advice, claim);
+        var talk = advice.ServerTaskId is { } taskId ? await AboutFailureAsync(advice, taskId, calls, ct).ConfigureAwait(false) : await AboutPackageAsync(advice, calls, ct).ConfigureAwait(false);
+
+        return await talk.AskAsync(ct).ConfigureAwait(false);
+    }
+
+    // Made again the same way it was made for the person, and held against what they agreed to: a variable or the log may be another one since, and what would be sent then nobody has read.
+    private async Task<AdviceTalk> AboutFailureAsync(PackageAdvice advice, int taskId, IAdviceCalls calls, CancellationToken ct)
+    {
+        var failed = await failures.FindAsync(advice.SpaceId, advice.ProjectId.GetValueOrDefault(), taskId, ct).ConfigureAwait(false) ?? throw new AdviceFailedException(PackageAdviceResultCodes.TextChanged);
+        var text = await ReadTextAsync(failed, ct).ConfigureAwait(false);
+
+        return text?.Sha256 == advice.TextSha256 ? new FailureConversation(text, setting, calls) : throw new AdviceFailedException(PackageAdviceResultCodes.TextChanged);
+    }
+
+    private async Task<FailureText> ReadTextAsync(FailedPublish failed, CancellationToken ct)
+    {
+        try
+        {
+            return await texts.ReadAsync(failed, ct).ConfigureAwait(false);
+        }
+        catch (FailureOutputUnreadableException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<AdviceTalk> AboutPackageAsync(PackageAdvice advice, IAdviceCalls calls, CancellationToken ct)
+    {
         var package = await data.FindPackageAsync(advice.BuiltinPackageId, ct).ConfigureAwait(false) ?? throw new AdviceFailedException(PackageAdviceResultCodes.PackageUnreadable);
         var question = new AdviceQuestion(package.FeedId, package.PackageId, package.Version, advice.PackageSha256, PackageFactsJson.Deserialize(package.Facts) ?? new PackageFacts());
 
-        return await new AdviceConversation(reader, setting, reading, question, new Calls(store, gate, setting, advice, claim)).AskAsync(ct).ConfigureAwait(false);
+        return new AdviceConversation(reader, setting, reading, question, calls);
     }
 
     // The model was paid for its answer, so whatever happens here it is not asked again. That is also why a server that stops does not break this off; one that lost the question changes nothing, since the store asks whose it is.

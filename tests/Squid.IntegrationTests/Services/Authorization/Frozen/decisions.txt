@@ -125,6 +125,15 @@ CancelAppSetupCommand | a deleted project                                       
 CancelAppSetupCommand | a deleted project of the other space                     : -------Y xxxxxxxY xxxxxxxY -------- -------- -------- -------- xxxxxxxY xxxxxxxY --x--Y-x x-xxY-
 CancelAppSetupCommand | ids that do not exist                                    : -------Y YYYYYYYY YYYYYYYY -------- -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y YYYYY-
 CancelAssistantRunCommand | in Main                                              : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CancelFailureAdviceCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CancelFailureAdviceCommand | Shop in Test                                        : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CancelFailureAdviceCommand | Shop in Production                                  : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
+CancelFailureAdviceCommand | Billing in Production                               : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
+CancelFailureAdviceCommand | Shop in Test with a ServerTask of Billing           : -------Y Y-----YY -------- -------- -------- -------- -------- Y-----YY -------- -----Y-Y --Y-Y-
+CancelFailureAdviceCommand | the other space                                     : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CancelFailureAdviceCommand | a deleted project                                   : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
+CancelFailureAdviceCommand | a deleted project of the other space                : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CancelFailureAdviceCommand | ids that do not exist                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 CancelPackageAdviceCommand | naming nothing                                      : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 CancelPackageAdviceCommand | Shop in Test                                        : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 CancelPackageAdviceCommand | Billing in Production                               : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
@@ -149,6 +158,15 @@ CancelServerTaskCommand | a deleted project                                     
 CancelServerTaskCommand | a deleted project of the other space                   : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- ----YYY- ----Y-
 CancelServerTaskCommand | ids that do not exist                                  : -------Y -------Y -------Y -------- -------- -------Y -------- -------- -------- -------- -Y--Y-
 ChangePasswordCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+CheckFailureAdviceAccessRequest | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+CheckFailureAdviceAccessRequest | Shop in Test                                   : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+CheckFailureAdviceAccessRequest | Shop in Production                             : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
+CheckFailureAdviceAccessRequest | Billing in Production                          : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
+CheckFailureAdviceAccessRequest | Shop in Test with a ServerTask of Billing      : -------Y Y-----YY -------- -------- -------- -------- -------- Y-----YY -------- -----Y-Y --Y-Y-
+CheckFailureAdviceAccessRequest | the other space                                : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CheckFailureAdviceAccessRequest | a deleted project                              : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
+CheckFailureAdviceAccessRequest | a deleted project of the other space           : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+CheckFailureAdviceAccessRequest | ids that do not exist                          : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 CheckPackageAdviceAccessRequest | naming nothing                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 CheckPackageAdviceAccessRequest | Shop in Test                                   : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 CheckPackageAdviceAccessRequest | Billing in Production                          : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-
@@ -691,6 +709,15 @@ GetExternalFeedRequest | in no space                                            
 GetExternalFeedsRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetExternalFeedsRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
 GetExternalFeedsRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetFailureAdviceRequest | naming nothing                                         : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+GetFailureAdviceRequest | Shop in Test                                           : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+GetFailureAdviceRequest | Shop in Production                                     : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
+GetFailureAdviceRequest | Billing in Production                                  : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
+GetFailureAdviceRequest | Shop in Test with a ServerTask of Billing              : -------Y Y-----YY -------- -------- -------- -------- -------- Y-----YY -------- -----Y-Y --Y-Y-
+GetFailureAdviceRequest | the other space                                        : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+GetFailureAdviceRequest | a deleted project                                      : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
+GetFailureAdviceRequest | a deleted project of the other space                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+GetFailureAdviceRequest | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 GetLatestKubernetesAgentVersionRequest | in Main                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetLatestKubernetesAgentVersionRequest | in Other                                : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
 GetLatestKubernetesAgentVersionRequest | in no space                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1301,6 +1328,15 @@ ReplaceCertificateCommand | naming nothing                                      
 ReplaceCertificateCommand | Shop in Test                                         : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
 ReplaceCertificateCommand | the other space                                      : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY -------- -------- -------- -----Y-x -YxxY-
 ReplaceCertificateCommand | ids that do not exist                                : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY -------- -------- -------- -----Y-Y -YYYY-
+RequestFailureAdviceCommand | naming nothing                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
+RequestFailureAdviceCommand | Shop in Test                                       : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
+RequestFailureAdviceCommand | Shop in Production                                 : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
+RequestFailureAdviceCommand | Billing in Production                              : -------Y Y----YYY -------- -------- -------- -------- -------- Y----YYY -------- -----Y-Y --Y-Y-
+RequestFailureAdviceCommand | Shop in Test with a ServerTask of Billing          : -------Y Y-----YY -------- -------- -------- -------- -------- Y-----YY -------- -----Y-Y --Y-Y-
+RequestFailureAdviceCommand | the other space                                    : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RequestFailureAdviceCommand | a deleted project                                  : -------Y Y--Y---Y -------- -------- -------- -------- -------- Y--Y---Y -------- -----Y-- --YYY-
+RequestFailureAdviceCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- -------- -------- -------- -------- xxxxxxxY -------- --x--Y-x --xxY-
+RequestFailureAdviceCommand | ids that do not exist                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 RequestPackageAdviceCommand | naming nothing                                     : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 RequestPackageAdviceCommand | Shop in Test                                       : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 RequestPackageAdviceCommand | Billing in Production                              : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-

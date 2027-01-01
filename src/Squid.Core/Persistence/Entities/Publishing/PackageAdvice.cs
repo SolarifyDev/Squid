@@ -13,6 +13,10 @@ public class PackageAdvice : IEntity<int>
     public int BuiltinPackageId { get; set; }
     public string PackageSha256 { get; set; }
 
+    // Null: about the package itself. Otherwise about the publish of it that failed, and which text a person agreed to send; never the text.
+    public int? ServerTaskId { get; set; }
+    public string TextSha256 { get; set; }
+
     // Who asked, and with what: the rights are asked again as them.
     public int UserId { get; set; }
     public int? ApiKeyId { get; set; }
@@ -35,6 +39,9 @@ public class PackageAdvice : IEntity<int>
 
     /// <summary>A list of <c>PackageProposal</c> as JSON.</summary>
     public string Proposals { get; set; }
+
+    /// <summary>A <c>FailureExplanation</c> as JSON, of a failed publish only.</summary>
+    public string Explanation { get; set; }
 
     /// <summary>Which files were sent, as JSON: paths and sizes.</summary>
     public string FilesRead { get; set; }

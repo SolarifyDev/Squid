@@ -43,7 +43,7 @@ internal sealed class PackageAdviceService(IBuiltInFeedLocator feeds, IBuiltInPa
         if (package.BlobDeletedDate != null)
             throw new BuiltInPackageNoLongerStoredException(package.PackageId, package.Version);
 
-        var receiver = await FindReceiverAsync(person.SpaceId, ct).ConfigureAwait(false) ?? throw new PackageAdviceNotAvailableException();
+        var receiver = await gate.FindReceiverAsync(person.SpaceId, ct).ConfigureAwait(false) ?? throw new PackageAdviceNotAvailableException();
 
         if (receiver != new AdviceReceiver(command.Provider, command.Model)) throw new PackageAdviceProviderChangedException();
 
@@ -70,8 +70,6 @@ internal sealed class PackageAdviceService(IBuiltInFeedLocator feeds, IBuiltInPa
         return await packages.GetAsync(feed.Id, packageId ?? string.Empty, version ?? string.Empty, ct).ConfigureAwait(false) ?? throw new BuiltInPackageNotFoundException(feed.Id, packageId, version);
     }
 
-    private async Task<AdviceReceiver> FindReceiverAsync(int spaceId, CancellationToken ct) => await gate.IsOpenAsync(spaceId, ct).ConfigureAwait(false) ? await data.FindReceiverAsync(ct).ConfigureAwait(false) : null;
-
     private static PackageAdvice BuildAdvice(BuiltInPackage package, ActingPerson person, AdviceReceiver receiver, int? projectId) => new()
     {
         SpaceId = person.SpaceId,
@@ -88,7 +86,7 @@ internal sealed class PackageAdviceService(IBuiltInFeedLocator feeds, IBuiltInPa
 
     private async Task<PackageAdviceDto> DescribeAsync(BuiltInPackage package, CancellationToken ct)
     {
-        var receiver = package.BlobDeletedDate == null ? await FindReceiverAsync(package.SpaceId, ct).ConfigureAwait(false) : null;
+        var receiver = package.BlobDeletedDate == null ? await gate.FindReceiverAsync(package.SpaceId, ct).ConfigureAwait(false) : null;
         var described = Describe(await data.FindLastAsync(package, ct).ConfigureAwait(false));
 
         described.Available = receiver != null;

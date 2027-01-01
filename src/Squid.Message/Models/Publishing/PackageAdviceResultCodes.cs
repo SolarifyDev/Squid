@@ -23,6 +23,9 @@ public static class PackageAdviceResultCodes
 
     public const string PackageUnreadable = "package_unreadable";
 
+    /// <summary>What would be sent about a failed publish is not what the person was shown any more, or it is no longer the app's last publish. Nothing was sent.</summary>
+    public const string TextChanged = "text_changed";
+
     /// <summary>A person cancelled it.</summary>
     public const string Cancelled = "cancelled";
 

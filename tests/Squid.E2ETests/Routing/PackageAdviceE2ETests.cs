@@ -33,7 +33,7 @@ namespace Squid.E2ETests.Routing;
 /// asserted to be sent is what went over the wire. The queued job runs in a scope of that same host, without a request around it.
 /// </summary>
 [Trait("Category", "E2E")]
-public class PackageAdviceE2ETests(PackageAdviceE2ETests.Host fixture) : IClassFixture<PackageAdviceE2ETests.Host>
+public partial class PackageAdviceE2ETests(PackageAdviceE2ETests.Host fixture) : IClassFixture<PackageAdviceE2ETests.Host>
 {
     private readonly DeliveryApi _api = new(fixture.Client);
 
@@ -188,7 +188,7 @@ public class PackageAdviceE2ETests(PackageAdviceE2ETests.Host fixture) : IClassF
     private async Task<(string Path, string Sha256)> PushAsync()
     {
         var packageId = $"Advice-{Guid.NewGuid():N}"[..20];
-        var bytes = Zip(("package.json", "{ \"name\": \"" + packageId + "\" }"), ("src/server.js", "const port = env.PORT || 3000;"), ("docker-compose.yml", "services:\n  db:\n    environment:\n      DB_PASSWORD: correct-horse-staple\n"), (".env", "TOKEN=only-in-the-env-file"));
+        var bytes = Zip(("package.json", "{ \"name\": \"" + packageId + "\", \"scripts\": { \"start\": \"node src/server.js\" } }"), ("src/server.js", "const port = env.PORT || 3000;"), ("docker-compose.yml", "services:\n  db:\n    environment:\n      DB_PASSWORD: correct-horse-staple\n"), (".env", "TOKEN=only-in-the-env-file"));
         string sha = null;
 
         await fixture.Run<IBuiltInPackagePushService>(push => push.PushAsync(new PushBuiltInPackageCommand { SpaceId = 1, FileName = $"{packageId}.1.0.0.zip", Version = "1.0.0", Content = new MemoryStream(bytes), DeclaredSizeBytes = bytes.Length }, CancellationToken.None));

@@ -4,6 +4,7 @@ using Squid.Core.Services.Authorization;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Publishing;
+using Squid.Core.Services.Publishing.Advice.Failures;
 using Squid.Core.Services.Publishing.Parts;
 using Squid.Message.Enums;
 using Squid.Message.Models.Apps;
@@ -26,7 +27,7 @@ public interface IAppQueryService : IScopedDependency
     Task<PagedResult<AppServerDto>> GetServersAsync(int spaceId, PagedRequest page, CancellationToken ct);
 }
 
-public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement, IAppPackageGuard packages, IAuthorizationService authorization, ICurrentUser currentUser) : IAppQueryService
+public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDataProvider placement, IAppPackageGuard packages, IFailureAdviceOffer advice, IAuthorizationService authorization, ICurrentUser currentUser) : IAppQueryService
 {
     public const int MaxVersions = 30;
 
@@ -55,6 +56,7 @@ public sealed class AppQueryService(IAppQueryDataProvider data, IAppPlacementDat
         app.Parts = PublishedProjectMarker.TryParse(project.Json).Parts is { Count: > 0 } parts ? PartInputs.AsUsed(parts, app.ContainerPort, app.HealthPath) : null;
         app.Versions = await LoadVersionsAsync(facts, ct).ConfigureAwait(false);
 
+        await advice.OfferAsync(app.Problem?.Help, app.Problem?.Code, app.LastTaskId, spaceId, ct).ConfigureAwait(false);
         await DescribeUploadAsync(app, project, ct).ConfigureAwait(false);
 
         return app;

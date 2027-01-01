@@ -24,6 +24,8 @@ internal static class AdviceProposalCheck
     private static readonly Regex Address = Pattern(@"(?:[A-Za-z][A-Za-z0-9+.\-]{1,20}:/{0,2}|www\.)\S+");
     private static readonly Regex Blanks = Pattern(@"\s+");
 
+    public static bool IsVariableName(string name) => name is { Length: <= MaxVariableNameLength } && VariableNamePattern.IsMatch(name);
+
     /// <summary>Exactly one of the two is null.</summary>
     public static (PackageProposal Proposal, string Refusal) Check(PackageProposal said, AdviceEvidence evidence)
     {
@@ -34,6 +36,15 @@ internal static class AdviceProposalCheck
         evidence.Accept(proposal);
 
         return (proposal, null);
+    }
+
+    /// <summary>Exactly one of the two is null. The words are the model's; the line they rest on has to be there.</summary>
+    public static (FailureExplanation Explanation, string Refusal) CheckExplanation(FailureExplanation said, string source, AdviceEvidence evidence)
+    {
+        if (RefusalOfQuote(new PackageProposal { File = source, Line = said.Line, Quote = said.Quote }, evidence) is { } refusal) return (null, refusal);
+        if (PlainText(said.Text, MaxReasonLength) is not { Length: > 0 } text) return (null, "The text is missing.");
+
+        return (new FailureExplanation { Text = text, Line = said.Line, Quote = Shorten(OneLine(said.Quote), MaxQuoteLength) }, null);
     }
 
     private static string RefusalOf(PackageProposal said, AdviceEvidence evidence)
@@ -78,7 +89,7 @@ internal static class AdviceProposalCheck
 
     private static string RefusalOfVariable(PackageProposal said, AdviceEvidence evidence)
     {
-        if (said.Name is not { Length: <= MaxVariableNameLength } name || !VariableNamePattern.IsMatch(name)) return "The name is not one a variable can have.";
+        if (!IsVariableName(said.Name)) return "The name is not one a variable can have.";
         if (!IsNameProved(said, evidence)) return "The name is not in the quote.";
 
         return string.IsNullOrEmpty(said.Value) || StandsIn(said.Quote, said.Value) ? null : "The value is not in the quote.";

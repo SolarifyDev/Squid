@@ -27,10 +27,19 @@ internal static class AdviceToolArguments
             IsSecret = string.Equals(TextOf(arguments, "isSecret"), "true", StringComparison.OrdinalIgnoreCase),
             Reason = TextOf(arguments, "reason"),
             File = TextOf(arguments, "file"),
-            Line = int.TryParse(TextOf(arguments, "line"), NumberStyles.None, CultureInfo.InvariantCulture, out var line) ? line : null,
+            Line = LineOf(arguments),
             Quote = TextOf(arguments, "quote")
         };
     }
+
+    public static FailureExplanation ExplanationOf(ModelToolCall call)
+    {
+        using var arguments = Parse(call);
+
+        return new FailureExplanation { Text = TextOf(arguments, "text"), Line = LineOf(arguments) ?? 0, Quote = TextOf(arguments, "quote") };
+    }
+
+    private static int? LineOf(JsonDocument arguments) => int.TryParse(TextOf(arguments, "line"), NumberStyles.None, CultureInfo.InvariantCulture, out var line) ? line : null;
 
     private static JsonDocument Parse(ModelToolCall call) => JsonDocument.Parse(call.ArgumentsJson);
 

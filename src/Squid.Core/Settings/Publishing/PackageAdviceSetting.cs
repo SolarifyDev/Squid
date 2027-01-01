@@ -23,6 +23,19 @@ public class PackageAdviceSetting : IConfigurationSetting
     /// <summary>How many files a model may ask for, the ones it does not get included.</summary>
     public int MaxFilesAskedFor { get; set; } = 20;
 
+    /// <summary>What is sent of the output of a publish that failed: the end of it, cut after it was cleaned.</summary>
+    public int MaxOutputLines { get; set; } = 100;
+
+    public int MaxOutputBytes { get; set; } = 8 * 1024;
+
+    /// <summary>What is read and cleaned for it: more than is sent, so a secret of many lines is known by its beginning.</summary>
+    public int MaxOutputLinesRead { get; set; } = 1000;
+
+    public int MaxOutputCharactersRead { get; set; } = 256 * 1024;
+
+    /// <summary>How much of what was found in the project before goes with it.</summary>
+    public int MaxFactLines { get; set; } = 100;
+
     public int MaxProposals { get; set; } = 20;
 
     /// <summary>How many questions one person may ask in a space within an hour, failed ones included.</summary>
