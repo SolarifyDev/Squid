@@ -39,7 +39,7 @@ public sealed class PrepareDeploymentPhase(
         InjectPackageAcquisitionSteps(ctx);
         DetectServerOnlyDeployment(ctx);
 
-        if (!ctx.IsServerOnlyDeployment)
+        if (!ctx.IsServerOnlyDeployment || ctx.TargetAutoDeployScope != null)
         {
             await FindTargetsAsync(ctx, ct).ConfigureAwait(false);
             PreFilterTargetsByRoles(ctx);
@@ -170,6 +170,16 @@ public sealed class PrepareDeploymentPhase(
     private async Task FindTargetsAsync(DeploymentTaskContext ctx, CancellationToken ct)
     {
         ctx.AllTargets = await targetFinder.FindTargetsAsync(ctx.Deployment, ct).ConfigureAwait(false);
+
+        if (ctx.TargetAutoDeployScope != null)
+        {
+            ctx.AllTargets = ctx.AllTargets
+                .Where(machine => ctx.TargetAutoDeployScope.IsEligibleMachine(machine, ctx.Deployment))
+                .ToList();
+
+            if (ctx.AllTargets.Count != 1)
+                throw new DeploymentTargetException("The saved machine is no longer an available target for auto-deploy.", ctx.Deployment.Id);
+        }
 
         // Scope the transient-target policy to the targets the deployment would
         // actually use (matching at least one step role). An unavailable target in

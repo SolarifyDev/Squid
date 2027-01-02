@@ -8,11 +8,15 @@ namespace Squid.Core.Services.Deployments.Deployments;
 
 public interface IDeploymentDataProvider : IScopedDependency
 {
+    bool HasActiveTransaction { get; }
+
     Task<Deployment> GetDeploymentByIdAsync(int deploymentId, CancellationToken cancellationToken = default);
 
     Task<Deployment> GetDeploymentByTaskIdAsync(int taskId, CancellationToken cancellationToken = default);
 
     Task UpdateDeploymentAsync(Deployment deployment, bool forceSave = true, CancellationToken cancellationToken = default);
+
+    Task SetDeployedToMachineIdsAsync(int deploymentId, string deployedToMachineIdsJson, CancellationToken cancellationToken = default);
 
     Task AddDeploymentWithTaskAsync(Deployment deployment, TaskEntity task, CancellationToken cancellationToken = default);
 
@@ -21,6 +25,11 @@ public interface IDeploymentDataProvider : IScopedDependency
 
 public class DeploymentDataProvider(IRepository repository, IUnitOfWork unitOfWork, IServerTaskDataProvider serverTasks) : IDeploymentDataProvider
 {
+    public bool HasActiveTransaction
+    {
+        get { return repository.Database.CurrentTransaction != null; }
+    }
+
     public async Task<Deployment> GetDeploymentByIdAsync(int deploymentId, CancellationToken cancellationToken = default)
     {
         return await repository.GetByIdAsync<Deployment>(deploymentId, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -40,6 +49,14 @@ public class DeploymentDataProvider(IRepository repository, IUnitOfWork unitOfWo
         {
             await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    public Task SetDeployedToMachineIdsAsync(int deploymentId, string deployedToMachineIdsJson, CancellationToken cancellationToken = default)
+    {
+        return repository.ExecuteUpdateAsync<Deployment>(
+            d => d.Id == deploymentId,
+            s => s.SetProperty(d => d.DeployedToMachineIds, deployedToMachineIdsJson),
+            cancellationToken);
     }
 
     public async Task AddDeploymentWithTaskAsync(Deployment deployment, TaskEntity task, CancellationToken cancellationToken = default)

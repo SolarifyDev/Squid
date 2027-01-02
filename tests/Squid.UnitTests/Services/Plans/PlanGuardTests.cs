@@ -76,6 +76,15 @@ public class PlanGuardTests
         deferred.Select(d => (d.Code, d.Field)).ShouldBe([("ValidationFailed", "ProjectId")]);
     }
 
+    [Fact]
+    public void MessageOnlyValidationException_BecomesValidationFailedBlocker()
+    {
+        var blocker = PlanIssues.Of(new ValidationException("Trigger name is invalid."), []).Blockers.ShouldHaveSingleItem();
+
+        blocker.Code.ShouldBe(PlanIssueCodes.ValidationFailed);
+        blocker.Message.ShouldBe("Trigger name is invalid.");
+    }
+
     [Theory]
     [InlineData(1, "a", false)]
     [InlineData(0, "a", true)]                // no operation

@@ -16,7 +16,7 @@ public sealed class GitFetchedRepository : IDisposable
     {
         Directory = directory;
         Revision = revision;
-        _options = new GitProcessOptions(commandTimeout);
+        _options = new GitProcessOptions(commandTimeout) { AllowNetwork = false };
     }
 
     public GitRevision Revision { get; }
@@ -32,6 +32,15 @@ public sealed class GitFetchedRepository : IDisposable
             throw new GitSourceException(GitSourceErrorKind.Failed);
 
         return result.Output;
+    }
+
+    internal async Task<bool> HasMatchingPathAsync(string previous, string head, Func<string, bool> matches, CancellationToken ct)
+    {
+        var result = await GitProcess.RunAsync(Directory,
+            ["diff", "--name-only", "-z", "--no-renames", previous, head, "--"], _options with { MatchPath = matches }, ct)
+            .ConfigureAwait(false);
+        if (result.ExitCode != 0) throw new GitSourceException(GitSourceErrorKind.Failed);
+        return result.Output.Length != 0;
     }
 
     internal Task<GitProcessResult> TryRunAsync(IReadOnlyList<string> arguments, long maxOutputBytes, CancellationToken ct)

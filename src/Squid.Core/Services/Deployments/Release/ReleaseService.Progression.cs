@@ -61,7 +61,7 @@ public partial class ReleaseService
 
         if (allEnvIds.Count == 0) return new();
 
-        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => d.ReleaseId == releaseId && allEnvIds.Contains(d.EnvironmentId)), ct).ConfigureAwait(false);
+        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => d.ReleaseId == releaseId && d.MachineId == 0 && allEnvIds.Contains(d.EnvironmentId)), ct).ConfigureAwait(false);
 
         var deployments = await query.OrderByDescending(d => d.CreatedDate).ToListAsync(ct).ConfigureAwait(false);
 

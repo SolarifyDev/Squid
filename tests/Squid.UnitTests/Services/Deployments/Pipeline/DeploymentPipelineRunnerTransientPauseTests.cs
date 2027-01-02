@@ -1,12 +1,15 @@
 using System;
+using System.Linq.Expressions;
 using Halibut;
 using Squid.Core.Halibut.Resilience;
+using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.DeploymentExecution;
 using Squid.Core.Services.DeploymentExecution.Lifecycle;
 using Squid.Core.Services.DeploymentExecution.Pipeline;
 using Squid.Core.Services.DeploymentExecution.Script;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Jobs;
+using ServerTaskEntity = Squid.Core.Persistence.Entities.Deployments.ServerTask;
 
 namespace Squid.UnitTests.Services.Deployments.Pipeline;
 
@@ -29,6 +32,7 @@ public class DeploymentPipelineRunnerTransientPauseTests
     private readonly Mock<IDeploymentCompletionHandler> _completion = CompletionHandlerMocks.ReportingIntendedOutcomes();
     private readonly TaskCancellationRegistry _registry = new();
     private readonly Mock<IServerTaskDataProvider> _taskDataProvider = new();
+    private readonly Mock<ISquidBackgroundJobClient> _jobClient = new();
 
     [Theory]
     [InlineData("halibut")]   // HalibutClientException — RPC drop after library retries
@@ -118,6 +122,32 @@ public class DeploymentPipelineRunnerTransientPauseTests
             failMessage: "A transient drop racing a user-cancel must NOT pause — cancel/timeout win over the transient classification.");
     }
 
+    [Fact]
+    public async Task PausedTriggerTask_WhenLockStillHeldByDepartedNode_ReschedulesInsteadOfExhaustingRetries()
+    {
+        var version = new byte[] { 1, 2, 3, 4 };
+        var task = new ServerTaskEntity
+        {
+            Id = 42,
+            IsTriggerTask = true,
+            State = TaskState.Paused,
+            DataVersion = version
+        };
+        _taskDataProvider.Setup(d => d.GetServerTaskByIdNoTrackingAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(task);
+        _taskDataProvider.Setup(d => d.RunWithTriggerTaskLockAsync(42, true, It.IsAny<Func<Task>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DeploymentRequeueUnavailableException("still held"));
+        _jobClient.Setup(j => j.Schedule(It.IsAny<Expression<Func<IDeploymentTaskExecutor, Task>>>(), It.IsAny<TimeSpan>(), It.IsAny<string>()))
+            .Returns("job-rescheduled");
+
+        var runner = CreateRunner();
+
+        await Should.NotThrowAsync(() => runner.ProcessAsync(42, CancellationToken.None, resume: true));
+
+        _jobClient.Verify(j => j.Schedule(It.IsAny<Expression<Func<IDeploymentTaskExecutor, Task>>>(), It.IsAny<TimeSpan>(), It.IsAny<string>()), Times.Once);
+        _taskDataProvider.Verify(d => d.SetJobIdAsync(42, "job-rescheduled", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static Exception TransientOf(string kind)
         => kind == "agent" ? new AgentUnreachableException("agent-1", 3) : new HalibutClientException("connection reset by peer");
 
@@ -133,7 +163,7 @@ public class DeploymentPipelineRunnerTransientPauseTests
 
     // Long timeout so the wall-clock timer never fires before the phase throws.
     private DeploymentPipelineRunner CreateRunner(params IDeploymentPipelinePhase[] phases)
-        => new(phases, _lifecycle.Object, _completion.Object, _registry, _taskDataProvider.Object, Mock.Of<ISquidBackgroundJobClient>())
+        => new(phases, _lifecycle.Object, _completion.Object, _registry, _taskDataProvider.Object, _jobClient.Object)
         {
             DeploymentTimeout = TimeSpan.FromMinutes(5)
         };

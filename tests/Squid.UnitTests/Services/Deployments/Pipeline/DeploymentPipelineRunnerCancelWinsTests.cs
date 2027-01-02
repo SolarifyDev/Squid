@@ -49,11 +49,15 @@ public class DeploymentPipelineRunnerCancelWinsTests
     [Fact]
     public async Task AnErrorEndingTheRun_WhenTheRowCannotBeRead_StillFails()
     {
-        _taskDataProvider.Setup(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("db down"));
+        _taskDataProvider.SetupSequence(p => p.GetServerTaskByIdNoTrackingAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ServerTaskEntity { Id = 1, State = TaskState.Executing })
+            .ThrowsAsync(new InvalidOperationException("db down"));
+        var error = new InvalidOperationException("boom");
 
-        await Should.ThrowAsync<Exception>(() => Runner(Throwing(new InvalidOperationException("boom"))).ProcessAsync(1, CancellationToken.None));
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(() => Runner(Throwing(error)).ProcessAsync(1, CancellationToken.None));
 
-        _completion.Verify(c => c.OnFailureAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<Exception>(), It.IsAny<CancellationToken>()), Times.Once);
+        thrown.ShouldBeSameAs(error);
+        _completion.Verify(c => c.OnFailureAsync(It.IsAny<DeploymentTaskContext>(), error, It.IsAny<CancellationToken>()), Times.Once);
         _completion.Verify(c => c.OnCancelledAsync(It.IsAny<DeploymentTaskContext>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

@@ -21,6 +21,8 @@ using Squid.Message.Commands.Deployments.Project;
 using Squid.Message.Enums;
 using Squid.Message.Events.Deployments.Project;
 using Squid.Message.Models.Deployments.Project;
+using Squid.Core.Services.ProjectTriggers.Scheduled;
+using Squid.Message.Models.ProjectTriggers;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Response;
 
@@ -178,11 +180,15 @@ public partial class ProjectService : IProjectService
     private async Task<ProjectUpdatedEvent> SaveAsync(UpdateProjectCommand command, Persistence.Entities.Deployments.Project project, CancellationToken cancellationToken)
     {
         var storedJson = project.Json;
+        var wasDisabled = project.IsDisabled;
 
         _mapper.Map(command.Project, project);
 
         project.Json = PublishedProjectMarker.Keep(project.Json, storedJson);
         project.IncludedLibraryVariableSetIds ??= "[]";
+
+        if (wasDisabled && !project.IsDisabled)
+            await ResetScheduledTriggerStatesAsync(project.Id, project.SpaceId, cancellationToken).ConfigureAwait(false);
 
         await _projectDataProvider.UpdateProjectAsync(project, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -190,6 +196,66 @@ public partial class ProjectService : IProjectService
         {
             Data = await ToDtoAsync(project, cancellationToken).ConfigureAwait(false)
         };
+    }
+
+    // Re-enabling a disabled project must not catch up schedules missed while the project was disabled.
+    private async Task ResetScheduledTriggerStatesAsync(int projectId, int spaceId, CancellationToken ct)
+    {
+        if (_repository == null) return;
+
+        var triggerQuery = _repository.QueryNoTracking<ProjectTrigger>(
+            t => t.ProjectId == projectId && t.SpaceId == spaceId
+                 && t.TriggerType == ProjectTriggerTypes.Scheduled
+                 && !t.IsDisabled && !t.IsDeleted);
+
+        if (triggerQuery == null) return;
+
+        var triggers = await triggerQuery.ToListAsync(ct).ConfigureAwait(false);
+
+        if (triggers.Count == 0) return;
+
+        var now = DateTimeOffset.UtcNow;
+        var triggerIds = triggers.Select(t => t.Id).ToList();
+        var existingStates = await _repository.Query<ProjectTriggerState>(
+                s => triggerIds.Contains(s.TriggerId) && s.SourceKey == ScheduledDeploymentTriggerHandler.ScheduleSourceKey)
+            .ToListAsync(ct).ConfigureAwait(false);
+        var stateByTrigger = existingStates.ToDictionary(s => s.TriggerId);
+
+        foreach (var trigger in triggers)
+        {
+            DateTimeOffset? nextDueAt;
+            try
+            {
+                var config = ScheduledDeploymentTriggerHandler.ReadConfiguration(trigger.ConfigurationJson);
+                nextDueAt = new ScheduledDeploymentClock(config).Next(now);
+            }
+            catch (Exception ex) when (ex is ArgumentException or System.Text.Json.JsonException or NotSupportedException)
+            {
+                continue;
+            }
+
+            var cursor = now.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+            if (stateByTrigger.TryGetValue(trigger.Id, out var state))
+            {
+                state.Cursor = cursor;
+                state.NextDueAt = nextDueAt;
+                state.LastCheckedAt = now;
+                state.LastOutcome = "Schedule reset after project was re-enabled.";
+            }
+            else
+            {
+                await _repository.InsertAsync(new ProjectTriggerState
+                {
+                    TriggerId = trigger.Id,
+                    SourceKey = ScheduledDeploymentTriggerHandler.ScheduleSourceKey,
+                    Cursor = cursor,
+                    NextDueAt = nextDueAt,
+                    LastCheckedAt = now,
+                    LastOutcome = "Schedule reset after project was re-enabled."
+                }, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     public async Task<ProjectDeletedEvent> DeleteProjectsAsync(DeleteProjectsCommand command, CancellationToken cancellationToken)

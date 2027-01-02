@@ -37,16 +37,36 @@ public class ServerTaskControlServiceResumeTests
     private static Expression<Func<ISquidBackgroundJobClient, string>> AnyEnqueue() =>
         j => j.Enqueue(It.IsAny<Expression<Func<IDeploymentTaskExecutor, Task>>>(), It.IsAny<string>());
 
-    [Fact]
-    public async Task Resume_PausedNoPendingInterruptions_EnqueuesProcessAsync()
+    private static bool IsTwoArgDispatch(Expression<Func<IDeploymentTaskExecutor, Task>> expression)
     {
-        var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false };
+        if (expression.Body is not MethodCallExpression call) return false;
+        if (call.Method.Name != nameof(IDeploymentTaskExecutor.ProcessAsync) || call.Arguments.Count != 2) return false;
+
+        return Expression.Lambda<Func<int>>(call.Arguments[0]).Compile()() == 7;
+    }
+
+    private static bool IsExplicitResume(Expression<Func<IDeploymentTaskExecutor, Task>> expression)
+    {
+        if (expression.Body is not MethodCallExpression call) return false;
+        if (call.Method.Name != nameof(IDeploymentTaskExecutor.ProcessAsync) || call.Arguments.Count != 3) return false;
+
+        return Expression.Lambda<Func<int>>(call.Arguments[0]).Compile()() == 7
+            && Expression.Lambda<Func<bool>>(call.Arguments[2]).Compile()();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resume_PausedNoPendingInterruptions_EnqueuesProcessAsync(bool isTriggerTask)
+    {
+        var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false, IsTriggerTask = isTriggerTask };
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
         _jobClient.Setup(AnyEnqueue()).Returns("resume-job-1");
 
         await _sut.ResumeTaskAsync(7, CancellationToken.None);
 
-        _jobClient.Verify(AnyEnqueue(), Times.Once);
+        _jobClient.Verify(j => j.Enqueue(
+            It.Is<Expression<Func<IDeploymentTaskExecutor, Task>>>(e => isTriggerTask ? IsExplicitResume(e) : IsTwoArgDispatch(e)), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -60,8 +80,7 @@ public class ServerTaskControlServiceResumeTests
 
         await _sut.ResumeTaskAsync(7, CancellationToken.None);
 
-        task.JobId.ShouldBe("resume-job-1");
-        _dataProvider.Verify(d => d.UpdateServerTaskStateAsync(7, TaskState.Paused, It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
+        _dataProvider.Verify(d => d.ReplaceJobIdAsync(7, null, "resume-job-1", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -107,19 +126,22 @@ public class ServerTaskControlServiceResumeTests
         _jobClient.Verify(AnyEnqueue(), Times.Never);
     }
 
-    [Fact]
-    public async Task TryAutoResume_StillEnqueues_AfterSharedEnqueueRefactor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryAutoResume_StillEnqueues_AfterSharedEnqueueRefactor(bool isTriggerTask)
     {
         // Regression: ResumeTaskAsync + TryAutoResumeAsync now share EnqueueResumeAsync.
-        // Prove the auto path still dispatches for an eligible paused task.
-        var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false };
+        // Prove the auto path still dispatches for an eligible paused task (2-arg for rolling-upgrade-safe manual tasks, 3-arg for trigger tasks).
+        var task = new ServerTaskEntity { Id = 7, State = TaskState.Paused, HasPendingInterruptions = false, IsTriggerTask = isTriggerTask };
         _dataProvider.Setup(d => d.GetServerTaskByIdAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync(task);
         _jobClient.Setup(AnyEnqueue()).Returns("auto-job-1");
 
         await _sut.TryAutoResumeAsync(7, CancellationToken.None);
 
-        _jobClient.Verify(AnyEnqueue(), Times.Once);
-        task.JobId.ShouldBe("auto-job-1");
+        _jobClient.Verify(j => j.Enqueue(
+            It.Is<Expression<Func<IDeploymentTaskExecutor, Task>>>(e => isTriggerTask ? IsExplicitResume(e) : IsTwoArgDispatch(e)), It.IsAny<string>()), Times.Once);
+        _dataProvider.Verify(d => d.ReplaceJobIdAsync(7, null, "auto-job-1", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -133,6 +155,6 @@ public class ServerTaskControlServiceResumeTests
         await Should.ThrowAsync<ImportedServerTaskReadOnlyException>(() => _sut.ResumeTaskAsync(7, CancellationToken.None));
 
         _jobClient.Verify(AnyEnqueue(), Times.Never);
-        _dataProvider.Verify(d => d.UpdateServerTaskStateAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        _dataProvider.Verify(d => d.ReplaceJobIdAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

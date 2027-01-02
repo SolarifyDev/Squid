@@ -46,7 +46,7 @@ public class McpToolTableTests
     [Fact]
     public void TheToolNames_ArePinned()
     {
-        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_wait_upgrade", "squid_wait_import", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_prepare_app_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish"]);
+        McpTools.All.Select(t => t.Name).ShouldBe(["squid_get_context", "squid_search_operations", "squid_describe_operation", "squid_call_read", "squid_preview_plan", "squid_apply_plan", "squid_list_projects", "squid_list_environments", "squid_list_releases", "squid_list_targets", "squid_get_task", "squid_get_task_log", "squid_wait_task", "squid_wait_upgrade", "squid_wait_import", "squid_list_interruptions", "squid_list_step_types", "squid_describe_step_type", "squid_describe_resource_type", "squid_plan_create_project", "squid_plan_create_release", "squid_plan_deploy", "squid_prepare_package_upload", "squid_prepare_app_upload", "squid_wait_upload", "squid_recommend_recipes", "squid_plan_enroll_target", "squid_plan_publish", "squid_list_triggers", "squid_plan_create_trigger", "squid_list_project_trigger_types", "squid_describe_project_trigger_type"]);
     }
 
     [Fact]
@@ -122,6 +122,7 @@ public class McpToolTableTests
     [InlineData(McpTools.PlanDeploy, typeof(Squid.Message.Commands.Deployments.Deployment.CreateDeploymentCommand), Squid.Message.Enums.ChangeRisk.High)]
     [InlineData(McpTools.PlanPublish, typeof(Squid.Message.Commands.Publishing.PublishPackageCommand), Squid.Message.Enums.ChangeRisk.High)]
     [InlineData(McpTools.PlanEnrollTarget, typeof(Squid.Message.Commands.Machine.CreateTargetEnrollmentTicketCommand), Squid.Message.Enums.ChangeRisk.High)]
+    [InlineData(McpTools.PlanCreateTrigger, typeof(Squid.Message.Commands.ProjectTriggers.CreateProjectTriggerCommand), Squid.Message.Enums.ChangeRisk.High)]
     public void ACuratedPlanTool_PreviewsItsCommand_AsAPlan(string name, Type command, Squid.Message.Enums.ChangeRisk risk)
     {
         var tool = _host.Catalog.Find(name);
@@ -264,7 +265,7 @@ public class McpToolTableTests
     }
 
     [Fact]
-    public void ThereAre28Tools() => McpTools.All.Count.ShouldBe(28);
+    public void ThereAre32Tools() => McpTools.All.Count.ShouldBe(32);
 
     [Fact]
     public void EveryToolsAnnotations_AreDerivedFromTheKindItSends_AllFourSet()
@@ -389,7 +390,7 @@ public class McpToolTableTests
         var named = messages.SelectMany(t => Regex.Matches(Squid.Core.Services.Messaging.MessageMetadata.SeeAlsoOf(t), "squid_[a-z_]+").Select(m => m.Value)).Distinct().ToList();
 
         messages.ShouldNotBeEmpty();
-        named.ShouldBe([McpTools.ListStepTypes, McpTools.DescribeStepType, McpTools.DescribeResourceType], ignoreOrder: true);
+        named.ShouldBe([McpTools.ListStepTypes, McpTools.DescribeStepType, McpTools.DescribeResourceType, McpTools.ListProjectTriggerTypes, McpTools.DescribeProjectTriggerType], ignoreOrder: true);
         named.ShouldAllBe(n => McpTools.Find(n) != null);
     }
 
@@ -412,6 +413,28 @@ public class McpToolTableTests
             description.ShouldContain(McpTools.DescribeStepType);
             description.ShouldContain("requiredWhen");
             description.ShouldContain("commonProperties");
+            description.ShouldContain(McpTools.PreviewPlan);
+            _host.Catalog.Find(name).Definition.Kind.ShouldBe(AgentCallKind.Read);
+        }
+    }
+
+    [Fact]
+    public void TheProjectTriggerTypeTools_TakeTheirArguments_AndExplainTheFlow()
+    {
+        var list = Schema(McpTools.ListProjectTriggerTypes);
+        var describe = Schema(McpTools.DescribeProjectTriggerType);
+
+        list["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["triggerType", "skip", "take"], ignoreOrder: true);
+        list["properties"]!["spaceId"].ShouldBeNull("the catalog is server-level");
+        describe["required"]!.AsArray().Select(r => r!.GetValue<string>()).ShouldBe(["triggerType", "actionType"], ignoreOrder: true);
+        describe["properties"]!["spaceId"].ShouldBeNull("the catalog is server-level");
+
+        foreach (var name in new[] { McpTools.ListProjectTriggerTypes, McpTools.DescribeProjectTriggerType })
+        {
+            var description = _host.Catalog.Find(name).ProtocolTool.Description;
+
+            description.ShouldContain(McpTools.ListProjectTriggerTypes);
+            description.ShouldContain(McpTools.DescribeProjectTriggerType);
             description.ShouldContain(McpTools.PreviewPlan);
             _host.Catalog.Find(name).Definition.Kind.ShouldBe(AgentCallKind.Read);
         }

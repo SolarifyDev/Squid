@@ -10,10 +10,16 @@ public interface IExternalFeedPackageVersionService : IScopedDependency
 
     /// <summary>
     /// Every version the feed holds for <paramref name="packageId"/>, highest first, and why the listing did not complete when it did not (a
-    /// missing feed, an unsupported feed type, an HTTP error, a page that failed after others were read): for a caller that must not choose from
-    /// a partial list. Network exceptions propagate.
+    /// missing feed, an unsupported feed type, an HTTP error, a page that failed after others were read): for manual release resolution.
+    /// Network exceptions propagate.
     /// </summary>
     Task<FeedVersionListing> ReadAllVersionsAsync(int feedId, string packageId, CancellationToken ct);
+
+    /// <summary>
+    /// Strict completeness variant of <see cref="ReadAllVersionsAsync"/> for automated triggers: also fails when enumeration is truncated by a
+    /// cap or size limit, or when an upstream response is structurally unreadable.
+    /// </summary>
+    Task<FeedVersionListing> ReadCompleteVersionsAsync(int feedId, string packageId, CancellationToken ct);
 }
 
 public class ExternalFeedPackageVersionService(
@@ -46,7 +52,13 @@ public class ExternalFeedPackageVersionService(
         return new SearchFeedPackageVersionsResponseData { Versions = versions };
     }
 
-    public async Task<FeedVersionListing> ReadAllVersionsAsync(int feedId, string packageId, CancellationToken ct)
+    public Task<FeedVersionListing> ReadAllVersionsAsync(int feedId, string packageId, CancellationToken ct) =>
+        ReadVersionsCoreAsync(feedId, packageId, strict: false, ct);
+
+    public Task<FeedVersionListing> ReadCompleteVersionsAsync(int feedId, string packageId, CancellationToken ct) =>
+        ReadVersionsCoreAsync(feedId, packageId, strict: true, ct);
+
+    private async Task<FeedVersionListing> ReadVersionsCoreAsync(int feedId, string packageId, bool strict, CancellationToken ct)
     {
         var feed = await dataProvider.GetFeedByIdAsync(feedId, ct).ConfigureAwait(false);
 
@@ -56,7 +68,9 @@ public class ExternalFeedPackageVersionService(
 
         if (strategy == null) return FeedVersionListing.Failed([], $"Squid cannot list the versions of a {feed.FeedType} feed");
 
-        var listing = await strategy.ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false);
+        var listing = strict
+            ? await strategy.ReadCompleteVersionsAsync(feed, packageId, ct).ConfigureAwait(false)
+            : await strategy.ReadVersionsAsync(feed, packageId, ct).ConfigureAwait(false);
 
         return listing with { Versions = PackageVersionFilter.SortByVersionDescending(listing.Versions) };
     }

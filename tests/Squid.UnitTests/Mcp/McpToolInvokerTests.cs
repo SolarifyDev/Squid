@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Squid.Api.Mcp;
+using Squid.Core.Middlewares.SpaceScope;
 using Squid.Core.Services.AiAgents.Exceptions;
 using Squid.Core.Settings.Mcp;
 using Squid.Core.Services.DeploymentExecution.Handlers;
@@ -16,6 +17,7 @@ using Squid.Message.Requests.Deployments.ActionTypes;
 using Squid.Message.Requests.Deployments.Environment;
 using Squid.Message.Requests.Deployments.Project;
 using Squid.Message.Requests.Deployments.ServerTask;
+using Squid.Message.Requests.ProjectTriggers;
 
 namespace Squid.UnitTests.Mcp;
 
@@ -276,6 +278,32 @@ public class McpToolInvokerTests
         source.AsObject().ContainsKey("required").ShouldBeFalse("a default requirement is not written");
     }
 
+    [Fact]
+    public async Task TheProjectTriggerTypeTools_BindTheirArguments_AndAnswerEnumsAsNames()
+    {
+        await _host.CallAsync(McpTools.ListProjectTriggerTypes, new { triggerType = "Scheduled" });
+        await _host.CallAsync(McpTools.DescribeProjectTriggerType, new { triggerType = "Scheduled", actionType = "DeployNewRelease" });
+
+        var list = (ListProjectTriggerTypesRequest)_host.Mediator.Sent[0];
+        var describe = (GetProjectTriggerTypeRequest)_host.Mediator.Sent[1];
+
+        list.TriggerType.ShouldBe("Scheduled");
+        describe.TriggerType.ShouldBe("Scheduled");
+        describe.ActionType.ShouldBe("DeployNewRelease");
+
+        _host.Mediator.Answer = _ => new Squid.Message.Models.ProjectTriggers.ProjectTriggerTypeSpec
+        {
+            TriggerType = "Scheduled",
+            ActionType = "DeployNewRelease",
+            DisplayName = "Scheduled: Deploy New Release",
+            Fields = [new Squid.Message.Models.ProjectTriggers.ProjectTriggerConfigFieldSpec { Path = "schemaVersion", Type = "integer", Required = Squid.Message.Models.ProjectTriggers.ProjectTriggerFieldRequirement.Always }]
+        };
+
+        var described = Structured(await _host.CallAsync(McpTools.DescribeProjectTriggerType, new { triggerType = "Scheduled", actionType = "DeployNewRelease" }))["data"]!;
+
+        described["fields"]![0]!["required"]!.GetValue<string>().ShouldBe("Always");
+    }
+
     // How many lines it carries when the call does not say depends on what it waits for (200, or the last 30 of a wait for the end), so the tool fills in none.
     [Theory]
     [InlineData(false)]
@@ -387,6 +415,17 @@ public class McpToolInvokerTests
         Structured(result)["totalChars"]!.GetValue<int>().ShouldBeGreaterThan(500);
     }
 
+    [Fact]
+    public async Task CrossSpaceRefusal_IsForbiddenAsOnCanonicalRest()
+    {
+        _host.Mediator.Throw = new CrossSpaceAccessDeniedException(7, 3);
+
+        var result = await _host.CallAsync(McpTools.ListEnvironments, new { spaceId = 3 });
+
+        result.IsError.ShouldBe(true);
+        Structured(result)["code"]!.GetValue<int>().ShouldBe(403);
+    }
+
     // REST writes the status as its number; so does MCP. Every other enum, errorKind included, is a name.
     [Fact]
     public async Task AnErrorsCode_IsTheStatusNumber_AsOnRest()
@@ -437,6 +476,9 @@ public class McpToolInvokerTests
         McpTools.WaitUpload => new { ticketId = "0123456789abcdef0123456789abcdef" },
         McpTools.RecommendRecipes => new { packageId = "Acme.Web", version = "1.2.3", spaceId = 3 },
         McpTools.PlanPublish => new { packageId = "Acme.Web", version = "1.2.3", environmentId = 8, targetRoles = new[] { "web" }, inputs = new { hostPort = "8080" }, spaceId = 3 },
+        McpTools.ListTriggers => new { projectId = 5 },
+        McpTools.PlanCreateTrigger => new { projectId = 5, name = "Watch Git", triggerType = "GitRepository", actionType = "CreateRelease", configuration = new { schemaVersion = 1, channelId = 6, repositories = new[] { new { url = "https://example.com/team/app.git", branch = "main", includePaths = new[] { "src/**" }, excludePaths = new[] { "src/generated/**" } } } } },
+        McpTools.DescribeProjectTriggerType => new { triggerType = "Scheduled", actionType = "DeployNewRelease" },
         _ => null
     };
 

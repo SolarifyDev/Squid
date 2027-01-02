@@ -135,7 +135,9 @@ public sealed class DeploymentPlanner : IDeploymentPlanner
             var message = matchedTargets.Count == 0
                 ? BuildNoMatchingTargetsMessage(step, requiredRoles)
                 : $"Step \"{step.Name}\" has no targets matching the roles of its runnable actions.";
-            blockers.Add(BuildNoMatchingTargetsBlocker(step, message));
+
+            if (!request.IsTargetAutoDeploy)
+                blockers.Add(BuildNoMatchingTargetsBlocker(step, message));
 
             return new PlannedStep
             {

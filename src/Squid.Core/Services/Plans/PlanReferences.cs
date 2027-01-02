@@ -37,6 +37,10 @@ public static class PlanReferences
         DeferredReferences.Remove(message);
     }
 
+    /// <summary>True when <paramref name="propertyName"/> on <paramref name="message"/> holds a placeholder for an unresolved plan reference during dry-run preview.</summary>
+    public static bool IsDeferred(object message, string propertyName) =>
+        message != null && DeferredReferences.TryGetValue(message, out var references) && IsAbout(references, propertyName);
+
     /// <summary>True when <paramref name="message"/> is an <see cref="IRunbookProcessScoped"/> message whose <c>RunbookId</c> holds a placeholder for an unresolved plan reference.</summary>
     public static bool HasDeferredRunbookContext(object message) =>
         message is IRunbookProcessScoped && DeferredReferences.TryGetValue(message, out var references) && HasDeferredRunbookId(references);

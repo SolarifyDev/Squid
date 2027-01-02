@@ -263,6 +263,13 @@ CreateProjectCommand | ids that do not exist                                    
 CreateProjectGroupCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 CreateProjectGroupCommand | in Other                                             : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 CreateProjectGroupCommand | in no space                                          : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- -------- -Y--Y-
+CreateProjectTriggerCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+CreateProjectTriggerCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+CreateProjectTriggerCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+CreateProjectTriggerCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+CreateProjectTriggerCommand | a deleted project                                  : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+CreateProjectTriggerCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+CreateProjectTriggerCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 CreateReleaseCommand | naming nothing                                            : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY --Y--Y-Y -YYYY-
 CreateReleaseCommand | Shop in Test                                              : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- YYYYY-YY YYYYY-YY --Y--Y-Y -YY-Y-
 CreateReleaseCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- Y--Y-YYY Y--Y-YYY -----Y-Y --Y-Y-
@@ -409,6 +416,13 @@ DeleteProjectRoleCommand | the other space                                      
 DeleteProjectRoleCommand | a deleted project                                     : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
 DeleteProjectRoleCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
 DeleteProjectRoleCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DeleteProjectTriggerCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DeleteProjectTriggerCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+DeleteProjectTriggerCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+DeleteProjectTriggerCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteProjectTriggerCommand | a deleted project                                  : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+DeleteProjectTriggerCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+DeleteProjectTriggerCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteProjectsCommand | naming nothing                                           : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DeleteProjectsCommand | Shop in Test                                             : -------Y YYYYY-YY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
 DeleteProjectsCommand | Billing in Production                                    : -------Y Y--Y-YYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
@@ -474,7 +488,21 @@ DeleteVariableSetCommand | a deleted project                                    
 DeleteVariableSetCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
 DeleteVariableSetCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DescribeOperationRequest | in Main                                               : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+DisableProjectTriggerCommand | naming nothing                                    : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+DisableProjectTriggerCommand | Shop in Test                                      : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+DisableProjectTriggerCommand | Billing in Production                             : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+DisableProjectTriggerCommand | the other space                                   : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+DisableProjectTriggerCommand | a deleted project                                 : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+DisableProjectTriggerCommand | a deleted project of the other space              : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+DisableProjectTriggerCommand | ids that do not exist                             : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 DisableSelfMfaCommand | in Main                                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+EnableProjectTriggerCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+EnableProjectTriggerCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+EnableProjectTriggerCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+EnableProjectTriggerCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+EnableProjectTriggerCommand | a deleted project                                  : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+EnableProjectTriggerCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+EnableProjectTriggerCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 EnforceBuiltInPackageRetentionCommand | in Main                                  : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 EnforceMachineCleanupCommand | in Main                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 EnforceOctopusImportTemporaryUploadCleanupCommand | in Main                      : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
@@ -691,6 +719,13 @@ GetExternalFeedRequest | in no space                                            
 GetExternalFeedsRequest | in Main                                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetExternalFeedsRequest | in Other                                               : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------- ----YYY- -Y--Y-
 GetExternalFeedsRequest | in no space                                            : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+GetGitTriggerSourcesRequest | naming nothing                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
+GetGitTriggerSourcesRequest | Shop in Test                                       : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY -------- --YY-YYY YYY-Y-
+GetGitTriggerSourcesRequest | Billing in Production                              : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY -------- ---Y-Y-Y Y-Y-Y-
+GetGitTriggerSourcesRequest | the other space                                    : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetGitTriggerSourcesRequest | a deleted project                                  : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y -------- ---Y-Y-Y Y-YYY-
+GetGitTriggerSourcesRequest | a deleted project of the other space               : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx x-xxY-
+GetGitTriggerSourcesRequest | ids that do not exist                              : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 GetLatestKubernetesAgentVersionRequest | in Main                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetLatestKubernetesAgentVersionRequest | in Other                                : -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y -------Y ----YYY- -Y--Y-
 GetLatestKubernetesAgentVersionRequest | in no space                             : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -807,6 +842,35 @@ GetProjectSummariesRequest | in no space                                        
 GetProjectSummariesRequest | ProjectGroupIds from everywhere                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectSummariesRequest | ProjectIds from everywhere                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectSummariesRequest | EnvironmentIds from everywhere                      : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggerHistoryRequest | naming nothing                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggerHistoryRequest | Shop in Test                                   : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetProjectTriggerHistoryRequest | Billing in Production                          : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetProjectTriggerHistoryRequest | the other space                                : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggerHistoryRequest | a deleted project                              : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetProjectTriggerHistoryRequest | a deleted project of the other space           : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggerHistoryRequest | ids that do not exist                          : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggerRequest | naming nothing                                        : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggerRequest | Shop in Test                                          : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetProjectTriggerRequest | Billing in Production                                 : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetProjectTriggerRequest | the other space                                       : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggerRequest | a deleted project                                     : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetProjectTriggerRequest | a deleted project of the other space                  : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggerRequest | ids that do not exist                                 : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggerTypeRequest | in Main                                           : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+GetProjectTriggerTypesRequest | naming nothing                                   : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggerTypesRequest | Shop in Test                                     : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetProjectTriggerTypesRequest | Billing in Production                            : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetProjectTriggerTypesRequest | the other space                                  : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggerTypesRequest | a deleted project                                : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetProjectTriggerTypesRequest | a deleted project of the other space             : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggerTypesRequest | ids that do not exist                            : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggersRequest | naming nothing                                       : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
+GetProjectTriggersRequest | Shop in Test                                         : -------Y YYYYY-YY YYYYY-YY YYYYY-YY YYYYY-YY -------- -------- YYYYY-YY YYYYY-YY --YY-YYY YYY-Y-
+GetProjectTriggersRequest | Billing in Production                                : -------Y Y--Y-YYY Y--Y-YYY Y--Y-YYY Y--Y-YYY -------- -------- Y--Y-YYY Y--Y-YYY ---Y-Y-Y Y-Y-Y-
+GetProjectTriggersRequest | the other space                                      : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggersRequest | a deleted project                                    : -------Y Y--Y---Y Y--Y---Y Y--Y---Y Y--Y---Y -------- -------- Y--Y---Y Y--Y---Y ---Y-Y-Y Y-YYY-
+GetProjectTriggersRequest | a deleted project of the other space                 : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY xxxxxxxY --xx-YYx x-xxY-
+GetProjectTriggersRequest | ids that do not exist                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectsRequest | in Main                                                     : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 GetProjectsRequest | in Other                                                    : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 GetProjectsRequest | in no space                                                 : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1126,6 +1190,7 @@ ListProjectRolesRequest | the other space                                       
 ListProjectRolesRequest | a deleted project                                      : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
 ListProjectRolesRequest | a deleted project of the other space                   : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
 ListProjectRolesRequest | ids that do not exist                                  : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+ListProjectTriggerTypesRequest | in Main                                         : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 ListProjectsRequest | in Main                                                    : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY YYYYYYYY --YY-YYY YYYYY-
 ListProjectsRequest | in Other                                                   : -------Y -------Y -------Y -------Y -------Y -------- -------- -------Y -------Y ----YYY- -Y--Y-
 ListProjectsRequest | in no space                                                : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
@@ -1201,6 +1266,7 @@ PreviewDeploymentRequest | ids that do not exist                                
 ProbeOctopusServerCommand | in Main                                              : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 ProbeOctopusServerCommand | in Other                                             : -------Y -------Y -------- -------- -------- -------- -------- -------Y -------- ----YYY- -Y--Y-
 ProbeOctopusServerCommand | in no space                                          : -------- -------- -------- -------- -------- -------- -------- -------- -------- -------- ----Y-
+ProcessProjectTriggersCommand | in Main                                          : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 PublishAppCommand | naming nothing                                               : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 PublishAppCommand | Shop in Test                                                 : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 PublishAppCommand | Shop in Production                                           : -------Y YYY---YY -------- -------- -------- -------- -------- YYY---YY -------- --Y--Y-Y -YY-Y-
@@ -1362,6 +1428,7 @@ SaveMachinePolicyCommand | Shop in Test                                         
 SaveMachinePolicyCommand | the other space                                       : -------Y xxxxxxxY -------- -------- -------- xxxxxxxY xxxxxxxY -------- xxxxxxxY -----Y-x -YxxY-
 SaveMachinePolicyCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- YYYYYYYY YYYYYYYY -------- YYYYYYYY -----Y-Y -YYYY-
 SaveSecretSlotValueCommand | in Main                                             : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
+ScanDeploymentTargetAvailabilityCommand | in Main                                : YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY YYYYYY
 SearchFeedPackageVersionsRequest | naming nothing                                : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 SearchFeedPackageVersionsRequest | Shop in Test                                  : -------Y YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY -------- -------- YYYYYYYY -------- --YY-YYY YYYYY-
 SearchFeedPackageVersionsRequest | the other space                               : -------Y xxxxxxxY xxxxxxxY xxxxxxxY xxxxxxxY -------- -------- xxxxxxxY -------- --xx-YYx xYxxY-
@@ -1574,6 +1641,13 @@ UpdateProjectRoleCommand | the other space                                      
 UpdateProjectRoleCommand | a deleted project                                     : -------Y Y--Y---Y -------- -------- -------- -------- -------- -------- -------- -----Y-Y --YYY-
 UpdateProjectRoleCommand | a deleted project of the other space                  : -------Y xxxxxxxY -------- -------- -------- -------- -------- -------- -------- -----Y-x --xxY-
 UpdateProjectRoleCommand | ids that do not exist                                 : -------Y YYYYYYYY -------- -------- -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+UpdateProjectTriggerCommand | naming nothing                                     : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
+UpdateProjectTriggerCommand | Shop in Test                                       : -------Y YYYYY-YY -------- YYYYY-YY -------- -------- -------- -------- -------- -----Y-Y -YY-Y-
+UpdateProjectTriggerCommand | Billing in Production                              : -------Y Y--Y-YYY -------- Y--Y-YYY -------- -------- -------- -------- -------- -----Y-Y --Y-Y-
+UpdateProjectTriggerCommand | the other space                                    : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateProjectTriggerCommand | a deleted project                                  : -------Y Y--Y---Y -------- Y--Y---Y -------- -------- -------- -------- -------- -----Y-Y --YYY-
+UpdateProjectTriggerCommand | a deleted project of the other space               : -------Y xxxxxxxY -------- xxxxxxxY -------- -------- -------- -------- -------- -----Y-x --xxY-
+UpdateProjectTriggerCommand | ids that do not exist                              : -------Y YYYYYYYY -------- YYYYYYYY -------- -------- -------- -------- -------- -----Y-Y -YYYY-
 UpdateReleaseCommand | naming nothing                                            : -------Y YYYYYYYY -------- -------- -------- -------- -------- YYYYYYYY -------- --Y--Y-Y -YYYY-
 UpdateReleaseCommand | Shop in Test                                              : -------Y YYYYY-YY -------- -------- -------- -------- -------- YYYYY-YY -------- --Y--Y-Y -YY-Y-
 UpdateReleaseCommand | Billing in Production                                     : -------Y Y--Y-YYY -------- -------- -------- -------- -------- Y--Y-YYY -------- -----Y-Y --Y-Y-

@@ -17,7 +17,9 @@ public interface IGitRemoteReader : IScopedDependency
 
 public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
 {
+    private const string BranchRefPrefix = "refs/heads/";
     private const string PinnedConnectionKey = "http.curloptResolve";
+    private static volatile bool _canPinVerified;
 
     private sealed record Remote(string Url, GitProcessOptions Options, string Directory);
 
@@ -49,7 +51,7 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
         {
             var remote = await ConnectAsync(source, directory, ct).ConfigureAwait(false);
             var found = await FindAsync(remote, source, ct).ConfigureAwait(false);
-            var commit = await DownloadAsync(remote with { Url = found.Url }, found, depth, ct).ConfigureAwait(false);
+            var commit = await DownloadAsync(remote with { Url = found.Url }, found, depth, source.OmitBlobs, ct).ConfigureAwait(false);
 
             return new GitFetchedRepository(directory, new GitRevision(found.Url, found.Reference, commit), setting.CommandTimeout);
         }
@@ -65,7 +67,12 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
         if (!GitNames.TryParseUrl(source.Url, out var url))
             throw new GitSourceException(GitSourceErrorKind.InvalidUrl);
 
-        if (!string.IsNullOrEmpty(source.Reference) && !GitNames.IsCommit(source.Reference) && !GitNames.IsShortReference(source.Reference))
+        var reference = source.Reference;
+        var validReference = source.RequireBranch
+            ? GitNames.IsShortReference(reference)
+            : string.IsNullOrEmpty(reference) || GitNames.IsCommit(reference) || GitNames.IsShortReference(reference);
+
+        if (!validReference)
             throw new GitSourceException(GitSourceErrorKind.InvalidReference);
 
         var options = await GitConnectionPolicy.PrepareAsync(url, source.PublicOnly, setting, ct).ConfigureAwait(false);
@@ -78,14 +85,29 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
     // An older Git ignores the key without a word and would connect to whatever the name resolves to by then.
     private async Task EnsureCanPinAsync(string directory, CancellationToken ct)
     {
+        if (_canPinVerified) return;
+
         var known = await GitProcess.RunAsync(directory, ["help", "--config"], new GitProcessOptions(setting.CommandTimeout), ct).ConfigureAwait(false);
 
         if (!known.Output.Split('\n').Any(line => line.Trim().Equals(PinnedConnectionKey, StringComparison.OrdinalIgnoreCase)))
             throw new GitSourceException(GitSourceErrorKind.GitUnavailable);
+
+        _canPinVerified = true;
     }
 
     private static async Task<Found> FindAsync(Remote remote, GitSource source, CancellationToken ct)
     {
+        if (source.RequireBranch)
+        {
+            var branchRef = BranchRefPrefix + source.Reference;
+            var (branchUrl, branchOutput) = await ListAsync(remote, [branchRef], ct).ConfigureAwait(false);
+
+            if (ReadLines(branchOutput).TryGetValue(branchRef, out var commit))
+                return new Found(branchUrl, branchRef, source.Reference, commit);
+
+            throw new GitSourceException(GitSourceErrorKind.ReferenceNotFound);
+        }
+
         var isNamed = !string.IsNullOrEmpty(source.Reference) && !GitNames.IsCommit(source.Reference);
         string[] patterns = isNamed ? [$"refs/heads/{source.Reference}", $"refs/tags/{source.Reference}", $"refs/tags/{source.Reference}^{{}}"] : ["HEAD"];
 
@@ -152,12 +174,51 @@ public sealed class GitRemoteReader(GitSourceSetting setting) : IGitRemoteReader
     }
 
     // The commit comes from what arrived, not from the listing: the branch may have moved in between.
-    private static async Task<string> DownloadAsync(Remote remote, Found found, int depth, CancellationToken ct)
+    private static async Task<string> DownloadAsync(Remote remote, Found found, int depth, bool omitBlobs, CancellationToken ct)
     {
         await RunRemoteAsync(remote, ["init", "--quiet", "--bare", "--template="], ct).ConfigureAwait(false);
-        await RunRemoteAsync(remote, ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--", remote.Url, found.Name], ct).ConfigureAwait(false);
+
+        if (omitBlobs)
+        {
+            var filtered = await GitProcess.RunAsync(
+                remote.Directory,
+                ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--filter=blob:none", "--", remote.Url, found.Name],
+                remote.Options, ct).ConfigureAwait(false);
+
+            if (filtered.ExitCode != 0)
+            {
+                var filterUnsupported = filtered.Error.Contains("filter", StringComparison.OrdinalIgnoreCase);
+
+                if (!filterUnsupported)
+                {
+                    var kind = GitFailure.KindOf(filtered.Error, remote.Options.AuthorizationHeader != null);
+                    Log.Warning("Git fetch failed for {Host} with exit code {ExitCode}: {Kind}", new Uri(remote.Url).IdnHost, filtered.ExitCode, kind);
+                    throw new GitSourceException(kind);
+                }
+
+                await RunRemoteAsync(remote, ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--", remote.Url, found.Name], ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await StripPromisorConfigurationAsync(remote, ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            await RunRemoteAsync(remote, ["fetch", "--quiet", $"--depth={depth}", "--no-tags", "--", remote.Url, found.Name], ct).ConfigureAwait(false);
+        }
 
         return (await RunRemoteAsync(remote, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], ct).ConfigureAwait(false)).Trim();
+    }
+
+    // A partial fetch writes remote.<url>.promisor = true into the bare repo's config, which would let later local commands
+    // (such as git cat-file -e on a missing commit) silently contact the remote without our pinned address. Remove it immediately.
+    private static async Task StripPromisorConfigurationAsync(Remote remote, CancellationToken ct)
+    {
+        var localOptions = new GitProcessOptions(remote.Options.Timeout) { AllowNetwork = false };
+
+        await GitProcess.RunAsync(remote.Directory, ["config", "--remove-section", $"remote.{remote.Url}"], localOptions, ct).ConfigureAwait(false);
+        await GitProcess.RunAsync(remote.Directory, ["config", "--unset-all", "extensions.partialclone"], localOptions, ct).ConfigureAwait(false);
     }
 
     private static async Task<string> RunRemoteAsync(Remote remote, string[] arguments, CancellationToken ct)

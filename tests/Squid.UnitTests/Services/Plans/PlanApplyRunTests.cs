@@ -208,19 +208,21 @@ public class PlanApplyRunTests
     }
 
     // An operation that referred to an earlier result was previewed with a placeholder there; once resolved, an AI agent's operation that turns
-    // out to touch a protected environment stops with ConfirmationRequired unless the plan was confirmed as High, and the plan stops with it.
+    // out to touch a protected environment stops with ConfirmationRequired unless that protected environment was already shown in a High plan.
     [Theory]
-    [InlineData(true, false, PlanOperationStatus.Failed)]    // an agent, a reference, a protected environment: stopped
-    [InlineData(true, true, PlanOperationStatus.Applied)]    // the same, in a plan already High (so confirmed): runs
-    [InlineData(false, false, PlanOperationStatus.Applied)]  // not an agent: protection weighs nothing
-    public async Task AReferencedOperationReachingAProtectedEnvironment_NeedsAConfirmedPlan(bool aiAgent, bool planIsHigh, PlanOperationStatus expected)
+    [InlineData(true, false, false, PlanOperationStatus.Failed)]   // an agent, a reference, a newly discovered protected env on Low plan: stopped
+    [InlineData(true, true, false, PlanOperationStatus.Failed)]    // an agent, a reference, a newly discovered protected env on High plan: stopped
+    [InlineData(true, true, true, PlanOperationStatus.Applied)]    // the same, when the protected env was already shown at preview on High plan: runs
+    [InlineData(false, false, false, PlanOperationStatus.Applied)] // not an agent: protection weighs nothing
+    public async Task AReferencedOperationReachingAProtectedEnvironment_NeedsAConfirmedPlan(bool aiAgent, bool planIsHigh, bool previewedProtectedEnv, PlanOperationStatus expected)
     {
         var dryRun = new DryRunScope();
         var origin = new Mock<ICallerOriginAccessor>();
         var protectedEnvironments = new Mock<IProtectedEnvironmentReasons>();
+        var prodReason = new PlanRiskReasonDto { Code = PlanRiskReasonDto.ProtectedEnvironment, EnvironmentId = 9, EnvironmentName = "Production" };
         origin.SetupGet(o => o.IsAiAgent).Returns(aiAgent);
-        protectedEnvironments.Setup(p => p.OfOperationAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<IReadOnlyCollection<PlanTargetDto>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        protectedEnvironments.Setup(p => p.OfMessageAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync([new PlanRiskReasonDto { Code = PlanRiskReasonDto.ProtectedEnvironment, EnvironmentId = 9, EnvironmentName = "Production" }]);
+        protectedEnvironments.Setup(p => p.OfOperationAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<IReadOnlyCollection<PlanTargetDto>>(), It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>())).ReturnsAsync(previewedProtectedEnv ? [prodReason] : []);
+        protectedEnvironments.Setup(p => p.OfMessageAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync([prodReason]);
         Sends(command => dryRun.IsMarked(command) ? throw new Squid.Core.Middlewares.DryRun.DryRunHaltException(command.GetType()) : Created());
         _service = Service(new FixedBinder(o => o.Ref == "b" ? Bound([new PlanReferenceSite("Name", "a", "/name")]) : Bound()), origin.Object, protectedEnvironments.Object, dryRun);
 

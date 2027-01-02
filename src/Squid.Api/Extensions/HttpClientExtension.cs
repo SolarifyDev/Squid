@@ -22,5 +22,8 @@ public static class HttpClientExtension
 
         // The model gets no correlation headers (it is a third party) and one long-lived handler: its connections are renewed by PooledConnectionLifetime, not by the factory.
         services.AddHttpClient(ModelHttpClient.Name).ConfigurePrimaryHttpMessageHandler(() => ModelHttpClient.CreateHandler()).SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+
+        services.AddHttpClient(ExternalFeedHttpClient.Name).ConfigurePrimaryHttpMessageHandler(() => ExternalFeedHttpClient.CreateHandler(publicOnly: false)).SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+        services.AddHttpClient(ExternalFeedHttpClient.PublicOnlyName).ConfigurePrimaryHttpMessageHandler(() => ExternalFeedHttpClient.CreateHandler(publicOnly: true)).SetHandlerLifetime(Timeout.InfiniteTimeSpan);
     }
 }

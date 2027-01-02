@@ -6,8 +6,9 @@ namespace Squid.Core.Services.Git.Exceptions;
 public sealed class GitSourceException(GitSourceErrorKind kind, string host = null) : InvalidOperationException(MessageOf(kind, host))
 {
     public GitSourceErrorKind Kind { get; } = kind;
+    public string Host { get; } = host;
 
-    private static string MessageOf(GitSourceErrorKind kind, string host) => kind switch
+    internal static string MessageOf(GitSourceErrorKind kind, string host = null) => kind switch
     {
         GitSourceErrorKind.InvalidUrl => "The repository address must be an https:// address without a user name, password, query or fragment.",
         GitSourceErrorKind.InvalidReference => "The branch, tag or commit name is not valid.",
@@ -17,6 +18,7 @@ public sealed class GitSourceException(GitSourceErrorKind kind, string host = nu
         GitSourceErrorKind.CertificateNotTrusted => "The repository host's certificate is not trusted by the Squid server.",
         GitSourceErrorKind.RepositoryNotFoundOrPrivate => "The repository does not exist or is private. Check the address, or choose an account that can read it.",
         GitSourceErrorKind.CredentialRejected => "The repository host refused the account. Check its user name and token, and that it can read this repository.",
+        GitSourceErrorKind.CredentialOriginDenied => "This account is not approved for the repository's HTTPS origin. Ask an administrator to check GitSource:CredentialOrigins.",
         GitSourceErrorKind.ReferenceNotFound => "The branch, tag or commit was not found in the repository.",
         GitSourceErrorKind.TooLarge => "The repository is larger than Squid allows.",
         GitSourceErrorKind.TimedOut => "Reading the repository took too long.",

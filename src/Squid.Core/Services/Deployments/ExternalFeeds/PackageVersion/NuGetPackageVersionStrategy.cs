@@ -176,7 +176,7 @@ public class NuGetPackageVersionStrategy(ISquidHttpClientFactory httpClientFacto
 
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-                if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(versions, FeedVersionListing.HttpFailure(response));
+                if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(versions, FeedVersionListing.HttpFailure(response), FeedVersionListing.IsTransientStatus(response.StatusCode));
 
                 var xml = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 var (pageVersions, nextLink) = ParseV2VersionsResponse(xml);
@@ -196,7 +196,7 @@ public class NuGetPackageVersionStrategy(ISquidHttpClientFactory httpClientFacto
         }
         catch (Exception ex)
         {
-            return FeedVersionListing.Failed([], ex.Message);
+            return FeedVersionListing.Failed([], ex.Message, isTransient: ex is HttpRequestException or TaskCanceledException or TimeoutException);
         }
     }
 

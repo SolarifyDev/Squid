@@ -112,7 +112,7 @@ public partial class ProjectService
     {
         var channelIds = channels.Select(channel => channel.Id).ToList();
 
-        return from deployment in _repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId)
+        return from deployment in _repository.QueryNoTracking<Deployment>(d => d.ProjectId == projectId && d.MachineId == 0)
             join release in _repository.QueryNoTracking<ReleaseEntity>(r => r.ProjectId == projectId && channelIds.Contains(r.ChannelId)) on deployment.ReleaseId equals release.Id
             select deployment;
     }
@@ -200,7 +200,7 @@ public partial class ProjectService
 
         if (releaseIds.Count == 0) return new();
 
-        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => releaseIds.Contains(d.ReleaseId)), ct).ConfigureAwait(false);
+        var query = await _scopeFilter.RestrictAsync(_repository.QueryNoTracking<Deployment>(d => releaseIds.Contains(d.ReleaseId) && d.MachineId == 0), ct).ConfigureAwait(false);
 
         return await query.OrderByDescending(d => d.CreatedDate).ToListAsync(ct).ConfigureAwait(false);
     }

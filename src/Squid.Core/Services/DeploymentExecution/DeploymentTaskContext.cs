@@ -8,6 +8,7 @@ using Squid.Message.Enums;
 using Squid.Message.Models.Deployments.Process;
 using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Models.Deployments.Variable;
+using Squid.Core.Services.DeploymentExecution.TargetAutoDeploy;
 using Squid.Core.Services.DeploymentExecution.Transport;
 
 namespace Squid.Core.Services.DeploymentExecution;
@@ -43,6 +44,8 @@ public class DeploymentTaskContext
     public List<Machine> AllTargets { get; set; } = new();
     public List<Machine> ExcludedByHealthTargets { get; set; }
     public List<DeploymentTargetContext> AllTargetsContext { get; set; } = new();
+    public TargetAutoDeployExecutionScope TargetAutoDeployScope { get; set; }
+    public IReadOnlyList<int> DeployedToMachineIds { get; set; }
 
     // Execution
     public List<DeploymentStepDto> Steps { get; set; }
@@ -70,6 +73,7 @@ public class DeploymentTaskContext
 
     // Resume
     public bool IsResume { get; set; }
+    public bool ResumeOnRedelivery { get; set; }
     public int? ResumeFromBatchIndex { get; set; }
     public List<VariableDto> RestoredOutputVariables { get; set; } = new();
 

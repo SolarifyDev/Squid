@@ -13,7 +13,7 @@ public class AgentContractVersionTests
     [Fact]
     public void TheCurrentVersion_IsTheNewestInTheChangelog()
     {
-        AgentContextDto.CurrentContractVersion.ShouldBe(6);
+        AgentContextDto.CurrentContractVersion.ShouldBe(7);
         AgentContextDto.ContractChanges.Keys.Max().ShouldBe(AgentContextDto.CurrentContractVersion);
         AgentContextDto.ContractChanges.Keys.Order().ShouldBe(Enumerable.Range(1, AgentContextDto.CurrentContractVersion));
     }
@@ -58,6 +58,14 @@ public class AgentContractVersionTests
     public void Version6_AddsTheUploadToAnApp()
     {
         AgentContextDto.ContractChanges[6].ShouldBe(["squid_prepare_app_upload"]);
+    }
+
+    [Fact]
+    public void Version7_AddsProjectTriggersCatalogAndPreviews()
+    {
+        AgentContextDto.ContractChanges[7].Where(e => e.StartsWith("squid_", StringComparison.Ordinal)).ShouldBe(["squid_list_triggers", "squid_plan_create_trigger", "squid_list_project_trigger_types", "squid_describe_project_trigger_type"]);
+        AgentContextDto.ContractChanges[7].ShouldContain("Git repository discovery with ProjectTrigger_GetGitTriggerSources and GitRepository triggers on squid_plan_create_trigger");
+        AgentContextDto.ContractChanges[7].ShouldContain(e => e.Contains("project triggers", StringComparison.Ordinal));
     }
 
     [Fact]

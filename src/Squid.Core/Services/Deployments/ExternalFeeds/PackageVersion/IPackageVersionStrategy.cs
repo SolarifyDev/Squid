@@ -38,4 +38,10 @@ public interface IPackageVersionStrategy : IScopedDependency
     /// HTTP error, a refused credential, a page that failed after others were read. A strategy that cannot fail this way keeps the default.
     /// </summary>
     async Task<FeedVersionListing> ReadVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => FeedVersionListing.Of(await ListVersionsAsync(feed, packageId, ct).ConfigureAwait(false));
+
+    /// <summary>
+    /// Strict completeness variant for triggers: fails closed when upstream enumeration hits a cap, size limit, or structural ambiguity so a trigger
+    /// never chooses "latest" from an incomplete list. Manual callers keep <see cref="ReadVersionsAsync"/> and <see cref="ListVersionsAsync"/>.
+    /// </summary>
+    Task<FeedVersionListing> ReadCompleteVersionsAsync(ExternalFeed feed, string packageId, CancellationToken ct) => ReadVersionsAsync(feed, packageId, ct);
 }

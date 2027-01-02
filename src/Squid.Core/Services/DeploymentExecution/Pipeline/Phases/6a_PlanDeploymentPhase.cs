@@ -1,4 +1,5 @@
 using Squid.Core.Services.DeploymentExecution.Planning;
+using Squid.Core.Services.DeploymentExecution.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Planning.Exceptions;
 using Squid.Core.Services.DeploymentExecution.Validation;
 using Squid.Message.Hardening;
@@ -55,6 +56,9 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
 
         ctx.Plan = await planner.PlanAsync(request, ct).ConfigureAwait(false);
 
+        if (request.IsTargetAutoDeploy && !ctx.Plan.Steps.Any(step => step.Status == PlannedStepStatus.Applicable))
+            throw new DeploymentTargetException("No runnable target action applies to the saved machine.", ctx.Deployment.Id);
+
         EnforceCapabilityStrict(ctx.Plan);
     }
 
@@ -82,6 +86,7 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
 
     private static bool ShouldSkip(DeploymentTaskContext ctx)
     {
+        if (ctx.TargetAutoDeployScope != null) return false;
         if (ctx.IsServerOnlyDeployment) return true;
         if (ctx.Steps == null || ctx.Steps.Count == 0) return true;
 
@@ -96,13 +101,14 @@ public sealed class PlanDeploymentPhase(IDeploymentPlanner planner) : IDeploymen
         EnvironmentId = ctx.ExecutionEnvironmentId,
         ChannelId = ctx.ExecutionChannelId ?? 0,
         DeploymentProcessSnapshotId = ctx.ProcessSnapshot?.Id ?? 0,
-        Steps = ctx.Steps,
+        Steps = ctx.Steps ?? [],
         Variables = ctx.Variables ?? new List<Message.Models.Deployments.Variable.VariableDto>(),
         TargetContexts = ctx.AllTargetsContext ?? new List<DeploymentTargetContext>(),
         // Forward manual skip exactly as the preview does (DeploymentService.BuildPlanAsync), so the
         // shadow plan filters skipped actions identically — otherwise ExecuteStepsPhase would run an
         // action the preview reported as skipped.
         SkipActionIds = ctx.Deployment?.DeploymentRequestPayload?.SkipActionIds?.ToHashSet() ?? new HashSet<int>(),
+        IsTargetAutoDeploy = ctx.TargetAutoDeployScope != null,
         DeploymentId = ctx.Deployment?.Id ?? 0,
         ServerTaskId = ctx.ServerTaskId
     };

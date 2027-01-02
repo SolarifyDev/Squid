@@ -14,8 +14,14 @@ internal sealed record GitProcessOptions(TimeSpan Timeout)
 
     public bool UseProxy { get; init; }
 
+    /// <summary>False for local-only commands against an already fetched bare repository: disables network protocols and promisor lazy fetches.</summary>
+    public bool AllowNetwork { get; init; } = true;
+
     /// <summary>curl's host:port:address entry: the connection goes to the addresses that were checked, not to what the name resolves to a moment later.</summary>
     public string Resolve { get; init; }
+
+    // For local -z path listings only. Retain at most one bounded record instead of the entire listing.
+    public Func<string, bool> MatchPath { get; init; }
 
     public long MaxOutputBytes { get; init; } = 1024 * 1024;
 
@@ -53,7 +59,10 @@ internal static class GitProcess
 
         stop.CancelAfter(options.Timeout);
 
-        var output = ReadBoundedAsync(process.StandardOutput.BaseStream, options.MaxOutputBytes, stop.Token);
+        var stdout = process.StandardOutput.BaseStream;
+        var output = options.MatchPath == null
+            ? ReadBoundedAsync(stdout, options.MaxOutputBytes, stop.Token)
+            : ReadMatchingPathAsync(stdout, options.MatchPath, options.MaxOutputBytes, stop.Token);
         var error = ReadTailAsync(process.StandardError.BaseStream, MaxErrorBytes, stop.Token);
         var watch = WatchDirectoryAsync(directory, options.MaxDirectoryBytes, stop.Token);
 
@@ -137,8 +146,9 @@ internal static class GitProcess
         environment["GIT_CONFIG_GLOBAL"] = nothing;
         environment["GIT_TERMINAL_PROMPT"] = "0";
         environment["GCM_INTERACTIVE"] = "Never";
-        environment["GIT_ALLOW_PROTOCOL"] = "https";
+        environment["GIT_ALLOW_PROTOCOL"] = options.AllowNetwork ? "https" : "";
         environment["GIT_NO_REPLACE_OBJECTS"] = "1";
+        if (!options.AllowNetwork) environment["GIT_NO_LAZY_FETCH"] = "1";
         environment["LC_ALL"] = "C";
         environment["TZ"] = "UTC";   // a zip holds local times, and the same commit must give the same zip on every server
 
@@ -151,12 +161,13 @@ internal static class GitProcess
         {
             ("credential.helper", ""),
             ("protocol.allow", "never"),
-            ("protocol.https.allow", "always"),
             ("http.followRedirects", "false"),
             ("core.hooksPath", OperatingSystem.IsWindows() ? "NUL" : "/dev/null"),
             ("maintenance.auto", "false"),
             ("gc.auto", "0")
         };
+
+        if (options.AllowNetwork) configuration.Add(("protocol.https.allow", "always"));
 
         if (options.AuthorizationHeader != null) configuration.Add(("http.extraHeader", options.AuthorizationHeader));
         if (!options.UseProxy) configuration.Add(("http.proxy", ""));
@@ -208,6 +219,39 @@ internal static class GitProcess
         }
 
         return Encoding.UTF8.GetString(kept.GetBuffer(), 0, (int)kept.Length);
+    }
+
+    private static async Task<string> ReadMatchingPathAsync(Stream stream, Func<string, bool> matches, long limit, CancellationToken ct)
+    {
+        using var path = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+
+        while (await stream.ReadAsync(buffer, ct).ConfigureAwait(false) is var read and > 0)
+        {
+            for (var start = 0; start < read;)
+            {
+                ct.ThrowIfCancellationRequested();
+                var end = Array.IndexOf(buffer, (byte)0, start, read - start);
+                var count = (end < 0 ? read : end) - start;
+                if (path.Length + count > limit) throw new GitSourceException(GitSourceErrorKind.TooLarge);
+                path.Write(buffer, start, count);
+                if (end < 0) break;
+
+                var name = Encoding.UTF8.GetString(path.GetBuffer(), 0, (int)path.Length);
+                if (matches(name))
+                {
+                    // Drain stdout so Git can finish and we can still check its exit status.
+                    await stream.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
+                    return name;
+                }
+
+                path.SetLength(0);
+                start = end + 1;
+            }
+        }
+
+        if (path.Length != 0) throw new GitSourceException(GitSourceErrorKind.Failed);
+        return string.Empty;
     }
 
     // Reads to the end so Git never blocks on a full pipe, and keeps the last part: the fatal line comes last, after whatever the remote chose to print.

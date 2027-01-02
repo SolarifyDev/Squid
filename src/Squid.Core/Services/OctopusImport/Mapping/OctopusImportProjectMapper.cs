@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Squid.Core.Services.OctopusImport;
 using Squid.Core.Services.OctopusImport.Octopus;
+using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Models.OctopusImport;
@@ -145,7 +146,10 @@ public class OctopusImportProjectMapper : IOctopusImportProjectMapper
                     ForcePackageDownload = deploymentSettings.ForcePackageDownload,
                     FailTargetDiscovery = deploymentSettings.FailTargetDiscovery,
                     HasConnectivityPolicy = deploymentSettings.ConnectivityPolicy.HasValue,
-                    HasVersioningStrategy = deploymentSettings.VersioningStrategy.HasValue
+                    HasVersioningStrategy = deploymentSettings.VersioningStrategy.HasValue,
+                    HasDefaultVersioningStrategy = deploymentSettings.VersioningStrategy is { } versioningStrategy
+                        ? TriggerReleaseVersion.IsDefaultVersioningStrategy(versioningStrategy)
+                        : null
                 },
             DefaultChannel = defaultChannel == null
                 ? null
@@ -228,6 +232,7 @@ public class OctopusImportProjectMapper : IOctopusImportProjectMapper
         public bool FailTargetDiscovery { get; set; }
         public bool HasConnectivityPolicy { get; set; }
         public bool HasVersioningStrategy { get; set; }
+        public bool? HasDefaultVersioningStrategy { get; set; }
     }
 
     private sealed class OctopusProjectDefaultChannelMetadata

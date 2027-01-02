@@ -90,7 +90,9 @@ public class ExternalFeedConnectionTestService(
         if (!ShouldUseDockerBearerTokenFlow(feed, challengeResponse))
             return null;
 
-        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, out var tokenEndpoint))
+        var intranetFeed = await ExternalFeedHttpClient.IsIntranetHostAsync(probeUri, cancellationToken).ConfigureAwait(false);
+
+        if (!DockerRegistryAuthHelper.TryBuildDockerTokenEndpoint(challengeResponse, probeUri, scopeOverride: null, intranetFeed, out var tokenEndpoint))
             return Fail("Registry authentication challenge is invalid.");
 
         var tokenRequest = await DockerRegistryAuthHelper.RequestBearerTokenAsync(

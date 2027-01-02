@@ -46,7 +46,7 @@ public class GitHubPackageVersionStrategy(ISquidHttpClientFactory httpClientFact
         {
             using var response = await client.GetAsync(currentUri.ToString(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-            if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response));
+            if (!response.IsSuccessStatusCode) return FeedVersionListing.Failed(accumulated, FeedVersionListing.HttpFailure(response), FeedVersionListing.IsTransientStatus(response.StatusCode));
 
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 

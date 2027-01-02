@@ -32,4 +32,7 @@ public class PackageReferenceItem
     public int FeedId { get; set; }
     public string FeedName { get; set; }
     public string LastReleaseVersion { get; set; }
+
+    /// <summary>Whether the deployment step that owns this reference is disabled.</summary>
+    public bool StepIsDisabled { get; set; }
 }

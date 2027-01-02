@@ -6,8 +6,10 @@ using Squid.Api.Routing;
 using Squid.Core.Services.Plans;
 using Squid.Core.Services.Plans.Exceptions;
 using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.Plans;
 using Squid.Message.Requests.Deployments.Environment;
+using Squid.Message.Requests.ProjectTriggers;
 using Squid.UnitTests.OpenApi;
 
 namespace Squid.UnitTests.Services.Plans;
@@ -85,6 +87,27 @@ public class OperationBinderTests
         refused.Issues.ShouldHaveSingleItem().Code.ShouldBe(code);
     }
 
+    [Fact]
+    public void UpdateAndDeleteTrigger_CopyProjectIdIntoReadCounterpart_AndPropagateReferences()
+    {
+        var update = _binder.Bind(Operation("ProjectTrigger_Update", """{"projectId":41,"name":"Daily","triggerType":"Scheduled","actionType":"DeployNewRelease","expectedRevision":2,"configuration":{"schemaVersion":1}}""", ("id", "7")));
+        var updateRead = update.ReadCounterpart.Message.ShouldBeOfType<GetProjectTriggerRequest>();
+
+        updateRead.TriggerId.ShouldBe(7);
+        updateRead.ProjectId.ShouldBe(41);
+        update.ReadCounterpart.References.ShouldBeEmpty();
+
+        var delete = _binder.Bind(Operation("ProjectTrigger_Delete", """{"projectId":41,"expectedRevision":1}""", ("id", "7")));
+        var deleteRead = delete.ReadCounterpart.Message.ShouldBeOfType<GetProjectTriggerRequest>();
+
+        deleteRead.TriggerId.ShouldBe(7);
+        deleteRead.ProjectId.ShouldBe(41);
+
+        var deferred = _binder.Bind(Operation("ProjectTrigger_Update", """{"projectId":{"$ref":"proj","path":"/id"},"name":"Daily","triggerType":"Scheduled","actionType":"DeployNewRelease","expectedRevision":2,"configuration":{"schemaVersion":1}}""", ("id", "7")));
+
+        deferred.ReadCounterpart.References.ShouldHaveSingleItem().Field.ShouldBe("/projectId");
+    }
+
     private static PlanOperationDto Operation(string operationId, string body, params (string Name, string Value)[] routeValues) => new()
     {
         Ref = "op",
@@ -95,13 +118,16 @@ public class OperationBinderTests
 
     private static OperationBinder Binder()
     {
-        (Type, Type)[] handled = [(typeof(UpdateEnvironmentCommand), typeof(UpdateEnvironmentResponse)), (typeof(DeleteEnvironmentsCommand), typeof(DeleteEnvironmentsResponse)), (typeof(CreateEnvironmentCommand), typeof(CreateEnvironmentResponse)), (typeof(GetEnvironmentRequest), typeof(GetEnvironmentResponse))];
+        (Type, Type)[] handled = [(typeof(UpdateEnvironmentCommand), typeof(UpdateEnvironmentResponse)), (typeof(DeleteEnvironmentsCommand), typeof(DeleteEnvironmentsResponse)), (typeof(CreateEnvironmentCommand), typeof(CreateEnvironmentResponse)), (typeof(GetEnvironmentRequest), typeof(GetEnvironmentResponse)), (typeof(UpdateProjectTriggerCommand), typeof(UpdateProjectTriggerResponse)), (typeof(DeleteProjectTriggerCommand), typeof(DeleteProjectTriggerResponse)), (typeof(GetProjectTriggerRequest), typeof(GetProjectTriggerResponse))];
         var catalog = new MediatorMessageCatalog(handled);
         var provider = FakeApiDescriptions.Provider(
             Canonical("POST", "api/v2/environments", typeof(CreateEnvironmentCommand), "Environment_Create"),
             Canonical("PUT", "api/v2/environments/{id}", typeof(UpdateEnvironmentCommand), "Environment_Update"),
             Canonical("DELETE", "api/v2/environments/{id}", typeof(DeleteEnvironmentsCommand), "Environment_Delete"),
             Canonical("GET", "api/v2/environments/{id}", typeof(GetEnvironmentRequest), "Environment_Get"),
+            Canonical("PUT", "api/v2/project-triggers/{id}", typeof(UpdateProjectTriggerCommand), "ProjectTrigger_Update"),
+            Canonical("DELETE", "api/v2/project-triggers/{id}", typeof(DeleteProjectTriggerCommand), "ProjectTrigger_Delete"),
+            Canonical("GET", "api/v2/project-triggers/{id}", typeof(GetProjectTriggerRequest), "ProjectTrigger_Get"),
             Canonical("POST", "api/v2/widgets/derived", null, "Widgets_Derived").Returning(typeof(UpdateEnvironmentResponse)),
             FakeApiDescriptions.Of("POST", "api/environments/update", typeof(UpdateEnvironmentCommand)));
 

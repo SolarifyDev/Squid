@@ -122,7 +122,7 @@ public class LiveTaskE2EFixture<TTestClass> : KestrelApiHostE2EFixture<TTestClas
     }
 
     /// <summary>Runs the deployment to its end on the server the agent is connected to.</summary>
-    public Task RunDeploymentAsync(int taskId) => Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None));
+    public Task RunDeploymentAsync(int taskId, bool resume = false) => Run<IDeploymentTaskExecutor>(executor => executor.ProcessAsync(taskId, CancellationToken.None, resume));
 
     private static async Task AddStepAsync(TestDataBuilder builder, int processId, int order, string name, string actionType, params (string, string)[] properties)
     {
