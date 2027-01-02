@@ -808,7 +808,7 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             var config = DeploymentTargetTriggerHandler.ReadConfiguration(trigger.ConfigurationJson);
             config.EnvironmentIds.ShouldBe([seed.EnvironmentId]);
             trigger.Revision.ShouldBe(2);
-            trigger.ExecutionRevision.ShouldBe(2);
+            trigger.ExecutionRevision.ShouldBe(1);
         });
 
         // Deleting the last remaining auto-deploy environment must be blocked with 409 conflict instead of widening to all environments.
@@ -849,11 +849,15 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
         var oldTime = DateTimeOffset.UtcNow.AddDays(-35);
         var recentTime = DateTimeOffset.UtcNow.AddDays(-5);
 
-        var (expiredSkippedId, expiredCompletedTaskRunId, expiredOrphanFailedId, recentDispatchedId, releaseId) =
-            await Run<SquidDbContext, (long, long, long, long, int)>(async db =>
+        var (expiredSkippedId, expiredCompletedTaskRunId, expiredOrphanFailedId, recentDispatchedId, oldReleaseRunId, latestReleaseRunId, releaseId, createReleaseTriggerId) =
+            await Run<SquidDbContext, (long, long, long, long, long, long, int, int)>(async db =>
             {
                 var builder = new TestDataBuilder(new EfRepository(db), db);
                 var release = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0.0");
+                var olderCreatedRelease = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "6.0.0");
+                olderCreatedRelease.CreatedDate = oldTime.AddDays(-5);
+                var latestCreatedRelease = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "7.0.0");
+                latestCreatedRelease.CreatedDate = oldTime;
 
                 var trigger = new ProjectTrigger
                 {
@@ -867,7 +871,19 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
                     ExecutionRevision = 1,
                     ExecutionUserId = 1
                 };
-                db.Add(trigger);
+                var releaseTrigger = new ProjectTrigger
+                {
+                    SpaceId = 1,
+                    ProjectId = seed.ProjectId,
+                    Name = "Release Retention Test",
+                    TriggerType = ProjectTriggerTypes.ExternalFeed,
+                    ActionType = ProjectTriggerActions.CreateRelease,
+                    ConfigurationJson = "{}",
+                    Revision = 1,
+                    ExecutionRevision = 1,
+                    ExecutionUserId = 1
+                };
+                db.AddRange(trigger, releaseTrigger);
                 await db.SaveChangesAsync();
 
                 var doneTask = await builder.CreateServerTaskAsync(state: TaskState.Success);
@@ -881,11 +897,11 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
                 var orphanDep = await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, release.Id, orphanTask.Id, seed.ChannelId);
                 await db.SaveChangesAsync();
 
-                ProjectTriggerRun MakeRun(string key, string status, DateTimeOffset? completedAt, int? taskId = null, int? deploymentId = null) => new()
+                ProjectTriggerRun MakeRun(ProjectTrigger owner, string key, string status, DateTimeOffset? completedAt, int? taskId = null, int? deploymentId = null, int? relId = null) => new()
                 {
-                    TriggerId = trigger.Id,
-                    TriggerType = trigger.TriggerType,
-                    ActionType = trigger.ActionType,
+                    TriggerId = owner.Id,
+                    TriggerType = owner.TriggerType,
+                    ActionType = owner.ActionType,
                     Revision = 1,
                     ExecutionUserId = 1,
                     ObservedAt = completedAt ?? recentTime,
@@ -898,33 +914,122 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
                     EvidenceJson = "{}",
                     ActionPlanJson = "{}",
                     TaskId = taskId,
-                    DeploymentId = deploymentId
+                    DeploymentId = deploymentId,
+                    ReleaseId = relId
                 };
 
-                var expiredSkipped = MakeRun("old-skipped", ProjectTriggerRunStatuses.Skipped, oldTime);
-                var expiredDone = MakeRun("old-done", ProjectTriggerRunStatuses.Dispatched, oldTime, doneTask.Id);
-                var expiredOrphan = MakeRun("old-orphan", ProjectTriggerRunStatuses.Failed, oldTime, orphanTask.Id, orphanDep.Id);
-                var recentDispatched = MakeRun("recent-dispatched", ProjectTriggerRunStatuses.Dispatched, recentTime, doneTask.Id);
+                var expiredSkipped = MakeRun(trigger, "old-skipped", ProjectTriggerRunStatuses.Skipped, oldTime);
+                var expiredDone = MakeRun(trigger, "old-done", ProjectTriggerRunStatuses.Dispatched, oldTime, doneTask.Id);
+                var expiredOrphan = MakeRun(trigger, "old-orphan", ProjectTriggerRunStatuses.Failed, oldTime, orphanTask.Id, orphanDep.Id);
+                var recentDispatched = MakeRun(trigger, "recent-dispatched", ProjectTriggerRunStatuses.Dispatched, recentTime, doneTask.Id);
+                var olderReleaseRun = MakeRun(releaseTrigger, "old-rel-6", ProjectTriggerRunStatuses.ReleaseCreated, oldTime.AddDays(-5), relId: olderCreatedRelease.Id);
+                var latestReleaseRun = MakeRun(releaseTrigger, "old-rel-7", ProjectTriggerRunStatuses.ReleaseCreated, oldTime, relId: latestCreatedRelease.Id);
 
-                db.AddRange(expiredSkipped, expiredDone, expiredOrphan, recentDispatched);
+                db.AddRange(expiredSkipped, expiredDone, expiredOrphan, recentDispatched, olderReleaseRun, latestReleaseRun);
                 await db.SaveChangesAsync();
 
-                return (expiredSkipped.Id, expiredDone.Id, expiredOrphan.Id, recentDispatched.Id, release.Id);
+                return (expiredSkipped.Id, expiredDone.Id, expiredOrphan.Id, recentDispatched.Id, olderReleaseRun.Id, latestReleaseRun.Id, release.Id, releaseTrigger.Id);
             });
 
         var deleted = await Run<IProjectTriggerRunRetention, int>(r => r.PurgeExpiredRunsAsync(default));
-        deleted.ShouldBe(2);
+        deleted.ShouldBe(3);
 
-        await Run<SquidDbContext, ITriggerActionDataProvider>(async (db, data) =>
+        await Run<SquidDbContext, ITriggerActionDataProvider, Squid.Core.Services.ProjectTriggers.Management.IProjectTriggerDataProvider>(async (db, data, triggerData) =>
         {
             var remainingIds = await db.Set<ProjectTriggerRun>().AsNoTracking().Select(r => r.Id).ToListAsync();
             remainingIds.ShouldNotContain(expiredSkippedId);
             remainingIds.ShouldNotContain(expiredCompletedTaskRunId);
+            remainingIds.ShouldNotContain(oldReleaseRunId);
             remainingIds.ShouldContain(expiredOrphanFailedId);
             remainingIds.ShouldContain(recentDispatchedId);
+            remainingIds.ShouldContain(latestReleaseRunId);
 
             // Because the Failed run for the unqueued orphan Pending task was preserved, it still does NOT block active deployment checks.
             (await data.HasActiveDeploymentAsync(1, seed.ProjectId, seed.EnvironmentId, releaseId, default)).ShouldBeFalse();
+
+            // Because the latest ReleaseCreated run per trigger was preserved, ApplyLastReleaseAsync still reports 7.0.0.
+            var dto = new ProjectTriggerDto { Id = createReleaseTriggerId, ProjectId = seed.ProjectId, SpaceId = 1 };
+            await triggerData.ApplyLastReleaseAsync(dto, default);
+            dto.LastReleaseVersion.ShouldBe("7.0.0");
+        });
+    }
+
+    [Fact]
+    public async Task AvailabilityTriggerSqlFiltersEventCategoriesCaseInsensitively_AndDrainProcessesMoreThan32Events()
+    {
+        var seed = await SeedProjectAsync();
+        var (defaultTriggerId, createdOnlyTriggerId) = await Run<SquidDbContext, (int, int)>(async db =>
+        {
+            var defaultTrigger = new ProjectTrigger
+            {
+                SpaceId = 1,
+                ProjectId = seed.ProjectId,
+                Name = "Default Categories",
+                TriggerType = ProjectTriggerTypes.DeploymentTarget,
+                ActionType = ProjectTriggerActions.AutoDeploy,
+                ConfigurationJson = """{"schemaVersion":1}""",
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = 1
+            };
+            var createdOnlyTrigger = new ProjectTrigger
+            {
+                SpaceId = 1,
+                ProjectId = seed.ProjectId,
+                Name = "PascalCase EventCategories",
+                TriggerType = ProjectTriggerTypes.DeploymentTarget,
+                ActionType = ProjectTriggerActions.AutoDeploy,
+                ConfigurationJson = """{"schemaVersion":1,"EventCategories":["MachineCreated"]}""",
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = 1
+            };
+            db.AddRange(defaultTrigger, createdOnlyTrigger);
+            await db.SaveChangesAsync();
+
+            var builder = new TestDataBuilder(new EfRepository(db), db);
+            // Insert a disabled/Unknown machine -> fires MachineCreated ONLY (not MachineEnabled / Healthy).
+            var m = await builder.CreateMachineAsync(seed.EnvironmentId, "new-box", "web", """{"CommunicationStyle":"KubernetesApi"}""");
+            m.IsDisabled = true;
+            m.HealthStatus = MachineHealthStatus.Unknown;
+            await db.SaveChangesAsync();
+
+            // Transition to Unavailable -> matches neither trigger.
+            m.HealthStatus = MachineHealthStatus.Unavailable;
+            await db.SaveChangesAsync();
+
+            return (defaultTrigger.Id, createdOnlyTrigger.Id);
+        });
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var defaultEvents = await db.Database.SqlQuery<int>(
+                $"SELECT count(*)::int AS \"Value\" FROM project_trigger_deployment_target_event WHERE trigger_id = {defaultTriggerId}").SingleAsync();
+            var createdOnlyEvents = await db.Database.SqlQuery<int>(
+                $"SELECT count(*)::int AS \"Value\" FROM project_trigger_deployment_target_event WHERE trigger_id = {createdOnlyTriggerId}").SingleAsync();
+
+            defaultEvents.ShouldBe(0);
+            createdOnlyEvents.ShouldBe(1);
+
+            // Seed 40 queued availability events (> MaxBatchSize 32) and verify DrainAsync drains all of them in one call.
+            const string evidenceJson = """{"eventType":"MachineBecameAvailable","machineId":1,"spaceId":1,"environmentIds":"[]"}""";
+            for (var i = 0; i < 40; i++)
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO project_trigger_deployment_target_event (trigger_id, execution_revision, occurred_at, evidence_json, next_attempt_at, attempts)
+                    VALUES ({defaultTriggerId}, 1, now(), {evidenceJson}::jsonb, now() - interval '1 second', 0)
+                    """);
+            }
+        });
+
+        var drained = await Run<IDeploymentTargetAvailabilityScanner, int>(s => s.DrainAsync(TimeSpan.FromSeconds(30), default));
+        drained.ShouldBe(41);
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var remaining = await db.Database.SqlQuery<int>(
+                $"SELECT count(*)::int AS \"Value\" FROM project_trigger_deployment_target_event").SingleAsync();
+            remaining.ShouldBe(0);
         });
     }
 

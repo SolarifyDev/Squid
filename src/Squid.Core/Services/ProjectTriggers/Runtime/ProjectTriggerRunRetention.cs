@@ -41,6 +41,14 @@ public sealed class ProjectTriggerRunRetention(ILifetimeScope lifetimeScope, Tim
         if (!db.Database.IsRelational()) return 0;
 
         return await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH latest_release_run AS (
+                SELECT DISTINCT ON (lr.trigger_id) lr.id
+                FROM project_trigger_run lr
+                JOIN release rel ON rel.id = lr.release_id
+                WHERE lr.status = {ProjectTriggerRunStatuses.ReleaseCreated}
+                  AND lr.action_type = {ProjectTriggerActions.CreateRelease}
+                ORDER BY lr.trigger_id, rel.created_date DESC, rel.id DESC, lr.id DESC
+            )
             DELETE FROM project_trigger_run
             WHERE ctid IN (
                 SELECT r.ctid
@@ -48,6 +56,7 @@ public sealed class ProjectTriggerRunRetention(ILifetimeScope lifetimeScope, Tim
                 WHERE r.status = ANY({TerminalStatuses})
                   AND r.completed_at IS NOT NULL
                   AND r.completed_at < {cutoff}
+                  AND r.id NOT IN (SELECT id FROM latest_release_run)
                   AND (
                       r.task_id IS NULL
                       OR NOT EXISTS (

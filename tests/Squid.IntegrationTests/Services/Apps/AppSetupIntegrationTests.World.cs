@@ -39,6 +39,7 @@ using Squid.Message.Models.Apps;
 using Squid.Message.Models.Deployments.Deployment;
 using Squid.Message.Models.PackageStorage;
 using Squid.Message.Requests.Deployments.Deployment;
+using Squid.UnitTests.Services.Git;
 using Environment = Squid.Core.Persistence.Entities.Deployments.Environment;
 using ReleaseEntity = Squid.Core.Persistence.Entities.Deployments.Release;
 using SpaceEntity = Squid.Core.Persistence.Entities.Deployments.Space;
@@ -46,6 +47,7 @@ using SpaceEntity = Squid.Core.Persistence.Entities.Deployments.Space;
 namespace Squid.IntegrationTests.Services.Apps;
 
 /// <summary>The world of these tests, and a server that can be stopped at any point of a run.</summary>
+[Collection(GitHttpsServerCollection.Name)]
 public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupIntegrationTests>, IDisposable
 {
     private const string PackageId = "Acme.Shop";
@@ -58,9 +60,11 @@ public partial class AppSetupIntegrationTests : IntegrationTestBase<AppSetupInte
     ];
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"squid-it-setups-{Guid.NewGuid():N}");
+    private readonly GitHttpsServer _gitServer;
 
-    public AppSetupIntegrationTests() : base("AppSetups", "squid_it_app_setups", RegisterServer)
+    public AppSetupIntegrationTests(GitHttpsServer gitServer) : base("AppSetups", "squid_it_app_setups", RegisterServer)
     {
+        _gitServer = gitServer;
         Server.StartAgain();
         Jobs.EnqueuedJobs.Clear();
         Setting.Lease = new AppSetupSetting().Lease;

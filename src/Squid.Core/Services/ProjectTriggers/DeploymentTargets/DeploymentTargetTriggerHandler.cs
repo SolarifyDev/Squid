@@ -188,6 +188,64 @@ public sealed class DeploymentTargetTriggerHandler(
     private static readonly HashSet<string> SupportedCategories =
         new(DeploymentTargetTriggerConfiguration.AllEventCategories, StringComparer.Ordinal);
 
+    internal static string CanonicalizePropertyNames(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return json;
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return json;
+
+            var needsRewrite = false;
+            var entries = new List<(string Name, JsonElement Value)>();
+
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (CanonicalFieldNames.TryGetValue(property.Name, out var canonical)
+                    && !string.Equals(property.Name, canonical, StringComparison.Ordinal))
+                {
+                    needsRewrite = true;
+                    entries.Add((canonical, property.Value));
+                }
+                else
+                {
+                    entries.Add((property.Name, property.Value));
+                }
+            }
+
+            if (!needsRewrite) return json;
+
+            using var stream = new System.IO.MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream))
+            {
+                writer.WriteStartObject();
+                foreach (var (name, value) in entries)
+                {
+                    writer.WritePropertyName(name);
+                    value.WriteTo(writer);
+                }
+                writer.WriteEndObject();
+            }
+
+            return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+    }
+
+    private static readonly Dictionary<string, string> CanonicalFieldNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["schemaVersion"] = "schemaVersion",
+        ["eventType"] = "eventType",
+        ["eventCategories"] = "eventCategories",
+        ["environmentIds"] = "environmentIds",
+        ["tags"] = "tags",
+        ["shouldRedeploy"] = "shouldRedeploy"
+    };
+
     private static readonly HashSet<string> ConfigurationFields = new(StringComparer.OrdinalIgnoreCase)
     {
         "schemaVersion", "eventType", "eventCategories", "environmentIds", "tags", "shouldRedeploy"

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Models.ProjectTriggers;
@@ -24,8 +25,13 @@ internal static class ProjectTriggerDefinitionValidator
         if (command.Configuration.ValueKind != JsonValueKind.Object)
             throw new ValidationException("A configuration object with schemaVersion 1 is required.");
 
+        var rawJson = command.Configuration.GetRawText();
+
+        if (string.Equals(command.TriggerType, ProjectTriggerTypes.DeploymentTarget, StringComparison.OrdinalIgnoreCase))
+            rawJson = DeploymentTargetTriggerHandler.CanonicalizePropertyNames(rawJson);
+
         return new ProjectTriggerDefinition(
-            project.Id, project.SpaceId, command.TriggerType, command.ActionType, command.Configuration.GetRawText());
+            project.Id, project.SpaceId, command.TriggerType, command.ActionType, rawJson);
     }
 
     public static async Task<TriggerResourceScope> ValidateScopeAsync(

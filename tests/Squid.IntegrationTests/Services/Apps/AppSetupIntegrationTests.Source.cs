@@ -23,17 +23,19 @@ public partial class AppSetupIntegrationTests
 
     private async Task WithRepositoryAsync(Func<GitHttpsServer, TestRepository, Task> test)
     {
-        var server = new GitHttpsServer();
-
-        await server.InitializeAsync();
+        var existingDirs = Directory.GetDirectories(_gitServer.Root).ToHashSet(StringComparer.Ordinal);
 
         try
         {
-            await test(server, server.Create("shop", ("web/index.html", "one"), ("web/.env", "PASSWORD=hunter2"), ("elsewhere.txt", "x")));
+            await test(_gitServer, _gitServer.Create("shop", ("web/index.html", "one"), ("web/.env", "PASSWORD=hunter2"), ("elsewhere.txt", "x")));
         }
         finally
         {
-            await server.DisposeAsync();
+            foreach (var dir in Directory.GetDirectories(_gitServer.Root))
+            {
+                if (!existingDirs.Contains(dir) && Directory.Exists(dir))
+                    Directory.Delete(dir, recursive: true);
+            }
         }
     }
 

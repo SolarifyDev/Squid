@@ -63,7 +63,6 @@ internal static class ProjectTriggerReferenceCleanup
                     t => t.Id == trigger.Id,
                     s => s.SetProperty(t => t.ConfigurationJson, updatedJson)
                         .SetProperty(t => t.Revision, nextRevision)
-                        .SetProperty(t => t.ExecutionRevision, nextRevision)
                         .SetProperty(t => t.LastModifiedDate, now),
                     ct).ConfigureAwait(false);
             }
@@ -71,7 +70,6 @@ internal static class ProjectTriggerReferenceCleanup
             {
                 trigger.ConfigurationJson = updatedJson;
                 trigger.Revision = nextRevision;
-                trigger.ExecutionRevision = nextRevision;
                 trigger.LastModifiedDate = now;
             }
         }
