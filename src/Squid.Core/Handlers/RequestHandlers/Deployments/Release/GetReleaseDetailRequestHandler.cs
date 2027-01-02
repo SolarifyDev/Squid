@@ -19,7 +19,7 @@ public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProv
         var packages = await selectedPackageDataProvider.GetByReleaseIdAsync(release.Id, cancellationToken).ConfigureAwait(false);
         var noLongerStored = (await builtInPackages.ListNoLongerStoredAsync(release.Id, cancellationToken).ConfigureAwait(false)).Select(p => p.SelectionId).ToHashSet();
 
-        return new GetReleaseDetailResponse
+        var response = new GetReleaseDetailResponse
         {
             Data = new ReleaseDetailDto
             {
@@ -39,5 +39,9 @@ public class GetReleaseDetailRequestHandler(IReleaseDataProvider releaseDataProv
                 }).ToList()
             }
         };
+
+        if (context.Message.IncludeDeploymentSummary)
+            await releaseDataProvider.PopulateDeploymentSummaryAsync(response.Data, cancellationToken).ConfigureAwait(false);
+        return response;
     }
 }

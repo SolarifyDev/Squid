@@ -19,6 +19,27 @@ public class RollbackTargetResolutionTests : IntegrationTestBase<RollbackTargetR
     }
 
     [Fact]
+    public async Task CurrentAndRollback_IgnoreOrphans_AndBreakTimeTiesByCompletionId()
+    {
+        await Run<IRepository, IUnitOfWork, IDeploymentCompletionDataProvider>(async (repository, work, provider) =>
+        {
+            var builder = new TestDataBuilder(repository, work);
+            var ctx = await SeedProjectAsync(builder);
+            var older = await builder.CreateReleaseAsync(ctx.ProjectId, ctx.ChannelId, "1.0.0");
+            var latest = await builder.CreateReleaseAsync(ctx.ProjectId, ctx.ChannelId, "2.0.0");
+            var time = DateTimeOffset.UtcNow;
+            await DeployAsync(builder, ctx, ctx.EnvId, older.Id, "Success", time);
+            await DeployAsync(builder, ctx, ctx.EnvId, latest.Id, "Success", time);
+            await DeployAsync(builder, ctx, ctx.EnvId, int.MaxValue, "Success", time.AddMinutes(1));
+
+            (await provider.GetCurrentlyDeployedReleaseIdsAsync(ctx.ProjectId, CancellationToken.None)).ShouldBe([latest.Id]);
+            var history = await provider.GetSuccessfulReleaseHistoryAsync(ctx.ProjectId, ctx.EnvId);
+            history.Select(h => h.ReleaseId).ShouldBe([latest.Id, older.Id]);
+            RollbackTargetSelector.SelectPreviousDistinctRelease(history).ReleaseId.ShouldBe(older.Id);
+        });
+    }
+
+    [Fact]
     public async Task GetRollbackTarget_LinearReleaseHistory_ResolvesImmediatelyPrecedingRelease()
     {
         int projectId = 0, envId = 0, v2ReleaseId = 0;

@@ -17,6 +17,8 @@ public interface IDeploymentCompletionDataProvider : IScopedDependency
 
     Task<List<DeploymentCompletion>> GetDeploymentCompletionsByDeploymentIdAsync(int deploymentId, CancellationToken cancellationToken = default);
 
+    Task<List<int>> GetCurrentlyDeployedReleaseIdsAsync(int? projectId, CancellationToken cancellationToken);
+
     Task<List<DeploymentCompletion>> GetLatestSuccessfulCompletionsAsync(int? projectId = null, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -49,6 +51,39 @@ public class DeploymentCompletionDataProvider(IRepository repository, IUnitOfWor
             .ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    private sealed class Success
+    {
+        public int ProjectId { get; init; }
+        public int EnvironmentId { get; init; }
+        public int ReleaseId { get; init; }
+        public string Version { get; init; }
+        public int DeploymentId { get; init; }
+        public DateTimeOffset CompletedTime { get; init; }
+        public int CompletionId { get; init; }
+    }
+
+    private IQueryable<Success> SuccessfulDeployments(int? projectId)
+    {
+        return from completion in repository.QueryNoTracking<DeploymentCompletion>(c => c.State == TaskState.Success)
+               join deployment in repository.QueryNoTracking<Deployment>() on completion.DeploymentId equals deployment.Id
+               join release in repository.QueryNoTracking<ReleaseEntity>() on deployment.ReleaseId equals release.Id
+               where (!projectId.HasValue || deployment.ProjectId == projectId.Value)
+                     && release.ProjectId == deployment.ProjectId && release.SpaceId == deployment.SpaceId
+               select new Success
+               {
+                   ProjectId = deployment.ProjectId, EnvironmentId = deployment.EnvironmentId, ReleaseId = release.Id,
+                   Version = release.Version, DeploymentId = deployment.Id, CompletedTime = completion.CompletedTime, CompletionId = completion.Id
+               };
+    }
+
+    public async Task<List<int>> GetCurrentlyDeployedReleaseIdsAsync(int? projectId, CancellationToken cancellationToken)
+    {
+        var current = await SuccessfulDeployments(projectId).GroupBy(x => new { x.ProjectId, x.EnvironmentId })
+            .Select(g => g.OrderByDescending(x => x.CompletedTime).ThenByDescending(x => x.CompletionId).First())
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return current.Select(x => x.ReleaseId).Distinct().ToList();
+    }
+
     public async Task<List<DeploymentCompletion>> GetLatestSuccessfulCompletionsAsync(int? projectId = null, CancellationToken cancellationToken = default)
     {
         var query = repository.QueryNoTracking<DeploymentCompletion>(dc => dc.State == TaskState.Success);
@@ -63,7 +98,7 @@ public class DeploymentCompletionDataProvider(IRepository repository, IUnitOfWor
                     select completion;
         }
 
-        // 获取每个环境的最新成功部署
+        // Lifecycle progression needs the success history of every deployment, including superseded releases.
         var latestCompletions = await query
             .GroupBy(dc => new { dc.DeploymentId })
             .Select(g => g.OrderByDescending(dc => dc.CompletedTime).First())
@@ -74,14 +109,9 @@ public class DeploymentCompletionDataProvider(IRepository repository, IUnitOfWor
 
     public async Task<List<RollbackReleaseHistoryEntry>> GetSuccessfulReleaseHistoryAsync(int projectId, int environmentId, CancellationToken cancellationToken = default)
     {
-        var query = from completion in repository.QueryNoTracking<DeploymentCompletion>(dc => dc.State == TaskState.Success)
-                    join deployment in repository.QueryNoTracking<Deployment>()
-                        on completion.DeploymentId equals deployment.Id
-                    join release in repository.QueryNoTracking<ReleaseEntity>()
-                        on deployment.ReleaseId equals release.Id
-                    where deployment.ProjectId == projectId && deployment.EnvironmentId == environmentId
-                    orderby completion.CompletedTime descending
-                    select new RollbackReleaseHistoryEntry(release.Id, release.Version, deployment.Id, completion.CompletedTime);
+        var query = SuccessfulDeployments(projectId).Where(d => d.EnvironmentId == environmentId)
+            .OrderByDescending(d => d.CompletedTime).ThenByDescending(d => d.CompletionId)
+            .Select(d => new RollbackReleaseHistoryEntry(d.ReleaseId, d.Version, d.DeploymentId, d.CompletedTime));
 
         return await query.ToListAsync(cancellationToken).ConfigureAwait(false);
     }

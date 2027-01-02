@@ -1,3 +1,7 @@
+using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Message.Enums;
+using Squid.Core.Services.Events;
+using Squid.Message.Models.Events;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Services.AiAgents;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -65,6 +69,8 @@ public partial class ReleaseService : IReleaseService
     private readonly IReleaseDraftResolver _releaseDraftResolver;
     private readonly ICallerOriginAccessor _origin;
     private readonly IAgentCallContext _callContext;
+    private readonly IReleaseDeploymentAccess _deploymentAccess;
+    private readonly IDocumentChangeAnnotator _annotator;
     private readonly IReleasePublicValues _publicValues;
 
     public ReleaseService(
@@ -85,8 +91,12 @@ public partial class ReleaseService : IReleaseService
         IReleaseDraftResolver releaseDraftResolver,
         ICallerOriginAccessor origin,
         IAgentCallContext callContext,
-        IReleasePublicValues publicValues)
+        IReleasePublicValues publicValues,
+        IDocumentChangeAnnotator annotator,
+        IReleaseDeploymentAccess deploymentAccess)
     {
+        _annotator = annotator;
+        _deploymentAccess = deploymentAccess;
         _origin = origin;
         _callContext = callContext;
         _publicValues = publicValues;
@@ -243,27 +253,75 @@ public partial class ReleaseService : IReleaseService
         if (release == null)
             throw new ReleaseNotFoundException(command.ReleaseId);
 
-        if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
+        if (!command.DeleteDeployments && await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
             throw new ReleaseHasDeploymentsException(release.Id);
 
         await using var transaction = await _repository.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         // Holds the row (FOR UPDATE) for the whole delete, so two deletes of the same release queue here: the one that loses finds the
         // row gone and answers not found, instead of deleting nothing and reporting success.
-        var locked = await _repository.SqlQueryRawAsync<int>("SELECT 1 FROM release WHERE id = {0} FOR UPDATE", release.Id).ConfigureAwait(false);
+        var locked = await _repository.Database.SqlQuery<int>($"SELECT 1 FROM release WHERE id = {release.Id} FOR UPDATE")
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         if (locked.Count == 0)
             throw new ReleaseNotFoundException(release.Id);
 
-        if (await _repository.AnyAsync<Deployment>(d => d.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false))
+        // FindAsync would return the pre-lock instance, including a stale version or variable snapshot.
+        _repository.Detach(release);
+        release = await _releaseDataProvider.GetReleaseByIdAsync(command.ReleaseId, cancellationToken).ConfigureAwait(false);
+
+        var deployments = await _repository.QueryNoTracking<Deployment>(d => d.ReleaseId == release.Id)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        if (command.DeleteDeployments)
+        {
+            var access = await _deploymentAccess.CheckAsync(release.SpaceId, release.ProjectId, deployments, cancellationToken).ConfigureAwait(false);
+            if (!access.CanDelete)
+                throw new PermissionDeniedException(Permission.DeploymentDelete, "Deleting deployment history requires access to every affected environment.");
+
+            if (command.ExpectedDeploymentCount != deployments.Count ||
+                command.ExpectedDeploymentVersion != ReleaseDeploymentAccess.Version(release.Id, deployments.Select(d => d.Id)))
+                throw new ReleaseHasDeploymentsException(release.Id, "Deployment history changed or confirmation is missing. Refresh the release and confirm again.");
+
+            if (deployments.Count > 0)
+                await DeleteDeploymentHistoryAsync(release, deployments, cancellationToken).ConfigureAwait(false);
+        }
+        else if (deployments.Count > 0)
             throw new ReleaseHasDeploymentsException(release.Id);
 
         await _repository.ExecuteDeleteAsync<ReleaseSelectedPackage>(p => p.ReleaseId == release.Id, cancellationToken).ConfigureAwait(false);
 
-        // A tracked delete (not ExecuteDelete) so the save writes the DocumentDeleted audit event: Release is an audited document.
-        await _releaseDataProvider.DeleteReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _annotator.RequireDeletionAudit(release, [
+                new DocumentFieldChange { Field = "DeploymentCount", OldValue = deployments.Count.ToString(), NewValue = "0" },
+                new DocumentFieldChange { Field = "DeploymentIds", OldValue = string.Join(",", deployments.Select(d => d.Id).Order()) },
+                new DocumentFieldChange { Field = "EnvironmentIds", OldValue = string.Join(",", deployments.Select(d => d.EnvironmentId).Distinct().Order()) }
+            ]);
+            await _releaseDataProvider.DeleteReleaseAsync(release, forceSave: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A later save in this scope must not replay the release delete or the staged audit
+            // without the history cleanup that this transaction rolls back.
+            _repository.ClearChangeTracker();
+            throw;
+        }
 
+        await DeploymentHistoryCleanup.DeleteOrphanedSnapshotsAsync(_repository, [release], deployments, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task DeleteDeploymentHistoryAsync(ReleaseEntity release, List<Deployment> deployments, CancellationToken ct)
+    {
+        var taskIds = deployments.Where(d => d.TaskId.HasValue).Select(d => d.TaskId.Value).Distinct().ToList();
+        var reason = await _deploymentAccess.DeletionBlockAsync(release.SpaceId, release.ProjectId, release.Id, deployments, ct).ConfigureAwait(false);
+        if (reason != null) throw new ReleaseHasDeploymentsException(release.Id, reason);
+
+        var ids = deployments.Select(d => d.Id).ToList();
+        await DeploymentHistoryCleanup.DeleteTasksAsync(_repository, taskIds, ct).ConfigureAwait(false);
+        await _repository.ExecuteDeleteAsync<DeploymentCompletion>(c => ids.Contains(c.DeploymentId), ct).ConfigureAwait(false);
+        await _repository.ExecuteDeleteAsync<Deployment>(d => ids.Contains(d.Id), ct).ConfigureAwait(false);
     }
 
     public async Task<GetReleasesResponse> GetReleasesAsync(GetReleasesRequest request, CancellationToken cancellationToken = default)
@@ -465,21 +523,13 @@ public partial class ReleaseService : IReleaseService
     {
         try
         {
-            var completions = await _deploymentCompletionDataProvider
-                .GetLatestSuccessfulCompletionsAsync(projectId, cancellationToken).ConfigureAwait(false);
-
-            if (completions.Count == 0) return new List<int>();
-
-            var deploymentIds = completions.Select(c => c.DeploymentId).Distinct().ToList();
-
-            var releaseIds = await _releaseDataProvider
-                .GetReleaseIdsByDeploymentIdsAsync(deploymentIds, cancellationToken).ConfigureAwait(false);
+            var releaseIds = await _deploymentCompletionDataProvider.GetCurrentlyDeployedReleaseIdsAsync(projectId, cancellationToken).ConfigureAwait(false);
 
             Log.Information("Found {Count} currently deployed releases for project {ProjectId}", releaseIds.Count, projectId);
 
             return releaseIds;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Error(ex, "Failed to get current deployed release IDs for project {ProjectId}", projectId);
             return new List<int>();

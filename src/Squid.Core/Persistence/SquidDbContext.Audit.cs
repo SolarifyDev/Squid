@@ -13,8 +13,8 @@ namespace Squid.Core.Persistence;
 /// DocumentCreated/Modified/Deleted event on save, with no per-entity or per-handler code.
 ///
 /// <para>Changes are captured before the real save and the audit rows are written in a
-/// second save afterwards (so server-generated ids on inserts are populated). The audit
-/// write is best-effort: a failure is logged and swallowed so it can never roll back or
+/// second save afterwards (so server-generated ids on inserts are populated). Required deletion events are saved with the delete. Other audit
+/// writes are best-effort: a failure is logged and swallowed so it can never roll back or
 /// fail the originating document change. The actor comes from the same ICurrentUser the
 /// context already uses and the provenance from the same accessor EventService reads, so a
 /// portal/API edit is attributed to the editing user and the credential and client it used.</para>
@@ -22,6 +22,16 @@ namespace Squid.Core.Persistence;
 public partial class SquidDbContext : IDocumentChangeAnnotator
 {
     private readonly Dictionary<object, IReadOnlyList<DocumentFieldChange>> _documentChanges = new(ReferenceEqualityComparer.Instance);
+
+    private readonly Dictionary<object, IReadOnlyList<DocumentFieldChange>> _requiredDeletionAudits = new(ReferenceEqualityComparer.Instance);
+
+    public void RequireDeletionAudit(object document, IReadOnlyList<DocumentFieldChange> changes)
+    {
+        if (_auditDocuments == null || !_auditDocuments.TryDescribe(document, out _, out _))
+            throw new InvalidOperationException("A required deletion audit cannot be recorded for this document.");
+
+        _requiredDeletionAudits[document] = changes;
+    }
 
     public void Annotate(object document, IReadOnlyList<DocumentFieldChange> changes) => _documentChanges[document] = changes;
 
@@ -38,8 +48,22 @@ public partial class SquidDbContext : IDocumentChangeAnnotator
             if (category == null) continue;
             if (!_auditDocuments.TryDescribe(entry.Entity, out _, out _)) continue;
 
+            if (category == EventCategory.DocumentDeleted && _requiredDeletionAudits.ContainsKey(entry.Entity))
+                continue;
+
             captures.Add((entry.Entity, category.Value));
         }
+
+        // Deleted documents already have ids. Stage these events before the first save, outside the best-effort path.
+        foreach (var (document, changes) in _requiredDeletionAudits)
+        {
+            if (Entry(document).State != EntityState.Deleted || !_auditDocuments.TryDescribe(document, out var type, out var keys))
+                throw new InvalidOperationException("A required deletion audit has no matching document deletion.");
+
+            var request = BuildRequest(EventCategory.DocumentDeleted, type, keys, changes);
+            Set<Event>().Add(EventFactory.Build(request, _currentUser, _provenance?.Current ?? RequestProvenance.Server));
+        }
+        _requiredDeletionAudits.Clear();
 
         return captures;
     }
