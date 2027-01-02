@@ -72,7 +72,14 @@ public sealed class ExternalFeedTriggerTypeDescriptor : IProjectTriggerTypeDescr
                         Path = "sources[].packageReferenceName",
                         Type = "string",
                         Required = ProjectTriggerFieldRequirement.Always,
-                        Help = "Package reference name on the action (empty string \"\" for the primary package, up to 200 characters)."
+                        Help = "Package reference name on the action as returned by DeploymentProcess_GetPackageReferences (for action-level packages such as Helm charts, this is the package ID; for Kubernetes containers, it is the container name, or \"\" for an unnamed container; up to 200 characters)."
+                    },
+                    new ProjectTriggerConfigFieldSpec
+                    {
+                        Path = "useDefaultReleaseVersioning",
+                        Type = "boolean",
+                        Required = ProjectTriggerFieldRequirement.Optional,
+                        Help = "Set to true to explicitly use Squid's default release numbering on projects imported with a custom or unknown Octopus versioning strategy."
                     }
                 ],
                 ConfigurationSchema = BuildSchema(),
@@ -89,6 +96,7 @@ public sealed class ExternalFeedTriggerTypeDescriptor : IProjectTriggerTypeDescr
         {
             ["schemaVersion"] = new JsonObject { ["type"] = "integer", ["enum"] = new JsonArray(1) },
             ["channelId"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 },
+            ["useDefaultReleaseVersioning"] = new JsonObject { ["type"] = "boolean" },
             ["sources"] = new JsonObject
             {
                 ["type"] = "array",
@@ -126,7 +134,7 @@ public sealed class ExternalFeedTriggerTypeDescriptor : IProjectTriggerTypeDescr
                 }
             }
         })),
-        new("Watch a primary package", "Create a release in channel #1 when the primary package (empty packageReferenceName) on action 'Deploy Helm' updates.", JsonSerializer.SerializeToElement(new JsonObject
+        new("Watch a Helm chart package", "Create a release in channel #1 when the 'my-chart' Helm package on action 'Deploy Helm' updates (action-level packages use the package ID as packageReferenceName).", JsonSerializer.SerializeToElement(new JsonObject
         {
             ["schemaVersion"] = 1,
             ["channelId"] = 1,
@@ -135,7 +143,7 @@ public sealed class ExternalFeedTriggerTypeDescriptor : IProjectTriggerTypeDescr
                 new JsonObject
                 {
                     ["actionName"] = "Deploy Helm",
-                    ["packageReferenceName"] = ""
+                    ["packageReferenceName"] = "my-chart"
                 }
             }
         }))

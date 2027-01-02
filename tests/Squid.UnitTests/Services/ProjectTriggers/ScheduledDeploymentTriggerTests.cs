@@ -167,6 +167,19 @@ public class ScheduledDeploymentTriggerTests
         await Should.NotThrowAsync(() => handler.ValidateForWriteAsync(definition, default));
     }
 
+    [Fact]
+    public void DeployNewRelease_RequestsExtendedReadBudget_WhilePromotionKeepsDefaultBudget()
+    {
+        var handler = new ScheduledDeploymentTriggerHandler(_data.Object, _history.Object, _packages.Object);
+
+        handler.GetAdditionalReadBudget(Definition(ProjectTriggerActions.DeployNewRelease, """ "channelId":5 """))
+            .ShouldBe(TimeSpan.FromSeconds(70));
+        handler.GetAdditionalReadBudget(Definition(ProjectTriggerActions.DeployLatestRelease, """ "sourceEnvironmentId":4 """))
+            .ShouldBe(TimeSpan.Zero);
+        handler.GetAdditionalReadBudget(Definition(ProjectTriggerActions.DeployLatestReleaseToEnvironment, """ "channelId":5 """))
+            .ShouldBe(TimeSpan.Zero);
+    }
+
     private Task<TriggerEvaluation> DueAsync(ProjectTriggerDefinition definition)
     {
         var handler = new ScheduledDeploymentTriggerHandler(_data.Object, _history.Object, _packages.Object);

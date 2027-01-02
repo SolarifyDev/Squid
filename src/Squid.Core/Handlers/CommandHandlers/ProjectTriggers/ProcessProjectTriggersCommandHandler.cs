@@ -4,7 +4,10 @@ using Squid.Message.Commands.ProjectTriggers;
 
 namespace Squid.Core.Handlers.CommandHandlers.ProjectTriggers;
 
-public sealed class ProcessProjectTriggersCommandHandler(IProjectTriggerDueScanner scanner, IProjectTriggerWorker worker)
+public sealed class ProcessProjectTriggersCommandHandler(
+    IProjectTriggerDueScanner scanner,
+    IProjectTriggerWorker worker,
+    IProjectTriggerRunRetention retention = null)
     : ICommandHandler<ProcessProjectTriggersCommand, ProcessProjectTriggersResponse>
 {
     public async Task<ProcessProjectTriggersResponse> Handle(IReceiveContext<ProcessProjectTriggersCommand> context, CancellationToken cancellationToken)
@@ -17,6 +20,18 @@ public sealed class ProcessProjectTriggersCommandHandler(IProjectTriggerDueScann
         // The first drain may have completed before the scan committed newly discovered versions.
         if (await scan.ConfigureAwait(false) > 0)
             await ProcessRunsAsync(batchSize, cancellationToken).ConfigureAwait(false);
+
+        if (retention != null && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await retention.PurgeExpiredRunsAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                Log.Warning(ex, "Failed to purge expired project trigger runs");
+            }
+        }
 
         return new ProcessProjectTriggersResponse();
     }

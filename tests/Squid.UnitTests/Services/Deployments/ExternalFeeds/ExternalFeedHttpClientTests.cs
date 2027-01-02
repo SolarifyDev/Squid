@@ -75,12 +75,42 @@ public class ExternalFeedHttpClientTests
         ex.Message.ShouldContain("Blocked connection to restricted address");
     }
 
+    // Clash/TUN fake-IP DNS resolves public hostnames to 198.18.0.0/15 (RFC 2544 benchmarking range).
+    // Public hostname connections must be allowed through fake-IP, while literal 198.18.x.x URLs remain blocked.
+    [Fact]
+    public async Task PublicOnlyHandler_AllowsFakeIpDnsForPublicHostname_AndBlocksLiteralFakeIpAddress()
+    {
+        var resolvedHostname = false;
+        using var handler = ExternalFeedHttpClient.CreateHandler(
+            publicOnly: true,
+            resolveDns: (host, _) =>
+            {
+                resolvedHostname = host == "auth.docker.io";
+                return Task.FromResult<IPAddress[]>([IPAddress.Parse("198.18.0.42")]);
+            });
+        handler.UseProxy = false;
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(300) };
+
+        var hostnameEx = await Should.ThrowAsync<Exception>(() =>
+            client.GetAsync("https://auth.docker.io/token"));
+
+        resolvedHostname.ShouldBeTrue();
+        hostnameEx.Message.ShouldNotContain("Blocked connection to restricted address");
+
+        var literalEx = await Should.ThrowAsync<HttpRequestException>(() =>
+            client.GetAsync("https://198.18.0.42/token"));
+
+        literalEx.Message.ShouldContain("Blocked connection to restricted address");
+    }
+
     [Theory]
     [InlineData("http://10.0.1.5:5000/charts/index.yaml", "http://10.0.1.6:8080/mirror/index.yaml", true, true)]
     [InlineData("https://10.0.1.5/charts/index.yaml", "https://192.168.1.9/index.yaml", true, true)]
     [InlineData("http://10.0.1.5/charts/index.yaml", "http://169.254.169.254/latest/meta-data", true, false)]
     [InlineData("http://10.0.1.5/charts/index.yaml", "http://169.254.1.10/index.yaml", true, false)]
     [InlineData("http://10.0.1.5/charts/index.yaml", "http://127.0.0.1:8080/index.yaml", true, false)]
+    [InlineData("http://localhost:8080/charts/index.yaml", "http://10.0.1.5/index.yaml", true, true)]
+    [InlineData("http://127.0.0.1:8080/charts/index.yaml", "http://127.0.0.1:9000/index.yaml", true, true)]
     [InlineData("https://10.0.1.5/charts/index.yaml", "http://10.0.1.6/index.yaml", true, false)]
     [InlineData("https://charts.example.com/index.yaml", "https://10.0.1.5/index.yaml", false, false)]
     [InlineData("https://charts.example.com/index.yaml", "https://cdn.example.net/index.yaml", false, true)]

@@ -495,6 +495,82 @@ public class ProjectTriggerManagementTests() : IntegrationTestBase<ProjectTrigge
             { ProjectId = _project, TriggerId = trigger.Id, Skip = skip, Take = take }, default)));
     }
 
+    [Fact]
+    public async Task ImportedOctopusVersioningPolicy_BlocksCreatePreviewAndEnableUntilOptedIn()
+    {
+        await SeedAsync();
+        await Run<SquidDbContext>(async db =>
+        {
+            var project = await db.Set<Project>().SingleAsync(p => p.Id == _project);
+            project.Json = """{"deploymentSettings":{"hasVersioningStrategy":true}}""";
+            await db.SaveChangesAsync();
+        });
+
+        var createEx = await Should.ThrowAsync<ValidationException>(() => CreateAsync());
+        createEx.Message.ShouldContain("useDefaultReleaseVersioning");
+
+        var previewEx = await Should.ThrowAsync<ValidationException>(() =>
+            Run<IProjectTriggerPreviewService>(s => s.PreviewCreateAsync(new CreateProjectTriggerCommand
+            {
+                SpaceId = _space,
+                ProjectId = _project,
+                Name = "Monitor",
+                TriggerType = TriggerType,
+                ActionType = ActionType,
+                Configuration = JsonSerializer.Deserialize<JsonElement>(Payload)
+            }, default), RegisterCaller));
+        previewEx.Message.ShouldContain("useDefaultReleaseVersioning");
+
+        // Opt-in via useDefaultReleaseVersioning: true allows both preview and create.
+        const string optInPayload = "{\"schemaVersion\":1,\"sourceId\":456,\"useDefaultReleaseVersioning\":true}";
+        var previewResult = await Run<IProjectTriggerPreviewService, ProjectTriggerPreviewResult>(s => s.PreviewCreateAsync(new CreateProjectTriggerCommand
+        {
+            SpaceId = _space,
+            ProjectId = _project,
+            Name = "Monitor Opt-In",
+            TriggerType = TriggerType,
+            ActionType = ActionType,
+            Configuration = JsonSerializer.Deserialize<JsonElement>(optInPayload)
+        }, default), RegisterCaller);
+        previewResult.Preview.Name.ShouldBe("Monitor Opt-In");
+
+        var created = (await Run<IMediator, CreateProjectTriggerResponse>(m => m.SendAsync<CreateProjectTriggerCommand, CreateProjectTriggerResponse>(new()
+        {
+            SpaceId = _space,
+            ProjectId = _project,
+            Name = "Monitor Opt-In",
+            TriggerType = TriggerType,
+            ActionType = ActionType,
+            Configuration = JsonSerializer.Deserialize<JsonElement>(optInPayload)
+        }), RegisterCaller)).Data;
+        created.Id.ShouldBeGreaterThan(0);
+
+        // A pre-existing disabled trigger without opt-in is blocked on Enable too.
+        var disabledId = await Run<SquidDbContext, int>(async db =>
+        {
+            var t = new ProjectTrigger
+            {
+                SpaceId = _space,
+                ProjectId = _project,
+                Name = "Legacy Disabled",
+                TriggerType = TriggerType,
+                ActionType = ActionType,
+                ConfigurationJson = Payload,
+                IsDisabled = true,
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = _actor
+            };
+            db.Add(t);
+            await db.SaveChangesAsync();
+            return t.Id;
+        });
+
+        var enableEx = await Should.ThrowAsync<ValidationException>(() => Management(s => s.EnableAsync(new()
+            { ProjectId = _project, TriggerId = disabledId, ExpectedRevision = 1 }, default)));
+        enableEx.Message.ShouldContain("useDefaultReleaseVersioning");
+    }
+
     private Task<T> Management<T>(Func<IProjectTriggerManagementService, Task<T>> test) =>
         Run<IProjectTriggerManagementService, T>(test, RegisterCaller);
 

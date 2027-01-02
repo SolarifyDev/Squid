@@ -11,6 +11,7 @@ public sealed class GitRepositoryTriggerConfiguration
     internal const int MaxPathFilters = 100;
     public int SchemaVersion { get; set; } = 1;
     public int ChannelId { get; set; }
+    public bool? UseDefaultReleaseVersioning { get; set; }
     public GitRepositoryTriggerRepository[] Repositories { get; set; } = [];
 
     internal static GitRepositoryTriggerConfiguration Read(string json)
@@ -61,7 +62,7 @@ public sealed class GitRepositoryTriggerConfiguration
         return builder.Uri.AbsoluteUri.TrimEnd('/');
     }
 
-    private static readonly HashSet<string> Fields = new(StringComparer.OrdinalIgnoreCase) { "schemaVersion", "channelId", "repositories" };
+    private static readonly HashSet<string> Fields = new(StringComparer.OrdinalIgnoreCase) { "schemaVersion", "channelId", "useDefaultReleaseVersioning", "repositories" };
     private static readonly HashSet<string> RepositoryFields = new(StringComparer.OrdinalIgnoreCase) { "url", "branch", "accountId", "includePaths", "excludePaths" };
 }
 

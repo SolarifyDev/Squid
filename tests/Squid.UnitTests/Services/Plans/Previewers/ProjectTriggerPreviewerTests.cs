@@ -362,6 +362,40 @@ public class ProjectTriggerPreviewerTests
     }
 
     [Fact]
+    public async Task DeferredProjectId_HidesEnvironmentNameWhenCallerLacksEnvironmentView_WhileKeepingTouchedId()
+    {
+        _authorization.Setup(a => a.GetScopeGrantsAsync(
+                It.Is<ResourceScopeRequest>(r => r.Permission == Permission.EnvironmentView), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var command = new CreateProjectTriggerCommand
+        {
+            SpaceId = 1,
+            ProjectId = 0,
+            Name = "Auto deploy secret env",
+            TriggerType = ProjectTriggerTypes.DeploymentTarget,
+            ActionType = ProjectTriggerActions.AutoDeploy,
+            Configuration = JsonSerializer.SerializeToElement(new
+            {
+                schemaVersion = 1,
+                environmentIds = new[] { 20 },
+                shouldRedeploy = false
+            })
+        };
+
+        var preview = new PlanOperationPreviewDto
+        {
+            Deferred = [new PlanIssueDto { Code = PlanIssueCodes.UnresolvedReference, Field = "/projectId" }]
+        };
+
+        var touched = await new CreateProjectTriggerPreviewer(BuildService()).PreviewAsync(command, preview, CancellationToken.None);
+
+        touched.ShouldBe([20]);
+        preview.Details.ShouldAllBe(d => !d.Contains("Production"));
+        preview.Details.ShouldContain(d => d.Contains("#20"));
+    }
+
+    [Fact]
     public void UpdatePreview_SplitsLongBeforeAndAfterSoNewValueIsNeverTruncatedAway()
     {
         var longBefore = new string('a', 380);

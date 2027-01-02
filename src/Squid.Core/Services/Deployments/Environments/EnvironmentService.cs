@@ -5,6 +5,7 @@ using Squid.Core.Services.Deployments.Environments.Exceptions;
 using Squid.Core.Services.Deployments.Runbooks.Exceptions;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Events;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Message.Commands.Deployments.Environment;
 using Squid.Message.Enums.Events;
 using Squid.Message.Events.Deployments.Environment;
@@ -170,6 +171,9 @@ public class EnvironmentService(
                         runbook.AllowedEnvironmentIds = remaining;
                     }
                 }
+
+                await ProjectTriggerReferenceCleanup.HandleEnvironmentsDeletingAsync(
+                    repository, affectedSpaces, deletingIdList, isRelational, ct).ConfigureAwait(false);
             }
 
             await environmentDataProvider.DeleteEnvironmentsAsync(environments, cancellationToken: ct).ConfigureAwait(false);

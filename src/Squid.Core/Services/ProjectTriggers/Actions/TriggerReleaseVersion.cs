@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
 
@@ -10,7 +11,8 @@ internal static class TriggerReleaseVersion
         "#{Octopus.Version.LastMajor}.#{Octopus.Version.LastMinor}.#{Octopus.Version.NextPatch}";
 
     internal static async Task<string> AllocateAsync(
-        ITriggerActionDataProvider dataProvider, Project project, int channelId, string supplied, CancellationToken ct)
+        ITriggerActionDataProvider dataProvider, Project project, int channelId, string supplied, CancellationToken ct,
+        bool useDefaultReleaseVersioning = false)
     {
         // Serialise explicit versions with automatic trigger allocations too. ReleaseService and the database
         // unique index continue to detect collisions with manual releases written outside this lock.
@@ -24,13 +26,54 @@ internal static class TriggerReleaseVersion
             return supplied;
         }
 
-        EnsureDefaultPolicy(project.Json);
-        EnsureDefaultPolicy(project.DeploymentSettingsJson);
+        if (!useDefaultReleaseVersioning)
+        {
+            EnsureDefaultPolicy(project.Json);
+            EnsureDefaultPolicy(project.DeploymentSettingsJson);
+        }
 
         var versions = await dataProvider.GetReleaseVersionsAsync(
             project.SpaceId, project.Id, channelId, ct).ConfigureAwait(false);
 
         return Next(versions);
+    }
+
+    internal static void EnsurePolicy(Project project, ProjectTriggerDefinition definition)
+    {
+        if (project == null || definition == null) return;
+
+        if (definition.ActionType is not (ProjectTriggerActions.CreateRelease or ProjectTriggerActions.DeployNewRelease))
+            return;
+
+        if (ReadUseDefaultReleaseVersioning(definition.ConfigurationJson))
+            return;
+
+        EnsureDefaultPolicy(project.Json);
+        EnsureDefaultPolicy(project.DeploymentSettingsJson);
+    }
+
+    internal static bool ReadUseDefaultReleaseVersioning(string configurationJson)
+    {
+        if (string.IsNullOrWhiteSpace(configurationJson)) return false;
+
+        try
+        {
+            using var document = JsonDocument.Parse(configurationJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+
+            foreach (var prop in document.RootElement.EnumerateObject())
+            {
+                if (prop.Name.Equals("useDefaultReleaseVersioning", StringComparison.OrdinalIgnoreCase)
+                    && prop.Value.ValueKind == JsonValueKind.True)
+                    return true;
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     internal static string Next(IReadOnlyList<string> versions)
@@ -116,12 +159,12 @@ internal static class TriggerReleaseVersion
                 && property.Value.ValueKind != JsonValueKind.Null
                 && !IsDefaultVersioningStrategy(property.Value))
             {
-                throw new TriggerActionRejectedException("Only default release versioning is supported. This project declares a custom versioning strategy that cannot be evaluated.");
+                throw new TriggerActionRejectedException("Only default release versioning is supported. This project declares a custom versioning strategy; set \"useDefaultReleaseVersioning\": true in the trigger configuration to explicitly use Squid's default release numbering.");
             }
         }
 
         if (hasVersioningStrategy && hasDefaultVersioningStrategy != true)
-            throw new TriggerActionRejectedException("Only default release versioning is supported. This imported project declares a custom or unknown versioning strategy that cannot be evaluated.");
+            throw new TriggerActionRejectedException("Only default release versioning is supported. This imported project declares a custom or unknown versioning strategy; set \"useDefaultReleaseVersioning\": true in the trigger configuration to explicitly use Squid's default release numbering.");
     }
 
     internal static bool IsDefaultVersioningStrategy(JsonElement strategy)

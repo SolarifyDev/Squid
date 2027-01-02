@@ -119,28 +119,51 @@ public static class DockerRegistryAuthHelper
             return false;
 
         var host = uri.IdnHost?.Trim('[', ']').TrimEnd('.');
-        if (string.IsNullOrWhiteSpace(host)
-            || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(host))
             return false;
 
         var sameOrigin = registryBaseUri != null && IsSameOrigin(registryBaseUri, uri);
-        var intranetFeed = allowIntranet || (registryBaseUri != null && ExternalFeedHttpClient.IsIntranetLiteral(registryBaseUri));
 
-        if (sameOrigin || intranetFeed)
+        // An exact same-origin token endpoint on the administrator-configured registry feed is always allowed over http/https,
+        // including localhost / 127.0.0.1 registries, while cloud metadata and link-local remain blocked.
+        if (sameOrigin)
+        {
+            if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return !IPAddress.TryParse(host, out var sameOriginAddress)
+                || !RestrictedAddresses.IsRestricted(sameOriginAddress);
+        }
+
+        var loopbackFeed = registryBaseUri != null && ExternalFeedHttpClient.IsLoopbackHost(registryBaseUri);
+        var isLocalhost = string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+
+        if (isLocalhost && !loopbackFeed)
+            return false;
+
+        var intranetFeed = allowIntranet || loopbackFeed || (registryBaseUri != null && ExternalFeedHttpClient.IsIntranetLiteral(registryBaseUri));
+
+        if (intranetFeed)
         {
             if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
                 && !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
                 return false;
 
             // Never downgrade an HTTPS registry to a cleartext HTTP token service on a different origin.
-            if (!sameOrigin && registryBaseUri != null
+            if (registryBaseUri != null
                 && registryBaseUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
                 && uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            return !IPAddress.TryParse(host, out var intranetAddress)
-                || (!RestrictedAddresses.IsLoopback(intranetAddress) && !RestrictedAddresses.IsRestricted(intranetAddress));
+            if (IPAddress.TryParse(host, out var intranetAddress))
+            {
+                if (RestrictedAddresses.IsRestricted(intranetAddress)) return false;
+                if (!loopbackFeed && RestrictedAddresses.IsLoopback(intranetAddress)) return false;
+            }
+
+            return true;
         }
 
         if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))

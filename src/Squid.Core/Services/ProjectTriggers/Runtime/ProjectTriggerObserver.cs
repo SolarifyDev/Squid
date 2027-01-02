@@ -65,7 +65,7 @@ public sealed class ProjectTriggerObserver : IProjectTriggerObserver
             await using var actor = ProjectTriggerExecutionUser.BeginScope(scope, snapshot.Trigger.ExecutionUserId);
             var source = pollingType == null ? null : actor.Resolve<IEnumerable<IProjectTriggerPollingSource>>()
                 .Single(s => s.TriggerType == pollingType && s.SourceKey == key);
-            var budget = source == null ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(20) + source.AdditionalReadBudget;
+            var budget = source == null ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(20) + source.GetAdditionalReadBudget(Definition(snapshot.Trigger));
             if (pollingType != null)
             {
                 // Leave time for cancellation and commit. A crashed poll becomes due again after the lease.

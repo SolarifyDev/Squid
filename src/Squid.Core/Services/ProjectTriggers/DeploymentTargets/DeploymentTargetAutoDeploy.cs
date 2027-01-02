@@ -5,7 +5,11 @@ using Squid.Core.Services.DeploymentExecution.Filtering;
 using Squid.Core.Services.DeploymentExecution.Variables;
 using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Core.Services.Deployments.Snapshots;
+using Squid.Core.Services.OctopusImport;
+using Squid.Core.Services.OctopusImport.Octopus;
+using Squid.Core.Services.OctopusImport.SourceMap;
 using Squid.Core.Services.ProjectTriggers.Actions;
+using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.Deployments.Snapshots;
 using Squid.Message.Models.ProjectTriggers;
 
@@ -64,8 +68,14 @@ public sealed class DeploymentTargetAutoDeploy(
                 IsCatchup = triggerRuns.Any(r => r.DeploymentId == deployment.Id && r.ActionType == ProjectTriggerActions.AutoDeploy)
             };
 
-        var active = await deploymentTasks.Where(item => item.Task.State == TaskState.Pending
-            || item.Task.State == TaskState.Executing || item.Task.State == TaskState.Cancelling || item.Task.State == TaskState.Paused)
+        var now = DateTimeOffset.UtcNow;
+        var importedTaskIds = OctopusImportSourceMapQueries.CreatedDestinationIds(
+            repository.QueryNoTracking<OctopusImportSourceMap>(), OctopusResourceKind.ServerTask);
+        var active = await deploymentTasks.Where(item =>
+                (item.Task.State == TaskState.Pending || item.Task.State == TaskState.Executing
+                 || item.Task.State == TaskState.Cancelling || item.Task.State == TaskState.Paused)
+                && !(item.Task.State == TaskState.Pending && item.Task.QueueTime > now)
+                && !importedTaskIds.Contains(item.Task.Id))
             .ToListAsync(ct).ConfigureAwait(false);
         var catchupExists = active.Any(item => item.IsCatchup
             && (item.Deployment.MachineId == machineId ||
@@ -81,7 +91,9 @@ public sealed class DeploymentTargetAutoDeploy(
 
         if (baseline == null) return new("There is no successful environment deployment to repeat.");
 
-        var latest = await deploymentTasks.Where(item => !item.IsCatchup && item.Deployment.ReleaseId == baseline.ReleaseId)
+        var latest = await deploymentTasks.Where(item => !item.IsCatchup && item.Deployment.ReleaseId == baseline.ReleaseId
+                && (item.Task.State == TaskState.Success || item.Task.State == TaskState.Failed
+                    || item.Task.State == TaskState.Cancelled || item.Task.State == TaskState.TimedOut))
             .OrderByDescending(item => item.Task.CompletedTime ?? item.Deployment.CreatedDate).ThenByDescending(item => item.Deployment.Id)
             .Select(item => new { item.Deployment.MachineId, item.Deployment.Json, item.Task.State })
             .ToListAsync(ct).ConfigureAwait(false);

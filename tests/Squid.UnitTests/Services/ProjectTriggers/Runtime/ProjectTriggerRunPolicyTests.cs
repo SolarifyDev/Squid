@@ -72,4 +72,49 @@ public class ProjectTriggerRunPolicyTests
         run.Reason.ShouldBe("Authorization denied.");
         run.CompletedAt.ShouldBe(Now);
     }
+
+    [Fact]
+    public void EquivalentConfigurationFormattingEdit_DoesNotSkipPendingRun_WhileExecutionRevisionChangeDoes()
+    {
+        var original = new ProjectTrigger
+        {
+            Id = 1,
+            IsDisabled = false,
+            IsDeleted = false,
+            TriggerType = ProjectTriggerTypes.ExternalFeed,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            Revision = 2,
+            ExecutionRevision = 2,
+            ExecutionUserId = 7,
+            ConfigurationJson = """{ "schemaVersion": 1, "channelId": 5, "sources": [ { "actionName": "Deploy", "packageReferenceName": "web" } ] }"""
+        };
+        var reformatted = new ProjectTrigger
+        {
+            Id = 1,
+            IsDisabled = false,
+            IsDeleted = false,
+            TriggerType = ProjectTriggerTypes.ExternalFeed,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            Revision = 3,
+            ExecutionRevision = 2,
+            ExecutionUserId = 7,
+            ConfigurationJson = """{"schemaVersion":1,"channelId":5,"sources":[{"actionName":"Deploy","packageReferenceName":"web"}]}"""
+        };
+        var run = new ProjectTriggerRun
+        {
+            TriggerId = 1,
+            TriggerType = ProjectTriggerTypes.ExternalFeed,
+            ActionType = ProjectTriggerActions.CreateRelease,
+            Revision = 2,
+            ExecutionUserId = 7,
+            ConfigurationJson = original.ConfigurationJson
+        };
+
+        ProjectTriggerRunPolicy.InactiveReason(reformatted, run).ShouldBeNull();
+        ProjectTriggerRunPolicy.SameExecution(original, reformatted).ShouldBeTrue();
+
+        reformatted.ExecutionRevision = 3;
+        ProjectTriggerRunPolicy.InactiveReason(reformatted, run).ShouldNotBeNull();
+        ProjectTriggerRunPolicy.SameExecution(original, reformatted).ShouldBeFalse();
+    }
 }

@@ -25,6 +25,8 @@ public sealed class ScheduledDeploymentTriggerHandler(
 
     public string TriggerType => ProjectTriggerTypes.Scheduled;
     public string SourceKey => ScheduleSourceKey;
+    public TimeSpan GetAdditionalReadBudget(ProjectTriggerDefinition definition) =>
+        definition.ActionType == ProjectTriggerActions.DeployNewRelease ? TimeSpan.FromSeconds(70) : TimeSpan.Zero;
     public IReadOnlyList<string> ActionTypes { get; } =
     [
         ProjectTriggerActions.DeployLatestRelease, ProjectTriggerActions.DeployNewRelease,
@@ -41,7 +43,7 @@ public sealed class ScheduledDeploymentTriggerHandler(
 
         switch (definition.ActionType)
         {
-            case ProjectTriggerActions.DeployLatestRelease when config.SourceEnvironmentId is > 0:
+            case ProjectTriggerActions.DeployLatestRelease when config.SourceEnvironmentId is > 0 && config.UseDefaultReleaseVersioning == null:
                 break;
             case ProjectTriggerActions.DeployNewRelease when config.ChannelId.HasValue
                 && config.SourceEnvironmentId == null && config.ShouldRedeploy == null:
@@ -49,7 +51,7 @@ public sealed class ScheduledDeploymentTriggerHandler(
                         config.ChannelId.Value, config.DestinationEnvironmentId, ct).ConfigureAwait(false))
                     throw new ProjectTriggerConfigurationException("Select an environment in the first phase of the channel lifecycle.");
                 break;
-            case ProjectTriggerActions.DeployLatestReleaseToEnvironment when config.ChannelId.HasValue && config.SourceEnvironmentId == null:
+            case ProjectTriggerActions.DeployLatestReleaseToEnvironment when config.ChannelId.HasValue && config.SourceEnvironmentId == null && config.UseDefaultReleaseVersioning == null:
                 if (!await data.IsFirstPhaseEnvironmentAsync(definition.SpaceId, definition.ProjectId,
                         config.ChannelId.Value, config.DestinationEnvironmentId, ct).ConfigureAwait(false))
                     throw new ProjectTriggerConfigurationException("Select an environment in the first phase of the channel lifecycle.");

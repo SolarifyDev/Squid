@@ -10,6 +10,7 @@ public sealed class ScheduledDeploymentTriggerConfiguration
     public int? SourceEnvironmentId { get; init; }
     public int DestinationEnvironmentId { get; init; }
     public bool? ShouldRedeploy { get; init; }
+    public bool? UseDefaultReleaseVersioning { get; init; }
     public string TimeZoneId { get; init; }
     public DeploymentTriggerSchedule Schedule { get; init; }
 }

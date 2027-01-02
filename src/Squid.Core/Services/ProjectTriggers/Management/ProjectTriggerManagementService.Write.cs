@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentValidation;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Authorization.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Message.Commands.ProjectTriggers;
 using Squid.Message.Enums;
@@ -29,7 +30,7 @@ public sealed partial class ProjectTriggerManagementService
     {
         var project = await ProjectAsync(command, Permission.ProjectEdit, ct).ConfigureAwait(false);
         var definition = Definition(project, command);
-        var resources = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+        var resources = await EnsureExecutableAsync(project, definition, ct).ConfigureAwait(false);
 
         return (definition, resources);
     }
@@ -45,7 +46,7 @@ public sealed partial class ProjectTriggerManagementService
 
         var definition = Definition(project, command);
 
-        await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+        await EnsureExecutableAsync(project, definition, ct).ConfigureAwait(false);
 
         var executionChanged = trigger.TriggerType != definition.TriggerType
             || trigger.ActionType != definition.ActionType
@@ -64,11 +65,12 @@ public sealed partial class ProjectTriggerManagementService
 
     public async Task<ProjectTriggerChangeDto> EnableAsync(EnableProjectTriggerCommand command, CancellationToken ct)
     {
-        var trigger = await LoadRevisionAsync(command, ct).ConfigureAwait(false);
+        var project = await ProjectAsync(command, Permission.ProjectEdit, ct).ConfigureAwait(false);
+        var trigger = await LoadRevisionAsync(project, command.TriggerId, command.ExpectedRevision, ct).ConfigureAwait(false);
         var definition = new ProjectTriggerDefinition(
             trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
 
-        await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+        await EnsureExecutableAsync(project, definition, ct).ConfigureAwait(false);
 
         if (!trigger.IsDisabled) return Change(trigger);
 
@@ -145,11 +147,20 @@ public sealed partial class ProjectTriggerManagementService
         return trigger;
     }
 
-    private async Task<TriggerResourceScope> EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    private async Task<TriggerResourceScope> EnsureExecutableAsync(Project project, ProjectTriggerDefinition definition, CancellationToken ct)
     {
         var resources = await ValidatedScopeAsync(definition, ct).ConfigureAwait(false);
 
         await _access.EnsureActionAsync(UserId, definition, resources, ct).ConfigureAwait(false);
+
+        try
+        {
+            TriggerReleaseVersion.EnsurePolicy(project, definition);
+        }
+        catch (TriggerActionRejectedException ex)
+        {
+            throw new ValidationException(ex.Message);
+        }
 
         if (_registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator)
         {

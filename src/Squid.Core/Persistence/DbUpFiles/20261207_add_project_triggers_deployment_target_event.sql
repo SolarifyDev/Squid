@@ -79,7 +79,20 @@ BEGIN
         'isDisabled', NEW.is_disabled)
     FROM project_trigger
     WHERE space_id = NEW.space_id AND trigger_type = 'DeploymentTarget' AND action_type = 'AutoDeploy'
-        AND NOT is_disabled AND NOT is_deleted;
+        AND NOT is_disabled AND NOT is_deleted
+        AND (
+            CASE
+                WHEN configuration_json->'eventCategories' IS NULL
+                     OR jsonb_typeof(configuration_json->'eventCategories') <> 'array'
+                     OR jsonb_array_length(configuration_json->'eventCategories') = 0
+                THEN event_categories && ARRAY['MachineEnabled', 'MachineFoundHealthy', 'MachineFoundWithWarnings']::text[]
+                ELSE EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements_text(configuration_json->'eventCategories') AS cfg(cat)
+                    WHERE cfg.cat = ANY(event_categories)
+                )
+            END
+        );
 
     RETURN NEW;
 END;

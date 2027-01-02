@@ -144,7 +144,8 @@ public sealed class TriggerBusinessActions : ITriggerBusinessActions
         }
 
         var version = await TriggerReleaseVersion.AllocateAsync(
-            _dataProvider, project, channelId, plan.Version, ct).ConfigureAwait(false);
+            _dataProvider, project, channelId, plan.Version, ct,
+            useDefaultReleaseVersioning: TriggerReleaseVersion.ReadUseDefaultReleaseVersioning(definition.ConfigurationJson)).ConfigureAwait(false);
 
         var created = await _releases.CreateReleaseAsync(new CreateReleaseCommand
         {

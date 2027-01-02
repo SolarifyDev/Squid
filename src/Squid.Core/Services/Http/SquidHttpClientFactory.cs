@@ -49,18 +49,42 @@ public static class ExternalFeedHttpClient
         return candidate.AddressFamily == AddressFamily.InterNetworkV6 && (candidate.GetAddressBytes()[0] & 0xFE) == 0xFC;
     }
 
+    internal static bool IsLoopbackHost(Uri uri)
+    {
+        if (uri == null || !uri.IsAbsoluteUri) return false;
+
+        var host = NormalizeHost(uri.IdnHost);
+        if (string.IsNullOrWhiteSpace(host)) return false;
+
+        return IsLocalhostName(host)
+            || (IPAddress.TryParse(host, out var literal) && RestrictedAddresses.IsLoopback(literal));
+    }
+
+    internal static bool IsFakeIpAddress(IPAddress address)
+    {
+        if (address == null) return false;
+
+        var candidate = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+        // RFC 2544 benchmarking range (198.18.0.0/15), commonly returned by Clash/Mihomo/TUN fake-IP DNS proxies.
+        return candidate.AddressFamily == AddressFamily.InterNetwork
+            && candidate.GetAddressBytes() is [198, 18 or 19, ..];
+    }
+
     internal static bool IsIntranetLiteral(Uri uri) =>
         uri != null
-        && IPAddress.TryParse(NormalizeHost(uri.IdnHost), out var address)
-        && IsIntranetAddress(address);
+        && (IsLoopbackHost(uri)
+            || (IPAddress.TryParse(NormalizeHost(uri.IdnHost), out var address) && IsIntranetAddress(address)));
 
     internal static async Task<bool> IsIntranetHostAsync(
         Uri uri, CancellationToken ct, Func<string, CancellationToken, Task<IPAddress[]>> resolveDns = null)
     {
         if (uri == null || !uri.IsAbsoluteUri) return false;
 
+        if (IsLoopbackHost(uri)) return true;
+
         var host = NormalizeHost(uri.IdnHost);
-        if (string.IsNullOrWhiteSpace(host) || IsLocalhostName(host)) return false;
+        if (string.IsNullOrWhiteSpace(host)) return false;
 
         if (IPAddress.TryParse(host, out var literal))
             return IsIntranetAddress(literal);
@@ -146,7 +170,8 @@ public static class ExternalFeedHttpClient
             return false;
 
         var sameHost = IsSameHost(initialUri, nextUri);
-        var requirePublic = publicOnly || (!allowIntranet && !sameHost);
+        var loopbackOrigin = IsLoopbackHost(initialUri);
+        var requirePublic = publicOnly || (!allowIntranet && !sameHost && !loopbackOrigin);
 
         if (requirePublic)
         {
@@ -156,13 +181,13 @@ public static class ExternalFeedHttpClient
             return !IPAddress.TryParse(host, out var publicCandidate) || RestrictedAddresses.IsPublic(publicCandidate);
         }
 
-        if (!sameHost && IsLocalhostName(host))
+        if (!sameHost && !loopbackOrigin && IsLocalhostName(host))
             return false;
 
         if (IPAddress.TryParse(host, out var candidate))
         {
             if (RestrictedAddresses.IsRestricted(candidate)) return false;
-            if (!sameHost && RestrictedAddresses.IsLoopback(candidate)) return false;
+            if (!sameHost && !loopbackOrigin && RestrictedAddresses.IsLoopback(candidate)) return false;
         }
 
         return true;
@@ -293,10 +318,12 @@ public static class ExternalFeedHttpClient
             return await ConnectToAddressesAsync(proxyAddresses, endPoint, ct).ConfigureAwait(false);
         }
 
+        var normalizedHost = NormalizeHost(endPoint.Host);
+        var isLiteralIp = IPAddress.TryParse(normalizedHost, out _);
         var addresses = await ResolveAddressesAsync(endPoint.Host, resolveDns, ct).ConfigureAwait(false);
 
         var allowed = addresses.Where(address => publicOnly
-            ? RestrictedAddresses.IsPublic(address)
+            ? RestrictedAddresses.IsPublic(address) || (!isLiteralIp && IsFakeIpAddress(address))
             : !RestrictedAddresses.IsRestricted(address)).ToArray();
 
         if (allowed.Length == 0)

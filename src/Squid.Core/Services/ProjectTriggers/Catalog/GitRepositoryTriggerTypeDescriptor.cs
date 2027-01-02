@@ -96,6 +96,14 @@ public sealed class GitRepositoryTriggerTypeDescriptor : IProjectTriggerTypeDesc
                         Type = "string[]",
                         Default = "[]",
                         Help = "Relative Git glob patterns to exclude from triggering."
+                    },
+                    new ProjectTriggerConfigFieldSpec
+                    {
+                        Path = "useDefaultReleaseVersioning",
+                        Type = "boolean",
+                        Required = ProjectTriggerFieldRequirement.Optional,
+                        Default = "false",
+                        Help = "Set to true to explicitly opt into Squid's default numeric patch-increment versioning on a project imported with an Octopus versioning strategy."
                     }
                 ],
                 ConfigurationSchema = BuildSchema(),
@@ -112,6 +120,7 @@ public sealed class GitRepositoryTriggerTypeDescriptor : IProjectTriggerTypeDesc
         {
             ["schemaVersion"] = new JsonObject { ["type"] = "integer", ["enum"] = new JsonArray(1) },
             ["channelId"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 },
+            ["useDefaultReleaseVersioning"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
             ["repositories"] = new JsonObject
             {
                 ["type"] = "array",

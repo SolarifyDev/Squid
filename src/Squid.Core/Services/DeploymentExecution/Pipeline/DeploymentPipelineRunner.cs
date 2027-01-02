@@ -93,8 +93,23 @@ public sealed class DeploymentPipelineRunner(IEnumerable<IDeploymentPipelinePhas
 
         var paused = task.State == TaskState.Paused && (resume || task.ResumeOnRedelivery);
 
-        await serverTaskDataProvider.RunWithTriggerTaskLockAsync(serverTaskId, waitForOwner: paused,
-            () => DeliverOwnedTaskAsync(serverTaskId, resume, paused ? task.DataVersion : null, ct), ct).ConfigureAwait(false);
+        try
+        {
+            await serverTaskDataProvider.RunWithTriggerTaskLockAsync(serverTaskId, waitForOwner: paused,
+                () => DeliverOwnedTaskAsync(serverTaskId, resume, paused ? task.DataVersion : null, ct), ct).ConfigureAwait(false);
+        }
+        catch (DeploymentRequeueUnavailableException) when (paused && !ct.IsCancellationRequested)
+        {
+            // A departed node's PostgreSQL session lock can outlive the 15s wait until TCP keepalive clears it.
+            // Reschedule the resume delivery while the task is still at this paused version instead of exhausting Hangfire retries.
+            var latest = await serverTaskDataProvider.GetServerTaskByIdNoTrackingAsync(serverTaskId, ct).ConfigureAwait(false);
+
+            if (latest == null || !latest.DataVersion.AsSpan().SequenceEqual(task.DataVersion))
+                return;
+
+            Log.Information("[Deploy] Task {TaskId} trigger execution lock is still held by previous owner; rescheduling delivery", serverTaskId);
+            await RequeueAsync(serverTaskId, resume, requireJob: true, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task DeliverOwnedTaskAsync(int taskId, bool resume, byte[] pausedVersion, CancellationToken ct)

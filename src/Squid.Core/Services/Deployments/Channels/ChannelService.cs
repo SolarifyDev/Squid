@@ -1,5 +1,8 @@
+using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
+using Squid.Core.Services.Common;
 using Squid.Core.Services.Deployments.Channels.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Management;
 using Squid.Core.Services.Spaces;
 using Squid.Message.Commands.Deployments.Channel;
 using Squid.Message.Enums;
@@ -30,12 +33,21 @@ public class ChannelService : IChannelService
     private readonly IMapper _mapper;
     private readonly IChannelDataProvider _channelDataProvider;
     private readonly ISpaceReferenceValidator _spaceReferences;
+    private readonly IRepository _repository;
+    private readonly IGenericDataProvider _genericDataProvider;
 
-    public ChannelService(IMapper mapper, IChannelDataProvider channelDataProvider, ISpaceReferenceValidator spaceReferences)
+    public ChannelService(
+        IMapper mapper,
+        IChannelDataProvider channelDataProvider,
+        ISpaceReferenceValidator spaceReferences,
+        IRepository repository = null,
+        IGenericDataProvider genericDataProvider = null)
     {
         _mapper = mapper;
         _channelDataProvider = channelDataProvider;
         _spaceReferences = spaceReferences;
+        _repository = repository;
+        _genericDataProvider = genericDataProvider;
     }
     
     public async Task<ChannelCreatedEvent> CreateChannelAsync(CreateChannelCommand command, CancellationToken cancellationToken)
@@ -64,9 +76,30 @@ public class ChannelService : IChannelService
 
     public async Task<ChannelDeletedEvent> DeleteChannelsAsync(DeleteChannelsCommand command, CancellationToken cancellationToken)
     {
-        var channels = await _channelDataProvider.GetChannelsAsync(command.Ids, cancellationToken).ConfigureAwait(false);
-        
-        await _channelDataProvider.DeleteChannelsAsync(channels, cancellationToken: cancellationToken).ConfigureAwait(false);
+        List<Channel> channels = [];
+
+        async Task DeleteChannelsCoreAsync(CancellationToken ct)
+        {
+            channels = await _channelDataProvider.GetChannelsAsync(command.Ids, ct).ConfigureAwait(false);
+
+            if (channels.Count == 0) return;
+
+            if (_repository != null)
+            {
+                var spaceIds = channels.Select(c => c.SpaceId).Distinct().ToList();
+                var deletingIds = channels.Select(c => c.Id).ToList();
+
+                await ProjectTriggerReferenceCleanup.EnsureChannelsNotReferencedAsync(
+                    _repository, spaceIds, deletingIds, ct).ConfigureAwait(false);
+            }
+
+            await _channelDataProvider.DeleteChannelsAsync(channels, cancellationToken: ct).ConfigureAwait(false);
+        }
+
+        if (_repository != null && _genericDataProvider != null)
+            await _genericDataProvider.ExecuteInTransactionAsync(DeleteChannelsCoreAsync, cancellationToken).ConfigureAwait(false);
+        else
+            await DeleteChannelsCoreAsync(cancellationToken).ConfigureAwait(false);
 
         return new ChannelDeletedEvent
         {

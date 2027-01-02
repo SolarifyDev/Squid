@@ -337,6 +337,8 @@ public class RunbookConcurrencyAndTxTests
             .Returns(Array.Empty<ServerTaskEntity>().AsQueryable().BuildMock());
         repository.Setup(r => r.Query<Runbook>(It.IsAny<Expression<Func<Runbook, bool>>>()))
             .Returns(new[] { runbook }.AsQueryable().BuildMock());
+        repository.Setup(r => r.Query<ProjectTrigger>(It.IsAny<Expression<Func<ProjectTrigger, bool>>>()))
+            .Returns(Array.Empty<ProjectTrigger>().AsQueryable().BuildMock());
 
         var genericDataProvider = new Mock<IGenericDataProvider>();
         genericDataProvider.Setup(g => g.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))

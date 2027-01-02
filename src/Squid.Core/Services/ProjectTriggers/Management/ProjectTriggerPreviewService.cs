@@ -11,6 +11,7 @@ using Squid.Core.Services.Authorization.Exceptions;
 using Squid.Core.Services.Authorization.Scopes;
 using Squid.Core.Services.Identity;
 using Squid.Core.Services.Plans;
+using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.GitRepositories;
@@ -56,7 +57,7 @@ public sealed class ProjectTriggerPreviewService(
     {
         var project = await access.EnsureProjectAsync(UserId, command.ProjectId, command.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
         var definition = ProjectTriggerDefinitionValidator.BuildDefinition(project, command);
-        var scope = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+        var scope = await EnsureExecutableAsync(project, definition, ct).ConfigureAwait(false);
 
         return await BuildPreviewAsync(
             operation: "Create",
@@ -84,7 +85,7 @@ public sealed class ProjectTriggerPreviewService(
             throw new ValidationException("The stored trigger type and action are not available for editing.");
 
         var definition = ProjectTriggerDefinitionValidator.BuildDefinition(project, command);
-        var scope = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+        var scope = await EnsureExecutableAsync(project, definition, ct).ConfigureAwait(false);
 
         var storedDefinition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
         var storedScope = await TryValidateScopeAsync(storedDefinition, ct).ConfigureAwait(false);
@@ -112,7 +113,7 @@ public sealed class ProjectTriggerPreviewService(
         var project = await access.EnsureProjectAsync(UserId, command.ProjectId, command.SpaceId, Permission.ProjectEdit, ct).ConfigureAwait(false);
         var trigger = await LoadRevisionAsync(project, command.TriggerId, command.ExpectedRevision, ct).ConfigureAwait(false);
         var definition = new ProjectTriggerDefinition(trigger.ProjectId, trigger.SpaceId, trigger.TriggerType, trigger.ActionType, trigger.ConfigurationJson);
-        var scope = await EnsureExecutableAsync(definition, ct).ConfigureAwait(false);
+        var scope = await EnsureExecutableAsync(project, definition, ct).ConfigureAwait(false);
 
         return await BuildPreviewAsync(
             operation: "Enable",
@@ -253,8 +254,11 @@ public sealed class ProjectTriggerPreviewService(
         var envIdsToName = new List<int>();
         if (concrete.SourceEnvironmentId is int sId) envIdsToName.Add(sId);
         envIdsToName.AddRange(concrete.DestinationEnvironmentIds);
-        var envNames = spaceId > 0 && envIdsToName.Count > 0
-            ? await data.GetEnvironmentNamesAsync(envIdsToName, spaceId, ct).ConfigureAwait(false)
+        var readableEnvIds = spaceId > 0 && envIdsToName.Count > 0
+            ? await FilterReadableEnvironmentIdsAsync(spaceId, project, envIdsToName.Distinct().ToList(), ct).ConfigureAwait(false)
+            : [];
+        var envNames = spaceId > 0 && readableEnvIds.Count > 0
+            ? await data.GetEnvironmentNamesAsync(readableEnvIds, spaceId, ct).ConfigureAwait(false)
             : new Dictionary<int, string>();
 
         var channelName = project != null && concrete.ChannelId is int chId
@@ -507,11 +511,20 @@ public sealed class ProjectTriggerPreviewService(
         return trigger;
     }
 
-    private async Task<TriggerResourceScope> EnsureExecutableAsync(ProjectTriggerDefinition definition, CancellationToken ct)
+    private async Task<TriggerResourceScope> EnsureExecutableAsync(Project project, ProjectTriggerDefinition definition, CancellationToken ct)
     {
         var scope = await ProjectTriggerDefinitionValidator.ValidateScopeAsync(registry, definition, ct).ConfigureAwait(false);
 
         await access.EnsureActionAsync(UserId, definition, scope, ct).ConfigureAwait(false);
+
+        try
+        {
+            TriggerReleaseVersion.EnsurePolicy(project, definition);
+        }
+        catch (TriggerActionRejectedException ex)
+        {
+            throw new ValidationException(ex.Message);
+        }
 
         if (registry.Resolve(definition.TriggerType, definition.ActionType) is IProjectTriggerWriteValidator validator)
         {
@@ -841,6 +854,37 @@ public sealed class ProjectTriggerPreviewService(
         }
 
         return ids.Order().ToList();
+    }
+
+    private async Task<List<int>> FilterReadableEnvironmentIdsAsync(
+        int spaceId, Project project, IReadOnlyList<int> environmentIds, CancellationToken ct)
+    {
+        if (environmentIds.Count == 0) return [];
+
+        var grants = await authorization.GetScopeGrantsAsync(new ResourceScopeRequest
+        {
+            UserId = UserId,
+            SpaceId = spaceId,
+            Permission = Permission.EnvironmentView
+        }, ct).ConfigureAwait(false);
+
+        if (grants.Count == 0) return [];
+
+        if (project != null)
+        {
+            var grantSets = new List<PermissionGrants> { new(Permission.EnvironmentView, grants) };
+            var targets = environmentIds
+                .Select(envId => new ResourceScopeTarget(project.Id, project.ProjectGroupId, envId))
+                .ToList();
+            var accessLevels = await projectAccess.GetLevelsAsync(grantSets, targets, ct).ConfigureAwait(false);
+
+            return environmentIds.Where(envId =>
+                ResourceScopeRules.Covers(grants, [new ResourceScopeTarget(project.Id, project.ProjectGroupId, envId)], accessLevels)).ToList();
+        }
+
+        // When projectId is deferred, allow naming only environments covered by a space-wide or environment-matching EnvironmentView grant.
+        return environmentIds.Where(envId =>
+            grants.Any(g => g.EnvironmentIds.Count == 0 || g.EnvironmentIds.Contains(envId))).ToList();
     }
 
     private async Task<IEnumerable<int>> FilterAuthorizedEnvironmentsAsync(

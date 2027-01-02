@@ -2,9 +2,18 @@ using System.Threading;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using Squid.Core.Persistence.Entities.Account;
+using Squid.Core.Services.Deployments.Channels;
+using Squid.Core.Services.Deployments.Environments;
 using Squid.Core.Services.Deployments.ExternalFeeds;
 using Squid.Core.Services.Deployments.ExternalFeeds.PackageVersion;
+using Squid.Core.Services.Deployments.Project;
 using Squid.Core.Services.Identity;
+using Squid.Core.Services.OctopusImport.Octopus;
+using Squid.Core.Services.OctopusImport.SourceMap;
+using Squid.Message.Commands.Deployments.Channel;
+using Squid.Message.Commands.Deployments.Environment;
+using Squid.Message.Commands.Deployments.Project;
+using Squid.Message.Models.Deployments.Project;
 using Squid.Message.Requests.Deployments.ExternalFeed;
 using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
@@ -14,6 +23,7 @@ using Squid.Message.Constants;
 using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
+using Squid.Core.Services.ProjectTriggers.Exceptions;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Core.Services.Deployments.ServerTask;
@@ -584,6 +594,251 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
             occurrence.Action.ShouldBeNull();
             occurrence.SkipReason.ShouldContain("already active");
         });
+    }
+
+    [Fact]
+    public async Task ReEnablingDisabledProject_ResetsScheduledTriggerState_SoMissedScheduleDoesNotCatchUp()
+    {
+        var seed = await SeedProjectAsync();
+        var thirtyDaysAgo = DateTimeOffset.UtcNow.AddDays(-30);
+        var configJson = $$"""{"schemaVersion":1,"channelId":{{seed.ChannelId}},"destinationEnvironmentId":{{seed.EnvironmentId}},"timeZoneId":"UTC","schedule":{"type":"Daily","daysOfWeek":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],"interval":"Once","startTime":"02:00"} }""";
+
+        var triggerId = await Run<SquidDbContext, int>(async db =>
+        {
+            var project = await db.Set<Project>().SingleAsync(p => p.Id == seed.ProjectId);
+            project.IsDisabled = true;
+            var trigger = new ProjectTrigger
+            {
+                SpaceId = 1,
+                ProjectId = seed.ProjectId,
+                Name = "Nightly",
+                TriggerType = ProjectTriggerTypes.Scheduled,
+                ActionType = ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+                ConfigurationJson = configJson,
+                IsDisabled = false,
+                IsDeleted = false,
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = 1
+            };
+            db.Add(trigger);
+            await db.SaveChangesAsync();
+
+            db.Add(new ProjectTriggerState
+            {
+                TriggerId = trigger.Id,
+                SourceKey = "schedule",
+                Cursor = thirtyDaysAgo.ToString("O"),
+                NextDueAt = thirtyDaysAgo,
+                LastCheckedAt = thirtyDaysAgo,
+                LastOutcome = "Checked"
+            });
+            await db.SaveChangesAsync();
+            return trigger.Id;
+        });
+
+        var beforeReEnable = DateTimeOffset.UtcNow;
+
+        await Run<SquidDbContext, IProjectService>(async (db, projectService) =>
+        {
+            var project = await db.Set<Project>().AsNoTracking().SingleAsync(p => p.Id == seed.ProjectId);
+            await projectService.UpdateProjectAsync(new UpdateProjectCommand
+            {
+                Id = project.Id,
+                Project = new CreateOrUpdateProjectModel
+                {
+                    SpaceId = project.SpaceId,
+                    Name = project.Name,
+                    Slug = project.Slug,
+                    ProjectGroupId = project.ProjectGroupId,
+                    LifecycleId = project.LifecycleId,
+                    Json = project.Json,
+                    IsDisabled = false
+                }
+            }, default);
+        });
+
+        await Run<SquidDbContext, ScheduledDeploymentTriggerHandler>(async (db, handler) =>
+        {
+            var state = await db.Set<ProjectTriggerState>().AsNoTracking().SingleAsync(s => s.TriggerId == triggerId);
+            state.NextDueAt.ShouldNotBeNull();
+            state.NextDueAt.Value.ShouldBeGreaterThan(beforeReEnable);
+            DateTimeOffset.Parse(state.Cursor).ShouldBeGreaterThanOrEqualTo(beforeReEnable);
+
+            var definition = new ProjectTriggerDefinition(seed.ProjectId, 1, ProjectTriggerTypes.Scheduled,
+                ProjectTriggerActions.DeployLatestReleaseToEnvironment, configJson);
+            var eval = await handler.EvaluateAsync(definition, new TriggerObservation("schedule", "{}", DateTimeOffset.UtcNow), state.Cursor, default);
+            eval.Occurrences.ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task FutureScheduledPendingAndImportedOctopusTasks_AreExcludedFromActiveDeploymentChecks()
+    {
+        var seed = await SeedProjectAsync();
+        var (releaseId, machine2Id) = await Run<SquidDbContext, (int, int)>(async db =>
+        {
+            var builder = new TestDataBuilder(new EfRepository(db), db);
+            var m2 = await builder.CreateMachineAsync(seed.EnvironmentId, "web-2", "web-2", """{"CommunicationStyle":"KubernetesApi"}""");
+            m2.HealthStatus = MachineHealthStatus.Healthy;
+
+            var release = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0.0");
+            var project = await db.Set<Project>().SingleAsync(p => p.Id == seed.ProjectId);
+            var snapshots = CurrentScope.Resolve<IDeploymentSnapshotService>();
+            var processSnapshot = await snapshots.SnapshotProcessFromIdAsync(project.DeploymentProcessId);
+            var varSnapshot = await snapshots.SnapshotVariableSetFromIdsAsync([project.VariableSetId]);
+
+            // Successful baseline deployment on seed.MachineId.
+            var baselineTask = await builder.CreateServerTaskAsync();
+            baselineTask.ProjectId = seed.ProjectId;
+            baselineTask.EnvironmentId = seed.EnvironmentId;
+            baselineTask.CompletedTime = DateTimeOffset.UtcNow.AddMinutes(-10);
+            var baselineDep = await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, release.Id, baselineTask.Id, seed.ChannelId);
+            baselineDep.ProcessSnapshotId = processSnapshot.Id;
+            baselineDep.VariableSetSnapshotId = varSnapshot.Id;
+            baselineDep.DeployedToMachineIds = $"[{seed.MachineId}]";
+            baselineDep.Json = System.Text.Json.JsonSerializer.Serialize(new { ReleaseId = release.Id, EnvironmentId = seed.EnvironmentId });
+            await builder.CreateDeploymentCompletionAsync(baselineDep.Id, completedTime: baselineTask.CompletedTime);
+
+            // 1) Future-scheduled Pending deployment (QueueTime 7 days in the future).
+            var futureTask = await builder.CreateServerTaskAsync(state: TaskState.Pending);
+            futureTask.ProjectId = seed.ProjectId;
+            futureTask.EnvironmentId = seed.EnvironmentId;
+            futureTask.QueueTime = DateTimeOffset.UtcNow.AddDays(7);
+            await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, release.Id, futureTask.Id, seed.ChannelId);
+
+            // 2) Imported Octopus Executing task (never executes on Squid).
+            var importedTask = await builder.CreateServerTaskAsync(state: TaskState.Executing);
+            importedTask.ProjectId = seed.ProjectId;
+            importedTask.EnvironmentId = seed.EnvironmentId;
+            await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, release.Id, importedTask.Id, seed.ChannelId);
+            db.Add(new OctopusImportSourceMap
+            {
+                SpaceId = 1,
+                SourceType = nameof(OctopusResourceKind.ServerTask),
+                SourceId = "ServerTasks-999",
+                DestinationId = importedTask.Id,
+                OutcomeState = OctopusImportSourceMapQueries.CreatedOutcome,
+                Fingerprint = "fp",
+                DetailFingerprint = "dfp",
+                CreatedDate = DateTimeOffset.UtcNow,
+                LastModifiedDate = DateTimeOffset.UtcNow
+            });
+
+            await db.SaveChangesAsync();
+            return (release.Id, m2.Id);
+        });
+
+        await Run<SquidDbContext, ITriggerActionDataProvider, IDeploymentTargetAutoDeploy>(async (db, data, autoDeploy) =>
+        {
+            (await data.HasActiveDeploymentAsync(1, seed.ProjectId, seed.EnvironmentId, releaseId, default)).ShouldBeFalse();
+
+            var definition = new ProjectTriggerDefinition(seed.ProjectId, 1, ProjectTriggerTypes.DeploymentTarget,
+                ProjectTriggerActions.AutoDeploy, $$"""{"schemaVersion":1,"environmentIds":[{{seed.EnvironmentId}}],"shouldRedeploy":false}""");
+            var plan = new TriggerActionPlan
+            {
+                EnvironmentId = seed.EnvironmentId,
+                MachineAvailabilityEventId = 200,
+                SpecificMachineIds = [machine2Id]
+            };
+
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var decision = await autoDeploy.PrepareAsync(definition, new ProjectTriggerRun { ObservedAt = DateTimeOffset.UtcNow }, plan, default);
+            decision.ShouldBeNull();
+            plan.ReleaseId.ShouldBe(releaseId);
+            await tx.CommitAsync();
+        });
+    }
+
+    [Fact]
+    public async Task LegacyImportedVersioningStrategy_RejectsByDefaultAndAllowsExplicitUseDefaultReleaseVersioning()
+    {
+        var seed = await SeedProjectAsync();
+        await Run<SquidDbContext>(async db =>
+        {
+            var project = await db.Set<Project>().SingleAsync(p => p.Id == seed.ProjectId);
+            project.Json = """{"deploymentSettings":{"hasVersioningStrategy":true}}""";
+            await db.SaveChangesAsync();
+        });
+
+        var rejectedDefinition = new ProjectTriggerDefinition(seed.ProjectId, 1, ProjectTriggerTypes.ExternalFeed,
+            ProjectTriggerActions.CreateRelease, """{"schemaVersion":1}""");
+        var ex = await Should.ThrowAsync<TriggerActionRejectedException>(() =>
+            ExecuteAsync(rejectedDefinition, new TriggerActionPlan { ChannelId = seed.ChannelId }));
+        ex.Message.ShouldContain("useDefaultReleaseVersioning");
+
+        var optInDefinition = new ProjectTriggerDefinition(seed.ProjectId, 1, ProjectTriggerTypes.ExternalFeed,
+            ProjectTriggerActions.CreateRelease, """{"schemaVersion":1,"useDefaultReleaseVersioning":true}""");
+        var result = await ExecuteAsync(optInDefinition, new TriggerActionPlan { ChannelId = seed.ChannelId });
+        result.ReleaseId.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task DeletingReferencedEnvironmentOrChannel_ShrinksAutoDeployOrBlocksWithConflict()
+    {
+        var seed = await SeedProjectAsync();
+        var (env2Id, autoDeployTriggerId) = await Run<SquidDbContext, (int, int)>(async db =>
+        {
+            var builder = new TestDataBuilder(new EfRepository(db), db);
+            var env2 = await builder.CreateEnvironmentAsync("Staging");
+            var autoTrigger = new ProjectTrigger
+            {
+                SpaceId = 1,
+                ProjectId = seed.ProjectId,
+                Name = "Auto Deploy",
+                TriggerType = ProjectTriggerTypes.DeploymentTarget,
+                ActionType = ProjectTriggerActions.AutoDeploy,
+                ConfigurationJson = $$"""{"schemaVersion":1,"environmentIds":[{{seed.EnvironmentId}},{{env2.Id}}],"shouldRedeploy":false}""",
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = 1
+            };
+            db.Add(autoTrigger);
+            await db.SaveChangesAsync();
+            return (env2.Id, autoTrigger.Id);
+        });
+
+        // Deleting one of two auto-deploy environments succeeds and shrinks environmentIds to [seed.EnvironmentId].
+        await Run<IEnvironmentService>(svc => svc.DeleteEnvironmentsAsync(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [env2Id] }, default));
+
+        await Run<SquidDbContext>(async db =>
+        {
+            var trigger = await db.Set<ProjectTrigger>().AsNoTracking().SingleAsync(t => t.Id == autoDeployTriggerId);
+            var config = DeploymentTargetTriggerHandler.ReadConfiguration(trigger.ConfigurationJson);
+            config.EnvironmentIds.ShouldBe([seed.EnvironmentId]);
+            trigger.Revision.ShouldBe(2);
+            trigger.ExecutionRevision.ShouldBe(2);
+        });
+
+        // Deleting the last remaining auto-deploy environment must be blocked with 409 conflict instead of widening to all environments.
+        await Should.ThrowAsync<ProjectTriggerResourceInUseConflictException>(() =>
+            Run<IEnvironmentService>(svc => svc.DeleteEnvironmentsAsync(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [seed.EnvironmentId] }, default)));
+
+        // A scheduled trigger referencing the environment and channel blocks deleting either resource with 409 conflict.
+        await Run<SquidDbContext>(async db =>
+        {
+            var auto = await db.Set<ProjectTrigger>().SingleAsync(t => t.Id == autoDeployTriggerId);
+            auto.IsDeleted = true;
+            db.Add(new ProjectTrigger
+            {
+                SpaceId = 1,
+                ProjectId = seed.ProjectId,
+                Name = "Scheduled",
+                TriggerType = ProjectTriggerTypes.Scheduled,
+                ActionType = ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+                ConfigurationJson = $$"""{"schemaVersion":1,"channelId":{{seed.ChannelId}},"destinationEnvironmentId":{{seed.EnvironmentId}},"timeZoneId":"UTC","schedule":{"type":"CronExpression","expression":"0 0 2 * * *"} }""",
+                Revision = 1,
+                ExecutionRevision = 1,
+                ExecutionUserId = 1
+            });
+            await db.SaveChangesAsync();
+        });
+
+        await Should.ThrowAsync<ProjectTriggerResourceInUseConflictException>(() =>
+            Run<IEnvironmentService>(svc => svc.DeleteEnvironmentsAsync(new DeleteEnvironmentsCommand { SpaceId = 1, Ids = [seed.EnvironmentId] }, default)));
+
+        await Should.ThrowAsync<ProjectTriggerResourceInUseConflictException>(() =>
+            Run<IChannelService>(svc => svc.DeleteChannelsAsync(new DeleteChannelsCommand { SpaceId = 1, Ids = [seed.ChannelId] }, default)));
     }
 
     private Task<(int ActorId, int FeedId)> SeedFeedPackageAsync() => Run<SquidDbContext, (int, int)>(async db =>

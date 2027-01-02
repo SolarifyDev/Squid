@@ -37,7 +37,7 @@ internal static class ProjectTriggerRunPolicy
     {
         return expected.Revision >= current.ExecutionRevision && expected.Revision <= current.Revision &&
             expected.ExecutionUserId == current.ExecutionUserId &&
-            ProjectTriggerObserver.Definition(expected) == ProjectTriggerObserver.Definition(current);
+            expected.TriggerType == current.TriggerType && expected.ActionType == current.ActionType;
     }
 
     internal static string InactiveReason(ProjectTrigger trigger, ProjectTriggerRun run)
@@ -46,8 +46,7 @@ internal static class ProjectTriggerRunPolicy
         if (trigger.IsDisabled) return "The trigger was disabled.";
         if (trigger.ExecutionUserId != run.ExecutionUserId) return "The trigger execution identity changed.";
         if (run.Revision < trigger.ExecutionRevision || run.Revision > trigger.Revision ||
-            trigger.TriggerType != run.TriggerType || trigger.ActionType != run.ActionType ||
-            trigger.ConfigurationJson != run.ConfigurationJson) return "The trigger revision changed.";
+            trigger.TriggerType != run.TriggerType || trigger.ActionType != run.ActionType) return "The trigger revision changed.";
 
         return null;
     }

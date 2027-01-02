@@ -8,6 +8,7 @@ public interface IProjectTriggerPollingSource : IScopedDependency
     string TriggerType { get; }
     string SourceKey { get; }
     TimeSpan AdditionalReadBudget => TimeSpan.Zero;
+    TimeSpan GetAdditionalReadBudget(ProjectTriggerDefinition definition) => AdditionalReadBudget;
     Task<TriggerObservation> PollAsync(ProjectTriggerDefinition definition, string cursor, DateTimeOffset now, CancellationToken ct);
 }
 

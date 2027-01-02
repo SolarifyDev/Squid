@@ -7,9 +7,11 @@ namespace Squid.Core.Handlers.CommandHandlers.ProjectTriggers;
 public sealed class ScanDeploymentTargetAvailabilityCommandHandler(IDeploymentTargetAvailabilityScanner scanner)
     : ICommandHandler<ScanDeploymentTargetAvailabilityCommand, ScanDeploymentTargetAvailabilityResponse>
 {
+    internal static readonly TimeSpan DrainBudget = TimeSpan.FromSeconds(50);
+
     public async Task<ScanDeploymentTargetAvailabilityResponse> Handle(IReceiveContext<ScanDeploymentTargetAvailabilityCommand> context, CancellationToken cancellationToken)
     {
-        await scanner.ScanAsync(ProjectTriggerRunPolicy.MaxBatchSize, cancellationToken).ConfigureAwait(false);
+        await scanner.DrainAsync(DrainBudget, cancellationToken).ConfigureAwait(false);
 
         return new ScanDeploymentTargetAvailabilityResponse();
     }

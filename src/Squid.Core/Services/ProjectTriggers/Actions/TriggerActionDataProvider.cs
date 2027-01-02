@@ -2,8 +2,12 @@ using Squid.Core.Persistence.Db;
 using Squid.Core.Persistence.Entities.Deployments;
 using Squid.Core.Services.Deployments.LifeCycle;
 using Squid.Core.Services.Deployments.ServerTask;
+using Squid.Core.Services.OctopusImport.Octopus;
+using Squid.Core.Services.OctopusImport.SourceMap;
+using Squid.Core.Services.OctopusImport;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Message.Enums;
+using Squid.Message.Enums.OctopusImport;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Actions;
@@ -127,7 +131,10 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
 
     public Task<bool> HasActiveDeploymentAsync(int spaceId, int projectId, int environmentId, int releaseId, CancellationToken ct)
     {
+        var now = DateTimeOffset.UtcNow;
         var triggerRuns = _repository.QueryNoTracking<ProjectTriggerRun>();
+        var importedTaskIds = OctopusImportSourceMapQueries.CreatedDestinationIds(
+            _repository.QueryNoTracking<OctopusImportSourceMap>(), OctopusResourceKind.ServerTask);
 
         var query = from deployment in _repository.QueryNoTracking<Deployment>(
                         d => d.SpaceId == spaceId && d.ProjectId == projectId && d.EnvironmentId == environmentId
@@ -137,6 +144,8 @@ public sealed partial class TriggerActionDataProvider : ITriggerActionDataProvid
                         on deployment.TaskId equals (int?)task.Id
                     where (task.State == TaskState.Pending || task.State == TaskState.Executing
                            || task.State == TaskState.Paused || task.State == TaskState.Cancelling)
+                          && !(task.State == TaskState.Pending && task.QueueTime > now)
+                          && !importedTaskIds.Contains(task.Id)
                           && !(task.State == TaskState.Pending && string.IsNullOrEmpty(task.JobId)
                                && triggerRuns.Any(r => r.DeploymentId == deployment.Id && r.TaskId == task.Id
                                    && r.Status == ProjectTriggerRunStatuses.Failed))

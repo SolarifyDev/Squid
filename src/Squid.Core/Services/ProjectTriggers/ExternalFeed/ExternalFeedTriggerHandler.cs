@@ -60,6 +60,7 @@ public sealed class ExternalFeedTriggerHandler(
 
         var proposed = ReadConfiguration(definition);
         return stored.ChannelId == proposed.ChannelId
+            && stored.UseDefaultReleaseVersioning == proposed.UseDefaultReleaseVersioning
             && stored.Sources.Select(s => s.Key).ToHashSet().SetEquals(proposed.Sources.Select(s => s.Key));
     }
 
@@ -334,10 +335,19 @@ public sealed class ExternalFeedTriggerHandler(
 
         using var document = JsonDocument.Parse(definition.ConfigurationJson);
         var root = document.RootElement;
-        if (root.EnumerateObject().Any(p => p.Name is not ("schemaVersion" or "channelId" or "actionName" or "packageReferenceName" or "sources"))
+        if (root.EnumerateObject().Any(p => p.Name is not ("schemaVersion" or "channelId" or "actionName" or "packageReferenceName" or "sources" or "useDefaultReleaseVersioning"))
             || !root.TryGetProperty("channelId", out var channel) || channel.ValueKind != JsonValueKind.Number
             || !channel.TryGetInt32(out var channelId) || channelId <= 0)
             throw new ProjectTriggerConfigurationException("External feed configuration requires a valid channelId and package sources.");
+
+        var useDefaultReleaseVersioning = false;
+        if (root.TryGetProperty("useDefaultReleaseVersioning", out var useDefaultProp))
+        {
+            if (useDefaultProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null))
+                throw new ProjectTriggerConfigurationException("useDefaultReleaseVersioning must be a boolean.");
+
+            useDefaultReleaseVersioning = useDefaultProp.ValueKind == JsonValueKind.True;
+        }
 
         var multiple = root.TryGetProperty("sources", out var sources);
         List<Source> bindings;
@@ -357,7 +367,7 @@ public sealed class ExternalFeedTriggerHandler(
         if (bindings.Select(s => s.Key).Distinct().Count() != bindings.Count)
             throw new ProjectTriggerConfigurationException("External feed sources cannot contain duplicate package bindings.");
 
-        return new Configuration(channelId, bindings, multiple);
+        return new Configuration(channelId, bindings, multiple, useDefaultReleaseVersioning);
     }
 
     private static Source ReadSource(JsonElement source, bool nested)
@@ -373,7 +383,7 @@ public sealed class ExternalFeedTriggerHandler(
         return new Source(action.GetString(), reference.GetString());
     }
 
-    private sealed record Configuration(int ChannelId, List<Source> Sources, bool Multiple);
+    private sealed record Configuration(int ChannelId, List<Source> Sources, bool Multiple, bool UseDefaultReleaseVersioning = false);
     private sealed record Source(string ActionName, string PackageReferenceName)
     {
         public (string Action, string Reference) Key => (ActionName.ToUpperInvariant(), PackageReferenceName.ToUpperInvariant());

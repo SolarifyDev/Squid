@@ -158,14 +158,14 @@ public class ProjectTriggerRecurringJobTests
     }
 
     [Fact]
-    public async Task ScanDeploymentTargetAvailabilityHandlerInvokesScannerWithBatchLimit()
+    public async Task ScanDeploymentTargetAvailabilityHandlerDrainsScannerWithinBudget()
     {
         var scanner = new Mock<IDeploymentTargetAvailabilityScanner>();
         var handler = new ScanDeploymentTargetAvailabilityCommandHandler(scanner.Object);
 
         await handler.Handle(Context(new ScanDeploymentTargetAvailabilityCommand()), CancellationToken.None);
 
-        scanner.Verify(s => s.ScanAsync(ProjectTriggerRunPolicy.MaxBatchSize, CancellationToken.None), Times.Once);
+        scanner.Verify(s => s.DrainAsync(ScanDeploymentTargetAvailabilityCommandHandler.DrainBudget, CancellationToken.None), Times.Once);
     }
 
     private static IReceiveContext<T> Context<T>(T message) where T : Mediator.Net.Contracts.IMessage

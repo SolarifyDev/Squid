@@ -68,13 +68,15 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
                 Field("channelId", "integer", ProjectTriggerFieldRequirement.Always, help: "Positive channel ID belonging to the project."),
                 Field("sourceEnvironmentId", "integer", ProjectTriggerFieldRequirement.Forbidden, help: "Must be omitted or null for DeployNewRelease."),
                 Field("destinationEnvironmentId", "integer", ProjectTriggerFieldRequirement.Always, help: "Positive destination environment ID to deploy the new release to."),
-                Field("shouldRedeploy", "boolean", ProjectTriggerFieldRequirement.Forbidden, help: "Must be omitted or null for DeployNewRelease.")
+                Field("shouldRedeploy", "boolean", ProjectTriggerFieldRequirement.Forbidden, help: "Must be omitted or null for DeployNewRelease."),
+                Field("useDefaultReleaseVersioning", "boolean", ProjectTriggerFieldRequirement.Optional, defaultValue: "false", help: "Set to true to explicitly opt into Squid's default numeric patch-increment versioning on a project imported with an Octopus versioning strategy.")
             ],
             schema: BuildSchema(
                 requiredProperties: ["schemaVersion", "channelId", "destinationEnvironmentId", "timeZoneId", "schedule"],
                 includeChannelId: true,
                 includeSourceEnvironmentId: false,
-                includeShouldRedeploy: false),
+                includeShouldRedeploy: false,
+                includeUseDefaultReleaseVersioning: true),
             examples: BuildExamples(includeChannelId: true, includeSourceEnvironmentId: false, includeShouldRedeploy: false)),
 
         BuildSpec(
@@ -162,7 +164,8 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
         string[] requiredProperties,
         bool includeChannelId,
         bool includeSourceEnvironmentId,
-        bool includeShouldRedeploy)
+        bool includeShouldRedeploy,
+        bool includeUseDefaultReleaseVersioning = false)
     {
         var properties = new JsonObject
         {
@@ -175,6 +178,7 @@ public sealed class ScheduledDeploymentTriggerTypeDescriptor : IProjectTriggerTy
         properties["destinationEnvironmentId"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 };
 
         if (includeShouldRedeploy) properties["shouldRedeploy"] = new JsonObject { ["type"] = "boolean", ["default"] = false };
+        if (includeUseDefaultReleaseVersioning) properties["useDefaultReleaseVersioning"] = new JsonObject { ["type"] = "boolean", ["default"] = false };
 
         properties["timeZoneId"] = new JsonObject { ["type"] = "string" };
         properties["schedule"] = new JsonObject
