@@ -68,6 +68,23 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
         location.Raw.ShouldBe(legacy.Raw);
     }
 
+    [Fact]
+    public async Task DeploymentSummary_IsOptInOnV2Only()
+    {
+        var id = await CreateAsync();
+        var legacy = await _api.GetAsync(_owner, $"/api/releases/{id}");
+        var legacyWithQuery = await _api.GetAsync(_owner, $"/api/releases/{id}?includeDeploymentSummary=true");
+        var detail = await _api.GetAsync(_owner, $"/api/v2/releases/{id}");
+        var preview = await _api.GetAsync(_owner, $"/api/v2/releases/{id}?includeDeploymentSummary=true");
+
+        legacy.Status.ShouldBe(HttpStatusCode.OK);
+        legacyWithQuery.Raw.ShouldBe(legacy.Raw);
+        detail.Raw.ShouldBe(legacy.Raw);
+        detail.Data!.AsObject().ContainsKey("deploymentCount").ShouldBeFalse();
+        preview.Data!["deploymentCount"]!.GetValue<int>().ShouldBe(0);
+        preview.Data["canDelete"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
     [Theory]
     [InlineData("GET", "{0}/variable-snapshot", "/api/releases/{0}/variable-snapshot")]
     [InlineData("GET", "{0}/progression", "/api/releases/{0}/progression")]
@@ -335,7 +352,7 @@ public class ReleaseCanonicalRoutesE2ETests : IClassFixture<ApiHostE2EFixture<Re
             (await _api.SendAsync(_owner, Credential.Jwt, 1, HttpMethod.Delete, path + suffix)).Status.ShouldBe(HttpStatusCode.Conflict);
 
         (await DocumentDeletedEventsAsync(id)).ShouldBeEmpty();
-        (await _api.GetAsync(_owner, $"/api/releases/{id}?includeDeploymentSummary=true")).Data!["deploymentCount"]!.GetValue<int>().ShouldBe(1);
+        (await _api.GetAsync(_owner, $"/api/v2/releases/{id}?includeDeploymentSummary=true")).Data!["deploymentCount"]!.GetValue<int>().ShouldBe(1);
         (await _api.SendAsync(_owner, Credential.ApiKey, 1, HttpMethod.Post, "/api/releases/delete", body)).Status.ShouldBe(HttpStatusCode.OK);
         (await DocumentDeletedEventsAsync(id)).ShouldHaveSingleItem();
     }

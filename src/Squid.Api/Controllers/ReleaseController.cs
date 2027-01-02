@@ -96,9 +96,9 @@ public class ReleaseController : ControllerBase
     [HttpGet("{releaseId:int}")]
     [SucceededBy(nameof(GetReleaseAsync))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetReleaseDetailResponse))]
-    public async Task<IActionResult> GetReleaseDetailAsync(int releaseId, [FromQuery] bool includeDeploymentSummary = false)
+    public async Task<IActionResult> GetReleaseDetailAsync(int releaseId)
     {
-        var request = new GetReleaseDetailRequest { ReleaseId = releaseId, IncludeDeploymentSummary = includeDeploymentSummary };
+        var request = new GetReleaseDetailRequest { ReleaseId = releaseId };
         var response = await _mediator.RequestAsync<GetReleaseDetailRequest, GetReleaseDetailResponse>(request).ConfigureAwait(false);
 
         return Ok(response);
