@@ -1,4 +1,5 @@
 using Squid.Core.Persistence;
+using Squid.Core.Services.Deployments.ServerTask;
 using Squid.Message.Models.ProjectTriggers;
 
 namespace Squid.Core.Services.ProjectTriggers.Runtime;
@@ -20,6 +21,13 @@ public sealed class ProjectTriggerRunRetention(ILifetimeScope lifetimeScope, Tim
         ProjectTriggerRunStatuses.ReleaseCreated,
         ProjectTriggerRunStatuses.Dispatched
     ];
+    private static readonly string[] NonTerminalTaskStates =
+    [
+        TaskState.Pending,
+        TaskState.Executing,
+        TaskState.Paused,
+        TaskState.Cancelling
+    ];
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -35,12 +43,21 @@ public sealed class ProjectTriggerRunRetention(ILifetimeScope lifetimeScope, Tim
         return await db.Database.ExecuteSqlInterpolatedAsync($"""
             DELETE FROM project_trigger_run
             WHERE ctid IN (
-                SELECT ctid
-                FROM project_trigger_run
-                WHERE status = ANY({TerminalStatuses})
-                  AND completed_at IS NOT NULL
-                  AND completed_at < {cutoff}
-                ORDER BY completed_at, id
+                SELECT r.ctid
+                FROM project_trigger_run r
+                WHERE r.status = ANY({TerminalStatuses})
+                  AND r.completed_at IS NOT NULL
+                  AND r.completed_at < {cutoff}
+                  AND (
+                      r.task_id IS NULL
+                      OR NOT EXISTS (
+                          SELECT 1
+                          FROM server_task st
+                          WHERE st.id = r.task_id
+                            AND st.state = ANY({NonTerminalTaskStates})
+                      )
+                  )
+                ORDER BY r.completed_at, r.id
                 LIMIT {BatchSize}
             )
             """, ct).ConfigureAwait(false);

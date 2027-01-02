@@ -24,6 +24,7 @@ using Squid.Core.Services.ProjectTriggers;
 using Squid.Core.Services.ProjectTriggers.Actions;
 using Squid.Core.Services.ProjectTriggers.DeploymentTargets;
 using Squid.Core.Services.ProjectTriggers.Exceptions;
+using Squid.Core.Services.ProjectTriggers.Runtime;
 using Squid.Core.Services.ProjectTriggers.Scheduled;
 using Squid.Message.Commands.Deployments.Release;
 using Squid.Core.Services.Deployments.ServerTask;
@@ -839,6 +840,92 @@ public class TriggerBusinessActionsTests() : IntegrationTestBase<TriggerBusiness
 
         await Should.ThrowAsync<ProjectTriggerResourceInUseConflictException>(() =>
             Run<IChannelService>(svc => svc.DeleteChannelsAsync(new DeleteChannelsCommand { SpaceId = 1, Ids = [seed.ChannelId] }, default)));
+    }
+
+    [Fact]
+    public async Task TriggerRunRetention_PurgesOldTerminalRuns_ButPreservesFailedRunsLinkedToNonTerminalTasks()
+    {
+        var seed = await SeedProjectAsync();
+        var oldTime = DateTimeOffset.UtcNow.AddDays(-35);
+        var recentTime = DateTimeOffset.UtcNow.AddDays(-5);
+
+        var (expiredSkippedId, expiredCompletedTaskRunId, expiredOrphanFailedId, recentDispatchedId, releaseId) =
+            await Run<SquidDbContext, (long, long, long, long, int)>(async db =>
+            {
+                var builder = new TestDataBuilder(new EfRepository(db), db);
+                var release = await builder.CreateReleaseAsync(seed.ProjectId, seed.ChannelId, "1.0.0");
+
+                var trigger = new ProjectTrigger
+                {
+                    SpaceId = 1,
+                    ProjectId = seed.ProjectId,
+                    Name = "Retention Test",
+                    TriggerType = ProjectTriggerTypes.Scheduled,
+                    ActionType = ProjectTriggerActions.DeployLatestReleaseToEnvironment,
+                    ConfigurationJson = "{}",
+                    Revision = 1,
+                    ExecutionRevision = 1,
+                    ExecutionUserId = 1
+                };
+                db.Add(trigger);
+                await db.SaveChangesAsync();
+
+                var doneTask = await builder.CreateServerTaskAsync(state: TaskState.Success);
+                doneTask.ProjectId = seed.ProjectId;
+                doneTask.EnvironmentId = seed.EnvironmentId;
+
+                var orphanTask = await builder.CreateServerTaskAsync(state: TaskState.Pending);
+                orphanTask.ProjectId = seed.ProjectId;
+                orphanTask.EnvironmentId = seed.EnvironmentId;
+                orphanTask.JobId = null;
+                var orphanDep = await builder.CreateDeploymentAsync(seed.ProjectId, seed.EnvironmentId, release.Id, orphanTask.Id, seed.ChannelId);
+                await db.SaveChangesAsync();
+
+                ProjectTriggerRun MakeRun(string key, string status, DateTimeOffset? completedAt, int? taskId = null, int? deploymentId = null) => new()
+                {
+                    TriggerId = trigger.Id,
+                    TriggerType = trigger.TriggerType,
+                    ActionType = trigger.ActionType,
+                    Revision = 1,
+                    ExecutionUserId = 1,
+                    ObservedAt = completedAt ?? recentTime,
+                    NextAttemptAt = completedAt ?? recentTime,
+                    CompletedAt = completedAt,
+                    Status = status,
+                    ConfigurationJson = "{}",
+                    OccurrenceKey = key,
+                    SourceKey = "schedule",
+                    EvidenceJson = "{}",
+                    ActionPlanJson = "{}",
+                    TaskId = taskId,
+                    DeploymentId = deploymentId
+                };
+
+                var expiredSkipped = MakeRun("old-skipped", ProjectTriggerRunStatuses.Skipped, oldTime);
+                var expiredDone = MakeRun("old-done", ProjectTriggerRunStatuses.Dispatched, oldTime, doneTask.Id);
+                var expiredOrphan = MakeRun("old-orphan", ProjectTriggerRunStatuses.Failed, oldTime, orphanTask.Id, orphanDep.Id);
+                var recentDispatched = MakeRun("recent-dispatched", ProjectTriggerRunStatuses.Dispatched, recentTime, doneTask.Id);
+
+                db.AddRange(expiredSkipped, expiredDone, expiredOrphan, recentDispatched);
+                await db.SaveChangesAsync();
+
+                return (expiredSkipped.Id, expiredDone.Id, expiredOrphan.Id, recentDispatched.Id, release.Id);
+            });
+
+        var deleted = await Run<IProjectTriggerRunRetention, int>(r => r.PurgeExpiredRunsAsync(default));
+        deleted.ShouldBe(2);
+
+        await Run<SquidDbContext, ITriggerActionDataProvider>(async (db, data) =>
+        {
+            var remainingIds = await db.Set<ProjectTriggerRun>().AsNoTracking().Select(r => r.Id).ToListAsync();
+            remainingIds.ShouldNotContain(expiredSkippedId);
+            remainingIds.ShouldNotContain(expiredCompletedTaskRunId);
+            remainingIds.ShouldContain(expiredOrphanFailedId);
+            remainingIds.ShouldContain(recentDispatchedId);
+
+            // Because the Failed run for the unqueued orphan Pending task was preserved, it still does NOT block active deployment checks.
+            (await data.HasActiveDeploymentAsync(1, seed.ProjectId, seed.EnvironmentId, releaseId, default)).ShouldBeFalse();
+        });
     }
 
     private Task<(int ActorId, int FeedId)> SeedFeedPackageAsync() => Run<SquidDbContext, (int, int)>(async db =>
